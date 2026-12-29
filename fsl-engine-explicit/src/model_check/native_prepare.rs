@@ -95,17 +95,53 @@ fn eligible(request: &ModelCheckRequest<'_>) -> bool {
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
         && request.temporal_clock_selections.is_empty()
-        && matches!(
-            &request.item,
-            ModelCheckItem::Clause { clause, .. }
-                if matches!(
-                    clause.property_form(),
-                    Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
-                )
-        )
+        && (matches!(request.item, ModelCheckItem::Invariant { .. })
+            || matches!(
+                &request.item,
+                ModelCheckItem::Clause { clause, .. }
+                    if matches!(
+                        clause.property_form(),
+                        Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
+                    )
+            ))
 }
 
 pub(super) fn prepare(
+    request: &ModelCheckRequest<'_>,
+    system: &ModelSystem<'_>,
+    meter: &mut PreparationMeter<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<NativePreparationRoute, NativePreparationError> {
+    let Some(probe) = system.input().native_probe() else {
+        return select(request, system, meter, ctx);
+    };
+    let before = (meter.visits, meter.bytes);
+    probe.preparing();
+    let result = select(request, system, meter, ctx);
+    let reason = match &result {
+        Ok(NativePreparationRoute::Native) => "native",
+        Ok(NativePreparationRoute::Reference) if !eligible(request) => "excluded-request",
+        Ok(NativePreparationRoute::Reference)
+            if system.input().native_kernel_compiler().is_none() =>
+        {
+            "no-compiler"
+        }
+        Ok(NativePreparationRoute::Reference) => "no-layout",
+        Ok(NativePreparationRoute::Unsupported { kind, locus }) => {
+            probe.prepared(
+                &format!("unsupported {kind:?} at {locus:?}"),
+                meter.visits - before.0,
+                meter.bytes - before.1,
+            );
+            return result;
+        }
+        Err(_) => "preparation-failed",
+    };
+    probe.prepared(reason, meter.visits - before.0, meter.bytes - before.1);
+    result
+}
+
+fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,

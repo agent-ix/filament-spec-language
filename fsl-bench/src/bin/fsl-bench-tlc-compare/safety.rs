@@ -273,6 +273,45 @@ fn qsl(family: Family, size: usize, case: Case) -> Result<Value, String> {
     })
 }
 
+#[derive(Debug, Default)]
+struct RouteProbe {
+    preparation: std::sync::Mutex<Preparation>,
+    parents: std::sync::atomic::AtomicU64,
+    candidates: std::sync::atomic::AtomicU64,
+    materialized: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Debug, Default)]
+struct Preparation {
+    start: Option<Instant>,
+    elapsed: Duration,
+    routes: Vec<String>,
+    visits: u64,
+    bytes: u64,
+}
+
+impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
+    fn preparing(&self) {
+        self.preparation.lock().unwrap().start = Some(Instant::now());
+    }
+
+    fn prepared(&self, route: &str, visits: u64, bytes: u64) {
+        let mut prep = self.preparation.lock().unwrap();
+        let elapsed = prep.start.take().unwrap().elapsed();
+        prep.elapsed += elapsed;
+        prep.routes.push(route.to_owned());
+        prep.visits += visits;
+        prep.bytes += bytes;
+    }
+
+    fn expanded(&self, charges: u64, successors: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.parents.fetch_add(1, Relaxed);
+        self.candidates.fetch_add(charges, Relaxed);
+        self.materialized.fetch_add(successors as u64, Relaxed);
+    }
+}
+
 fn qsl_inner(
     family: Family,
     size: usize,
@@ -280,7 +319,12 @@ fn qsl_inner(
     cancel: Cancel,
     started: Instant,
 ) -> Result<Value, String> {
-    let mut model = fixture(family, size, Variant::Split);
+    let variant = match std::env::var("QSL_SAFETY_ENCODING").as_deref() {
+        Ok("split") | Err(std::env::VarError::NotPresent) => Variant::Split,
+        Ok("full-frame") if matches!(case, Case::Baseline) => Variant::FullFrame,
+        _ => return Err("expected split or full-frame (baseline only)".into()),
+    };
+    let mut model = fixture(family, size, variant);
     let (name, predicate) = case.predicate(family, size);
     if !predicate.is_empty() {
         let predicate = if matches!(case, Case::Baseline) {
@@ -314,43 +358,125 @@ fn qsl_inner(
     };
     let bounds = Bounds::new(AMPLE, cancel);
     let mut context = route::root(&bounds);
-    let outcome = check_model(
-        ModelCheckRequest {
-            workers: 1,
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::Invariant {
-                clause: InvariantClause::of(invariant),
-            },
-            max_depth: None,
-            limits,
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            reductions: Default::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
+    let native = match std::env::var("QSL_SAFETY_ROUTE").as_deref() {
+        Ok("reference") => false,
+        Ok("native") | Err(std::env::VarError::NotPresent) => true,
+        _ => return Err("QSL_SAFETY_ROUTE must be native or reference".into()),
+    };
+    let probe = std::sync::Arc::new(RouteProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
+    let workers = match std::env::var("QSL_SAFETY_WORKERS") {
+        Ok(value) => value
+            .parse::<std::num::NonZeroUsize>()
+            .map_err(|_| "QSL_SAFETY_WORKERS must be positive")?
+            .get(),
+        Err(std::env::VarError::NotPresent) => 1,
+        Err(_) => return Err("invalid QSL_SAFETY_WORKERS".into()),
+    };
+    if !native && workers != 1 {
+        return Err("the paired reference measurement uses one worker".into());
+    }
+    let mut request = ModelCheckRequest {
+        workers,
+        temporal_clock_selections: &[],
+        subject,
+        item: ModelCheckItem::Invariant {
+            clause: InvariantClause::of(invariant),
         },
-        &mut context,
-    )
-    .map_err(|error| format!("QSL safety check: {error:?}"))?;
+        max_depth: None,
+        limits,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        reductions: Default::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let certificate_request = request
+        .certificate_request(None, |subject| {
+            fsl_replay::checked_subject(&subject.simulation, Vec::new())
+        })
+        .ok_or("safety request lacks its checked subject")?;
+    if native {
+        fsl_command::linked_engines()
+            .map_err(|error| format!("linked EN-1 registration: {error:?}"))?
+            .bind_model_request(&mut request);
+        if request
+            .subject
+            .simulation
+            .input
+            .native_kernel_compiler()
+            .is_none()
+        {
+            return Err("linked EN-1 lacks its native compiler".into());
+        }
+    }
+    let checking = Instant::now();
+    let outcome = check_model(request, &mut context)
+        .map_err(|error| format!("QSL safety check: {error:?}"))?;
     let elapsed = started.elapsed().as_secs_f64();
+    let check_elapsed = checking.elapsed();
+    let prep = probe.preparation.lock().unwrap();
+    use std::sync::atomic::Ordering::Relaxed;
+    let parents = probe.parents.load(Relaxed);
+    let candidates = probe.candidates.load(Relaxed);
+    if native
+        && (prep.routes.iter().any(|route| route != "native")
+            || (matches!(outcome, ModelCheckOutcome::Holds { .. })
+                && (parents == 0 || candidates == 0)))
+    {
+        return Err(format!(
+            "native work not established: {prep:?}, parents={parents}, candidates={candidates}"
+        ));
+    }
     let stats = outcome.stats();
     let mut record = json!({
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
         "size": size, "case": case.label(), "workers": 1, "wall_s": elapsed,
+        "requested_workers": workers, "encoding": variant.label(),
         "peak_rss_kib": peak_rss_kib(), "wall_cap_s": WALL_SECONDS,
         "states": stats.product_states, "edges_including_explicit_noops": stats.product_edges,
         "depth": stats.depth, "limits": {
             "explore.states": limits.limits.max_states,
             "explore.transitions": limits.limits.max_transitions,
         },
+        "requested_route": if native { "native" } else { "reference" },
+        "preparation_routes": prep.routes, "prepare_s": prep.elapsed.as_secs_f64(),
+        "prepare_visits": prep.visits, "code_and_table_bytes": prep.bytes,
+        "check_excluding_prepare_s": check_elapsed.saturating_sub(prep.elapsed).as_secs_f64(),
+        "native_parents": parents, "native_candidates": candidates,
+        "native_materializations": probe.materialized.load(Relaxed),
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
     match outcome {
-        ModelCheckOutcome::Holds { .. } => {
+        ModelCheckOutcome::Holds {
+            certificate: fsl_replay::ProofCertificate::Closure(closure),
+            ..
+        } => {
+            if stats.product_states != family.expected_states(size) {
+                return Err(format!(
+                    "unexpected reachable state count: {}",
+                    stats.product_states
+                ));
+            }
             record["status"] = json!("holds");
-            record["proof_strength"] =
-                json!("exact_reachable_invariant_with_core_checked_certificate");
+            record["proof_strength"] = json!("reachable_invariant_closure_produced_unchecked");
+            if std::env::var_os("QSL_SAFETY_CHECK_CLOSURE").is_some() {
+                let checking = Instant::now();
+                let verdict = fsl_replay::check_closure(
+                    &certificate_request,
+                    &closure,
+                    &limits,
+                    &mut context,
+                )
+                .map_err(|error| format!("independent closure check refused: {error:?}"))?;
+                if !matches!(verdict, fsl_replay::TemporalCertificateCheck::Accepted) {
+                    return Err(format!("independent closure check failed: {verdict:?}"));
+                }
+                record["independent_check_s"] = json!(checking.elapsed().as_secs_f64());
+                record["proof_strength"] =
+                    json!("exact_reachable_invariant_with_core_checked_certificate");
+            }
             record["action_edges"] =
                 json!(stats
                     .product_edges
@@ -383,6 +509,8 @@ fn qsl_inner(
             record["diagnostic"] = json!(format!("{other:?}"));
         }
     }
+    record["through_evidence_s"] = json!(started.elapsed().as_secs_f64());
+    record["through_evidence_peak_rss_kib"] = json!(peak_rss_kib());
     Ok(record)
 }
 
@@ -496,7 +624,7 @@ fn parse_family_and_size(arguments: &mut impl Iterator<Item = String>) -> Option
     let size = arguments.next()?.parse().ok()?;
     if !matches!(
         (family, size),
-        (Family::TwoPhaseCommit, 3 | 12 | 14) | (Family::Mutex, 3)
+        (Family::TwoPhaseCommit, 3 | 5 | 7 | 12 | 14) | (Family::Mutex, 3 | 5 | 7)
     ) {
         return None;
     }

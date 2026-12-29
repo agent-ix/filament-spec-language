@@ -389,6 +389,27 @@ The QSL safety invocation applies a 600-second evaluator deadline and a
 report its typed stop before the process fallback can intervene. Record each
 termination independently and exclude unfinished runs from matched rates.
 
+For the named invariant comparison, use `safety-qsl two-phase-commit 3`
+or `safety-qsl mutex 3` as a small control. Both families also accept 5 and 7.
+Use the same release executable for each arm. The default arm supplies the
+linked native compiler. Set `QSL_SAFETY_ROUTE=reference` for the interpreter
+control. A completed native proof requires successful preparation and nonzero
+native parent and candidate counts. The compiler is prepared within the
+request, so `check_excluding_prepare_s` includes search and certificate
+construction and excludes preparation. It is not a separate warm request.
+
+Use `QSL_SAFETY_ENCODING=full-frame` on a baseline item to measure the
+single disjunctive operation separately from the default split actions.
+Keep their label multiplicities separate. `QSL_SAFETY_WORKERS` varies the
+requested native worker count for parity. The current native FIFO expands
+one parent at a time. The paired timing control uses one worker.
+
+Set `QSL_SAFETY_CHECK_CLOSURE=1` to include the independent closure checker.
+Compare `through_evidence_s` and `through_evidence_peak_rss_kib` on that arm.
+Without this option a holding row reports only production of the closure.
+The producer's `wall_s` and `peak_rss_kib` always end before independent
+checking or counterexample replay. Keep the same 600-second deadline.
+
 [qsl1907-jre]: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.9%2B10/OpenJDK21U-jre_x64_linux_hotspot_21.0.9_10.tar.gz
 [qsl1907-tlc]: https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
 

@@ -1475,6 +1475,7 @@ impl NativeClause {
                 node.kind(),
                 |id| id.index(),
                 &domain,
+                &nodes,
                 observation,
                 locus.clone(),
                 &mut field_index,
@@ -1582,6 +1583,7 @@ impl NativeClause {
                 &projected.kind,
                 |child| child,
                 &domain,
+                &nodes,
                 observation,
                 locus.clone(),
                 &mut field_index,
@@ -1811,6 +1813,7 @@ fn lower_expression<E, Child: Copy>(
     kind: &NodeKind<Child>,
     child: impl Fn(Child) -> usize,
     domain: &NativeValueDomain,
+    prior: &[NativeExpressionNode],
     observation: NativeObservation,
     locus: NativeSourceLocus,
     field_index: &mut impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
@@ -1930,14 +1933,27 @@ fn lower_expression<E, Child: Copy>(
         NodeKind::Order(operator, kind, left, right)
             if *kind == filament_checked::node::OrderedKind::Integers =>
         {
-            match operator {
-                OrderingOperator::Less => NativeExpression::Less(child(*left), child(*right)),
-                OrderingOperator::LessOrEqual => {
-                    NativeExpression::LessEqual(child(*left), child(*right))
-                }
-                OrderingOperator::Greater => NativeExpression::Greater(child(*left), child(*right)),
-                OrderingOperator::GreaterOrEqual => {
-                    NativeExpression::GreaterEqual(child(*left), child(*right))
+            let left_index = child(*left);
+            let right_index = child(*right);
+            let folded =
+                prior
+                    .get(left_index)
+                    .zip(prior.get(right_index))
+                    .and_then(|(left, right)| {
+                        fold_integer_interval_order(*operator, &left.domain, &right.domain)
+                    });
+            if let Some(value) = folded {
+                NativeExpression::Literal(NativeLiteral::Boolean(value))
+            } else {
+                match operator {
+                    OrderingOperator::Less => NativeExpression::Less(left_index, right_index),
+                    OrderingOperator::LessOrEqual => {
+                        NativeExpression::LessEqual(left_index, right_index)
+                    }
+                    OrderingOperator::Greater => NativeExpression::Greater(left_index, right_index),
+                    OrderingOperator::GreaterOrEqual => {
+                        NativeExpression::GreaterEqual(left_index, right_index)
+                    }
                 }
             }
         }
@@ -1948,6 +1964,42 @@ fn lower_expression<E, Child: Copy>(
             });
         }
     })
+}
+
+/// Fold an integer comparison only when the two inclusive domains prove a
+/// single result for every admitted value pair.
+fn fold_integer_interval_order(
+    operator: OrderingOperator,
+    left: &NativeValueDomain,
+    right: &NativeValueDomain,
+) -> Option<bool> {
+    let (
+        NativeValueDomain::Integer {
+            lower_value: left_lower,
+            upper_value: left_upper,
+            ..
+        },
+        NativeValueDomain::Integer {
+            lower_value: right_lower,
+            upper_value: right_upper,
+            ..
+        },
+    ) = (left, right)
+    else {
+        return None;
+    };
+
+    match operator {
+        OrderingOperator::Less if left_upper < right_lower => Some(true),
+        OrderingOperator::Less if left_lower >= right_upper => Some(false),
+        OrderingOperator::LessOrEqual if left_upper <= right_lower => Some(true),
+        OrderingOperator::LessOrEqual if left_lower > right_upper => Some(false),
+        OrderingOperator::Greater if left_lower > right_upper => Some(true),
+        OrderingOperator::Greater if left_upper <= right_lower => Some(false),
+        OrderingOperator::GreaterOrEqual if left_lower >= right_upper => Some(true),
+        OrderingOperator::GreaterOrEqual if left_upper < right_lower => Some(false),
+        _ => None,
+    }
 }
 
 fn native_literal<E>(

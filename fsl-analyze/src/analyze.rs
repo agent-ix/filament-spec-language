@@ -193,6 +193,7 @@ fn linked_tool() -> BackendTool {
 #[derive(Clone, Debug)]
 pub struct Engine {
     descriptor: BackendDescriptor,
+    native_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
     /// The code that decides this engine's results (FSpec FR-331).
     tool: BackendTool,
     /// The external provider an [`Engine::external`] engine decides items
@@ -273,6 +274,7 @@ impl Engine {
             provider: None,
             trusted_linked_smt_grant: false,
             hybrid: None,
+            native_compiler: None,
             hybrid_exchange: None,
         }
     }
@@ -305,6 +307,7 @@ impl Engine {
             provider: None,
             trusted_linked_smt_grant: false,
             hybrid: Some(provider.into()),
+            native_compiler: None,
             hybrid_exchange: None,
         })
     }
@@ -324,6 +327,7 @@ impl Engine {
             provider: None,
             trusted_linked_smt_grant: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            native_compiler: None,
             hybrid_exchange: None,
         })
     }
@@ -343,6 +347,7 @@ impl Engine {
             provider: None,
             trusted_linked_smt_grant: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
+            native_compiler: None,
             hybrid_exchange: None,
         })
     }
@@ -382,6 +387,7 @@ impl Engine {
             provider: None,
             trusted_linked_smt_grant: false,
             hybrid: None,
+            native_compiler: None,
             hybrid_exchange: Some(exchange.into()),
         })
     }
@@ -440,6 +446,7 @@ impl Engine {
             provider: Some(provider.into()),
             trusted_linked_smt_grant: false,
             hybrid: None,
+            native_compiler: None,
             hybrid_exchange: None,
             tool,
         })
@@ -3866,6 +3873,32 @@ pub fn analyze_item<A>(
 }
 
 impl Engines {
+    /// Bind a direct EN-1 producer request to the same implementation used
+    /// by analysis settlement. An explicit caller choice takes precedence.
+    pub fn bind_model_request(&self, request: &mut crate::model_check::ModelCheckRequest<'_>) {
+        if let Some(engine) = self
+            .engines
+            .iter()
+            .find(|engine| engine.id().as_str() == model_check::manifest::BACKEND_ID)
+        {
+            engine.bind_model_request(request);
+        }
+    }
+
+    /// Supply the host's safe native compiler to the linked explicit model checker.
+    #[must_use]
+    pub fn with_native_model_compiler(
+        mut self,
+        compiler: std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>,
+    ) -> Self {
+        if let Some(engine) = self.engines.iter_mut().find(|engine| {
+            engine.id().as_str() == model_check::manifest::BACKEND_ID && engine.provider.is_none()
+        }) {
+            engine.native_compiler = Some(compiler);
+        }
+        self
+    }
+
     /// The layer-A engines `analyze` has an item adapter for: EN-1, EN-4,
     /// EN-5, EN-6, the value-validity and operation-contract arms, and the
     /// protocol analysis engine.

@@ -323,6 +323,7 @@ pub struct ModelCheckInput<'a> {
     pub evaluator: &'a dyn ModelEvaluator,
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
+    native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
     /// The source package the tables were read from; `None` on the package
     /// route.
     pub source: Option<&'a CheckedPackage>,
@@ -392,7 +393,29 @@ pub type ReferenceBudget = (
     filament_semantic_value::identity_limits::IdentityLimits,
 );
 
+/// Request-local instrumentation. Observations cannot select an engine or change its result.
+pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
+    /// Start of the metered route selection and preparation.
+    fn preparing(&self);
+    /// Resolved route, checked work and retained code/table bytes for this attempt.
+    fn prepared(&self, route: &str, visits: u64, bytes: u64);
+    /// One successfully consumed native parent, with logical charges and materializations.
+    fn expanded(&self, charges: u64, successors: usize);
+}
+
 impl<'a> ModelCheckInput<'a> {
+    /// Attach diagnostics to the producer request.
+    #[must_use]
+    pub fn with_native_probe(mut self, probe: std::sync::Arc<dyn NativeExecutionProbe>) -> Self {
+        self.native_probe = Some(probe);
+        self
+    }
+
+    /// Diagnostics supplied by this request's caller.
+    pub fn native_probe(&self) -> Option<&dyn NativeExecutionProbe> {
+        self.native_probe.as_deref()
+    }
+
     /// Inject the compiler used to prepare this admitted model's native
     /// successor provider. The compiler receives only the system's exported
     /// checked IR and cannot replace EN-1 settlement or replay.
@@ -569,6 +592,7 @@ impl<'a> ModelCheckInput<'a> {
             read_rewards: None,
             evaluator: package,
             native_kernel_compiler: None,
+            native_probe: None,
             source: Some(package),
             admitted: None,
             source_read: None,
@@ -3027,6 +3051,7 @@ impl<'p> PackageModelInput<'p> {
             read_rewards: Some(&self.rewards),
             evaluator: self.package,
             native_kernel_compiler: None,
+            native_probe: None,
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,

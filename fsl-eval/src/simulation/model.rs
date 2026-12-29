@@ -87,9 +87,9 @@ pub mod plan_zone;
 mod relation_input;
 pub use input::{
     BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
-    PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, PreparedTimedSource,
-    ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError, ReferenceBudget,
-    ReferenceExecution, StateClauseEntry, TaskProductSelection, TerminalWhen,
+    NativeExecutionProbe, PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm,
+    PreparedTimedSource, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
+    ReferenceBudget, ReferenceExecution, StateClauseEntry, TaskProductSelection, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]

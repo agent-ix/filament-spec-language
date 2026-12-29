@@ -1701,6 +1701,9 @@ impl ModelSystem<'_> {
         if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(charged)) {
             return Err(malformed().at(last));
         }
+        if let Some(probe) = self.input().native_probe() {
+            probe.expanded(charged, expansion.successors.len());
+        }
         Ok(expansion)
     }
 
