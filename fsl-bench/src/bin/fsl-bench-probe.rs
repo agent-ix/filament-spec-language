@@ -28,6 +28,7 @@
 //! fsl-bench-probe example-phases <system> <case> <examples-root>
 //! fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>
 //! fsl-bench-probe mc-identity-probe <axis> <objects> <values> [--json]
+//! fsl-bench-probe case-heap <system> <case> <examples-root> # request-thread net heap growth
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -59,14 +60,14 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
     );
     eprintln!(
         "       fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>"
+    );
     );
     ExitCode::from(2)
 }
@@ -881,6 +882,43 @@ fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserConte
     }
 }
 
+/// `case-heap <system> <case> <examples-root>` (requires `heap-probe`):
+/// measure request-thread allocations after resolving the manifest. The
+/// counter excludes pre-existing live allocations and allocations on workers.
+#[cfg(feature = "heap-probe")]
+#[string_edge]
+fn probe_case_heap(system: &str, case: &str, examples_root: &std::path::Path) -> ExitCode {
+    let resolved = match fsl_bench::external_examples::resolve(examples_root, system, case) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("case heap probe could not resolve {system}/{case}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut result = None;
+    let allocation = allocation_counter::measure(|| {
+        result = Some(fsl_bench::external_examples::run_resolved(
+            &resolved, system, case,
+        ));
+    });
+    match result.expect("the measured case always stores its result") {
+        Ok(elapsed) => {
+            println!(
+                "case_heap system={system} case={case} expected_exit={} wall_ms={:.3} request_thread_peak_net_live_growth_bytes={} request_thread_allocated_bytes_total={}",
+                resolved.expected_exit,
+                elapsed.as_secs_f64() * 1e3,
+                allocation.bytes_max,
+                allocation.bytes_total
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("case heap probe failed for {system}/{case}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(feature = "engine-probe")]
 #[string_edge]
 fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
@@ -1212,6 +1250,21 @@ fn main() -> ExitCode {
                         eprintln!("{error}");
                         ExitCode::FAILURE
                     }
+                }
+            }
+            _ => usage(),
+        },
+        Some("case-heap") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+            (Some(system), Some(case), Some(root)) => {
+                #[cfg(feature = "heap-probe")]
+                {
+                    probe_case_heap(system, case, std::path::Path::new(root))
+                }
+                #[cfg(not(feature = "heap-probe"))]
+                {
+                    let _ = (system, case, root);
+                    eprintln!("enable the `heap-probe` feature for request-thread heap measurements");
+                    ExitCode::from(2)
                 }
             }
             _ => usage(),
