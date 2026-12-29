@@ -4104,6 +4104,7 @@ impl OutcomeItem {
                 || matches!(
                     value,
                     TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+                        | TerminalValue::Computed(_)
                 ) {
                 ItemCauseMember::Omitted {}
             } else {

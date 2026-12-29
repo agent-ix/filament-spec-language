@@ -8171,12 +8171,11 @@ fn write_run(
             )?;
             unavailable.insert(index);
         }
+        let computed_holds = matches!(record.value(), TerminalValue::Computed(result) if result.verdict);
         if required
             && !(is_nonvacuous_proof(record.value())
-                || matches!(
-                    record.value(),
-                    TerminalValue::Measured(_) | TerminalValue::Computed(_)
-                ))
+                || matches!(record.value(), TerminalValue::Measured(_))
+                || computed_holds)
         {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
@@ -9183,7 +9182,7 @@ fn item_document(
                 "reached": stated.reached,
             })
         });
-    if scoped {
+    if scoped || record.contains_key("computed") {
         item.insert(
             "axes".to_owned(),
             serde_json::to_value(axes).unwrap_or(Value::Null),

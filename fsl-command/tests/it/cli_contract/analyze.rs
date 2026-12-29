@@ -851,9 +851,15 @@ fn exact_probability_stationary_public_route_reports_true_and_false() {
             if holds { "success" } else { "violation" }
         );
         assert_eq!(
+            result["aggregate"]["status"],
+            if holds { "complete" } else { "incomplete" }
+        );
+        assert_eq!(item["axes"]["truth"], if holds { "true" } else { "false" });
+        assert_eq!(item["axes"]["settlement"], "closed-scope");
+        assert_eq!(
             item["record"]["computed"],
             json!({
-                "verdict": holds,
+                "verdict": if holds { "proved" } else { "refuted" },
                 "value": {
                     "numerator": decimal_power(9_999_999, horizon),
                     "denominator": decimal_power(10_000_000, horizon),

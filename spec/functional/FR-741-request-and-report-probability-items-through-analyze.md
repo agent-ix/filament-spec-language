@@ -146,16 +146,16 @@ writing and checking follow FR-201; only accepted evidence is certified.
 - `record`: for statistical evidence, FR-192's settlement of the
   `StatisticalOutcome`: `measured` with its verdict, or `incomplete`,
   `unsupported` or `invalid-request` with its cause; for exact evidence,
-  `computed` for a direct exact verdict, or FR-203's settlement of an explicit
-  evidence request: `proved` with `ExactValue` or `ValueBounds`; its
-  certification is `certified` only after its evidence is accepted by the
-  checker, and otherwise `uncertified`. Other exact records
-  settle as `refuted`, `incomplete`, `inconclusive` or `unsupported`.
-- `verdict`, for a `computed` record, carries `holds` and the exact aggregate
-  `value`. The category is `success` when `holds` is true and `violation` when
-  false. The truth is settled by `closed-scope`. No proof basis, certification,
-  certificate or independently reproduced witness accompanies a computed
-  result.
+  `computed` for a direct exact verdict, or FR-203's settlement of an
+  explicit evidence request: `proved` with `ExactValue` or `ValueBounds` and
+  certification `certified`, `refuted`, `incomplete`, `inconclusive` or
+  `unsupported`.
+- `computed` in a `computed` record carries the exact probability `value`,
+  its `verdict` (`proved` or `refuted`) and the ordered `findings`.
+  The category is `success` when the bound holds and `violation` otherwise. The truth
+  is settled by `closed-scope`. No proof basis,
+  certification, certificate or independently reproduced witness accompanies
+  a computed result.
 - `verdict`, for a `measured` record (FSpec FR-331's `measured | verdict`): the
   FR-410 `StatisticalVerdict`, holding the method, the seed, the sampler
   identity, and per test its index, initial state, binding, instance,

@@ -283,9 +283,17 @@ pub struct ComputedProbability {
     /// Probability at the single admitted initial state.
     pub value: ExactRational,
     /// Whether the probability meets the authored bound.
+    #[serde(serialize_with = "write_computed_verdict")]
     pub verdict: bool,
     /// A completed stationary solve has no item findings.
     pub findings: [(); 0],
+}
+
+fn write_computed_verdict<S: serde::Serializer>(
+    holds: &bool,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(if *holds { "proved" } else { "refuted" })
 }
 
 /// An exact value or the outward interval accepted by the checker.

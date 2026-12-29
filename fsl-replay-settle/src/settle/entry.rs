@@ -778,13 +778,10 @@ fn read_computed_probability(
     {
         return Err(Defect::invalid("/result".to_owned()));
     }
-    if !member(record, "cause")?.is_null() {
-        return Err(Defect::invalid("/cause".to_owned()));
-    }
     for name in record.keys() {
         if !matches!(
             name.as_str(),
-            "backend" | "result" | "settled_by" | "cause" | "computed"
+            "backend" | "result" | "settled_by" | "computed"
         ) {
             return Err(Defect::unknown(child("", name)));
         }
@@ -797,9 +794,12 @@ fn read_computed_probability(
             .get(name)
             .ok_or_else(|| Defect::missing(child("/computed", name)))
     };
-    let verdict = get("verdict")?
-        .as_bool()
-        .ok_or_else(|| Defect::wrong_kind("/computed/verdict".to_owned()))?;
+    let verdict = match get("verdict")?.as_str() {
+        Some("proved") => true,
+        Some("refuted") => false,
+        Some(_) => return Err(Defect::invalid("/computed/verdict".to_owned())),
+        None => return Err(Defect::wrong_kind("/computed/verdict".to_owned())),
+    };
     let findings = get("findings")?
         .as_array()
         .ok_or_else(|| Defect::wrong_kind("/computed/findings".to_owned()))?;

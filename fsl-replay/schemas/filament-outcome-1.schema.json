@@ -376,7 +376,7 @@
           },
           "additionalProperties": false
         },
-        "verdict": {"type": "boolean"},
+        "verdict": {"enum": ["proved", "refuted"]},
         "findings": {"type": "array", "maxItems": 0}
       },
       "additionalProperties": false
@@ -387,7 +387,7 @@
         "result": {"const": "computed"},
         "computed": {"$ref": "#/$defs/computedProbability"}
       },
-      "not": {"anyOf": [{"required": ["basis"]}, {"required": ["certification"]}, {"required": ["certificate"]}, {"required": ["counterexample"]}]}
+      "not": {"anyOf": [{"required": ["basis"]}, {"required": ["certification"]}, {"required": ["certificate"]}, {"required": ["counterexample"]}, {"required": ["cause"]}]}
     },
     "item": {
       "type": "object",
@@ -413,7 +413,33 @@
       },
       "allOf": [
         {"if": {"required": ["result"], "properties": {"result": {"const": "computed"}}}, "then": {"$ref": "#/$defs/computedProbabilityResult"}, "else": {"not": {"required": ["computed"]}}},
-        {"if": {"required": ["record"], "properties": {"record": {"required": ["result"], "properties": {"result": {"const": "computed"}}}}}, "then": {"properties": {"record": {"$ref": "#/$defs/computedProbabilityResult"}}, "not": {"required": ["counterexample"]}}},
+        {
+          "if": {"required": ["record"], "properties": {"record": {"required": ["result"], "properties": {"result": {"const": "computed"}}}}},
+          "then": {
+            "required": ["request", "axes"],
+            "properties": {
+              "record": {
+                "$ref": "#/$defs/computedProbabilityResult",
+                "required": ["backend", "settled_by"],
+                "properties": {"backend": {"const": "en-5"}, "settled_by": {"const": "result"}}
+              },
+              "request": {
+                "type": "object",
+                "required": ["kind", "options", "probabilistic"],
+                "properties": {
+                  "kind": {"const": "probabilistic-satisfaction"},
+                  "options": {"type": "object", "required": ["exact_probability_route"], "properties": {"exact_probability_route": {"const": "stationary-survival/v1"}}},
+                  "probabilistic": {"type": "object", "required": ["evidence"], "properties": {"evidence": {"const": "exact"}}}
+                }
+              },
+              "axes": {"type": "object", "required": ["truth", "settlement"], "properties": {"settlement": {"const": "closed-scope"}}}
+            },
+            "not": {"required": ["counterexample"]},
+            "if": {"properties": {"record": {"properties": {"computed": {"properties": {"verdict": {"const": "proved"}}}}}}},
+            "then": {"properties": {"category": {"const": "success"}, "axes": {"properties": {"truth": {"const": "true"}}}}},
+            "else": {"properties": {"category": {"const": "violation"}, "axes": {"properties": {"truth": {"const": "false"}}}}}
+          }
+        },
         {"if": {"anyOf": [{"required": ["obligations"]}, {"required": ["closure"], "properties": {"closure": {"required": ["producer"], "properties": {"producer": {"const": "recording"}}}}}, {"required": ["global"]}, {"required": ["max_messages"]}, {"required": ["projections"]}, {"required": ["prefixes"]}, {"required": ["instance_recovery"]}], "not": {"$ref": "#/$defs/explorationConformance"}}, "then": {"$ref": "#/$defs/recordingPayload"}},
         {"if": {"required": ["record"], "properties": {"record": {"required": ["producer_stop"], "properties": {"producer_stop": {"const": "source-use"}}}}}, "then": {"anyOf": [{"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}, {"required": ["record"], "properties": {"record": {"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}}}]}},
         {"if": {"required": ["cause"], "properties": {"cause": {"required": ["producer_locus"]}}}, "then": {"properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}},

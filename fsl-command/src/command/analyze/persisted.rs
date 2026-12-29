@@ -1764,12 +1764,13 @@ impl<'a> AnalyzeReadContext<'a> {
             if read.exploration.is_some() || read.diagnostics.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/details"));
             }
+            let computed_holds =
+                matches!(record.value(), TerminalValue::Computed(result) if result.verdict);
             if self.inputs.required(&self.selection, read.request_index)
+                && !computed_holds
                 && !matches!(
                     record.value(),
-                    TerminalValue::Proved { .. }
-                        | TerminalValue::Measured(_)
-                        | TerminalValue::Computed(_)
+                    TerminalValue::Proved { .. } | TerminalValue::Measured(_)
                 )
             {
                 gaps.push(ExpectedGap {
