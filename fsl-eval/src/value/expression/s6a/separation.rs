@@ -181,6 +181,8 @@ pub struct NativeClauseReport {
     pub comparisons: Vec<(Location, ComparisonReport)>,
     /// Early quantifier exits at their checked locations.
     pub stops: Vec<(Location, StopReport)>,
+    /// Call site active when the evaluation stopped, if it stopped in a call.
+    pub stopped_call: Option<Location>,
 }
 
 impl ClauseEvaluation {
@@ -199,6 +201,7 @@ impl ClauseEvaluation {
         trail.decisions.extend(report.decisions);
         trail.comparisons.extend(report.comparisons);
         trail.stops.extend(report.stops);
+        trail.stopped_call = report.stopped_call;
         Self::new(evaluation, trail, receiver_path)
     }
 

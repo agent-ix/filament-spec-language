@@ -16,19 +16,26 @@ use ix_trace_rs::implements;
 /// supplied execution context's bounds and storage budget. Returning a stop
 /// ends the same execution with that stop.
 pub trait ExecutorObserver {
+    /// A checked call entered from the current expression.
+    fn call_enter(&mut self, _location: &ExpressionLocation) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    /// A checked call returned to the current expression.
+    fn call_exit(&mut self, _location: &ExpressionLocation) -> Result<(), Stop> {
+        Ok(())
+    }
+
     /// The left operand that selected a short-circuit connective or `if` arm.
     #[implements("FR-560-AC-7")]
-    fn decision(
-        &mut self,
-        location: &ExpressionLocation,
-        value: bool,
-    ) -> Result<(), Stop>;
+    fn decision(&mut self, location: &ExpressionLocation, value: bool) -> Result<(), Stop>;
 
     /// A checked field selection completed.
     #[implements("FR-560-AC-7")]
     fn field_read(
         &mut self,
         location: &ExpressionLocation,
+        operand: &ExpressionLocation,
         record: &Value,
         field: &RecordField,
         value: &Value,

@@ -46,9 +46,12 @@ use fsl_plan::coverage;
 struct JitClauseObserver<'p> {
     package: &'p CheckedPackage,
     observation: ObservationIdentity,
-    visible_locations: std::collections::BTreeSet<ExpressionLocation>,
+    read_locations: std::collections::BTreeSet<ExpressionLocation>,
+    claim_locations: std::collections::BTreeSet<ExpressionLocation>,
+    receiver: ObjectReference,
+    context_invocation: Option<InvocationIdentity>,
+    call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
-    last_path: Option<RuntimeValuePath>,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
 }
 
@@ -57,12 +60,20 @@ impl JitClauseObserver<'_> {
         package: &'p CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
         observation: ObservationIdentity,
+        receiver: ObjectReference,
+        context_invocation: Option<InvocationIdentity>,
     ) -> JitClauseObserver<'p> {
         let graph = package.checker_record().checked();
-        let mut visible_locations = std::collections::BTreeSet::new();
+        let mut read_locations = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
-            visible_locations.insert(node.location().clone());
+            read_locations.insert(node.location().clone());
+            pending.extend(node.children());
+        }
+        let mut claim_locations = std::collections::BTreeSet::new();
+        let mut pending = vec![clause.body().root()];
+        while let Some(node) = pending.pop() {
+            claim_locations.insert(node.location().clone());
             let excluded_child = match node.kind() {
                 filament_checked::node::NodeKind::Query { body, .. } => Some(node.at(*body)),
                 filament_checked::node::NodeKind::Fold { step, .. } => Some(node.at(*step)),
@@ -76,15 +87,22 @@ impl JitClauseObserver<'_> {
         JitClauseObserver {
             package,
             observation,
-            visible_locations,
+            read_locations,
+            claim_locations,
+            receiver,
+            context_invocation,
+            call_stack: Vec::new(),
             report: NativeClauseReport::default(),
-            last_path: None,
             source_paths: std::collections::BTreeMap::new(),
         }
     }
 
-    fn visible(&self, location: &ExpressionLocation) -> bool {
-        self.visible_locations.contains(location)
+    fn visible_read(&self, location: &ExpressionLocation) -> bool {
+        self.read_locations.contains(location)
+    }
+
+    fn visible_claim_event(&self, location: &ExpressionLocation) -> bool {
+        self.claim_locations.contains(location)
     }
 
     fn occurrence(
@@ -132,12 +150,26 @@ fn copy_runtime_path(
 }
 
 impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
+    fn call_enter(&mut self, location: &ExpressionLocation) -> Result<(), filament_exact::Stop> {
+        if self.visible_claim_event(location) {
+            self.call_stack.push(location.clone());
+        }
+        Ok(())
+    }
+
+    fn call_exit(&mut self, location: &ExpressionLocation) -> Result<(), filament_exact::Stop> {
+        if self.call_stack.last() == Some(location) {
+            self.call_stack.pop();
+        }
+        Ok(())
+    }
+
     fn decision(
         &mut self,
         location: &ExpressionLocation,
         value: bool,
     ) -> Result<(), filament_exact::Stop> {
-        if self.visible(location) {
+        if self.visible_claim_event(location) {
             self.report.decisions.push((location.clone(), value));
         }
         Ok(())
@@ -146,17 +178,18 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     fn field_read(
         &mut self,
         location: &ExpressionLocation,
+        operand: &ExpressionLocation,
         _record: &Value,
         field: &filament_checked::node::RecordField,
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible(location) {
+        if !self.visible_read(location) {
             return Ok(());
         }
         let path = self
-            .last_path
-            .as_ref()
+            .source_paths
+            .get(operand)
             .map(|path| copy_runtime_path(path, exec))
             .transpose()?
             .map(|mut path| {
@@ -175,7 +208,6 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             self.source_paths
                 .insert(location.clone(), copy_runtime_path(path, exec)?);
         }
-        self.last_path = path;
         Ok(())
     }
 
@@ -187,13 +219,23 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible(location) {
+        if !self.visible_read(location) {
             return Ok(());
         }
-        let path = RuntimeValuePath {
-            observation: self.observation.clone(),
-            subject: ValuePathSubject::Object(receiver.clone()),
-            steps: vec![ValuePathStep::Member(field.name.to_owned())],
+        let path = match &self.context_invocation {
+            Some(invocation) if receiver == &self.receiver => RuntimeValuePath {
+                observation: self.observation.clone(),
+                subject: ValuePathSubject::Invocation {
+                    invocation: invocation.clone(),
+                    binding: InvocationBinding::Receiver,
+                },
+                steps: vec![ValuePathStep::Field(field.name.to_owned())],
+            },
+            _ => RuntimeValuePath {
+                observation: self.observation.clone(),
+                subject: ValuePathSubject::Object(receiver.clone()),
+                steps: vec![ValuePathStep::Member(field.name.to_owned())],
+            },
         };
         let read_path = copy_runtime_path(&path, exec)?;
         self.report.reads.push(ClauseRead {
@@ -202,7 +244,6 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         });
         self.source_paths
             .insert(location.clone(), copy_runtime_path(&path, exec)?);
-        self.last_path = Some(path);
         Ok(())
     }
 
@@ -214,7 +255,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         result: bool,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible(location) {
+        if !self.visible_claim_event(location) {
             return Ok(());
         }
         let Some(comparison) = self.occurrence(location) else {
@@ -240,7 +281,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         result: bool,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible(location) {
+        if !self.visible_claim_event(location) {
             return Ok(());
         }
         let Some(source) = source_location else {
@@ -264,7 +305,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 steps: Vec::new(),
             },
         };
-        value_path.steps.push(ValuePathStep::Index(index));
+        if matches!(value_path.subject, ValuePathSubject::Built(_)) {
+            value_path.steps.push(ValuePathStep::Index(index));
+        }
         self.report.stops.push((
             location.clone(),
             StopReport {
@@ -862,9 +905,20 @@ impl PreparedEntries for PreparedJit<'_> {
             subject,
             steps: Vec::new(),
         });
+        let context_invocation = input.invocation.as_ref().map(|invocation| {
+            InvocationIdentity::Observation(ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            })
+        });
         let arguments: Vec<&Value> = owned_arguments;
-        let mut observer =
-            JitClauseObserver::for_clause(&self.package, checked_clause, observation.clone());
+        let mut observer = JitClauseObserver::for_clause(
+            &self.package,
+            checked_clause,
+            observation.clone(),
+            input.self_object.clone(),
+            context_invocation,
+        );
         let evaluation = self.run_entry(
             compiled,
             &arguments,
@@ -875,6 +929,11 @@ impl PreparedEntries for PreparedJit<'_> {
             Some(&mut observer),
             exec,
         )?;
+        let stopped_call = match &evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Stopped(_)) => observer.call_stack.last().cloned(),
+            _ => None,
+        };
+        observer.report.stopped_call = stopped_call;
         Ok(ClauseEvaluation::from_native(
             evaluation,
             observation,

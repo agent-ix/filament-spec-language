@@ -57,6 +57,7 @@ pub enum KernelOp<'g> {
     Size,
     Field {
         field: RecordField,
+        operand: ExpressionLocation,
         optional: bool,
         value_type: &'g ValueType,
     },

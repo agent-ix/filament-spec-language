@@ -1368,6 +1368,22 @@ impl Executor<'_, '_> {
         Ok(())
     }
 
+    /// Notify the per-call observer that an expression call was entered.
+    pub fn observe_call_enter(&mut self, location: &ExpressionLocation) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.call_enter(location).map_err(Halt::Stop)?;
+        }
+        Ok(())
+    }
+
+    /// Notify the per-call observer that an expression call returned.
+    pub fn observe_call_exit(&mut self, location: &ExpressionLocation) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.call_exit(location).map_err(Halt::Stop)?;
+        }
+        Ok(())
+    }
+
     fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
         Ok(i64::from(completed(evaluate_boolean(
             connective,
@@ -1775,6 +1791,7 @@ impl Executor<'_, '_> {
             observer
                 .field_read(
                     location,
+                    &data.operand,
                     &Value::Composite(read.composite.clone()),
                     &data.field,
                     &read.value,

@@ -2320,6 +2320,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             kind:
                 ShimOp::Kernel(fsl_plan::KernelOp::Field {
                     field,
+                    operand,
                     optional,
                     value_type,
                 }),
@@ -2330,6 +2331,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 self.field_shim,
                 crate::shim::FieldData {
                     field: field.clone(),
+                    operand: operand.clone(),
                     optional: *optional,
                     value_type,
                 },

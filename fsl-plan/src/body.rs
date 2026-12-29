@@ -999,9 +999,16 @@ impl<'g> Lower<'g, '_, '_> {
             },
             NodeKind::DropFirst(_) => KernelOp::DropFirst,
             NodeKind::Field {
-                field, optional, ..
+                operand,
+                field,
+                optional,
             } => KernelOp::Field {
                 field: field.clone(),
+                operand: node
+                    .at(*operand)
+                    .location()
+                    .cloned()
+                    .ok_or_else(|| outside(node, "field-operand-location"))?,
                 optional: *optional,
                 value_type: node.value_type(),
             },

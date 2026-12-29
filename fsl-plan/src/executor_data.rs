@@ -135,6 +135,8 @@ pub struct UnionPayloadData<'p> {
 pub struct FieldData<'p> {
     /// The checked record field.
     pub field: RecordField,
+    /// The checked expression that supplies the record.
+    pub operand: ExpressionLocation,
     /// Whether the field is optional.
     pub optional: bool,
     /// The checked field value type.
