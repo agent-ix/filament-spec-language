@@ -1621,7 +1621,7 @@ fn jit_clause_stop_inside_called_function_preserves_call_site() {
         prepared.unsupported()
     );
     let session = filament_eval::SessionLimits {
-        live_occurrences: 3,
+        live_occurrences: 2,
         ..filament_eval::SessionLimits::default()
     };
     let bounds = crate::common::bounds(crate::common::ROOMY);
