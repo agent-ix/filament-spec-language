@@ -72,19 +72,17 @@ const LEGACY_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Monit
 const RETAINED_POSITIONS_SETTING: &str = Setting::MonitorRetainedPositions.name();
 const NODE_COUNT_LIMIT: &str = "node count";
 
-/// Actual allocator bytes retained by mark/Prior construction in an isolated
-/// test-support run. Counts include nested String/Vec payloads and allocator
-/// overhead as observed by `allocation-counter`.
+/// Allocator evidence from isolated mark/Prior construction scopes. Counts
+/// include nested payloads and allocator overhead as observed by
+/// `allocation-counter`; they do not claim live ownership after values move or
+/// drop.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MarkPriorAllocationProfile {
-    /// Current net bytes retained by marks and Prior rows.
-    pub current_live_bytes: i64,
-    /// Maximum live mark/Prior bytes observed during the profile.
-    pub peak_live_bytes: u64,
-    /// Maximum temporary bytes allocated and released within a construction
-    /// measurement, computed as `bytes_max - max(bytes_current, 0)`.
-    pub peak_construction_scratch_bytes: u64,
+    /// Positive net allocator bytes observed across construction scopes.
+    pub net_construction_bytes: u64,
+    /// Largest `bytes_max` observed inside one construction scope.
+    pub peak_construction_scope_bytes: u64,
 }
 
 #[cfg(feature = "test-support")]
@@ -99,9 +97,8 @@ thread_local! {
     static MARK_PRIOR_PROFILE: Cell<MarkPriorProfileState> = const {
         Cell::new(MarkPriorProfileState {
             profile: MarkPriorAllocationProfile {
-                current_live_bytes: 0,
-                peak_live_bytes: 0,
-                peak_construction_scratch_bytes: 0,
+                net_construction_bytes: 0,
+                peak_construction_scope_bytes: 0,
             },
             enabled: false,
         })
@@ -147,21 +144,14 @@ fn with_mark_prior_allocations(operation: impl FnOnce()) {
     let info = allocation_counter::measure(operation);
     MARK_PRIOR_PROFILE.with(|state| {
         let mut current = state.get();
-        current.profile.current_live_bytes = current
+        current.profile.net_construction_bytes = current
             .profile
-            .current_live_bytes
-            .saturating_add(info.bytes_current);
-        current.profile.peak_live_bytes = current
+            .net_construction_bytes
+            .saturating_add(u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX));
+        current.profile.peak_construction_scope_bytes = current
             .profile
-            .peak_live_bytes
-            .max(u64::try_from(current.profile.current_live_bytes.max(0)).unwrap_or(u64::MAX));
-        let transient = info
-            .bytes_max
-            .saturating_sub(u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX));
-        current.profile.peak_construction_scratch_bytes = current
-            .profile
-            .peak_construction_scratch_bytes
-            .max(transient);
+            .peak_construction_scope_bytes
+            .max(info.bytes_max);
         state.set(current);
     });
 }
@@ -1765,9 +1755,6 @@ impl<'a> MonitorSession<'a> {
         match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {
-                #[cfg(feature = "test-support")]
-                with_mark_prior_allocations(|| self.rollback(priors));
-                #[cfg(not(feature = "test-support"))]
                 self.rollback(priors);
                 Err(failure)
             }
@@ -2372,16 +2359,10 @@ impl<'a> MonitorSession<'a> {
         let changed = match comparison {
             Ok(changed) => changed,
             Err(failure) => {
-                #[cfg(feature = "test-support")]
-                with_mark_prior_allocations(|| self.rollback(priors));
-                #[cfg(not(feature = "test-support"))]
                 self.rollback(priors);
                 return Err(failure);
             }
         };
-        #[cfg(feature = "test-support")]
-        with_mark_prior_allocations(|| drop(priors));
-        #[cfg(not(feature = "test-support"))]
         drop(priors);
         if ledger.is_some() {
             self.ledger = ledger;

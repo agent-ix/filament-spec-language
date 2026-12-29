@@ -260,10 +260,8 @@ impl<T> VecJournal<T> {
     }
 
     #[cfg(feature = "test-support")]
-    fn record_nested_undo_capacity(&mut self, undo: &Undo<T>) {
-        self.nested_undo_capacity_bytes = self
-            .nested_undo_capacity_bytes
-            .saturating_add(undo_nested_capacity_bytes(undo));
+    fn record_nested_undo_capacity(&mut self, bytes: usize) {
+        self.nested_undo_capacity_bytes = self.nested_undo_capacity_bytes.saturating_add(bytes);
     }
 
     /// Capacity owned by this undo journal, including nested undo row
@@ -362,7 +360,10 @@ impl<T> VecJournal<T> {
             rows,
         });
         #[cfg(feature = "test-support")]
-        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        {
+            let bytes = undo_nested_capacity_bytes(self.undo.last().expect("just pushed undo row"));
+            self.record_nested_undo_capacity(bytes);
+        }
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
@@ -421,7 +422,10 @@ impl<T> VecJournal<T> {
             rows: removed,
         });
         #[cfg(feature = "test-support")]
-        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        {
+            let bytes = undo_nested_capacity_bytes(self.undo.last().expect("just pushed undo row"));
+            self.record_nested_undo_capacity(bytes);
+        }
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
@@ -483,7 +487,10 @@ impl<T> VecJournal<T> {
             make_default: T::default,
         });
         #[cfg(feature = "test-support")]
-        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        {
+            let bytes = undo_nested_capacity_bytes(self.undo.last().expect("just pushed undo row"));
+            self.record_nested_undo_capacity(bytes);
+        }
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
@@ -690,7 +697,10 @@ impl<T> VecJournal<T> {
             swaps: prepared.swaps,
         });
         #[cfg(feature = "test-support")]
-        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        {
+            let bytes = undo_nested_capacity_bytes(self.undo.last().expect("just pushed undo row"));
+            self.record_nested_undo_capacity(bytes);
+        }
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
     }
@@ -794,8 +804,10 @@ impl<T> VecJournal<T> {
         });
         #[cfg(feature = "test-support")]
         {
-            self.record_nested_undo_capacity(&self.undo[self.undo.len().saturating_sub(2)]);
-            self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+            let sorted = undo_nested_capacity_bytes(&self.undo[self.undo.len().saturating_sub(2)]);
+            let removed =
+                undo_nested_capacity_bytes(self.undo.last().expect("just pushed undo row"));
+            self.record_nested_undo_capacity(sorted.saturating_add(removed));
         }
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
@@ -920,26 +932,47 @@ mod tests {
         let prepared = second
             .prepare_move_to(&second_values, 0..second_values.len(), 0, 2)
             .unwrap();
+        let transferred_swap_capacity = prepared.scratch_capacity_bytes();
         second.apply_permutation(&mut second_values, prepared);
+        let second_owned = second.capacity_bytes();
         assert!(
-            second.capacity_bytes() > 0,
+            second_owned > 0,
             "prepared swaps transfer to journal ownership"
         );
         assert!(capacity_profile().current_residual_mark_capacity_bytes as usize >= first_owned);
+        let both_live = capacity_profile().current_residual_mark_capacity_bytes;
 
         second.rollback_to(&mut second_values, mark);
         assert_eq!(second_values, [9, 7, 8]);
-        assert_eq!(second.capacity_bytes(), 0);
+        let after_partial_rollback = capacity_profile().current_residual_mark_capacity_bytes;
+        assert!(
+            after_partial_rollback < both_live,
+            "undo payload capacity is released"
+        );
+        assert_eq!(
+            second.capacity_bytes(),
+            second_owned - transferred_swap_capacity,
+            "partial rollback releases the transferred swap buffer but keeps outer journal capacity"
+        );
+        assert_eq!(
+            after_partial_rollback,
+            (first.capacity_bytes() + second.capacity_bytes()) as u64,
+            "the empty journal still owns its outer undo-vector capacity"
+        );
+        drop(second);
         assert_eq!(
             capacity_profile().current_residual_mark_capacity_bytes as usize,
             first.capacity_bytes(),
-            "partial rollback releases only the second owner's residual mark"
+            "dropping the second owner releases its outer undo-vector capacity"
         );
 
         first.rollback(&mut first_values);
         assert_eq!(first_values, [0, 1, 2, 3]);
-        assert_eq!(capacity_profile().current_residual_mark_capacity_bytes, 0);
-        drop((first, second));
+        assert_eq!(
+            capacity_profile().current_residual_mark_capacity_bytes as usize,
+            first.capacity_bytes()
+        );
+        drop(first);
         assert_eq!(capacity_profile().current_residual_mark_capacity_bytes, 0);
     }
 
