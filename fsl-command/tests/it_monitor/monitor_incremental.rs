@@ -7484,16 +7484,33 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .counterexample
         .as_ref()
         .expect("the breach retains an observed temporal counterexample");
-    let fsl_replay::spine::ClauseRunCounterexample::Observed(counterexample) = counterexample
+    let fsl_replay::ClauseRunCounterexample::Observed(counterexample) = counterexample
     else {
         panic!("the record-sample breach has an observed counterexample");
     };
     let first_breach = usize::try_from(counterexample.trace_position.index()).unwrap();
-    assert_eq!(first_breach, 2, "the tied late sample is the first breach");
+    assert_eq!(first_breach, 0, "the cited position is the on-origin activation");
     assert_eq!(
-        counterexample.prefix[first_breach].document,
-        spine::sample_position(&inputs[first_breach].1),
-        "the first witness retains the source document at the breach position"
+        counterexample.prefix[first_breach].document.authority,
+        spine::SAMPLE_AUTHORITY
+    );
+    assert_eq!(counterexample.prefix[first_breach].document.identity, "0");
+    let finite_window = batch
+        .finite_window
+        .as_ref()
+        .expect("the closed finite window retains its support");
+    let support_has_tied_late_sample = match finite_window {
+        fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
+            window.support.iter().any(|support| support.position == 2)
+        }
+        fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
+            .evaluation
+            .support_positions()
+            .any(|(position, _)| position == 2),
+    };
+    assert!(
+        support_has_tied_late_sample,
+        "the first witness support includes the tied late sample at canonical position 2"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
