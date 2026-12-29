@@ -1402,4 +1402,27 @@ mod tests {
             KeyRefusal::Malformed
         );
     }
+
+    #[test]
+    fn oversized_identity_leaf_refuses_before_large_materialization() {
+        use filament_exact::{NodeKey, PathSegment};
+
+        let (bounds, storage) = crate::timed::test_context();
+        let path = (0..512)
+            .map(|_| PathSegment::Text("n".repeat(4096)))
+            .collect();
+        let node = NodeKey::construct("p".to_owned(), path, 0, &bounds, &storage)
+            .expect("the node key is valid");
+        let value = Enc::Node(node);
+        let canonicalizer = Canonicalizer::default();
+        let measured = allocation_counter::measure(|| {
+            assert!(canonicalizer.written(&value, Limits::new(16)).is_none());
+        });
+
+        assert!(
+            measured.bytes_max < 256 * 1024,
+            "oversized identity materialized before refusing: {} bytes",
+            measured.bytes_max
+        );
+    }
 }

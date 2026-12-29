@@ -1783,7 +1783,11 @@ impl Canonicalizer {
         let bytes = match known {
             Some(bytes) => bytes,
             None => {
-                let bytes: Arc<[u8]> = filament_canonical::to_vec(leaf, Limits::new(u64::MAX))
+                // The leaf alone must fit within the caller's output bound;
+                // otherwise writing it into `out` cannot succeed. Keep the
+                // bound here so an oversized identity is refused before its
+                // complete byte representation is materialized.
+                let bytes: Arc<[u8]> = filament_canonical::to_vec(leaf, Limits::new(out.bound))
                     .ok()?
                     .into();
                 memo.write()
@@ -1852,5 +1856,41 @@ impl Enc {
     pub fn canonical_text(&self, limits: Limits) -> Result<String, Error> {
         let bytes = filament_canonical::to_vec(self, limits)?;
         String::from_utf8(bytes).map_err(|_| Error::Serialize("canonical text is UTF-8".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizer_reuses_pre_admitted_shared_bytes() {
+        let value = Enc::Declaration(filament_checked::key::DeclarationKey {
+            package: "p".to_owned(),
+            node: "n".repeat(2 * 1024 * 1024),
+        });
+        let cached: Arc<[u8]> = filament_canonical::to_vec(&value, Limits::new(u64::MAX))
+            .expect("the admitted context encodes")
+            .into();
+        let expected = cached.to_vec();
+        let max_bytes = u64::try_from(cached.len()).expect("encoded context length fits u64");
+        let shared = Enc::shared_admitted(value, cached);
+        let mut result = None;
+
+        let measured = allocation_counter::measure(|| {
+            result = Some(Canonicalizer::default().to_vec(&shared, Limits::new(max_bytes)));
+        });
+
+        assert_eq!(
+            result
+                .expect("the measured write stores its result")
+                .unwrap(),
+            expected
+        );
+        assert!(
+            measured.bytes_total < max_bytes + 256 * 1024,
+            "shared bytes were materialized again: {} bytes for {max_bytes} cached bytes",
+            measured.bytes_total
+        );
     }
 }
