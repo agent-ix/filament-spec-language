@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Value, ValueType};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ProductKey};
 use fsl_semantics::model::state::{ModelState, StateObjects};
 use ix_trace_rs::implements;
 
@@ -17,7 +18,8 @@ const PRODUCT_POPULATIONS: usize = 8;
 /// The checked scalar record and native population handles of one product node.
 /// The retaining product keeps the state's other fields in their original owner.
 pub struct PackedProductDirectory {
-    record: [u8; PRODUCT_RECORD_BYTES],
+    rows: ModelRowArena,
+    key: ProductKey,
     populations: [Option<Arc<StateObjects>>; PRODUCT_POPULATIONS],
     population_count: usize,
 }
@@ -50,6 +52,86 @@ impl PreparedProductDirectory {
 }
 
 impl ModelSystem<'_> {
+    #[implements("FR-101-AC-21")]
+    fn product_key_schema_bytes(&self) -> Option<usize> {
+        let mut bytes = 1_usize;
+        for population in &self.populations {
+            bytes = identity_text_len(bytes, population.key.package.len())?;
+            bytes = identity_text_len(bytes, population.key.node.len())?;
+            let [member_type] = population.member_types.as_slice() else {
+                return None;
+            };
+            bytes = identity_text_len(bytes, member_type.package.len())?;
+            bytes = identity_text_len(bytes, member_type.node.len())?;
+            let universe = self.universes.get(&population.key)?;
+            bytes = bytes.checked_add(8)?;
+            for object in universe {
+                bytes = identity_text_len(bytes, object.len())?;
+            }
+            let fields = self.fields.get(member_type)?;
+            bytes = bytes.checked_add(8)?;
+            for field in fields.iter() {
+                bytes = identity_text_len(bytes, field.key.package.len())?;
+                bytes = identity_text_len(bytes, field.key.node.len())?;
+                bytes = bytes.checked_add(2)?;
+                match &*field.value_type {
+                    ValueType::Boolean => {}
+                    ValueType::Int(interval) => {
+                        interval.lower().to_u64()?;
+                        interval.upper().to_u64()?;
+                        bytes = bytes.checked_add(16)?;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(bytes)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn product_key_schema(&self) -> Option<Vec<u8>> {
+        let schema_bytes = self.product_key_schema_bytes()?;
+        let mut identity = Vec::new();
+        identity.try_reserve_exact(schema_bytes).ok()?;
+        identity.push(1);
+        for population in &self.populations {
+            append_identity_text(&mut identity, &population.key.package)?;
+            append_identity_text(&mut identity, &population.key.node)?;
+            let [member_type] = population.member_types.as_slice() else {
+                return None;
+            };
+            append_identity_text(&mut identity, &member_type.package)?;
+            append_identity_text(&mut identity, &member_type.node)?;
+            let universe = self.universes.get(&population.key)?;
+            identity.try_reserve(8).ok()?;
+            identity.extend_from_slice(&u64::try_from(universe.len()).ok()?.to_le_bytes());
+            for object in universe {
+                append_identity_text(&mut identity, object)?;
+            }
+            let fields = self.fields.get(member_type)?;
+            identity.try_reserve(8).ok()?;
+            identity.extend_from_slice(&u64::try_from(fields.len()).ok()?.to_le_bytes());
+            for field in fields.iter() {
+                append_identity_text(&mut identity, &field.key.package)?;
+                append_identity_text(&mut identity, &field.key.node)?;
+                identity.push(u8::from(field.optional));
+                match &*field.value_type {
+                    ValueType::Boolean => identity.push(0),
+                    ValueType::Int(interval) => {
+                        let lower = interval.lower().to_u64()?;
+                        let upper = interval.upper().to_u64()?;
+                        identity.try_reserve(16).ok()?;
+                        identity.push(1);
+                        identity.extend_from_slice(&lower.to_le_bytes());
+                        identity.extend_from_slice(&upper.to_le_bytes());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        (identity.len() == schema_bytes).then_some(identity)
+    }
+
     /// The conservative backing envelope of an existing native donor directory.
     /// The donor remains a live native node for every restoration that uses it.
     #[must_use]
@@ -67,9 +149,23 @@ impl ModelSystem<'_> {
     #[doc(hidden)]
     #[must_use]
     pub fn product_packing_conversion_bytes(&self, donor: &ModelSimState) -> usize {
+        let Some(schema_bytes) = self.product_key_schema_bytes() else {
+            return usize::MAX;
+        };
+        self.product_packing_conversion_bytes_with_schema(donor, schema_bytes)
+    }
+
+    #[implements("FR-101-AC-22")]
+    fn product_packing_conversion_bytes_with_schema(
+        &self,
+        donor: &ModelSimState,
+        schema_bytes: usize,
+    ) -> usize {
         self.product_packing_shell_bytes(donor)
             .saturating_add(std::mem::size_of::<PreparedProductDirectory>())
-            .saturating_add(PRODUCT_RECORD_BYTES)
+            .saturating_add(ModelRowArena::one_row_storage_bytes(PRODUCT_RECORD_BYTES))
+            .saturating_add(schema_bytes)
+            .saturating_add(2 * std::mem::size_of::<usize>())
     }
 
     /// Initialize a complete packed sidecar without changing the original state.
@@ -88,7 +184,13 @@ impl ModelSystem<'_> {
         if test_support::packing_is_off() {
             return None;
         }
-        available.checked_sub(self.product_packing_conversion_bytes(donor))?;
+        let schema_bytes = self.product_key_schema_bytes()?;
+        available
+            .checked_sub(self.product_packing_conversion_bytes_with_schema(donor, schema_bytes))?;
+        let schema = self.product_key_schema()?;
+        available.checked_sub(
+            self.product_packing_conversion_bytes_with_schema(donor, schema.capacity()),
+        )?;
         let populations = &state.state().populations;
         let donor_populations = &donor.state().populations;
         if populations.is_empty()
@@ -117,8 +219,21 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
+        let rows = ModelRowArena::try_new().ok()?;
+        let Ok(row) = rows.intern(&record) else {
+            return None;
+        };
+        let mut product_rows = Vec::new();
+        if product_rows.try_reserve_exact(1).is_err() {
+            return None;
+        }
+        product_rows.push(row);
+        let Ok(key) = ProductKey::new_scoped(&rows, product_rows, schema) else {
+            return None;
+        };
         let prepared = PreparedProductDirectory(PackedProductDirectory {
-            record,
+            rows,
+            key,
             populations: std::array::from_fn(|_| None),
             population_count: populations.len(),
         });
@@ -144,11 +259,26 @@ impl ModelSystem<'_> {
         packed: &mut PackedProductDirectory,
         use_state: impl FnOnce(&ModelSimState) -> R,
     ) -> R {
+        let archived = packed
+            .key
+            .rows()
+            .first()
+            .and_then(|row| {
+                packed
+                    .rows
+                    .with_row(row, |bytes| {
+                        let mut archived = [0; PRODUCT_RECORD_BYTES];
+                        archived.copy_from_slice(bytes);
+                        archived
+                    })
+                    .ok()
+            })
+            .expect("packed product has one archived row");
         let loan = Loan::new(state, donor, packed);
         let mut offset = 0;
         let agrees = self.product_bits(loan.state.state(), |word, width| {
             for bit in 0..width {
-                let stored = *loan.packed.record.get(offset / 8)? & (1 << (offset % 8)) != 0;
+                let stored = *archived.get(offset / 8)? & (1 << (offset % 8)) != 0;
                 if stored != (word & (1 << bit) != 0) {
                     return None;
                 }
@@ -214,6 +344,21 @@ impl ModelSystem<'_> {
         }
         Some(())
     }
+}
+
+#[implements("FR-101-AC-21")]
+fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
+    identity
+        .try_reserve(8_usize.checked_add(value.len())?)
+        .ok()?;
+    identity.extend_from_slice(&u64::try_from(value.len()).ok()?.to_le_bytes());
+    identity.extend_from_slice(value.as_bytes());
+    Some(())
+}
+
+#[implements("FR-101-AC-21")]
+fn identity_text_len(current: usize, text_len: usize) -> Option<usize> {
+    current.checked_add(8)?.checked_add(text_len)
 }
 
 fn scalar(ty: &ValueType, value: Option<&Value>) -> Option<(u64, u8)> {

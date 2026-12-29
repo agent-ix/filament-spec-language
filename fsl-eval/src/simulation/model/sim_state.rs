@@ -36,13 +36,21 @@ pub struct ModelSimState {
     canonical_key: Arc<KeyMemo>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct KeyMemo {
     key: OnceLock<Arc<StateKey>>,
     encoding: Mutex<()>,
     /// The run's cache reservation for a key published as an optional
     /// cache entry, released with the last state sharing this memo.
     lease: OnceLock<filament_exact::StorageLease>,
+}
+
+/// Native identity custody that a packed snapshot must preserve verbatim.
+#[derive(Clone, Debug)]
+pub(super) struct PackedStateMetadata {
+    origin_indices: Option<ReferenceOriginIndices>,
+    origin_writes: Option<Arc<ReferenceOriginWrites>>,
+    canonical_key: Arc<KeyMemo>,
 }
 
 impl std::fmt::Debug for ModelSimState {
@@ -76,7 +84,7 @@ impl ModelSimState {
         scope.shared() // canonical_key Arc; never inspect its payload/cache
     }
 
-    fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
+    pub(super) fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
         Self {
             state,
             provenance,
@@ -86,13 +94,32 @@ impl ModelSimState {
         }
     }
 
-    pub(super) fn from_packed_parts(state: ModelState, provenance: ModelStateProvenance) -> Self {
-        Self::new(state, provenance)
-    }
-
+    #[cfg(test)]
     pub(super) fn with_provenance(mut self, provenance: ModelStateProvenance) -> Self {
         self.provenance = provenance;
         self
+    }
+
+    pub(super) fn packed_metadata(&self) -> PackedStateMetadata {
+        PackedStateMetadata {
+            origin_indices: self.origin_indices.clone(),
+            origin_writes: self.origin_writes.clone(),
+            canonical_key: Arc::clone(&self.canonical_key),
+        }
+    }
+
+    pub(super) fn from_packed_parts_with_metadata(
+        state: ModelState,
+        provenance: ModelStateProvenance,
+        metadata: PackedStateMetadata,
+    ) -> Self {
+        Self {
+            state,
+            provenance,
+            origin_indices: metadata.origin_indices,
+            origin_writes: metadata.origin_writes,
+            canonical_key: metadata.canonical_key,
+        }
     }
 
     pub(super) fn anchored(state: ModelState, anchor: SelectedAnchor) -> Self {
@@ -377,7 +404,34 @@ impl ModelSimState {
     /// # Errors
     /// The stop of measuring a held value.
     #[implements("FR-277-AC-1")]
-    pub(super) fn retained_bytes(
+    pub fn retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let Some(metadata) = self.packed_metadata_retained_bytes(bounds, storage)? else {
+            return Ok(None);
+        };
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
+            .saturating_add(metadata);
+        Ok((bytes != usize::MAX).then_some(bytes))
+    }
+
+    /// Retained bytes of the native model payload, excluding simulation provenance.
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub fn native_payload_retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let bytes = super::retained::model(&self.state, bounds, storage)?;
+        Ok((bytes != usize::MAX).then_some(bytes))
+    }
+
+    /// Retained backing reachable from a packed snapshot's custody handles.
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub(super) fn packed_metadata_retained_bytes(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
@@ -395,9 +449,7 @@ impl ModelSimState {
             Some(effect) => super::retained::effect(effect, bounds, storage)?,
             None => 0,
         };
-        let bytes = std::mem::size_of::<Self>()
-            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
-            .saturating_add(custody)
+        let bytes = custody
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
             .saturating_add(effect)
             .saturating_add(std::mem::size_of::<KeyMemo>())

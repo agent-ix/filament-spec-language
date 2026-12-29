@@ -32,6 +32,7 @@ fsl-package-base = { workspace = true, features = ["std"] }
 filament-contract-model = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
+triomphe = "=0.1.17"
 # ADR-011 X-8: the owner of the partial-value, completeness, activation and
 # repair rules (FR-861); the evaluator compares cover intervals through it.
 filament-observation = { workspace = true }

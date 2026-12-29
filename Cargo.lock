@@ -1338,6 +1338,7 @@ dependencies = [
 name = "fsl-bench"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "criterion",
  "filament-canonical",
  "filament-checked",
@@ -1349,6 +1350,7 @@ dependencies = [
  "fsl-cst",
  "fsl-engine-explicit",
  "fsl-eval",
+ "fsl-eval-kernel",
  "fsl-forms",
  "fsl-foundation",
  "fsl-jit",
@@ -1370,6 +1372,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "triomphe",
 ]
 
 [[package]]
@@ -1772,6 +1775,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "triomphe",
  "unicode-normalization",
 ]
 
@@ -1791,6 +1795,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "triomphe",
  "trybox",
 ]
 
@@ -4590,6 +4595,10 @@ name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d15f4f5898bcfc5d8a8e45ed30b2f108d710c1a2e5489dbf80e078f707181bc"
+dependencies = [
+ "serde",
+ "stable_deref_trait",
+]
 
 [[package]]
 name = "trybox"

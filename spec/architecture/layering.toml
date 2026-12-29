@@ -985,6 +985,7 @@ exact_normal = [
     "serde",
     "serde_json",
     "thiserror",
+    "triomphe",
 ]
 
 [[packages]]
@@ -1025,6 +1026,7 @@ exact_normal = [
     "serde_json",
     "sha2",
     "thiserror",
+    "triomphe",
     "unicode-normalization",
 ]
 no_build = true
@@ -1569,6 +1571,7 @@ name = "fsl-bench"
 layer = "acceptance-support"
 core = false
 normal = [
+    "allocation-counter",
     "fsl-model-intake",
     "filament-eval",
     "filament-exact",
@@ -1577,6 +1580,7 @@ normal = [
     "fsl-command",
     "fsl-cst",
     "fsl-eval",
+    "fsl-eval-kernel",
     "fsl-forms",
     "fsl-foundation",
     "fsl-package",
@@ -1589,6 +1593,7 @@ normal = [
     "fsl-semantics",
     "fsl-engine-explicit", # ADR-040 D-10: optional engine-probe counters.
     "filament-canonical",
+    "triomphe",
 ]
 dev = []
 build = []

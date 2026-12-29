@@ -1773,10 +1773,10 @@ pub struct ModelSystem<'a> {
     >,
     /// The checked finite scalar layout, or `None` when this model requires
     /// canonical-key fallback.
-    packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
+    packed_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// Layout used by the existing reconstruction hook, with its original
     /// eligibility so an independently retained graph keeps its fallback.
-    reconstruction_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
+    reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -3733,15 +3733,16 @@ impl<'a> ModelSystem<'a> {
     pub fn packed_layout(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         self.packed_layout_for(true, ctx)
     }
 
+    #[implements("FR-101-AC-21")]
     fn packed_layout_for(
         &self,
         binary64: bool,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         let cache = if binary64 {
             &self.packed_layout
         } else {
@@ -3768,15 +3769,19 @@ impl<'a> ModelSystem<'a> {
                         ctx.builder(),
                     ) {
                         Ok(reference) => reference,
-                        Err(AdmissionFailure::Stopped(stop)) => {
+                        Err(AdmissionFailure::Stopped(stop @ Stop::Cancelled { .. })) => {
                             return Err(ExpansionFailure::from_stop(stop));
                         }
+                        Err(AdmissionFailure::Stopped(_)) => return Ok(None),
                         Err(AdmissionFailure::Recorded(record)) => {
                             return Err(ExpansionFailure::Stopped(record));
                         }
                         Err(_) => continue,
                     };
                     if !values.contains(&reference) {
+                        if values.try_reserve(1).is_err() {
+                            return Ok(None);
+                        }
                         values.push(reference);
                     }
                 }
@@ -3790,9 +3795,18 @@ impl<'a> ModelSystem<'a> {
             binary64,
             ctx.bounds(),
             ctx.builder(),
-        )
-        .map_err(ExpansionFailure::from_stop)?
-        .map(std::sync::Arc::new);
+        );
+        let layout = match layout {
+            Ok(Some(layout)) => match triomphe::Arc::try_new(layout) {
+                Ok(layout) => Some(layout),
+                Err(_) => return Ok(None),
+            },
+            Ok(None) => None,
+            Err(stop @ Stop::Cancelled { .. }) => {
+                return Err(ExpansionFailure::from_stop(stop));
+            }
+            Err(_) => return Ok(None),
+        };
         Ok(cache.get_or_init(|| layout).clone())
     }
 
@@ -3807,9 +3821,11 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<PackedModelState>, ExpansionFailure> {
         match self.packed_layout(ctx)? {
-            Some(layout) => layout
-                .pack(state.state(), ctx.bounds(), ctx.builder())
-                .map_err(ExpansionFailure::from_stop),
+            Some(layout) => match layout.pack(state.state(), ctx.bounds(), ctx.builder()) {
+                Ok(packed) => Ok(packed),
+                Err(stop @ Stop::Cancelled { .. }) => Err(ExpansionFailure::from_stop(stop)),
+                Err(_) => Ok(None),
+            },
             None => Ok(None),
         }
     }
@@ -6679,10 +6695,15 @@ impl TransitionSystem for ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
         if let Some(layout) = self.packed_layout_for(false, ctx)? {
-            if let Some(snapshot) =
-                PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionFailure::from_stop)?
-            {
+            let snapshot =
+                match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
+                    Ok(snapshot) => snapshot,
+                    Err(stop @ Stop::Cancelled { .. }) => {
+                        return Err(ExpansionFailure::from_stop(stop));
+                    }
+                    Err(_) => None,
+                };
+            if let Some(snapshot) = snapshot {
                 return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
             }
         }
@@ -6699,7 +6720,7 @@ impl TransitionSystem for ModelSystem<'_> {
             }
         };
         Ok(Some(crate::simulation::PackedPayload::new(
-            CanonicalModelSnapshot::new(key, state.provenance().clone()),
+            CanonicalModelSnapshot::new(key, state.provenance().clone(), state.packed_metadata()),
         )))
     }
 
@@ -6720,7 +6741,7 @@ impl TransitionSystem for ModelSystem<'_> {
         let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
         Some(
             self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits(), ctx)
-                .map(|state| state.with_provenance(snapshot.provenance().clone()))
+                .map(|state| snapshot.restore(state))
                 .map_err(restore_stop),
         )
     }

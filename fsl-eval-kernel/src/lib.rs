@@ -6,6 +6,7 @@ pub mod collections;
 mod encoding;
 pub mod fairness;
 mod key;
+pub mod model_rows;
 mod order;
 pub mod policy_budget;
 pub mod probabilistic;
