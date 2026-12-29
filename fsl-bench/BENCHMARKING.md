@@ -321,6 +321,92 @@ through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
 it to KiB. Compare runs on the same OS, and treat macOS measurements made with
 the earlier `vmmap` reader as a separate series.
 
+### QSL-1907: two-phase commit and mutex comparison
+
+`fsl-bench-tlc-compare matrix` runs the two-phase commit and
+mutex fixtures at `n = 3, 5, 7`. The Rust harness builds and checks one QSL
+world for each row, then runs the equivalent TLA+ model with TLC. Each QSL row
+runs in a fresh child process so its peak RSS is not contaminated by an earlier
+case. Both tools use one worker. The harness prints CSV rows with distinct
+states, rates, peak RSS in KiB, worker count, TLC version, expected state count,
+and whether the two tools agree. `qsl_end_to_end_states_s` includes fixture
+generation, world setup and QSL checking. `tlc_java_process_states_s` measures
+the Java process, including JVM startup and TLC model loading. The timing
+boundaries differ, so these rates are not a direct speedup comparison; compare
+the distinct-state counts for semantic agreement.
+
+The models use these reachable-state counts as a cross-check: two-phase commit
+has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.
+For two-phase commit, the coordinator advances from init to prepare, then either
+commits after all participants are ready or aborts; each participant then
+finishes the decision. The mutex model has idle, waiting and critical sections,
+with one shared owner. The TLA+ model inputs and the safety invariants TLC is
+configured to check are in `models/qsl-1907/`.
+
+TLC uses the official `tlaplus/tlaplus` v1.8.0 release jar from
+`https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar`.
+The Rust harness downloads it into a temporary directory, verifies SHA256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`, then
+removes it when the invocation exits. TLC runs without network access in the
+official Eclipse Temurin JRE image
+`eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7`
+(Java 21.0.13.1+2). The harness requires Docker and curl; it installs nothing
+on the host. GNU `time` from `/usr/bin/time` is mounted read-only into
+the container to capture TLC's peak RSS. The recorded TLC command uses
+`-workers 1` and a generated config with `SPECIFICATION Spec`, `TypeOK`, and the
+model's safety invariant. Model and config files are mounted read-only at
+`/spec`; TLC runs with `/tmp` as its writable working directory and uses
+`-metadir /tmp/states -cleanup` so generated state metadata stays in writable
+container scratch and is removed after each run.
+
+The TLA+ files are the requested model inputs; all harness and measurement
+logic remains Rust. Compare only fresh live runs of the two tools; stored state
+counts above are consistency formulas, not timing thresholds.
+
+The paired matrix was measured on titan at branch head `4c2d470b91` on
+2026-12-28. Every tool used one worker. TLC reported `TLC2 Version
+2026.12.27.014309 (rev: 52a6ba2)` in every row. QSL's action-edge count removes
+one explicit no-op self-edge per reachable state. TLC's successor count is its
+generated-state count minus the initial state; its stuttering closure is not
+enumerated as edges. The action-edge counts match, including multiplicity, for
+these fixtures.
+
+| Model | n | QSL states | QSL action edges | QSL no-op edges | QSL wall s | QSL states/s | QSL peak RSS KiB | TLC states | TLC successors | TLC wall s | TLC states/s | TLC peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two-phase commit | 3 | 44 | 88 | 44 | 0.077 | 569.546 | 34,436 | 44 | 88 | 0.460 | 95.652 | 171,172 |
+| Two-phase commit | 5 | 308 | 1,004 | 308 | 0.882 | 349.176 | 36,452 | 308 | 1,004 | 0.290 | 1,062.069 | 180,764 |
+| Two-phase commit | 7 | 2,444 | 11,232 | 2,444 | 11.157 | 219.062 | 45,308 | 2,444 | 11,232 | 0.380 | 6,431.579 | 204,988 |
+| Mutex | 3 | 20 | 48 | 20 | 0.054 | 370.632 | 34,204 | 20 | 48 | 0.310 | 64.516 | 173,048 |
+| Mutex | 5 | 112 | 400 | 112 | 0.623 | 179.876 | 35,168 | 112 | 400 | 0.300 | 373.333 | 174,744 |
+| Mutex | 7 | 576 | 2,688 | 576 | 6.247 | 92.198 | 37,948 | 576 | 2,688 | 0.300 | 1,920.000 | 178,872 |
+| Hanoi | 3 | 27 | 78 | 27 | 0.060 | 450.230 | 36,108 | 27 | 78 | 0.270 | 100.000 | 176,008 |
+| Hanoi | 5 | 243 | 726 | 243 | 0.887 | 273.994 | 39,584 | 243 | 726 | 0.320 | 759.375 | 175,552 |
+| Hanoi | 7 | 2,187 | 6,558 | 2,187 | 14.076 | 155.373 | 50,324 | 2,187 | 6,558 | 0.480 | 4,556.250 | 203,716 |
+| Mod-four ring | 3 | 64 | 192 | 64 | 0.097 | 658.436 | 33,756 | 64 | 192 | 0.300 | 213.333 | 166,744 |
+| Mod-four ring | 5 | 1,024 | 5,120 | 1,024 | 2.798 | 366.026 | 38,660 | 1,024 | 5,120 | 0.310 | 3,303.226 | 173,616 |
+| Mod-four ring | 7 | 16,384 | 114,688 | 16,384 | 84.720 | 193.391 | 92,872 | 16,384 | 114,688 | 0.570 | 28,743.860 | 215,072 |
+
+The full-frame and no-op controls use the same one-worker setup. On TPC n=3,
+full-frame produced 44 states, 88 action edges and 44 no-op edges in 1.121 s
+(39.257 states/s, 34,740 KiB); split mode produced the same graph in 0.077 s
+in the matrix above. Full-frame n=5 produced 308 states, 1,004 action edges
+and 308 no-op edges in 211.070 s (1.459 states/s, 33,252 KiB). The no-op-only
+n=3 control produced one state, zero action edges and one no-op edge in 0.064 s
+(15.519 states/s, 28,380 KiB). Full-frame n=7 was not run.
+
+The TPC safety route uses `check_model` with a checked invariant and disables
+witness samples. The initial n=12 paired attempt reached the 600 s command cap
+before emitting a QSL or TLC result row, without identifying which phase
+consumed the cap; that first attempt did not include n=14. Later isolated QSL
+safety runs at n=12 and n=14 each reached the 600 s cap, while independent
+TLC-only runs completed at both sizes. Those large rows are not matched
+comparisons; their measurements are recorded on QSL-1907.
+
+This comparison includes the independent Stateright byte-vector BFS, projected
+labeled-level and multigraph comparisons, and the C1 JVM control beside
+ordinary TLC. Planted-false safety controls remain missing. The CSV rows do not
+claim those controls or fingerprint-based equivalence.
+
 ### Workload counters
 
 `cargo test -p fsl-bench --features counters` enables the `counters` feature
