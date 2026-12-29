@@ -10,6 +10,8 @@ use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+#[cfg(feature = "handoff-allocation")]
+use fsl_analyze::model_check::{check_refinement_with_probe_counters, ModelCheckProbe};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKeyMap, TransitionSystem};
@@ -275,6 +277,54 @@ fn protocol_certificate_baseline_is_accepted() {
         check_simulation_certificate(&wrong, &proof, &ModelCheckLimits::default(), &mut exec),
         Err(SimulationRefusal::Subject(_))
     ));
+}
+
+#[cfg(feature = "handoff-allocation")]
+#[test]
+#[trace("FR-149-AC-13", "FR-149-AC-14")]
+fn protocol_certificate_probe_handoff_matches_and_is_accepted() {
+    let world = protocol_world(0);
+    let expected = protocol_certificate(&world);
+    assert_accepted(check_protocol(&world, &expected));
+
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let probe = ModelCheckProbe::default();
+    let outcome = check_refinement_with_probe_counters(
+        RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            concrete_protocol_binding: Some(concrete_binding()),
+            abstract_protocol_binding: None,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &probe,
+        &mut exec,
+    )
+    .expect("concrete protocol opens");
+    let SafetyOutcome::Holds { certificate, .. } = outcome.safety else {
+        panic!(
+            "the concrete protocol refines the model: {:?}",
+            outcome.safety
+        );
+    };
+    assert_eq!(*certificate, expected);
+    assert_accepted(check_protocol(&world, &certificate));
+
+    let snapshot = probe.snapshot();
+    eprintln!("refinement_certificate_handoff={snapshot:?}");
+    assert!(snapshot.refinement_certificate_transfer_peak_net_live_bytes > 0);
+    assert!(snapshot.refinement_certificate_transfer_node_capacity_slots > 0);
+    assert!(snapshot.refinement_certificate_transfer_output_vec_capacity_slots > 0);
 }
 
 #[test]
