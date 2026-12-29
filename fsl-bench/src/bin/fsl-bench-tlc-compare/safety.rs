@@ -279,6 +279,9 @@ struct RouteProbe {
     parents: std::sync::atomic::AtomicU64,
     candidates: std::sync::atomic::AtomicU64,
     materialized: std::sync::atomic::AtomicU64,
+    packed_parents: std::sync::atomic::AtomicU64,
+    packed_edges: std::sync::atomic::AtomicU64,
+    packed_observations: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -309,6 +312,17 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
         self.parents.fetch_add(1, Relaxed);
         self.candidates.fetch_add(steps, Relaxed);
         self.materialized.fetch_add(successors as u64, Relaxed);
+    }
+
+    fn scalar_expanded(&self, successors: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.packed_parents.fetch_add(1, Relaxed);
+        self.packed_edges.fetch_add(successors, Relaxed);
+    }
+
+    fn scalar_observed(&self) {
+        self.packed_observations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -426,9 +440,13 @@ fn qsl_inner(
     use std::sync::atomic::Ordering::Relaxed;
     let parents = probe.parents.load(Relaxed);
     let candidates = probe.candidates.load(Relaxed);
+    let packed_parents = probe.packed_parents.load(Relaxed);
+    let packed_edges = probe.packed_edges.load(Relaxed);
+    let packed_observations = probe.packed_observations.load(Relaxed);
     if native
         && (prep.routes.iter().any(|route| route != "native")
             || (matches!(outcome, ModelCheckOutcome::Holds { .. })
+                && packed_parents == 0
                 && (parents == 0 || candidates == 0)))
     {
         return Err(format!(
@@ -436,6 +454,17 @@ fn qsl_inner(
         ));
     }
     let stats = outcome.stats();
+    if std::env::var("QSL_SAFETY_REQUIRE_PACKED").as_deref() == Ok("1")
+        && (prep.routes.is_empty()
+            || packed_observations == 0
+            || parents != 0
+            || (matches!(outcome, ModelCheckOutcome::Holds { .. })
+                && (packed_parents != stats.product_states
+                    || packed_observations != stats.product_states
+                    || packed_edges != stats.product_edges)))
+    {
+        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, generic parents={parents}, stats={stats:?}"));
+    }
     let mut record = json!({
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
         "size": size, "case": case.label(), "workers": 1, "wall_s": elapsed,
@@ -452,6 +481,8 @@ fn qsl_inner(
         "check_excluding_prepare_s": check_elapsed.saturating_sub(prep.elapsed).as_secs_f64(),
         "native_parents": parents, "native_candidates": candidates,
         "native_materializations": probe.materialized.load(Relaxed),
+        "packed_parents": packed_parents, "packed_edges": packed_edges,
+        "packed_invariant_reads": packed_observations,
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
     match outcome {

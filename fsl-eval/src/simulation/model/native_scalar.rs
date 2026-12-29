@@ -29,6 +29,37 @@ pub trait NativeScalarPlan: Send + Sync {
     fn action(&self, index: u32) -> Option<&NativeScalarAction>;
 }
 
+// Optional measurement is outside the production action loop.
+struct Observed<'a> {
+    inner: Box<dyn NativeScalarPlan + 'a>,
+    probe: &'a dyn super::NativeExecutionProbe,
+}
+
+impl NativeScalarPlan for Observed<'_> {
+    fn root(&self) -> u64 {
+        self.inner.root()
+    }
+
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) {
+        let mut successors = 0;
+        self.inner.expand(parent, &mut |index, row| {
+            successors += 1;
+            emit(index, row)
+        });
+        self.probe.scalar_expanded(successors);
+    }
+
+    fn holds(&self, state: u64) -> Option<bool> {
+        let holds = self.inner.holds(state)?;
+        self.probe.scalar_observed();
+        Some(holds)
+    }
+
+    fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+        self.inner.action(index)
+    }
+}
+
 impl ModelSystem<'_> {
     /// Prepare before starting search. None retains ordinary expansion.
     #[implements("FR-1070-AC-1")]
@@ -50,22 +81,53 @@ impl ModelSystem<'_> {
         let word = row
             .with_row_bytes(|bytes| bytes.try_into().ok().map(u64::from_le_bytes))
             .ok()??;
-        kernel.scalar_plan(self, word, invariant, ctx)
+        let inner = kernel.scalar_plan(self, word, invariant, ctx)?;
+        match self.input().native_probe() {
+            Some(probe) => Some(Box::new(Observed { inner, probe })),
+            None => Some(inner),
+        }
     }
 
     /// Check the state with the longest decimal fields through the ordinary codec.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_key_fits(&self, largest: u64, ctx: &EvalContext<'_>) -> bool {
-        let Ok(Some(layout)) = self.packed_layout(ctx) else {
-            return false;
+        matches!(self.native_scalar_state_key(largest, ctx), Ok(Some(_)))
+    }
+
+    /// Project a selected witness row from this system's plan. Membership
+    /// compares whole words directly and never needs this conversion.
+    ///
+    /// # Errors
+    /// Returns the ordinary decoding, value-size or identity refusal.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_scalar_state_key(
+        &self,
+        word: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<crate::simulation::StateKey>, super::ModelKeyExpansionError> {
+        use super::{ModelKeyError, ModelKeyExpansionError};
+        use crate::simulation::{ExpansionFailure, StateKeyError};
+        let Some(layout) = self.packed_layout(ctx)? else {
+            return Ok(None);
         };
-        let Ok(Some(state)) =
-            layout.unpack_bytes(&largest.to_le_bytes(), ctx.bounds(), ctx.builder())
+        if layout.packed_row_bytes() != 8 {
+            return Ok(None);
+        }
+        let Some(state) = layout
+            .unpack_bytes(&word.to_le_bytes(), ctx.bounds(), ctx.builder())
+            .map_err(ModelKeyExpansionError::from)?
         else {
-            return false;
+            return Ok(None);
         };
         self.encode_state_key(&state, self.identity_limits(), ctx)
-            .is_ok()
+            .map(Some)
+            .map_err(|error| match error {
+                StateKeyError::Stopped(stop) => {
+                    ModelKeyExpansionError::from(ExpansionFailure::Stopped(stop))
+                }
+                StateKeyError::Encoding(refusal) => ModelKeyError::Encoding(refusal).into(),
+                StateKeyError::NotAStop(stop) => ModelKeyError::KernelFailure(stop).into(),
+            })
     }
 
     /// Prepare a zero-argument label for the sole live receiver.

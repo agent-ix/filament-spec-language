@@ -214,13 +214,18 @@ pub(super) fn prepare<'a>(
     let [variant] = object.variants.as_slice() else {
         return None;
     };
-    let [property] = ir.invariants.as_slice() else {
+    let mut matches = ir
+        .invariants
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.name == invariant);
+    let (property_index, property) = matches.next()?;
+    if matches.next().is_some() {
         return None;
-    };
+    }
     let effective = variant.effective.as_ref()?;
     if ir.layout.bit_len > 64
         || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
-        || property.name != invariant
         || (variant.declaration != property.locus.declaration
             && !variant.conforms_to.contains(&property.locus.declaration))
     {
@@ -280,7 +285,7 @@ pub(super) fn prepare<'a>(
     }
     let (labels, actions) = pairs.into_iter().unzip();
     let locals = bind_clause_locals(property, None, &[], ir, 0).ok()?;
-    let invariant = *model.clauses.invariant_indices().first()?;
+    let invariant = *model.clauses.invariant_indices().get(property_index)?;
     Some(Box::new(Plan {
         model,
         root,

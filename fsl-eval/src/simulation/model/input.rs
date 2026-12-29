@@ -401,6 +401,10 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     fn prepared(&self, route: &str, visits: u64, bytes: u64);
     /// Physical steps and materializations for diagnostics only.
     fn expanded(&self, steps: u64, successors: usize);
+    /// One packed parent expanded, including duplicate successors.
+    fn scalar_expanded(&self, _successors: u64) {}
+    /// One compiled pure state predicate evaluated.
+    fn scalar_observed(&self) {}
 }
 
 impl<'a> ModelCheckInput<'a> {

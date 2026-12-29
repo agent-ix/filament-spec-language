@@ -2546,6 +2546,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
         self.parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+
+    fn scalar_expanded(&self, _successors: u64) {
+        self.parents
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 fn invariant_run(
@@ -2679,6 +2684,7 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .push_str("profile val = \"filament.value.complete/v1\";\n");
     source.body = concat!(
         "post Step using v on M::Cell::step { (pre(self.v) = 0 or pre(self.v) = 1) and self.v = 3 }\n",
+        "invariant Always using v on M::Cell at current { self.v <= 3 }\n",
         "invariant Safe using v on M::Cell at current { self.v != 3 }\n",
     ).to_owned();
     let world =
@@ -2708,6 +2714,16 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .native_scalar_plan(&initial, "Safe", &mut ctx)
         .expect("guarded assignment specializes");
     assert_eq!(plan.holds(plan.root()), Some(true));
+    assert_eq!(
+        system
+            .native_scalar_state_key(plan.root(), &ctx)
+            .unwrap()
+            .unwrap(),
+        system
+            .state_key(initial, system.identity_limits(), &ctx)
+            .unwrap()
+            .1,
+    );
     let mut successors = Vec::new();
     plan.expand(plan.root(), &mut |action, row| {
         successors.push((action, row));
