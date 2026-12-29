@@ -144,7 +144,7 @@ pub(super) fn run(size: usize, horizon: usize) -> Result<Value, String> {
     value["end"] = json!(format!("{:?}", run.graph.end));
     let stop = match &run.graph.end {
         RunEnd::Stopped(stop) => Some(stop),
-        RunEnd::StoppedShared { stop } => Some(&**stop),
+        RunEnd::StoppedShared { stop } => Some(&***stop),
         _ => None,
     };
     if let Some(stop) = stop {
@@ -182,7 +182,9 @@ fn coordinator_committed(state: &ModelSimState) -> Result<bool, String> {
         return Err("replay state has ambiguous coordinator fields".into());
     }
     match &**value {
-        filament_exact::Value::Integer(integer) => Ok(integer.to_string() == "2"),
+        filament_exact::Value::Integer(integer) => {
+            Ok(*integer == filament_exact::Integer::from(2_i64))
+        }
         _ => Err("replay coordinator is not an integer phase".into()),
     }
 }
