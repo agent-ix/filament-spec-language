@@ -3046,7 +3046,9 @@ mod backend_conformance {
         let types = TypeEnvironment::default();
         let mut executor = Executor::begin(&mut context, &types, None, None, 0, 16);
 
-        let frame = executor.run_frame_start(&callee).expect("frame starts");
+        let frame = executor
+            .run_frame_start(&callee)
+            .unwrap_or_else(|_| panic!("frame starts"));
         let argument = OperandRecord {
             data: FrameArgumentData {
                 boolean: false,
@@ -3066,10 +3068,10 @@ mod backend_conformance {
         };
         executor
             .run_frame_argument(&argument, frame, 37)
-            .expect("frame argument is admitted");
+            .unwrap_or_else(|_| panic!("frame argument is admitted"));
         let expected = executor
             .run_frame_words(frame)
-            .expect("frame words are live")
+            .unwrap_or_else(|_| panic!("frame words are live"))
             .as_mut_ptr() as usize;
         assert!(matches!(
             executor.run_frame_address(frame),
@@ -3084,14 +3086,20 @@ mod backend_conformance {
             Err(Halt::Fault("executor-call-frame-index"))
         ));
 
-        executor.enter_frame(frame).expect("frame enters");
-        executor.leave_frame(frame).expect("frame closes");
+        executor
+            .enter_frame(frame)
+            .unwrap_or_else(|_| panic!("frame enters"));
+        executor
+            .leave_frame(frame)
+            .unwrap_or_else(|_| panic!("frame closes"));
         assert!(matches!(
             executor.run_frame_address(frame),
             Err(Halt::Fault("executor-call-frame-index"))
         ));
 
-        let empty_frame = executor.run_frame_start(&callee).expect("frame starts");
+        let empty_frame = executor
+            .run_frame_start(&callee)
+            .unwrap_or_else(|_| panic!("frame starts"));
         assert!(executor.run_frame_address(empty_frame).is_ok());
     }
 
