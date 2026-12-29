@@ -98,9 +98,14 @@ continues to select the evidence class. With neither selector present,
 legacy admission is unchanged. Source and checked-package items SHALL
 share the following rules.
 
-After FR-967's unknown backend and unpublished option checks, validate
-each present selector in route then evidence order. A missing prerequisite,
-non-string (including null), unknown spelling or unknown version SHALL
+FR-620's request closure applies first. FSpec FR-331 requires string
+values in the `options` map. A non-string selector value, including null,
+SHALL refuse the whole request at the request stage with `invalid-request`,
+exit 20, naming the member. No item runs.
+
+For an item still unsettled after FR-967's kind, backend and option-name
+checks, validate each present string selector in route then evidence order.
+A missing prerequisite, unknown spelling or unknown version SHALL
 settle only that item `invalid-request` with `invalid_runtime_input/invalid-value`
 and `detail.member` naming the first offending full option path. Only the
 literal strings in the table are valid. Omission denotes an absent member.
@@ -252,7 +257,7 @@ bindings, each with its own test row or entry.
 | FR-741-AC-17 | At horizon zero unequal unused distributions do not affect the healthy root. At one, an enabled continuation beyond a failed endpoint is irrelevant. At two, that same continuation precludes closure. For the admitted longer source a reached failed state has one unit stutter and the monitor rejects. | Test |
 | FR-741-AC-19 | The isolated two-action arithmetic control computes the reduced components of (9999999/10000000)^n at 0, 1, 10 and 1000. Its result is experimental and gives no public route or certification credit. | Test |
 | FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. Only two explicit stationary selectors admit the compact FR-412 objective. A compact request without stationary execution refuses before construction. Omitted or explicit expanded evidence never emits compact bytes or changes execution. Unavailable forms yield no numeric entry or substitute proof. | Test |
-| FR-741-AC-21 | For each selector exercise null, a non-string, an unknown version, a missing EN-5 backend and statistical evidence. Assert item-local invalid-value and the full member path, route first on a double error. Preserve FR-967 precedence and an unaffected sibling item. | Test |
+| FR-741-AC-21 | For each selector, null or a number refuses the whole request at the request stage with invalid-request, exit 20, naming the member. No sibling runs, even with an earlier item-level defect. With string values, an unknown version, omitted backend or statistical evidence yields item-local invalid-value and the full member path, route first on a double selector error. Preserve FR-967 precedence and an unaffected sibling for item-level defects. | Test |
 
 ## Dependencies
 
