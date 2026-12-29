@@ -2,11 +2,11 @@
 //! The command's temporal dependencies share their owners' public types.
 
 use filament_mltl::request::{ObservationInputs, RequestInput, TemporalInput};
-use filament_mltl::{OwnerReadError, OwnerReadErrorCode};
+use filament_mltl::{syntax, tl, OwnerReadError, OwnerReadErrorCode};
 use filament_observation::authority::{availability, clock, closure, completeness, progress};
-use tl_mltl::wire::{trace, OwnerLimits};
-use tl_mltl::{TraceDocument, TraceSchemaVersion};
-use tl_syntax::{FormulaDocument, PropositionId, PropositionMapDocument};
+use syntax::{FormulaDocument, PropositionId, PropositionMapDocument};
+use tl::wire::{trace, OwnerLimits};
+use tl::{TraceDocument, TraceSchemaVersion};
 
 /// Provenance: QSL-2324 dependency compatibility; no observation authority is constructed.
 #[test]
