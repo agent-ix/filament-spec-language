@@ -93,10 +93,20 @@ family denominator, or the customer-shaped, example, conformance, and
 long-running populations. Those need their own stable rows before a coverage
 percentage is reported.
 
-The separate source-and-controls inventory has ten definitions: four
-repository-owned controls, one synthetic benchmark, and five
-checkout-dependent example definitions. The source census records what is
-defined and its exact obligation; it does not claim the examples were run.
+The separate source-and-controls inventory has 25 definitions from
+`fsl-bench/src/run_record/corpus.rs`, including ten independent graph
+families covering 31 catalogue variants, repository-owned controls, benchmark
+definitions, checkout-dependent example definitions, and two generated replay
+controls. The replay controls record source/package handling and the exact
+budget for 100,000 inputs. They establish present replay conformance, not the
+unavailable composed workflow. The ten draft families at archived revision
+`65366fa5fe` carry their exact native/reference parity obligations separately
+from current-source graph counts. This inventory records definitions and
+obligations; it does not claim draft parity or example execution.
+
+The controller-refinement case is one observed long public example. It is not
+a representative long-job population. The two generated replay controls are
+separate conformance definitions and do not fill that population gap.
 
 ## Collection Procedure
 
@@ -122,6 +132,13 @@ and non-Engine request executions remain unobserved by this callback.
 Prebuilt refusal-only closures that never enter native item dispatch emit no
 native invocation callback; their absence is not evidence that a provider ran.
 
+The phase-aware command boundary is opt-in through
+`with_analyze_execution_observing_phases`. It can measure request intake,
+preparation including selection, native-adapter evaluation, and settlement.
+Provider work, dedicated subphases, and engine-internal subphases are not
+exposed by that boundary and remain unmeasured. Phase intervals can overlap;
+only measured disjoint intervals may be summed.
+
 The pilot collector `fsl-bench-probe example-observation <system> <case>
 <examples-root>` is a one-off command-pipeline observation. Its timer starts at
 native request intake and ends after the native canonical outcome is
@@ -132,6 +149,12 @@ result with the pinned example manifest's integer `expect_exit`. These rows
 are preliminary command-pipeline observations only. They do not establish
 exact parity and are not complete-request observations for schema-v3 paired
 summaries or corpus-coverage counts.
+
+The `example-campaign` collector is planned as a same-binary A/A calibration
+using fresh, identical subprocesses. Its wall interval covers parent spawn
+through captured output. Exact canonical result bytes must match before the
+calibration can be interpreted. This is a non-performance calibration, and no
+result is claimed here.
 
 ## Interpretation
 
