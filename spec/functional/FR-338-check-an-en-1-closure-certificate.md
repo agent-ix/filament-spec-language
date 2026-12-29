@@ -1285,6 +1285,79 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 - Over a subject with no `on each` protocol the checker SHALL read no
   instance bound.
 
+### Checker-owned exact representation
+
+The linked product SHALL settle an EN-1 certificate through the qualified
+checker before publishing its certification. The checker SHALL reopen the
+original checked subject and reconstruct the item and its instances under
+the request's bounds. Its source declarations, values, rank mappings and
+membership indexes SHALL be private to the check. The product MAY generate
+a certificate before independent checking. Each check SHALL be independent
+of producer execution. A separately supplied certificate SHALL be checkable
+with producer execution unavailable and unreachable. The proof payload and
+the original checked input are evidence and source respectively. ADR-029
+EB-3 and FR-1051 still govern evaluation, shared imports and checker-side
+reconstruction.
+
+The checker MAY retain an immutable exact key it independently derived
+through ordering, membership and traversal. It SHALL keep the existing
+canonical comparison and first-refusal loci, including the least refused
+key. An ordinary S6a equality comparison MAY compare two same-tag bounded
+scalar integers directly with exact numeric equality when that gives the
+same result as canonical projection. Funded equality SHALL preserve its
+admission, polling and resource-stop behavior. Both paths SHALL preserve
+source operation and candidate order, exact state and action identity,
+logical work and the first refused charge. Existing legacy certificates
+and requested legacy output SHALL retain their canonical bytes.
+
+### Compact closure representation contract
+
+A compact closure representation SHALL have a distinct versioned envelope
+and retain the evidence needed by the independently reconstructed item:
+source and instance binding, canonical key dictionaries and product
+membership, initial coverage, monitor and obligation state, memory and
+instance boundary claims, terminal stuttering, and fair uncounted adjacency
+and enabledness. A section MAY be absent when the checker derives from the
+original item that the section is irrelevant. A section's claims SHALL be
+checked against independently derived S6a behavior.
+
+The checker SHALL strictly admit all carried entries before relying on the
+membership derived from them. It SHALL validate the bindings, dictionary
+ordering and rank references, including carried entries unused by the
+reached product. It SHALL derive local ranks from exact canonical facts,
+keep canonical octet ordering where the check resolves a tie, and account
+for carried occurrences before deduplication against the request's bounds.
+It SHALL poll cancellation at established admission and execution points.
+Malformed evidence, absent initials, bad states, missing successors and
+fair violating cycles retain the check's typed outcomes. The memory cut
+check SHALL precede the instance cut check. A cut-only boundary state
+SHALL NOT be classified as deadlocked.
+
+On a compact check, the checker MAY use its own indexed declarations and
+ground values, and lend or reuse interpreter environments. It SHALL derive
+successor occurrences, postconditions, property letters, capture values,
+monitor debt, enabledness and fairness through S6a, and SHALL consume the
+compact membership directly. Physical work MAY differ. Compact input
+admission SHALL retain its own explicit bounds and typed failure. After
+successful format admission, logical charges and the first typed execution
+stop SHALL agree with legacy execution for the same logical request.
+Producer plans, compiled predicates, producer identities, cached verdicts,
+and mutable producer state SHALL NOT supply any of these operations or
+outcomes.
+
+The compact wire format and public selection and supply interfaces SHALL be
+versioned and specified before a compact consumer is enabled. The ordinary
+product request SHALL expose a checked outcome for each admitted route.
+Qualification SHALL distinguish required selection from automatic selection
+and account for eligible, executed and fallback work separately. A required
+route outside the admitted fragment settles a typed refusal. A product
+receipt SHALL identify the actual checker and its acceptance. An independent
+recheck of a separately supplied certificate SHALL bind the same original
+subject and item and settle through the qualified checker with producer
+execution unavailable. FR-621's result receipt alone carries no native EN-1
+closure payload for such a recheck. That supply route requires a versioned
+evidence interface and cannot be qualified by an in-process checker call.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1315,6 +1388,9 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 | FR-338-AC-29 | TP-3 safety branches. Over the Counter subject (values 0 to 3, then the terminal stutter), an infinite-trace `on origin` TP-3 clause returns `Holds` whose certificate keys each explored model state with the `["safety", branches]` body of the bad-prefix monitor state it was read to, and `check_closure` accepts it. For `always (holds(p) implies once[1,1] holds(q))` the state after a position at which `q` holds has body `["safety",[[[[[],"positive"]],[[["0","1"],"history",[[["0","1","0"],["1"]]]]],[],[]]]]`, and after a further position at which `q` is false the offsets are `[]`; for `always (holds(p) implies eventually[0,2] holds(q))` the state after a position at which `p` holds and `q` does not has the window `[["0","1"],"positive","deadline","2"]`, then `"1"`, and a position at which `q` holds clears it. The certificate with one reached product state removed is rejected `SuccessorMissing` at it, and with that state's key replaced by another reached state's key, `SuccessorMissing` at the reached state; the empty certificate offered for a clause violated at the origin, or whose atom is undefined there, is rejected `BadState` at the origin under `["safety",[]]`; a certificate offered for a clause violated later, or whose atom is undefined at a later model state, is rejected `BadState` at that model state under `["safety",[]]`. | Test (TC-525) |
 | FR-338-AC-30 | Unguarded `on each` TP-3. Over the Counter subject (values 0 to 3, then the terminal stutter), the infinite-trace clause `on each (q: Counter)` with the body `holds(c.value = 1) implies once[1,1] holds(c.value = 0)` returns `Holds` whose certificate keys every product state with activation `"infinite"` and a `["safety", branches]` body, and `check_closure` accepts it, so FR-127 settles `proved`, `Certified`. Each of these clauses, `on each (q: Counter)`, returns `Violated`, and a certificate keyed under that clause's own context that holds the states its engine walk reached is rejected `BadState` at the stated model state under `["safety",[]]`: the body `holds(c.value = 2) implies once[1,1] holds(c.value = 0)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, since the activation at position 2 reads position 1; the body `holds(c.value = 3) implies once[1,1] holds(c.value = 2)`, at the terminal stutter at model state 3, whose previous position holds 3 (FR-1030-AC-5); and the body `holds(c.value <= 1) implies eventually[0,2] holds(c.value = 3)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, because the activation at position 0 keeps its earlier deadline `"2"` although the newer activation at position 1 would be satisfied at position 3, so a checker that keeps only the newest activation's window accepts it wrongly. The accepted clause's certificate offered under the root of any of these other clauses is a foreign context and is rejected `ShapeMismatch` at the least refused product state, never `BadState`. The accepted certificate with one reached product state removed is rejected `SuccessorMissing` at it, and with every key's activation replaced by `"each"`, `ShapeMismatch` at the least refused product state. With the guard `when (c.value >= 2)` (activation `"each-when"`, FR-337-AC-6's package form) and the body `holds(c.value = 2) implies once[1,1] holds(c.value = 1)`, `Holds` carries a certificate that `check_closure` accepts. Failure domain, over the accepted clause: with `max_states` one below the product states its closure holds, the check returns `Stopped` with `limit: Some(MaxStates)` and the configured value and setting (FR-339-AC-6), which FR-127 settles `incomplete`; cancellation with source `Requested` at a defined cancellation checkpoint returns `Stopped` with that source and settles `incomplete`; neither is `Rejected` nor `Accepted`. For the package-authored Kernel function `odd_value(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` and the body `not holds(odd_value(c.value)) implies once[1,1] holds(c.value = 0)`, the antecedent is false at values 0 and 1 and its atom is undefined at model state 2. The engine ends the run with `kind: UndefinedEvaluation` at position 2 and a certificate under the clause's own context is rejected `BadState` at model state 2 under `["safety",[]]`, as an undefined atom is under `on origin` (AC-29). | Test (TC-525) |
 | FR-338-AC-31 | TP-3 over a protocol subject, from a source run and from the S4 checked package, with the same value, certification and checker verdict. Over ADR-027 §7's repaired `Fill`, whose counted steps are `attempt(B)` and `attempt(A)` and whose `fork`, `join` and `finish` are uncounted (FR-213-AC-1): (past) the clause `always (holds(k.v = 0) implies not once[1,2] holds(k.v >= 1))` returns `Holds` with a certificate whose keys carry a `[o,"distance-history",buckets,null]` entry for `once[1,2]` in the `past` member, whose protocol components are cycle keys, and `check_protocol_closure` accepts it, so FR-127 settles `proved`, `Certified`; the key after `fork` keeps every bucket distance of the key before it, and the key after an `attempt` raises each bucket distance by one and adds a distance-zero bucket (counted steps only); the certificate with that post-`attempt` key replaced by the pre-`attempt` key is rejected `SuccessorMissing` at the reached state. (future) `always (holds(k.v = 0) implies eventually[0,2] holds(k.v >= 2))` returns `Holds` whose key after `fork` carries the `deadline` window `"2"` of its older activation, equal to the initial key's, accepted, and the clause with `eventually[0,1] holds(k.v = 3)` in its place returns `Violated` with a prefix on which no position at counted distance 0 or 1 from position 0 has `k.v = 3` (FR-213-AC-3), an offered certificate under that clause's own context being rejected `BadState` under `["safety",[]]`; the accepted certificate with every key's activation replaced by `"each"` is rejected `ShapeMismatch`. Over FR-205-AC-10's `Echo`, whose `duplicate` and `lose` steps are uncounted and whose atoms are constant: the clause `over (c: M::Cell)` `on each (q: M::Cell)` with the body `holds(c.v = 0) implies eventually[1,2] holds(c.v = 0)` has open debt only at an activation after the origin, since the origin's debt is discharged by the counted `send`; the certificate holding every reached product state of the run, with cycle keys, is offered under two requests. Over the default package, whose root scheduler constraint the `duplicate`, `lose` loop never takes while `Rcv` stays enabled (FR-329-AC-10), the loop is unfair, so `check_protocol_closure` accepts it and FR-127 settles `proved`, `Certified`. Over the package that declares `scheduling adversarial` the loop is fair, the engine returns `Violated` with prefix `send(Snd)` and loop `duplicate(ch, delivery 0)`, `lose(ch, delivery 0)` that FR-128 replays, and the same certificate is rejected `WitnessFails` at the canonical first product-state locus of the first passing auxiliary component, ordered by complete product-state then auxiliary bytes (not at the origin); a checker that starts the negated root only at the origin accepts it wrongly. A request whose `max_store_buffer`, `max_messages` or `max_live_instances` differs from the run's is checked as FR-338-AC-21 and AC-22 state; `max_states` one below the closure's product states stops `LimitReached{MaxStates, ..}`, settled `incomplete`. | Test (TC-525) |
+| FR-338-AC-32 | Over genuine product-produced safety closures, the independently derived exact keys and ordinary scalar comparisons preserve product output, canonical certificate bytes, successor occurrence order, first typed stop and failed certificate locus. Exercise zero, negative, wide and mixed-tag scalar comparisons, funded admission and cancellation, and independently accepted and rejected cases through the public product request and result writer. | Test |
+| FR-338-AC-33 | The compact route accepts genuine product-generated and separately supplied certificates under the same independently reopened input. The separately supplied check succeeds with producer execution unavailable and unreachable. Unknown format, foreign subject or item, malformed or out-of-range ranks, and omitted required sections refuse or reject at the owning boundary, including malformed entries outside the reached subset. Required and automatic route controls account for compact and fallback work. | Test |
+| FR-338-AC-34 | Over the compact route, removed closure state or successor, forged key, wrong binding or claim, fake loop, false boundary, and inconsistent fairness evidence fail through the public result writer. Preserve least malformed-key ordering, no initial state, memory-before-instance boundary classification, terminal stuttering, legacy output bytes and typed cancellation and adjacent-limit results. Zone and probability mutation checks retain their independent routes and verdicts. | Test |
 
 ## Dependencies
 
