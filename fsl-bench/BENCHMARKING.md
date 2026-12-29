@@ -578,3 +578,90 @@ recognizes only that fixture and still checks its expected exit code. Other
 unsupported options fail resolution.
 The sampling probe accepts `mc sample <epsilon> [workers]` with one worker by
 default. Each worker count uses the same seed.
+
+### QSL-5084 bounded Possible and proof rechecks
+
+The field comparison has three benchmark arms. Record each arm's original
+outcome, evidence scope, proof strength, and any stop with its category,
+setting, and observed amount.
+
+* **Explicit Possible.** Use the split-action two-phase commit model with
+  3, 5, and 7 participants. Reachability starts with the coordinator and all
+  participants in their initial phases. The target is a committed coordinator.
+  Hold the authored transition relation and initial population constant between
+  QSL and Apalache. Run each size at horizons `n+1` and `n+2`, counting
+  transitions from depth zero. QSL must preserve each initial state's evidence.
+  At `n+1` expect completed `NoDecision` with an open horizon, paired with
+  Apalache's completed check of `NoCommit` up to that horizon. At `n+2` expect
+  the first hit and a finite path for each initial state. Replay the selected
+  QSL witnesses and the Apalache counterexample against the initial state,
+  legal transitions, and the first target position. Permit distinct valid
+  orderings of independent participant-ready transitions. An open-bound
+  witness retains its unchecked result and provides no closure or unbounded
+  safety evidence.
+* **Linked SMT.** Submit the same bounded Possible requests to the existing
+  application-linked SMT provider through its registered interface. Preserve the
+  typed unsupported result for direct Possible. Submit the bounded temporal
+  dual of `NoCommit` through the actual SMT route as a separately identified
+  request on the same transition system, initial state, and horizons. Preserve
+  actual backend identity, stops, proof strength, and evidence. Credit the dual
+  only when its returned evidence supports and replays its result. Disable
+  fallback. Publish the rows before drawing any solver conclusion. Keep solver
+  and explicit-search clocks separate.
+* **Finite mutex rechecks.** Check the finite ownership certificate through
+  the existing proof interface at 3, 5, and 7 participants. Require agreement
+  on every checked finite ownership instance and reject each invalid control.
+  Compare with the corresponding ownership theorem checked by clean TLAPS
+  runs. Record incomplete checks or refusals and the control they affected.
+  The finite QSL certificate covers the admitted size and its represented state
+  domain. The TLAPS theorem covers generic finite populations with no bound on
+  population size or execution length. State both scopes when comparing costs.
+
+Build release binaries separately before measurement. For each field row,
+prepare its specimen and configuration before starting the common parent
+process clock. Measure five fresh-process pairs, alternating tool order
+between pairs on the same host with one visible worker. Begin the clock
+immediately before process launch and end it after process exit and receipt
+of raw output. Record separate available phase clocks and conduct independent
+replay after the process interval. Publish raw ordered observations and medians
+with the source and artifact revisions, actual tool/runtime versions and
+options, worker count, peak RSS where available, and caps. Keep artifact
+receipt and phase boundaries visible. Bound each comparison process to 600 s
+with a five-second kill grace. Report capped arms without inferring an outcome.
+
+Pin [Apalache 0.63.0][qsl5084-apalache] using its versioned Linux-compatible
+distribution archive and the [incremental checker options][qsl5084-checker].
+The archive SHA-256 is
+`a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df`.
+Run the bundled JVM application and Z3 with incremental checking, the
+`NoCommit` invariant, and an explicit transition horizon. Use the pinned
+Java runtime documented for QSL-1907. Validate the machine-readable
+counterexample rather than classifying a nonzero exit as proof of reachability.
+
+Pin [TLAPS 1.5.0][qsl5084-tlaps] with the official x86-64 Linux installer
+`tlaps-1.5.0-x86_64-linux-gnu-inst.bin`, SHA-256
+`ebb7a3f271bdb564f74cb0a2767ef7b9ff7045621a9be7c50d363a03c2e6f08a`.
+Install to a writable user directory with `-d`. Run
+`fsl-bench-mutex-recheck <installation>/bin/tlapm` on the same host as the
+bounded comparisons. The runner checks the installed proof manager, TLAPS
+module, Z3, and temporal backend binaries against the pinned distribution.
+It runs `tlapm --threads 1 --nofp --cleanfp MutexOwnership.tla` from a fresh
+directory per repetition. Acceptance requires the receipt for all 25
+obligations in `MutexOwnership`, together with process success. The reference
+negative leaves the Enter action's owner at zero while assigning the critical
+phase, and must fail the corresponding inductive preservation obligation.
+Finite invalid controls remove a carried closure state and remove the entire
+closure. Reuse the existing ring-state, zone-bound, and probability-target
+certificate mutations as separate controls.
+
+The explicit target is median QSL process wall at most 1.5 times median
+Apalache process wall for each completed matched row. The largest finite
+mutex target is median checker-only time at most median clean TLAPS process
+wall. Label the different intervals and publish the finite recheck process
+wall separately.
+Publish the target disposition separately from correctness. A refusal,
+timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
+
+[qsl5084-apalache]: https://github.com/apalache-mc/apalache/releases/tag/v0.63.0
+[qsl5084-checker]: https://apalache-mc.org/docs/apalache/running.html
+[qsl5084-tlaps]: https://github.com/tlaplus/tlapm/releases/tag/202210041448
