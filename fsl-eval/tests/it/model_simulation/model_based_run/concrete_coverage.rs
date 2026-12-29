@@ -529,6 +529,10 @@ fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
                     fsl_eval::simulation::ReplayError::Stopped { .. }
                 )
             ) {
+                assert_eq!(ordinal, 0, "candidate zero is the first settled case");
+                assert!(suite.coverage.observed_edges.is_empty());
+                assert!(suite.coverage.observed_pairs.is_empty());
+                assert!(suite.selected.is_empty());
                 observed = Some((stop_step, ordinal));
                 break;
             }
