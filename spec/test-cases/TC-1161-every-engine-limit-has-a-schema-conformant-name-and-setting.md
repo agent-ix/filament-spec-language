@@ -42,7 +42,7 @@ Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83.
    cancellation). Give the settings operation
    `model_check.max_states=0` and `model_check.witness_samples=0`. Map each
    `NativeExecutionCapacityV1` variant to its field and exact
-   `model_check.native_*` setting name from FR-1070.
+   `model_check.native_execution_*` setting name from FR-1070.
 3. Run FR-126-AC-8's `max_states` 2 model check; raise it with the
    settings operation operand `model_check.max_states=3`.
 4. Run FR-101-AC-15's exploration with `max_states` 2; run the model check
