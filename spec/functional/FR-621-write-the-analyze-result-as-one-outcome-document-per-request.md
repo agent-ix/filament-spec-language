@@ -40,7 +40,7 @@ relationships:
 
 ## Description
 
-The result of a `native-analyze/1` request SHALL be FR-286's
+The result of a `native-analyze/1` or `native-analyze-closure/1` request SHALL be FR-286's
 `filament-outcome/1` document with `operation` `analyze`: the document
 `AnalyzeOutcome::document` already produces in process, extended with the
 item members below. There is no separate analyze result format.
@@ -456,6 +456,61 @@ In `--format text`, the driver prints one line per item,
 basis when present, then one line with the document category, and exits with
 the same code as JSON mode.
 
+### Native EN-1 closure sidecar
+
+The FR-620 closure route SHALL use the ordinary `filament-outcome/1`
+writer and terminal settlement. The separate proof file SHALL be canonical
+JSON with the closed members `format` (`filament.en1-closure/v1`),
+`meaning` (the lowercase `sha256:` identity of the complete original
+resolved request meaning), and `states` (the ordered FR-338 product-state
+rows). Each row SHALL carry exactly `model_state` and `automaton_state`
+as the existing FR-331 canonical unpadded base64url encodings of the exact
+octets. The row sequence SHALL preserve the native certificate order and
+carried occurrences. The sidecar SHALL NOT carry a result, checker receipt,
+producer execution state, or selection override. Its digest is an input
+binding and gives no proof credit.
+
+In `emit` mode the command's explicit artifact output owner SHALL reserve
+and write a complete sidecar only for the original independently accepted
+native closure. The regular outcome writer is a separate output owner.
+Publication SHALL stage the sidecar and commit it to the selected output
+path only after admission, complete writing, and terminal settlement permit
+publication. The owner SHALL refuse an existing destination and SHALL NOT
+overwrite any request input or leave a partial sidecar at the requested
+path. The outcome SHALL NOT report a successfully supplied sidecar when
+the write, reservation or final publication failed. The sidecar stays
+outside the outcome's `artifacts` member. Existing `native-analyze/1`
+requests SHALL keep the same outcome bytes and produce no sidecar.
+
+In `check` mode the reader SHALL bound raw file bytes, retained proof
+storage, carried row occurrences, canonical decoding work and checker
+execution before admitting the corresponding work. Raw file bytes SHALL
+count against the effective sidecar input ceiling and the existing
+dependent intake allowance. Decoded exact octets, owned rows and scratch
+SHALL be admitted to the existing request's certificate storage owner
+before allocation. The checker SHALL count carried rows before membership
+deduplication under the existing FR-338 state admission and apply its
+resolved state and transition limits to independent traversal in their
+existing order. Row admission, storage and successor execution remain
+separate counters. Closing or reopening a stage SHALL NOT reset a
+cumulative allowance. The emit writer SHALL similarly admit retained proof
+ownership and bound its encoded bytes before publication.
+
+The strict reader SHALL refuse unknown formats and closed-shape defects
+before reading them as proof. A mismatched meaning digest SHALL refuse
+before independent proof execution. File and shape faults retain their
+typed input disposition and locus. Limit, deadline and cancellation
+failures retain their original typed incomplete outcome, and an admitted
+closure rejected by the checker retains its FR-338 rule and exact locus.
+Only acceptance by the independently selected checker may authorize a
+`proved`, `certified` recheck. The normal certificate receipt and admitted
+accounting SHALL record the actual checker and executed route evidence.
+They SHALL carry no producer execution attribution for supplied mode, and
+SHALL derive no execution evidence from a caller marker, requested route,
+sidecar bytes or digest agreement. Compact execution and fallback SHALL be
+distinguishable before either can be qualified. Readback SHALL keep the
+same strict outcome validation and certificate identity rules.
+
 ## Persisted analyze results
 
 The command library SHALL read a persisted analyze document through the authoritative outcome and native child readers against the admitted invocation context before constructing its typed native result. Fresh analyze output SHALL use the same validation path. The reader SHALL retain typed terminal and time-bearing facts for downstream policy without deciding storage policy. The owner persistence carrier SHALL bind the complete canonical operation meaning beside the existing outcome document; the CLI outcome wire remains unchanged. The bounded writer and reader SHALL share one declared carrier and native validation path. A persisted form whose required proof or evidence cannot be reconstructed by the native reader SHALL return a typed unsupported-form refusal without rejecting the existing fresh command. Initial persisted coverage includes uncertified success, replay-checked value refutations, representable inconclusive records and deterministic resource-incomplete records; certified summary-only proofs and other unsupported evidence-bearing forms remain outside persisted coverage.
@@ -754,6 +809,8 @@ The Counter fixture is FR-620's.
 | FR-621-AC-50 | Native result accounting exposes the exact alternate tool name and version when the selected linked SMT item starts a Z3 query. A checked proof, a disagreement, caller cancellation, caller deadline and backend expiry retain it when the alternate query started. A pre-launch refusal omits it. An otherwise supported stored result reads back with the same typed observation through the freshly admitted linked route with both executables unavailable, with the original basis, certification and primary evidence checks intact. Omitted older values remain absent. A null, positional array, extra or missing member, empty version, another tool, wrong request, process provider, or disposition attribution refuses. An invalid required primary certificate still refuses with the member present. | Test |
 | FR-621-AC-51 | Rational and exact Decimal authored induction select `authored-induction-smt/2` and bind the distinct SHA-256 identities of both original handoff sidecars. Matching scope and query bytes reach the existing checker in live settlement and offline readback. Unknown versions, integer evidence carried as `/2`, exact evidence carried as `/1`, and extra, duplicate or missing scope members refuse. Omitting either supplied sidecar, swapping the pair, or replacing either file with different bytes refuses before proof credit, including when replacement bytes decode to equivalent rows. A mismatched carried query refuses, and a paired proof with an unchecked command retains `Unverifiable`. Only two independently verified parts can authorize certification. One-below cumulative proof byte or edge limits and original sidecar-admission exhaustion retain their typed stop. The integer `/1` round-trip retains its byte encoding. | Test |
 | FR-621-AC-52 | When `emit.use_location_storage` denies the first source declaration node-text reservation while an item's held graph is being emitted, that item settles as a disposition with the original `stage_limit_exceeded` catalog/detail and an incomplete `stopped` cause carrying the full FR-286 stop plus `producer_locus: {type: "source_declaration", index: "0"}` for the first fact. The record carries `producer_stop: "source-use"`; on the 64-bit fixture, storage bound 63 refuses the first 64-byte render reservation with `needed` 64, and the record preserves the disposition settlement owner. The reader validates the producer identity, stop, locus kind and catalog as one typed pair: only `emit.use_location_storage` admits `source_declaration` or `composite_alias`, while `emit.use_location_steps` admits neither. It rejects the locus attached to `limit-reached` or an unrelated stop. Legacy source-use records without `producer_stop` are recognized only by the typed source-use setting and catalog fields, not the diagnostic reason string; a recognized legacy disposition with a missing cause is rejected. Producer-locus wire also admits `composite_alias` for a failed retained composite-alias declaration in its input order; it never labels that position as a root model alias. | Inspection; Readback |
+| FR-621-AC-53 | A real analyze request emits a native closure sidecar after independent acceptance. A fresh source-backed request with producer execution unavailable accepts the same sidecar through the ordinary writer. The sidecar binds the original resolved meaning and contains each carried row's exact canonical octets and multiplicity. A legacy request writes the previous outcome bytes and has no sidecar. An existing destination, incomplete write, budget refusal or terminal cancellation publishes no partial sidecar or successful sidecar receipt. | Test |
+| FR-621-AC-54 | An unknown sidecar version, missing, duplicate or additional member, noncanonical key, changed meaning digest, and forged or missing closure state refuse or reject at the applicable typed boundary. Exercise exact and one-below input bytes, state admission and transition limits, denied proof storage, first typed cancellation, and producer-free recheck of genuine evidence. The ordinary result writer and strict reader retain certification and the executed checker route without deriving credit from a requested route or caller marker. | Test |
 
 ## Dependencies
 

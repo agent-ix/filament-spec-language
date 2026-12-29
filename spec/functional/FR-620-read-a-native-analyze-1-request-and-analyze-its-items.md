@@ -111,8 +111,9 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
 - An item that carries `temporal.fairness` refuses the whole request the same
   way. The fairness set of a temporal item is the resolved fairness of its
   checked clause; the source is its one authority.
-- The analyze reader reads only `native-analyze/1`, and the run and compile
-  readers do not read it. A format a reader does not read, and missing
+- The analyze reader reads `native-analyze/1` and the explicit closure
+  envelope below. The run and compile readers do not read either. A format a
+  reader does not read, and missing
   request members, are refused as
   [FR-1047](FR-1047-name-every-request-defect-and-return-a-request-example.md)
   states.
@@ -220,6 +221,66 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   retain a finite deadline; only an explicitly trusted local run may select
   `DeadlineSupply::Unbounded`.
 
+### Native EN-1 closure requests
+
+`native-analyze-closure/1` SHALL be a closed document with `format`,
+`request` and `closure`. `request` is the ordinary `native-analyze/1`
+request object, with the same member rules and resolution, held intact.
+`closure` SHALL be a closed object with `mode` (`emit` or `check`),
+`artifact` (a closed object with the one nonempty `file` path), `checker`
+(`ordinary`, `compact` or `auto`) and optional `check_limits`.
+An ordinary `native-analyze/1` request SHALL retain its existing admission
+and SHALL refuse an added `closure` member. The closure envelope SHALL use
+the ordinary analyze command, path resolution and outcome writer.
+
+Version 1 admits one explicitly selected, source-backed exact EN-1 safety
+item with one resolved instance whose proof form, when proved, is the
+native FR-338 closure certificate. Resolve
+the original source, subject, item, original limits and provider selection
+through the ordinary admitted analyze boundary. Refuse a request outside
+the version's admitted fragment before starting a producer or supplying
+proof bytes to a checker. The checker route is a choice of S6a
+representation outside the original request meaning. `ordinary` and
+`compact` require the named route. An unavailable required route refuses
+with the existing typed unsupported-capability disposition. `auto` uses
+only an admitted route and records the actual route and any fallback.
+Neither selection nor fallback may erase an observed refusal, a stop or a
+failed certificate check. Version 1's sidecar format in FR-621 does not
+admit compact wire ranks or product coordinates.
+
+After resolving the original request, the command SHALL derive its complete
+canonical request-meaning digest by the existing bounded recovery-meaning
+digest operation. The original request supplies every value in that
+meaning, including admitted source and dependency bytes, logical input
+identities, item and provider selections, and original effective options.
+The wrapper mode, artifact path, checker route and optional check ceilings
+are outside that meaning. The digest binds the supplied closure to the
+resolved request. The checker SHALL still reconstruct the original subject
+and claim and independently check the closure.
+
+`check_limits` SHALL admit only `input_bytes`, `check_states` and
+`check_transitions`, each a JSON integer from 1 to 2^53 - 1. `input_bytes`
+tightens sidecar input admission under the existing certificate byte and
+dependent intake ceilings. `check_states` and `check_transitions` tighten
+the corresponding counters of the resolved `ModelCheckLimits` at the
+checker. For each ceiling the effective bound SHALL be the minimum of the
+supplied override, the original effective bound and the admitted host
+bound. An absent override supplies no further restriction. The original
+subject options, proof semantics, deadline and all other logical limits
+remain in force. The wrapper shares the ordinary request's cancellation
+handle and terminal cancellation rule. Missing required members, duplicate
+or unknown envelope members, a malformed artifact path, and wrong types or
+out-of-range ceilings are request-stage `invalid-request` at the relevant
+member.
+
+In `emit` mode the artifact is an output owned by the command. In `check`
+mode its bytes count as a dependent input under FR-026 and FR-624. The
+command SHALL finish request, source and route admission before
+entering the appropriate producer or checker path. In `check` mode it
+SHALL perform the independent check through the ordinary outcome writer
+with producer execution unavailable and unreachable, including during
+refusal, resource exhaustion, cancellation and terminal settlement.
+
 ### Engines
 
 - `Engines::fsl()` SHALL hold every layer-A engine `fsl-analyze` builds, each
@@ -281,6 +342,8 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-19 | Before execution the boundary exposes selected admitted provider descriptors and canonical operation meaning bound to actual package/dependency content and logical identities; copying physical intake paths alone preserves that meaning, while content, logical identity, selection or effective option changes alter it. No second registry admission occurs. | Test |
 | FR-620-AC-20 | A validated typed hit finishes through the same source owner without engine execution; a miss executes once. Identity admission refusals occur before the boundary. Caller faults remain typed outside the operation result. | Test |
 | FR-620-AC-21 | Cancellation or deadline observed before admission, at boundary entry or before finishing a hit, with the request decoded, settles each open item `incomplete` with that cause and exit 22; intake, native preparation and output limits do not reset at the boundary. | Test |
+| FR-620-AC-23 | Admit a closed native closure envelope for one source-backed exact EN-1 safety item. Moving an input or artifact file without changing original admitted meaning preserves its binding. Changing a logical identity, input bytes, selected occurrence, effective original option or admitted provider changes it. Wrapper mode, artifact path, checker route and tighter check ceilings are outside the original meaning. Old analyze requests retain their admission and refuse `closure` as an unknown member. | Test |
+| FR-620-AC-24 | Reject missing required, duplicate, unknown or ill-typed wrapper members, and unsupported source, item, checker or instance forms at the owning boundary. Enforce each optional check ceiling only as a tightening of the original and host bound. With the producer disabled, `check` never starts it, including when the task refuses, consumes its exact limit or is cancelled at terminal settlement. | Test |
 
 ## Dependencies
 
