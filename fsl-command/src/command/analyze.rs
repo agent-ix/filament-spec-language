@@ -2098,6 +2098,123 @@ fn analyze_run_result(settled: SettledRun, sources: crate::Sources) -> RunResult
     }
 }
 
+/// An ordinary analyze request opened before process provider setup. Execution
+/// uses this same bounded document and deadline.
+pub struct OpenedProcessAnalyze<'a> {
+    path: &'a Path,
+    bytes: Vec<u8>,
+    request: wire::AnalyzeRequest,
+    limits: RunLimits,
+    caller: &'a CommandLimits,
+    cancel: &'a Cancel,
+    deadline: deadline::RouteDeadline<'a>,
+}
+
+/// Open an ordinary analyze request before a host starts process providers.
+/// Native closure requests require the linked registry.
+///
+/// # Errors
+/// Returns the original bounded intake or wire refusal, or an unsupported
+/// closure request, before the host can start a provider.
+#[implements("FR-620-AC-23", "FR-620-AC-24")]
+pub fn preflight_process_analyze<'a>(
+    path: &'a Path,
+    limits: RunLimits,
+    caller: &'a CommandLimits,
+    cancel: &'a Cancel,
+) -> std::result::Result<OpenedProcessAnalyze<'a>, Box<RunError>> {
+    let operation = fsl_replay::Operation::Analyze;
+    let refusal = |cause| RunError::unlocated(operation, cause);
+    caller
+        .require(super::limits::LimitedOperation::Analyze)
+        .map_err(|mismatch| refusal(invalid("limits", mismatch.to_string())))?;
+    let deadline = deadline::RouteDeadline::start(
+        cancel,
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
+    );
+    let bytes = super::read_request(
+        operation,
+        path,
+        limits.request_bytes,
+        &request_cancel(cancel),
+    )
+    .map_err(|cause| match super::poll_input_cancel(cancel, path) {
+        Ok(()) => cause,
+        Err(stop) => refusal(stop),
+    })?;
+    super::runtime_sources::validate_bytes(&bytes).map_err(refusal)?;
+    deadline.shorten(deadline::request_milliseconds(&bytes).map_err(refusal)?);
+    let DecodedAnalyzeRequest {
+        request, closure, ..
+    } = decode_parts(&bytes, super::request_shape::Family::Analyze).map_err(refusal)?;
+    if closure.is_some() {
+        return Err(refusal(closure_unsupported(
+            " outside the linked engine inventory".to_owned(),
+        )));
+    }
+    Ok(OpenedProcessAnalyze {
+        path,
+        bytes,
+        request,
+        limits,
+        caller,
+        cancel,
+        deadline,
+    })
+}
+
+impl OpenedProcessAnalyze<'_> {
+    /// Analyze the original opened request using the admitted provider inventory.
+    ///
+    /// # Errors
+    /// Preserves the normal analyze intake and execution refusals.
+    pub fn execute(
+        self,
+        negotiate: &mut dyn Negotiate,
+        providers: Vec<Engine>,
+        options: &ProviderOptions,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        let Self {
+            path,
+            bytes,
+            request,
+            limits,
+            caller,
+            cancel,
+            deadline,
+        } = self;
+        let directory = path.parent().unwrap_or(Path::new("."));
+        let registered = providers.clone();
+        deadline.run(|deadline| {
+            run_open_analyze(
+                OpenAnalyzeInput {
+                    directory,
+                    bytes: &bytes,
+                    limits,
+                    caller,
+                    cancel,
+                    deadline,
+                },
+                Some(request),
+                negotiate,
+                providers,
+                options,
+                None,
+                None,
+                None,
+                |execution| execution.execute(),
+                |bytes, cause, ledger| {
+                    settle_unadmitted_analyze(
+                        bytes, cause, ledger, registered, options, caller, cancel,
+                    )
+                    .map(Ok)
+                },
+            )
+            .map_err(|cause| RunError::unlocated(fsl_replay::Operation::Analyze, cause))?
+        })
+    }
+}
+
 /// Admit one analyze command and visit its selected operation before execution.
 ///
 /// The callback runs within the original intake and source lifetime. Its result
@@ -2212,110 +2329,162 @@ fn with_analyze_execution_or<R>(
                 limits.request_bytes,
                 cancel,
                 |directory, bytes| {
-                    let ledger = SettledLedger::default();
-                    let run = || -> Result<R> {
-                        deadline.shorten(deadline::request_milliseconds(bytes)?);
-                        let bounds =
-                            route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let family = super::request_shape::Family::Analyze;
-                        let decoded = decode_parts(bytes, family)?;
-                        let closure = match decoded.closure {
-                            Some(closure) => {
-                                let visit = closure_visit.ok_or_else(|| {
-                                    invalid(
-                                        "closure",
-                                        "the caller needs a dedicated closure continuation",
-                                    )
-                                })?;
-                                require_closure_request(
-                                    &decoded.request,
-                                    &closure,
-                                    &providers,
-                                    options,
-                                )?;
-                                Some((closure, visit))
-                            }
-                            None => None,
-                        };
-                        let readout = admit_decoded_request(
+                    run_open_analyze(
+                        OpenAnalyzeInput {
                             directory,
                             bytes,
-                            decoded.request,
                             limits,
                             caller,
-                            family,
-                            &route_exec(&bounds),
-                            None,
-                        )?;
-                        drop(intake);
-                        let preparation = AnalyzePhase::Preparation.begin(phases);
-                        if let Some((closure, visit)) = closure {
-                            let Readout::Source(input, mut intake) = readout else {
-                                return Err(RunCause::AnalyzeFault);
-                            };
-                            return run_input_with_intake(
-                                &mut intake,
-                                *input,
-                                caller,
-                                negotiate,
-                                providers,
-                                options,
-                                cancel,
-                                deadline,
-                                fsl_replay::Operation::Analyze,
-                                &ledger,
-                                |execution, intake| {
-                                    drop(preparation);
-                                    visit(
-                                        execution,
-                                        ClosureInput {
-                                            intake,
-                                            request: closure,
-                                            ledger: &ledger,
-                                            poll_deadline: &|checkpoint| {
-                                                deadline.poll_at(checkpoint)
-                                            },
-                                        },
-                                    )
-                                },
-                            );
-                        }
-                        let visit = move |execution: AnalyzeExecution<'_>| {
-                            drop(preparation);
-                            visit(execution)
-                        };
-                        match readout {
-                            Readout::Source(input, mut intake) => run_input_with(
-                                &mut intake,
-                                *input,
-                                caller,
-                                negotiate,
-                                providers,
-                                options,
-                                cancel,
-                                deadline,
-                                fsl_replay::Operation::Analyze,
-                                &ledger,
-                                visit,
-                            ),
-                            Readout::Package(selection) => run_package_with(
-                                *selection,
-                                negotiate,
-                                providers,
-                                options,
-                                cancel,
-                                deadline,
-                                fsl_replay::Operation::Analyze,
-                                &ledger,
-                                visit,
-                            ),
-                        }
-                    };
-                    run().or_else(|cause| unadmitted(bytes, cause, &ledger))
+                            cancel,
+                            deadline,
+                        },
+                        None,
+                        negotiate,
+                        providers,
+                        options,
+                        phases,
+                        intake,
+                        closure_visit,
+                        visit,
+                        unadmitted,
+                    )
                 },
             )
         },
     )
+}
+
+struct OpenAnalyzeInput<'a> {
+    directory: &'a Path,
+    bytes: &'a [u8],
+    limits: RunLimits,
+    caller: &'a CommandLimits,
+    cancel: &'a Cancel,
+    deadline: &'a deadline::RouteDeadline<'a>,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Run the bounded document under its admitted caller, provider, and timing owners."
+)]
+fn run_open_analyze<R>(
+    input: OpenAnalyzeInput<'_>,
+    request: Option<wire::AnalyzeRequest>,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    phases: Option<AnalyzePhaseObserver<'_>>,
+    intake: Option<fsl_analyze::analyze::AnalyzePhaseInterval<'_>>,
+    closure_visit: Option<fn(AnalyzeExecution<'_>, ClosureInput<'_, '_>) -> R>,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+    unadmitted: impl FnOnce(&[u8], RunCause, &SettledLedger) -> Result<R>,
+) -> Result<R> {
+    let OpenAnalyzeInput {
+        directory,
+        bytes,
+        limits,
+        caller,
+        cancel,
+        deadline,
+    } = input;
+    let ledger = SettledLedger::default();
+    let run = || -> Result<R> {
+        deadline.shorten(deadline::request_milliseconds(bytes)?);
+        let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+        let family = super::request_shape::Family::Analyze;
+        let (request, closure) = match request {
+            Some(request) => (request, None),
+            None => {
+                let decoded = decode_parts(bytes, family)?;
+                (decoded.request, decoded.closure)
+            }
+        };
+        let closure = match closure {
+            Some(closure) => {
+                let visit = closure_visit.ok_or_else(|| {
+                    invalid(
+                        "closure",
+                        "the caller needs a dedicated closure continuation",
+                    )
+                })?;
+                require_closure_request(&request, &closure, &providers, options)?;
+                Some((closure, visit))
+            }
+            None => None,
+        };
+        let readout = admit_decoded_request(
+            directory,
+            bytes,
+            request,
+            limits,
+            caller,
+            family,
+            &route_exec(&bounds),
+            None,
+        )?;
+        drop(intake);
+        let preparation = AnalyzePhase::Preparation.begin(phases);
+        if let Some((closure, visit)) = closure {
+            let Readout::Source(input, mut intake) = readout else {
+                return Err(RunCause::AnalyzeFault);
+            };
+            return run_input_with_intake(
+                &mut intake,
+                *input,
+                caller,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                deadline,
+                fsl_replay::Operation::Analyze,
+                &ledger,
+                |execution, intake| {
+                    drop(preparation);
+                    visit(
+                        execution,
+                        ClosureInput {
+                            intake,
+                            request: closure,
+                            ledger: &ledger,
+                            poll_deadline: &|checkpoint| deadline.poll_at(checkpoint),
+                        },
+                    )
+                },
+            );
+        }
+        let visit = move |execution: AnalyzeExecution<'_>| {
+            drop(preparation);
+            visit(execution)
+        };
+        match readout {
+            Readout::Source(input, mut intake) => run_input_with(
+                &mut intake,
+                *input,
+                caller,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                deadline,
+                fsl_replay::Operation::Analyze,
+                &ledger,
+                visit,
+            ),
+            Readout::Package(selection) => run_package_with(
+                *selection,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                deadline,
+                fsl_replay::Operation::Analyze,
+                &ledger,
+                visit,
+            ),
+        }
+    };
+    run().or_else(|cause| unadmitted(bytes, cause, &ledger))
 }
 
 /// The scoped command execution over its original admitted source owners.
@@ -2457,7 +2626,7 @@ impl<'a> AnalyzeExecution<'a> {
                         exec.bounds(),
                         &storage,
                     )
-                    .map_err(|cause| closure_artifact_cause(cause, &exec))?;
+                    .map_err(closure_artifact_cause)?;
                     super::output_file::write_new_file_cancellable(
                         &path,
                         encoded.as_bytes(),
@@ -2495,7 +2664,7 @@ impl<'a> AnalyzeExecution<'a> {
             exec.bounds(),
             &storage,
         )
-        .map_err(|cause| closure_artifact_cause(cause, &exec))?;
+        .map_err(closure_artifact_cause)?;
         let (_, execute) = self
             .admitted
             .into_supplied_observable_parts()
@@ -3226,17 +3395,20 @@ fn closure_artifact_limit(setting: fsl_foundation::Setting, bound: u64) -> RunCa
     }
 }
 
-fn closure_artifact_cause(
-    cause: closure_artifact::ArtifactError,
-    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
-) -> RunCause {
+fn closure_artifact_cause(cause: closure_artifact::ArtifactError) -> RunCause {
     use closure_artifact::ArtifactError;
     use fsl_foundation::Setting;
     use fsl_replay_base::result::CauseCodecError;
 
     match cause {
         ArtifactError::Stopped(stop) | ArtifactError::Authority(CauseCodecError::Stopped(stop)) => {
-            super::ctx_stop(exec, stop)
+            super::stop_cause(stop, |stop| {
+                fsl_foundation::stop_record::StopRecord::from_kernel(
+                    stop,
+                    Setting::CertificateCheckMaxWorkingBytes.name(),
+                )
+                .map(Box::new)
+            })
         }
         ArtifactError::Rows { limit } => {
             closure_artifact_limit(Setting::ModelCheckMaxStates, limit)

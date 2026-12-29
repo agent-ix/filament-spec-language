@@ -50,7 +50,7 @@ use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats,
 };
-use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
+use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProofCertificate};
 #[cfg(test)]
 use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_base::proof_result::{
@@ -879,13 +879,7 @@ pub fn settle_model_check_retaining_accepted_closure(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
-) -> Result<
-    (
-        ModelCheckRecord,
-        Option<fsl_replay_base::model_check::outcome::ClosureCertificate>,
-    ),
-    ModelCheckSettlementError,
-> {
+) -> Result<(ModelCheckRecord, Option<ClosureCertificate>), ModelCheckSettlementError> {
     let mut checker_limits = *request.limits;
     checker_limits.limits.max_states = checker_limits
         .limits
@@ -963,7 +957,7 @@ pub fn settle_supplied_model_closure(
     certificate: &CertificateRequest<'_>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     limits: &ModelCheckLimits,
-    closure: &fsl_replay_base::model_check::outcome::ClosureCertificate,
+    closure: &ClosureCertificate,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
@@ -1007,16 +1001,16 @@ fn check_model_closure_row(
     request: &CertificateRequest<'_>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     limits: &ModelCheckLimits,
-    closure: &fsl_replay_base::model_check::outcome::ClosureCertificate,
+    closure: &ClosureCertificate,
     observe: Option<&dyn Fn(std::time::Duration)>,
     ctx: &mut EvalContext<'_>,
-    supplied: bool,
+    strict_native: bool,
 ) -> Result<Row, ModelCheckSettlementError> {
     let prepared = prepare_model_certificate(request, clocks, ctx)?;
     let selected = prepared.as_ref().unwrap_or(request);
     row_of_check(
         observe_check(observe, || {
-            if supplied {
+            if strict_native {
                 check_supplied_native_closure(selected, closure, limits, ctx)
             } else {
                 check_closure(selected, closure, limits, ctx)
@@ -1129,7 +1123,7 @@ fn settle_model_check_product(
                 closure,
                 observe,
                 ctx,
-                false,
+                checker_limits.is_some(),
             ),
             ProofCertificate::Component(components) => {
                 let prepared = prepare_model_certificate(certificate, clocks, ctx)?;

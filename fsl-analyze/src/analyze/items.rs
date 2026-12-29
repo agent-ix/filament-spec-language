@@ -176,10 +176,10 @@ pub(super) fn run_model_item(
     run_model_item_with_closure(index, family, item, None)
 }
 
-pub(super) fn run_model_item_with_closure<'item>(
+pub(super) fn run_model_item_with_closure<'source: 'item, 'item>(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
-    mut item: ModelItem<'item>,
+    mut item: ModelItem<'source>,
     closure: Option<(NativeClosureOperation<'item>, ModelCheckLimits)>,
 ) -> AnalyzeItem<'item> {
     // FR-315, FR-338: the certificate request records the encoding limits of
