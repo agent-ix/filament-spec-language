@@ -2294,6 +2294,9 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         ]
     );
 
+    // The progress checkpoint callback runs after canonical timestamp order
+    // and sample-reference replacement have been applied. Cancellation here
+    // therefore checks rollback of the reference-only undo journal too.
     assert!(matches!(
         failed.assert_progress_with_checkpoint(progress(3), &cancel, &|| {
             cancel.cancel(Deadline)

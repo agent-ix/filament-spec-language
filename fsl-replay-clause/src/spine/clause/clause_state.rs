@@ -505,42 +505,6 @@ fn fingerprint_refusal(failure: super::temporal::SampleFingerprintFailure) -> Cl
     }
 }
 
-#[implements("FR-501-AC-21", "FR-643-AC-29")]
-fn clone_seen_with_reference(source: &Seen, reference: DocumentRef) -> Result<Seen, ClauseRefusal> {
-    let order_key = source
-        .order_key
-        .as_ref()
-        .map(|key| {
-            Ok(TimestampedOrderKey {
-                authority: fallible_clone_text(&key.authority)?,
-                key: key.key,
-            })
-        })
-        .transpose()?;
-    let mut absent = Vec::new();
-    let requested = source
-        .absent
-        .len()
-        .saturating_mul(std::mem::size_of::<u64>());
-    absent
-        .try_reserve_exact(source.absent.len())
-        .map_err(|_| allocation_refusal(requested))?;
-    absent.extend_from_slice(&source.absent);
-    let fingerprint = source
-        .fingerprint
-        .as_deref()
-        .map(fallible_clone_text)
-        .transpose()?;
-    Ok(Seen {
-        slot: source.slot,
-        fingerprint,
-        reference,
-        stamp: source.stamp,
-        order_key,
-        absent,
-    })
-}
-
 fn journal_refusal(error: fsl_replay_base::transactions::JournalError) -> ClauseRefusal {
     match error {
         fsl_replay_base::transactions::JournalError::Allocation {
@@ -725,6 +689,9 @@ pub struct ClauseMark {
     text_journal: fsl_replay_base::transactions::VecJournal<(u64, String)>,
     /// Reversible in-place ordering and append edits for the seen positions.
     seen_journal: fsl_replay_base::transactions::VecJournal<Seen>,
+    /// Previous document references for canonicalized seen rows. These are
+    /// restored before `seen_journal` reverses the row permutation.
+    seen_reference_journal: Vec<(usize, DocumentRef)>,
     /// Reversible tape ordering and replacements for this transaction.
     tape_journal: fsl_eval::temporal::TapeJournal,
     /// Inverse edits to the stable pending-tail index.
@@ -1368,6 +1335,7 @@ impl<'a> ClauseState<'a> {
             first_undefined: self.first_undefined.clone(),
             text_journal: fsl_replay_base::transactions::VecJournal::new(self.texts.as_slice()),
             seen_journal: fsl_replay_base::transactions::VecJournal::new(&self.seen),
+            seen_reference_journal: Vec::new(),
             tape_journal: fsl_eval::temporal::TapeJournal::new(&self.tape),
             pending_order_journal: fsl_replay_base::transactions::VecJournal::new(
                 &self.pending_order,
@@ -1431,6 +1399,16 @@ impl<'a> ClauseState<'a> {
                     .tape
                     .swap_positions(tape_from, length, &[(left, right)]);
                 debug_assert!(result.is_ok());
+            }
+        }
+        // Canonicalization changes references after applying the seen/tape
+        // permutation. Restore those references in canonical coordinates
+        // first, then let the journal move the rows back to arrival order.
+        for (at, reference) in mark.seen_reference_journal.drain(..).rev() {
+            if let Some(position) = self.seen.get_mut(at) {
+                position.reference = reference;
+            } else {
+                debug_assert!(false, "reference undo index remains in seen rows");
             }
         }
         mark.seen_journal.rollback(&mut self.seen);
@@ -4322,20 +4300,16 @@ impl<'a> ClauseState<'a> {
                 {
                     continue;
                 }
-                if self.pending_identity
-                    && indexed_sample(&position.reference)
-                        .is_some_and(|(index, fingerprint)| index == place && fingerprint.is_some())
-                {
-                    continue;
-                }
                 if position.fingerprint.is_none() {
                     return Err(refusal::fault("timestamped-sample-fingerprint-is-cached"));
                 }
                 replacement_count = replacement_count.saturating_add(1);
             }
-            mark.seen_journal
-                .reserve_edits(replacement_count)
-                .map_err(journal_refusal)?;
+            let reference_undo_bytes = replacement_count
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
+            mark.seen_reference_journal
+                .try_reserve_exact(replacement_count)
+                .map_err(|_| allocation_refusal(reference_undo_bytes))?;
         }
         // Both journals reserve their inverse swaps before either vector is
         // touched. Their apply methods cannot allocate or fail.
@@ -4451,10 +4425,12 @@ impl<'a> ClauseState<'a> {
                     self.texts
                         .insert_journaled(&mut mark.text_journal, slot, text)?;
                 }
-                let replacement = clone_seen_with_reference(position, cited)?;
-                mark.seen_journal
-                    .replace(&mut self.seen, from + at, replacement)
-                    .map_err(journal_refusal)?;
+                let position = self
+                    .seen
+                    .get_mut(from + at)
+                    .ok_or_else(|| refusal::fault("canonical-sample-position-in-seen"))?;
+                let previous = std::mem::replace(&mut position.reference, cited);
+                mark.seen_reference_journal.push((from + at, previous));
             }
         }
         if self.reading == Reading::Snapshot {
@@ -6609,13 +6585,11 @@ mod tests {
             (0, "early-text".to_owned()),
             (1, "late-held-text".to_owned()),
         ]);
-        let replacement = clone_seen_with_reference(&positions[1], reference("canonical-0"))
-            .expect("the held sample reference is copied");
         // This is the order_covered path: the replacement's stable source
         // slot owns the retained text, even though it lands at index zero.
-        texts.insert(replacement.slot, "late-held-text".to_owned());
+        texts.insert(positions[1].slot, "late-held-text".to_owned());
         positions.swap(0, 1);
-        positions[0] = replacement;
+        positions[0].reference = reference("canonical-0");
         let mapped = logical_map_entries(&texts, positions.iter(), 0);
         let mapped = mapped
             .iter()
