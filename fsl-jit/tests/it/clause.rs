@@ -1488,7 +1488,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     }
 
     let guarded = orders_package_with_population_bound_and_home_option(
-        "present(self.home) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+        "present(self.home) implies forall(x in sequence[0, deref(value(self.home)).level, deref(value(self.home)).level]: x < 1)",
         &["Pump", "Tank"],
         2,
         "",
