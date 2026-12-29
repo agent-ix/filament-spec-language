@@ -139,6 +139,12 @@ Provider work, dedicated subphases, and engine-internal subphases are not
 exposed by that boundary and remain unmeasured. Phase intervals can overlap;
 only measured disjoint intervals may be summed.
 
+The opt-in `run_observing_phases` entry uses the original Run path. The
+snapshot-lasso route records input intake, request preparation, clause
+compilation and admission, temporal evaluation, and result settlement. Other
+Run variants report only the owner boundaries they reach. `example-phases`
+times canonical serialization separately from the admitted command intervals.
+
 The pilot collector `fsl-bench-probe example-observation <system> <case>
 <examples-root>` is a one-off command-pipeline observation. Its timer starts at
 native request intake and ends after the native canonical outcome is
