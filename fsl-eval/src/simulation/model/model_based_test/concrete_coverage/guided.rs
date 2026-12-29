@@ -74,7 +74,7 @@ pub struct GuidedModelSuite {
     /// Selected cases in fixed logical window order.
     pub selected: Vec<GuidedCoverageCase>,
     /// Selected native traces for the ordinary model-test oracle.
-    pub(super) selected_models: Vec<ModelTrace>,
+    pub(in crate::simulation::model::model_based_test) selected_models: Vec<ModelTrace>,
     /// Typed interruption, with earlier windows retained.
     pub stopped: Option<GuidedSuiteStop>,
     /// Scratch diagnostics, separate from admitted coverage.
@@ -487,12 +487,11 @@ fn select_window<'s, 'a>(
         return Err(GuidedSuiteStop::InconsistentCase(best.score.ordinal));
     };
     let effects_started = measure_timings.then(Instant::now);
-    super::super::finish_selected_model_sample(system, view, trace, None, ctx).map_err(
-        |cause| GuidedSuiteStop::Replay {
+    let model = super::super::finish_selected_model_sample(system, view, trace, None, ctx)
+        .map_err(|cause| GuidedSuiteStop::Replay {
             ordinal: best.score.ordinal,
             cause: Box::new(cause),
-        },
-    )?;
+        })?;
     if let Some(started) = effects_started {
         timings.effects += started.elapsed();
     }

@@ -73,9 +73,9 @@ use super::{
 use super::{
     AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
 };
-use super::{BoundedCoverageError, GuidedModelSuite, GuidedSuiteRequest};
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
+use crate::simulation::NotSimulated;
 use crate::value::{expression_locus, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 
