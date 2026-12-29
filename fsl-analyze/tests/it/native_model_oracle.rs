@@ -1212,17 +1212,18 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         }
     }
 
-    let mut invariant_events = 0;
+    let mut event_order = Vec::new();
     let mut candidates = Vec::new();
     for event in events {
         match event {
             fsl_eval::simulation::NativeExpansionPageEvent::Invariant(outcome) => {
+                event_order.push("invariant");
                 assert_eq!(outcome.invariant, 0);
                 assert_eq!(outcome.object, Some(0));
                 assert!(!outcome.violated);
-                invariant_events += 1;
             }
             fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
+                event_order.push("candidate");
                 assert!(candidate
                     .model
                     .operations
@@ -1236,6 +1237,8 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                 );
                 assert!(candidate.post_state.is_some());
                 assert_eq!(candidate.writes.len(), 1);
+                assert_eq!(candidate.writes[0].object, 0);
+                assert_eq!(candidate.writes[0].field, 0);
                 assert_eq!(candidate.parent, NativeParentOrdinal(41));
                 assert_eq!(candidate.global_ordinal.0, 700 + candidate.ordinal.0);
                 assert!(candidate.transition_key.is_some());
@@ -1244,8 +1247,9 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         }
     }
     assert_eq!(
-        invariant_events, 1,
-        "the invariant is in the ordered event stream"
+        event_order,
+        ["invariant", "candidate", "candidate"],
+        "the invariant prelude and both candidate events retain their order"
     );
     assert_eq!(
         candidates.len(),
