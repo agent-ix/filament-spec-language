@@ -17,6 +17,8 @@ const SOURCE_PATH: &str = "rules/fairness/one-served.fsl";
 const ORIGINAL_RULE: &str = "fair weak each Mutex::Lock::acquire;";
 const EDITED_RULE: &str = "fair strong each Mutex::Lock::acquire;";
 const STRONG_ORACLE: &str = "expected/analyze-served-strong-each.json";
+const MAX_TRACKED_FILES: usize = 256;
+const MAX_TRACKED_BYTES: usize = 4 * 1024 * 1024;
 
 /// One ordinary Analyze run before and after a precise source edit.
 ///
@@ -46,7 +48,9 @@ pub struct EditReplayWorkflow {
     /// Ordinary Analyze observation after the source edit.
     pub edited: Diagnostic,
     /// Returned counterexample witnesses from the original Analyze result.
-    pub original_replay: Metric<Vec<ReturnedWitness>>,
+    pub original_witnesses: Metric<Vec<ReturnedWitness>>,
+    /// Explicit successful replay receipts from original Analyze items.
+    pub original_replay: Metric<Vec<ReplayReceipt>>,
     /// Comparison against the published strong-fairness expected document.
     pub edited_oracle_comparison: Metric<SemanticOracleComparison>,
 }
@@ -81,6 +85,16 @@ pub struct ReturnedWitness {
     pub witness: serde_json::Value,
 }
 
+/// An explicit native replay receipt. Witness presence alone is not treated as
+/// proof that replay succeeded.
+#[derive(Debug, Serialize)]
+pub struct ReplayReceipt {
+    /// Original request item index, if present in the result.
+    pub request_index: Option<u64>,
+    /// The complete native replay receipt with `reproduced: true`.
+    pub replay: serde_json::Value,
+}
+
 /// Coarse semantic comparison with the published strong-fairness oracle.
 #[derive(Debug, Serialize)]
 pub struct SemanticOracleComparison {
@@ -92,10 +106,14 @@ pub struct SemanticOracleComparison {
     pub oracle_category: String,
     /// The oracle's first item terminal result.
     pub oracle_item_result: String,
+    /// Exact oracle result field, including any legacy fallback path.
+    pub oracle_result_field: String,
     /// Category produced by the edited native run.
     pub edited_category: String,
     /// First item terminal result produced by the edited native run.
     pub edited_item_result: String,
+    /// Exact edited result field, including any legacy fallback path.
+    pub edited_result_field: String,
     /// Whether both compared semantic fields match the published oracle.
     pub matches: bool,
 }
@@ -130,26 +148,10 @@ pub fn lock_weak_each_to_strong_each(
             examples_revision.trim()
         ));
     }
-    let status = git_output(
-        &examples_root,
-        &["status", "--porcelain", "--untracked-files=normal"],
-    )?;
-    if !status.trim().is_empty() {
-        return Err(
-            "examples checkout has working-tree changes; refusing an unpinned input".to_owned(),
-        );
-    }
-    let source_system = examples_root.join("examples").join(SYSTEM);
-    let source_system = source_system
-        .canonicalize()
-        .map_err(|error| format!("resolve published lock example: {error}"))?;
-    if !source_system.starts_with(&examples_root) {
-        return Err("published lock example escapes the examples checkout".to_owned());
-    }
     let scratch = tempfile::tempdir()
         .map_err(|error| format!("create edit/replay scratch directory: {error}"))?;
     let shadow_system = scratch.path().join("examples").join(SYSTEM);
-    copy_tree(&source_system, &shadow_system)?;
+    copy_tracked_system(&examples_root, expected_examples_revision, &shadow_system)?;
 
     let resolved = external_examples::resolve(scratch.path(), SYSTEM, CASE)?;
     if !matches!(resolved.command, external_examples::CommandKind::Analyze) {
@@ -184,13 +186,7 @@ pub fn lock_weak_each_to_strong_each(
         .map_err(|error| format!("write edited {SYSTEM}/{CASE} source: {error}"))?;
     let edited = example_phases::observe(scratch.path(), SYSTEM, CASE)?;
 
-    let oracle_path = shadow_system.join(STRONG_ORACLE);
-    let oracle_json: serde_json::Value = serde_json::from_slice(
-        &fs::read(&oracle_path)
-            .map_err(|error| format!("read published strong-fairness oracle: {error}"))?,
-    )
-    .map_err(|error| format!("decode published strong-fairness oracle: {error}"))?;
-    let edited_oracle_comparison = compare_semantics(&oracle_json, &edited)?;
+    let edited_oracle_comparison = compare_semantics(&shadow_system.join(STRONG_ORACLE), &edited);
 
     Ok(EditReplayWorkflow {
         schema: "fsl-bench/example-edit-replay",
@@ -211,36 +207,38 @@ pub fn lock_weak_each_to_strong_each(
             after: EDITED_RULE.to_owned(),
             edited_source_utf8,
         },
-        original_replay: returned_witnesses(&original),
+        original_witnesses: returned_witnesses(&original),
+        original_replay: replay_receipts(&original),
         original,
         edited,
         edited_oracle_comparison,
     })
 }
 
-fn returned_witnesses(diagnostic: &Diagnostic) -> Metric<Vec<ReturnedWitness>> {
+fn observed_items(diagnostic: &Diagnostic) -> Result<Vec<serde_json::Value>, String> {
     let observation = match &diagnostic.outcome {
         Metric::Observed { value } => value,
         Metric::Unavailable { reason }
         | Metric::NotMeasured { reason }
         | Metric::NotApplicable { reason } => {
-            return Metric::Unavailable {
-                reason: format!("native outcome was not observed: {reason}"),
-            };
+            return Err(format!("native outcome was not observed: {reason}"));
         }
     };
-    let parsed: serde_json::Value = match serde_json::from_str(&observation.native_outcome_json) {
-        Ok(value) => value,
-        Err(error) => {
-            return Metric::Unavailable {
-                reason: format!("canonical native outcome could not be inspected: {error}"),
-            };
+    let parsed: serde_json::Value = serde_json::from_str(&observation.native_outcome_json)
+        .map_err(|error| format!("canonical native outcome could not be inspected: {error}"))?;
+    let items = parsed
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "native outcome has no item list".to_owned())?;
+    Ok(items.clone())
+}
+
+fn returned_witnesses(diagnostic: &Diagnostic) -> Metric<Vec<ReturnedWitness>> {
+    let items = match observed_items(diagnostic) {
+        Ok(items) => items,
+        Err(reason) => {
+            return Metric::Unavailable { reason };
         }
-    };
-    let Some(items) = parsed.get("items").and_then(serde_json::Value::as_array) else {
-        return Metric::NotApplicable {
-            reason: "native outcome has no item list".to_owned(),
-        };
     };
     let witnesses = items
         .iter()
@@ -263,65 +261,125 @@ fn returned_witnesses(diagnostic: &Diagnostic) -> Metric<Vec<ReturnedWitness>> {
     }
 }
 
-fn compare_semantics(
-    oracle: &serde_json::Value,
-    edited: &Diagnostic,
-) -> Result<Metric<SemanticOracleComparison>, String> {
-    let observation = match &edited.outcome {
+fn replay_receipts(diagnostic: &Diagnostic) -> Metric<Vec<ReplayReceipt>> {
+    let items = match observed_items(diagnostic) {
+        Ok(items) => items,
+        Err(reason) => {
+            return Metric::Unavailable { reason };
+        }
+    };
+    let receipts = items
+        .iter()
+        .filter_map(|item| {
+            let replay = item.get("replay")?;
+            (replay
+                .get("reproduced")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true))
+            .then(|| ReplayReceipt {
+                request_index: item
+                    .get("request_index")
+                    .and_then(serde_json::Value::as_u64),
+                replay: replay.clone(),
+            })
+        })
+        .collect::<Vec<_>>();
+    if receipts.is_empty() {
+        Metric::NotApplicable {
+            reason: "no item returned an explicit replay receipt with reproduced=true".to_owned(),
+        }
+    } else {
+        Metric::Observed { value: receipts }
+    }
+}
+
+fn compare_semantics(oracle_path: &Path, edited: &Diagnostic) -> Metric<SemanticOracleComparison> {
+    let oracle_bytes = match fs::read(oracle_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return Metric::Unavailable {
+                reason: format!("published strong-fairness oracle unavailable: {error}"),
+            };
+        }
+    };
+    let oracle: serde_json::Value = match serde_json::from_slice(&oracle_bytes) {
+        Ok(value) => value,
+        Err(error) => {
+            return Metric::Unavailable {
+                reason: format!("published strong-fairness oracle is invalid JSON: {error}"),
+            };
+        }
+    };
+    let edited_observation = match &edited.outcome {
         Metric::Observed { value } => value,
         Metric::Unavailable { reason }
         | Metric::NotMeasured { reason }
         | Metric::NotApplicable { reason } => {
-            return Ok(Metric::Unavailable {
+            return Metric::Unavailable {
                 reason: format!("edited native outcome was not observed: {reason}"),
-            });
+            };
         }
     };
-    let edited_json: serde_json::Value = serde_json::from_str(&observation.native_outcome_json)
-        .map_err(|error| format!("decode edited canonical native result: {error}"))?;
+    let edited_json: serde_json::Value =
+        match serde_json::from_str(&edited_observation.native_outcome_json) {
+            Ok(value) => value,
+            Err(error) => {
+                return Metric::Unavailable {
+                    reason: format!("edited canonical native result is invalid JSON: {error}"),
+                };
+            }
+        };
     let Some(oracle_category) = oracle.get("category").and_then(serde_json::Value::as_str) else {
-        return Ok(Metric::Unavailable {
+        return Metric::Unavailable {
             reason: "published strong-fairness oracle lacks a category".to_owned(),
-        });
+        };
     };
-    let Some(oracle_item_result) = first_item_result(oracle) else {
-        return Ok(Metric::Unavailable {
+    let Some((oracle_item_result, oracle_result_field)) = first_item_result(&oracle) else {
+        return Metric::Unavailable {
             reason: "published strong-fairness oracle lacks a first item result".to_owned(),
-        });
+        };
     };
     let Some(edited_category) = edited_json
         .get("category")
         .and_then(serde_json::Value::as_str)
     else {
-        return Ok(Metric::Unavailable {
+        return Metric::Unavailable {
             reason: "edited native result lacks a category".to_owned(),
-        });
+        };
     };
-    let Some(edited_item_result) = first_item_result(&edited_json) else {
-        return Ok(Metric::Unavailable {
+    let Some((edited_item_result, edited_result_field)) = first_item_result(&edited_json) else {
+        return Metric::Unavailable {
             reason: "edited native result lacks a first item result".to_owned(),
-        });
+        };
     };
-    Ok(Metric::Observed {
+    Metric::Observed {
         value: SemanticOracleComparison {
             oracle_case: "lock/analyze-served-strong-each",
-            comparison_scope: "top-level category and first item result only",
+            comparison_scope: "top-level category and first item record result only",
             oracle_category: oracle_category.to_owned(),
             oracle_item_result: oracle_item_result.to_owned(),
+            oracle_result_field: oracle_result_field.to_owned(),
             edited_category: edited_category.to_owned(),
             edited_item_result: edited_item_result.to_owned(),
+            edited_result_field: edited_result_field.to_owned(),
             matches: oracle_category == edited_category && oracle_item_result == edited_item_result,
         },
-    })
+    }
 }
 
-fn first_item_result(value: &serde_json::Value) -> Option<&str> {
-    value
-        .get("items")?
-        .as_array()?
-        .first()?
-        .get("result")?
-        .as_str()
+fn first_item_result(value: &serde_json::Value) -> Option<(&str, &'static str)> {
+    let item = value.get("items")?.as_array()?.first()?;
+    if let Some(result) = item
+        .get("record")
+        .and_then(|record| record.get("result"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some((result, "items[0].record.result"))
+    } else {
+        item.get("result")
+            .and_then(serde_json::Value::as_str)
+            .map(|result| (result, "items[0].result (legacy fallback)"))
+    }
 }
 
 fn replace_unique(source: &str, before: &str, after: &str) -> Result<(String, usize), String> {
@@ -339,32 +397,89 @@ fn replace_unique(source: &str, before: &str, after: &str) -> Result<(String, us
     Ok((edited, byte_offset))
 }
 
-fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
-    fs::create_dir_all(destination)
-        .map_err(|error| format!("create shadow example directory: {error}"))?;
-    for entry in fs::read_dir(source).map_err(|error| format!("read example system: {error}"))? {
-        let entry = entry.map_err(|error| format!("read example system entry: {error}"))?;
-        let source_path = entry.path();
-        let destination_path = destination.join(entry.file_name());
-        let kind = entry
-            .file_type()
-            .map_err(|error| format!("inspect example system entry: {error}"))?;
-        if kind.is_dir() {
-            copy_tree(&source_path, &destination_path)?;
-        } else if kind.is_file() {
-            fs::copy(&source_path, &destination_path)
-                .map_err(|error| format!("copy example system file: {error}"))?;
-        } else {
+fn copy_tracked_system(root: &Path, revision: &str, destination: &Path) -> Result<(), String> {
+    let listing = git_bytes(
+        root,
+        &["ls-tree", "-r", "-l", "-z", revision, "--", "examples/lock"],
+    )?;
+    let records = listing
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .collect::<Vec<_>>();
+    if records.is_empty() {
+        return Err("pinned examples tree has no tracked lock files".to_owned());
+    }
+    if records.len() > MAX_TRACKED_FILES {
+        return Err(format!(
+            "pinned lock example has {} files; maximum is {MAX_TRACKED_FILES}",
+            records.len()
+        ));
+    }
+
+    let mut total_bytes = 0usize;
+    for record in records {
+        let record = std::str::from_utf8(record)
+            .map_err(|error| format!("decode tracked example path: {error}"))?;
+        let (metadata, path) = record
+            .split_once('\t')
+            .ok_or_else(|| "tracked example entry lacks a path separator".to_owned())?;
+        let mut fields = metadata.split_whitespace();
+        let mode = fields.next().unwrap_or_default();
+        let object_type = fields.next().unwrap_or_default();
+        let object_id = fields.next().unwrap_or_default();
+        let size = fields
+            .next()
+            .ok_or_else(|| "tracked example entry lacks a blob size".to_owned())?
+            .parse::<usize>()
+            .map_err(|error| format!("invalid tracked example blob size: {error}"))?;
+        if fields.next().is_some() || !matches!(mode, "100644" | "100755") || object_type != "blob"
+        {
             return Err(format!(
-                "unsupported non-file entry in example system: {}",
-                source_path.display()
+                "pinned lock entry is not a regular tracked blob: {path}"
             ));
         }
+        let relative = path
+            .strip_prefix("examples/lock/")
+            .ok_or_else(|| format!("tracked lock path is outside the system: {path}"))?;
+        if relative.is_empty()
+            || Path::new(relative)
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(format!(
+                "tracked lock path is not a safe relative path: {path}"
+            ));
+        }
+        total_bytes = total_bytes
+            .checked_add(size)
+            .ok_or_else(|| "tracked lock size overflow".to_owned())?;
+        if total_bytes > MAX_TRACKED_BYTES {
+            return Err(format!(
+                "pinned lock example exceeds {MAX_TRACKED_BYTES} tracked bytes"
+            ));
+        }
+        let bytes = git_bytes(root, &["cat-file", "blob", object_id])?;
+        if bytes.len() != size {
+            return Err(format!("tracked blob size differs from tree entry: {path}"));
+        }
+        let output_path = destination.join(relative);
+        let parent = output_path
+            .parent()
+            .ok_or_else(|| format!("tracked lock path has no parent: {path}"))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create shadow example directory: {error}"))?;
+        fs::write(output_path, bytes)
+            .map_err(|error| format!("write tracked shadow example: {error}"))?;
     }
     Ok(())
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
+    let bytes = git_bytes(root, args)?;
+    String::from_utf8(bytes).map_err(|error| format!("decode local examples Git identity: {error}"))
+}
+
+fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -377,12 +492,14 @@ fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
             output.status
         ));
     }
-    String::from_utf8(output.stdout)
-        .map_err(|error| format!("decode local examples Git identity: {error}"))
+    Ok(output.stdout)
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::external_examples::Observation;
+    use crate::run_record::Metric;
+
     /// Trace: QSL-5070 live edit/debug/replay workflow control.
     #[test]
     fn unique_edit_records_exact_byte_locus_and_rejects_ambiguous_text() {
@@ -401,5 +518,115 @@ mod tests {
             super::EDITED_RULE,
         )
         .is_err());
+    }
+
+    #[test]
+    fn replay_receipt_requires_reproduced_and_keeps_witness_independently() {
+        let diagnostic = diagnostic(
+            r#"{"items":[{"request_index":0,"counterexample":{"prefix":[]},"replay":{"reproduced":false}}]}"#,
+        );
+        assert!(matches!(
+            super::returned_witnesses(&diagnostic),
+            Metric::Observed { value } if value.len() == 1
+        ));
+        assert!(matches!(
+            super::replay_receipts(&diagnostic),
+            Metric::NotApplicable { .. }
+        ));
+        let reproduced = diagnostic(
+            r#"{"items":[{"request_index":0,"counterexample":{"prefix":[]},"replay":{"reproduced":true}}]}"#,
+        );
+        assert!(matches!(
+            super::replay_receipts(&reproduced),
+            Metric::Observed { value } if value.len() == 1
+        ));
+    }
+
+    #[test]
+    fn result_reads_current_record_before_legacy_item_field() {
+        let current = serde_json::json!({
+            "items": [{ "record": { "result": "proved" }, "result": "stale" }]
+        });
+        assert_eq!(
+            super::first_item_result(&current),
+            Some(("proved", "items[0].record.result"))
+        );
+        let legacy = serde_json::json!({ "items": [{ "result": "refuted" }] });
+        assert_eq!(
+            super::first_item_result(&legacy),
+            Some(("refuted", "items[0].result (legacy fallback)"))
+        );
+    }
+
+    #[test]
+    fn pinned_copy_ignores_untracked_ignored_files() {
+        use std::process::Command;
+
+        let temporary = tempfile::tempdir().expect("temporary Git tree");
+        let root = temporary.path();
+        let tracked = root.join("examples/lock/example.toml");
+        std::fs::create_dir_all(tracked.parent().expect("example parent"))
+            .expect("create tracked example parent");
+        std::fs::write(&tracked, "name = \"lock\"\n").expect("write tracked manifest");
+        std::fs::write(root.join(".gitignore"), "examples/lock/ignored/\n")
+            .expect("write ignore rule");
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .output()
+                .expect("local Git command");
+            assert!(output.status.success(), "Git command succeeds: {args:?}");
+            output
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "example test"]);
+        git(&["config", "user.email", "example-test@invalid"]);
+        git(&["add", ".gitignore", "examples/lock/example.toml"]);
+        git(&["commit", "-qm", "pinned input"]);
+        let revision =
+            String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).expect("revision is UTF-8");
+        let ignored = root.join("examples/lock/ignored/extra.toml");
+        std::fs::create_dir_all(ignored.parent().expect("ignored parent"))
+            .expect("create ignored parent");
+        std::fs::write(&ignored, "not in the pinned tree").expect("write ignored source");
+        let destination = root.join("shadow/lock");
+        super::copy_tracked_system(root, revision.trim(), &destination)
+            .expect("copy pinned regular blobs");
+        assert_eq!(
+            std::fs::read(destination.join("example.toml")).expect("copy tracked file"),
+            b"name = \"lock\"\n"
+        );
+        assert!(
+            !destination.join("ignored/extra.toml").exists(),
+            "ignored untracked source does not enter the pinned shadow"
+        );
+    }
+
+    fn diagnostic(native_outcome_json: &str) -> super::Diagnostic {
+        super::Diagnostic {
+            case: "lock/analyze-served-weak-each".to_owned(),
+            command: "analyze",
+            outcome: Metric::Observed {
+                value: Observation {
+                    case: "lock/analyze-served-weak-each".to_owned(),
+                    command: "analyze".to_owned(),
+                    measurement_scope: "test fixture".to_owned(),
+                    request_wall_ns: 1,
+                    returned_exit: 10,
+                    expected_manifest_exit: 10,
+                    native_outcome_json_bytes: native_outcome_json.len(),
+                    native_outcome_json: native_outcome_json.to_owned(),
+                    request_error: None,
+                    typed_outcome_category: Some("violation".to_owned()),
+                    matches_manifest: true,
+                },
+            },
+            phases: Metric::NotMeasured {
+                reason: "unit control".to_owned(),
+            },
+            native_invocations: Metric::Observed { value: Vec::new() },
+        }
     }
 }
