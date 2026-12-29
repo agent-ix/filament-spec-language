@@ -190,10 +190,6 @@ pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
 }
 
 trait WindowVerification {
-    fn needs_replayed_trace(&self) -> bool {
-        false
-    }
-
     fn start(
         &mut self,
         _system: &ModelSystem<'_>,
@@ -230,10 +226,6 @@ struct VerifyWalk<'a, B: SampledWalkBackend + ?Sized> {
 }
 
 impl<B: SampledWalkBackend + ?Sized> WindowVerification for VerifyWalk<'_, B> {
-    fn needs_replayed_trace(&self) -> bool {
-        true
-    }
-
     fn start(
         &mut self,
         system: &ModelSystem<'_>,
@@ -407,14 +399,11 @@ fn select_window(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
     let mut best_replayed = None::<ReplayedCandidate>;
-    let mut best_raw = None::<(
-        CandidateScore,
-        super::super::super::DrawnModelSample<'_, '_>,
-    )>;
-    // A stop-at-step shares one ordered evaluator counter with both candidate
-    // draws and replay/effects. Settle eagerly in that context so a later draw
-    // cannot consume the dispatch that belongs to an earlier candidate.
-    let require_replay = verification.needs_replayed_trace() || ctx.has_stop_at_step();
+    // Candidate replay/effects share this context's dispatch counter, storage
+    // budgets and cancellation owner. Settle each candidate in ordinal order
+    // before drawing the next one so pruning cannot change typed stop order or
+    // resource charging. Replay also precedes score settlement so its stop
+    // keeps precedence over an inconsistent-candidate result.
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
@@ -436,58 +425,34 @@ fn select_window(
         })?;
         check_cancel(ctx)?;
         proposals.confirm(proposal, &trace);
-        let score = CandidateScore::over(ordinal, &trace, snapshot)?;
         if let Some(started) = selection_started {
             timings.selection += started.elapsed();
         }
-        if require_replay {
-            let (replayed, finish_timings) =
-                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
-                    .map_err(|cause| GuidedSuiteStop::Replay {
-                        ordinal,
-                        cause: Box::new(cause),
-                    })?;
-            timings.replay += finish_timings.replay;
-            timings.effects += finish_timings.effects;
-            verification.observe(ordinal, &replayed);
-            let candidate = ReplayedCandidate::from_score(score, replayed)?;
-            if candidate.gain() > (0, 0)
-                && best_replayed
-                    .as_ref()
-                    .is_none_or(|prior| candidate.gain() > prior.gain())
-            {
-                best_replayed = Some(candidate);
-            }
-            continue;
+        let (replayed, finish_timings) =
+            finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
+                .map_err(|cause| GuidedSuiteStop::Replay {
+                    ordinal,
+                    cause: Box::new(cause),
+                })?;
+        timings.replay += finish_timings.replay;
+        timings.effects += finish_timings.effects;
+        let score_started = measure_timings.then(Instant::now);
+        let score = CandidateScore::over(ordinal, &replayed.trace, snapshot)?;
+        if let Some(started) = score_started {
+            timings.selection += started.elapsed();
         }
-        // The entire window borrows the same committed coverage. Walks enter
-        // in ordinal order, so a tie keeps the earlier candidate.
-        if score.gain() > (0, 0)
-            && best_raw
+        verification.observe(ordinal, &replayed);
+        let candidate = ReplayedCandidate::from_score(score, replayed)?;
+        if candidate.gain() > (0, 0)
+            && best_replayed
                 .as_ref()
-                .is_none_or(|(prior, _)| score.gain() > prior.gain())
+                .is_none_or(|prior| candidate.gain() > prior.gain())
         {
-            best_raw = Some((score, (view, trace)));
+            best_replayed = Some(candidate);
         }
     }
     check_cancel(ctx)?;
-    if require_replay {
-        return Ok(best_replayed);
-    }
-    match best_raw {
-        Some((score, (view, trace))) => {
-            let (replayed, finish_timings) =
-                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
-                    .map_err(|cause| GuidedSuiteStop::Replay {
-                        ordinal: score.ordinal,
-                        cause: Box::new(cause),
-                    })?;
-            timings.replay += finish_timings.replay;
-            timings.effects += finish_timings.effects;
-            ReplayedCandidate::from_score(score, replayed).map(Some)
-        }
-        None => Ok(None),
-    }
+    Ok(best_replayed)
 }
 
 struct CandidateScore {
@@ -563,10 +528,6 @@ impl CandidateScore {
             new_edges,
             new_pairs,
         })
-    }
-
-    fn gain(&self) -> (usize, usize) {
-        (self.new_pairs.len(), self.new_edges.len())
     }
 }
 
