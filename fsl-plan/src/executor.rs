@@ -3022,31 +3022,57 @@ mod backend_conformance {
     #[trace("FR-1059-AC-11")]
     #[test]
     fn frame_address_is_the_checked_frame_words_address() {
-        let mut frames = vec![vec![17, 23, 42]];
-        let mut open = vec![true];
-        let expected = i64::try_from(frames[0].as_mut_ptr() as usize)
-            .expect("the test process address fits the runtime word");
+        let limits = filament_exact::ValueLimits {
+            integer_bits: 128,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes: 4096,
+            text_scalars: 4096,
+            normalized_scalars: 4096,
+            unit_edges: 16,
+            value_occurrences: 4096,
+        };
+        let bounds = Bounds::new(limits, Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        let callee = NodeKey::construct(
+            "example".into(),
+            vec![PathSegment::Text("callee".into())],
+            1,
+            &bounds,
+            &storage,
+        )
+        .expect("the frame callee is valid");
+        let mut context = EvalContext::route_root_with_owner(&bounds, storage);
+        let types = TypeEnvironment::default();
+        let mut executor = Executor::begin(&mut context, &types, None, None, 0, 16);
 
+        let frame = executor.run_frame_start(&callee).expect("frame starts");
+        let expected = executor
+            .run_frame_words(frame)
+            .expect("frame words are live")
+            .as_mut_ptr() as usize;
         assert!(matches!(
-            frame_address_word(&mut frames, &open, 0),
-            Ok(address) if address == expected
+            executor.run_frame_address(frame),
+            Ok(address) if usize::try_from(address) == Ok(expected)
         ));
         assert!(matches!(
-            frame_address_word(&mut frames, &open, -1),
+            executor.run_frame_address(-1),
             Err(Halt::Fault("executor-call-frame-index"))
         ));
         assert!(matches!(
-            frame_address_word(&mut frames, &open, 1),
+            executor.run_frame_address(1),
             Err(Halt::Fault("executor-call-frame-index"))
         ));
-        open[0] = false;
+
+        executor.enter_frame(frame).expect("frame enters");
+        executor.leave_frame(frame).expect("frame closes");
         assert!(matches!(
-            frame_address_word(&mut frames, &open, 0),
+            executor.run_frame_address(frame),
             Err(Halt::Fault("executor-call-frame-index"))
         ));
-        frames.push(Vec::new());
-        open.push(true);
-        assert!(frame_address_word(&mut frames, &open, 1).is_ok());
+
+        let empty_frame = executor.run_frame_start(&callee).expect("frame starts");
+        assert!(executor.run_frame_address(empty_frame).is_ok());
     }
 
     #[cfg(target_pointer_width = "64")]
