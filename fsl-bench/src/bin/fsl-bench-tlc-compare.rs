@@ -177,10 +177,12 @@ struct OracleMeasurement {
     states: u64,
     edges: u64,
     depth: u64,
-    level_counts: BTreeMap<u64, u64>,
-    projected_edges: BTreeMap<(u64, usize, u64), u64>,
     elapsed_secs: f64,
     peak_rss_kib: Option<u64>,
+    level_buckets: usize,
+    projected_multigraph_rows: usize,
+    level_profile: String,
+    projection_profile: String,
 }
 
 #[derive(Debug)]
@@ -352,14 +354,18 @@ fn oracle_measurement(family: Family, size: usize) -> OracleMeasurement {
                 .or_default() += 1;
         }
     }
+    let level_buckets = level_counts.len();
+    let projected_multigraph_rows = projected_edges.len();
     OracleMeasurement {
         states: u64::try_from(seen.len()).unwrap_or(u64::MAX),
         edges,
         depth,
-        level_counts,
-        projected_edges,
         elapsed_secs: started.elapsed().as_secs_f64(),
         peak_rss_kib: peak_rss_kib(),
+        level_buckets,
+        projected_multigraph_rows,
+        level_profile: level_profile(&level_counts),
+        projection_profile: projection_profile(&projected_edges),
     }
 }
 
@@ -476,6 +482,7 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
     match arguments.next().as_deref() {
         Some("--qsl-child") => run_qsl_child(&mut arguments),
+        Some("--oracle-child") => run_oracle_child(&mut arguments),
         Some("--stateright-child") => run_stateright_child(&mut arguments),
         Some("matrix") => run_matrix(&mut arguments),
         Some("case") => run_case(&mut arguments),
@@ -801,7 +808,7 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         ));
     }
     let qsl = parse_qsl_measurement(&qsl_output.stdout)?;
-    let oracle = oracle_measurement(family, size);
+    let oracle = run_oracle_child_process(family, size)?;
     let stateright = run_stateright_child_process(family, size)?;
     let tlc = run_tlc(family, size, jar, TlcTier::Ordinary)?;
     let tlc_c1 = run_tlc(family, size, jar, TlcTier::C1)?;
@@ -816,10 +823,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         .edges
         .checked_sub(oracle.states)
         .ok_or_else(|| "oracle no-op edges exceed total edges".to_owned())?;
-    let oracle_levels = level_profile(&oracle.level_counts);
-    let oracle_projection = projection_profile(&oracle.projected_edges);
-    let level_match = qsl.levels == oracle_levels;
-    let projection_match = qsl.projection == oracle_projection;
+    let level_match = qsl.levels == oracle.level_profile;
+    let projection_match = qsl.projection == oracle.projection_profile;
     let oracle_match = qsl.states == oracle.states
         && qsl_action_edges == oracle_action_edges
         && level_match
@@ -849,8 +854,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
             .peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         oracle.depth.to_string(),
-        oracle.level_counts.len().to_string(),
-        oracle.projected_edges.len().to_string(),
+        oracle.level_buckets.to_string(),
+        oracle.projected_multigraph_rows.to_string(),
         stateright.states.to_string(),
         stateright.generated.to_string(),
         stateright.depth.to_string(),
@@ -944,6 +949,85 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_oracle_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(family) = arguments.next().as_deref().and_then(Family::parse) else {
+        return usage();
+    };
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() || !SIZES.contains(&size) {
+        return usage();
+    }
+    let measurement = oracle_measurement(family, size);
+    println!(
+        "{} {} {} {} {} {:.9} {} {} {} {} {}",
+        family.label(),
+        size,
+        measurement.states,
+        measurement.edges,
+        measurement.depth,
+        measurement.elapsed_secs,
+        measurement
+            .peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        measurement.level_buckets,
+        measurement.projected_multigraph_rows,
+        measurement.level_profile,
+        measurement.projection_profile,
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_oracle_child_process(family: Family, size: usize) -> Result<OracleMeasurement, String> {
+    let executable =
+        std::env::current_exe().map_err(|error| format!("current executable: {error}"))?;
+    let output = Command::new(executable)
+        .arg("--oracle-child")
+        .arg(family.label())
+        .arg(size.to_string())
+        .output()
+        .map_err(|error| format!("start byte-vector oracle: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "byte-vector oracle failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let output = String::from_utf8(output.stdout)
+        .map_err(|error| format!("byte-vector oracle output: {error}"))?;
+    let mut fields = output.split_whitespace();
+    let _family = fields
+        .next()
+        .ok_or_else(|| "missing byte-vector oracle family".to_owned())?;
+    let _size = fields
+        .next()
+        .ok_or_else(|| "missing byte-vector oracle size".to_owned())?;
+    Ok(OracleMeasurement {
+        states: parse_u64(fields.next(), "byte-vector oracle states")?,
+        edges: parse_u64(fields.next(), "byte-vector oracle edges")?,
+        depth: parse_u64(fields.next(), "byte-vector oracle depth")?,
+        elapsed_secs: parse_f64(fields.next(), "byte-vector oracle elapsed seconds")?,
+        peak_rss_kib: parse_optional_u64(fields.next(), "byte-vector oracle peak RSS")?,
+        level_buckets: parse_usize(fields.next(), "byte-vector oracle level buckets")?,
+        projected_multigraph_rows: parse_usize(
+            fields.next(),
+            "byte-vector oracle projected multigraph rows",
+        )?,
+        level_profile: fields
+            .next()
+            .ok_or_else(|| "missing byte-vector oracle level profile".to_owned())?
+            .to_owned(),
+        projection_profile: fields
+            .next()
+            .ok_or_else(|| "missing byte-vector oracle projection profile".to_owned())?
+            .to_owned(),
+    })
 }
 
 fn run_stateright_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {

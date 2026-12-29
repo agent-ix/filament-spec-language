@@ -395,16 +395,17 @@ n=3 control produced one state, zero action edges and one no-op edge in 0.064 s
 (15.519 states/s, 28,380 KiB). Full-frame n=7 was not run.
 
 The TPC safety route uses `check_model` with a checked invariant and disables
-witness samples. The n=12 paired attempt reached the 600 s command cap before
-emitting a QSL or TLC result row; the harness did not identify which phase
-consumed the cap. No n=14 attempt was made. These large safety rows remain
-unmeasured.
+witness samples. The initial n=12 paired attempt reached the 600 s command cap
+before emitting a QSL or TLC result row, without identifying which phase
+consumed the cap; that first attempt did not include n=14. Later isolated QSL
+safety runs at n=12 and n=14 each reached the 600 s cap, while independent
+TLC-only runs completed at both sizes. Those large rows are not matched
+comparisons; their measurements are recorded on QSL-1907.
 
-Still missing from this comparison are the independent Stateright byte-vector
-BFS, projected labeled-level comparisons (beyond the aggregate action-edge
-totals), the C1 JVM control beside ordinary TLC, and planted-false safety
-controls. The CSV rows do not claim those checks or fingerprint-based
-equivalence.
+This comparison includes the independent Stateright byte-vector BFS, projected
+labeled-level and multigraph comparisons, and the C1 JVM control beside
+ordinary TLC. Planted-false safety controls remain missing. The CSV rows do not
+claim those controls or fingerprint-based equivalence.
 
 ### Workload counters
 
