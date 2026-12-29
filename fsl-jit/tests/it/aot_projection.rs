@@ -27,7 +27,7 @@ use fsl_plan::aot::{
     NativeResultOwners, Projection, ProjectionError, ReaderInput, RuntimePlan, RuntimeState,
     StaticNativeResultLeafAuthorities,
 };
-use fsl_plan::{BlockId, CallKind, Instr, Rep, Terminator};
+use fsl_plan::{BlockId, CallKind, FunctionId, Instr, OpId, Rep, Terminator};
 use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -433,6 +433,251 @@ fn aot_malformed_text_conversion_keeps_catalog_identity_in_stop() {
             Some("filament.op.text.to_integer")
         );
     }
+}
+
+fn compiled_malformed_text(
+    _: FunctionId,
+    runtime: &RuntimePlan<'_>,
+    state: &mut RuntimeState<'_, '_>,
+    words: &[i64],
+) -> Result<i64, ExecutionHalt> {
+    let [text] = words else {
+        return Err(ExecutionHalt::Fault("fixture-convert-text-argument-count"));
+    };
+    runtime.invoke(OpId(0), state, (*text, 0))
+}
+
+#[test]
+#[trace("FR-1059-AC-3", "FR-1059-AC-6", "FR-1059-AC-9")]
+fn aot_reader_child_round_trips_located_multibyte_malformed_text() {
+    use crate::common::admitted_text;
+
+    const OPERATIONS: &[&str] = &["filament.op.text.to_integer"];
+    let package = package_with_mode(
+        "function parse using v(x: Text[0, 8; nfc]): Int[0, 99] pure { convert<Int[0, 99]>(x) }",
+        CheckMode::Kernel,
+    );
+    let original = original_read(&package);
+    let read = original.admitted_read();
+    let admitted = read.admitted();
+    let bytes = read.canonical_bytes();
+    let graph = package.checker_record();
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 25);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let checked = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("checked parse function");
+    let location = checked
+        .body()
+        .location()
+        .try_clone()
+        .expect("checked conversion location");
+    let (node, origin, _) = graph
+        .occurrences(&value_bounds, &storage)
+        .expect("checked occurrences")
+        .find(|(_, _, occurrence)| **occurrence == location)
+        .expect("conversion body occurrence");
+    let occurrence = OccurrenceKey::new(node, origin);
+    let identities = fsl_package::identity_rows(read.emission(), admitted, &value_bounds, &storage)
+        .expect("admitted package identities");
+    let equality =
+        fsl_package::equality_witness(read.emission(), admitted, &value_bounds, &storage)
+            .expect("admitted package equality witness");
+    let bare = BarePackage::new(admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &value_bounds,
+            &storage,
+        )
+        .expect("bind admitted package witnesses");
+    let world = bare
+        .world_with_source_objects(&value_bounds, &storage)
+        .expect("admitted package world");
+    let function = bare.value_function("parse").expect("selected function");
+    let input = ReaderInput::new(
+        read.canonical_binding(),
+        &bare,
+        &world,
+        &function,
+        &occurrence,
+    )
+    .expect("selected function belongs to strict package read");
+    let prepare_limits = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let mut preparation = InputPreparation::new(
+        &value_bounds,
+        &storage,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "aot-reader-malformed-text",
+        },
+    );
+    let mut meter = PrepareSteps::new(&prepare_limits, &cancel);
+    let projection = lower_reader_function(&input, &mut preparation, &wire, &mut meter)
+        .expect("strict package reader lowers the same text operation");
+    let plan = projection.encode(BYTE_LIMIT).expect("canonical plan bytes");
+    let package_digest = ContentDigest::package(bytes);
+    let plan_digest = ContentDigest::plan(&plan);
+    let identity_bytes = identities
+        .to_bytes(admitted, &value_bounds, &storage)
+        .expect("canonical package identities");
+    let equality_bytes = equality
+        .to_bytes(admitted, &value_bounds, &storage)
+        .expect("canonical equality witness");
+    let evidence =
+        fsl_package::checked_package_evidence(&ModelPackageInput::new(), &Default::default())
+            .expect("package has no external model authority");
+    let text = match admitted_text("5é".as_bytes()) {
+        Outcome::Completed(text) => text,
+        other => panic!("malformed number is still admitted Text: {other:?}"),
+    };
+    let arguments = [Value::Text(text)];
+    let expected_evaluation = interpreted_over(&package, "parse", &arguments, &value_bounds, None)
+        .expect("interpreter evaluation");
+    assert!(matches!(
+        &expected_evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::MalformedNumber { scalar_index: 1 }
+        ))))
+    ));
+    let expected: Result<Evaluation, CallFailure> = Ok(expected_evaluation);
+    let expression_locations = [location];
+    let binding = Binding::new(package_digest, plan_digest, &occurrence, &wire)
+        .expect("checked child binding");
+
+    let child_result = with_embedded_function(
+        EmbeddedFunction {
+            name: "parse",
+            package: bytes,
+            plan: &plan,
+            identities: &identity_bytes,
+            equality: Some(&equality_bytes),
+            package_digest,
+            plan_digest,
+        },
+        EmbeddedAuthorities {
+            evidence: &evidence,
+            extensions: &DefinitionCatalog::default(),
+            dependencies: &[],
+            read_limits: V2ReadLimits::fixture(),
+            plan_bytes: BYTE_LIMIT,
+        },
+        wire,
+        |runtime, actual_binding| {
+            assert_eq!(actual_binding, &binding);
+            let family = FamilyResultOwner::new(
+                FamilyResultRegistry::new(&[]).expect("empty family registry"),
+                &value_bounds,
+                &storage,
+                runtime.types(),
+            );
+            let leaves = StaticNativeResultLeafAuthorities::with_expression_locations(
+                &[],
+                OPERATIONS,
+                &[],
+                &[],
+                &expression_locations,
+            )
+            .expect("checked operation and location owners");
+            let owners = NativeResultOwners::new(leaves, family);
+            let codec = NativeCallCodec::new(&owners, wire);
+            let request_id = 43;
+            let request = native_request_bytes(&arguments, 1 << 20, request_id, &binding, wire);
+            let mut reply = Vec::new();
+            codec
+                .serve(
+                    &mut request.as_slice(),
+                    &mut reply,
+                    &mut FrameBudget::new(4096, 8192),
+                    &binding,
+                    |kind, inputs, limits, state| {
+                        if kind != framing::Kind::Call
+                            || !matches!(state.node(), filament_canonical::Node::Null)
+                        {
+                            return Err(FrameError::Identity);
+                        }
+                        let filament_canonical::Node::Array(arguments) = inputs.node() else {
+                            return Err(FrameError::Identity);
+                        };
+                        let values = arguments
+                            .map(|argument| {
+                                let filament_canonical::Node::String(argument) = argument.node()
+                                else {
+                                    return Err(FrameError::Identity);
+                                };
+                                runtime
+                                    .decode_value(argument, wire)
+                                    .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let filament_canonical::Node::Number(live_occurrences) = limits.node()
+                        else {
+                            return Err(FrameError::Identity);
+                        };
+                        let live_occurrences = live_occurrences
+                            .text()
+                            .parse::<u64>()
+                            .map_err(|_| FrameError::Identity)?;
+                        let mut run = supplied_run(&value_bounds);
+                        let result = with_ctx(&value_bounds, None, |context| {
+                            runtime.call_function(
+                                0,
+                                PreparedCall {
+                                    entry: &name("parse"),
+                                    arguments: &values,
+                                    environment: &ObjectEnvironment::default(),
+                                    limits: &CallLimits {
+                                        session: SessionLimits {
+                                            live_occurrences,
+                                            ..SessionLimits::default()
+                                        },
+                                    },
+                                    ctx: context,
+                                    run: &mut run,
+                                    cancel: value_bounds.cancel(),
+                                },
+                                compiled_malformed_text,
+                            )
+                        });
+                        Ok((result, (run.admission_spent(), run.conversion_spent())))
+                    },
+                )
+                .expect("child accepts a bound typed call");
+            let retained = codec
+                .receive(
+                    &mut reply.as_slice(),
+                    &mut FrameBudget::new(4096, 8192),
+                    request_id,
+                    &binding,
+                )
+                .expect("child returns its typed result");
+            native_result_bytes(retained.as_result(), &owners)
+        },
+    )
+    .expect("source-free child rebinds the original checked package");
+    let parent_owners = NativeResultOwners::new(
+        StaticNativeResultLeafAuthorities::with_expression_locations(
+            &[],
+            OPERATIONS,
+            &[],
+            &[],
+            &expression_locations,
+        )
+        .expect("checked operation and location owners"),
+        FamilyResultOwner::new(
+            FamilyResultRegistry::new(&[]).expect("empty family registry"),
+            &value_bounds,
+            &storage,
+            graph.scope().types(),
+        ),
+    );
+    assert_eq!(child_result, native_result_bytes(&expected, &parent_owners));
 }
 
 #[test]
