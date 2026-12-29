@@ -50,6 +50,7 @@ struct JitClauseObserver<'p> {
     call_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     call_stack: Vec<ExpressionLocation>,
@@ -66,6 +67,7 @@ struct ClauseLocations {
     calls: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
 }
 
 impl ClauseLocations {
@@ -78,6 +80,7 @@ impl ClauseLocations {
         let mut receiver_operands = std::collections::BTreeSet::new();
         let mut local_nodes = Vec::new();
         let mut bindings = std::collections::BTreeMap::new();
+        let mut call_sources = std::collections::BTreeMap::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             calls.insert(node.location().clone());
@@ -90,6 +93,24 @@ impl ClauseLocations {
                 }
                 filament_checked::node::NodeKind::Let { slot, value, .. } => {
                     bindings.insert(*slot, node.at(*value).location().clone());
+                }
+                filament_checked::node::NodeKind::Call {
+                    function,
+                    arguments,
+                } => {
+                    if let Some(function) = package.checked().functions().functions().get(*function)
+                    {
+                        if let filament_checked::node::NodeKind::Local(slot) =
+                            function.body().root().kind()
+                        {
+                            if let Some(argument) = arguments.get(*slot) {
+                                call_sources.insert(
+                                    node.location().clone(),
+                                    node.at(*argument).location().clone(),
+                                );
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -123,6 +144,7 @@ impl ClauseLocations {
             calls: Arc::new(calls),
             receiver_operands: Arc::new(receiver_operands),
             local_sources: Arc::new(local_sources),
+            call_sources: Arc::new(call_sources),
         }
     }
 }
@@ -142,6 +164,7 @@ impl JitClauseObserver<'_> {
             call_locations: locations.calls.clone(),
             receiver_operands: locations.receiver_operands.clone(),
             local_sources: locations.local_sources.clone(),
+            call_sources: locations.call_sources.clone(),
             receiver,
             context_invocation,
             call_stack: Vec::new(),
@@ -186,18 +209,18 @@ impl JitClauseObserver<'_> {
         for step in &path.steps {
             bytes = bytes.saturating_add(match step {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
-                ValuePathStep::Reference(reference) => std::mem::size_of::<
-                    filament_exact::ObjectReference,
-                >()
-                    .saturating_add(reference.object().as_str().len())
-                    .saturating_add(reference.object_type().owner_chain().iter().fold(
-                        0usize,
-                        |total, part| {
-                            total
-                                .saturating_add(part.package().len())
-                                .saturating_add(part.node().len())
-                        },
-                    )),
+                ValuePathStep::Reference(reference) => {
+                    std::mem::size_of::<filament_exact::ObjectReference>()
+                        .saturating_add(reference.object().as_str().len())
+                        .saturating_add(reference.object_type().owner_chain().iter().fold(
+                            0usize,
+                            |total, part| {
+                                total
+                                    .saturating_add(part.package().len())
+                                    .saturating_add(part.node().len())
+                            },
+                        ))
+                }
                 ValuePathStep::OptionValue | ValuePathStep::Index(_) => 0,
                 ValuePathStep::MapKey(_) => std::mem::size_of::<Value>(),
             });
@@ -240,7 +263,11 @@ impl JitClauseObserver<'_> {
 
     fn source_origin<'a>(&'a self, location: &'a ExpressionLocation) -> &'a ExpressionLocation {
         let mut origin = location;
-        while let Some(source) = self.local_sources.get(origin) {
+        while let Some(source) = self
+            .local_sources
+            .get(origin)
+            .or_else(|| self.call_sources.get(origin))
+        {
             origin = source;
         }
         origin

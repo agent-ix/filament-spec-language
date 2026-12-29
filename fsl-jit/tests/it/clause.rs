@@ -1580,10 +1580,12 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
         &actual_stop.element,
         &expected_stop.element
     ));
-    assert!(same_runtime_path(
-        &actual_stop.value_path,
-        &expected_stop.value_path
-    ), "JIT path {:?}, interpreter path {:?}", actual_stop.value_path, expected_stop.value_path);
+    assert!(
+        same_runtime_path(&actual_stop.value_path, &expected_stop.value_path),
+        "JIT path {:?}, interpreter path {:?}",
+        actual_stop.value_path,
+        expected_stop.value_path
+    );
     assert_eq!(actual.reads().len(), expected.reads().len());
     for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
         assert_eq!(actual.location, expected.location);
@@ -1630,7 +1632,11 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
                 &Cancel::new(),
             )
             .expect("the JIT prepares the witness clause");
-        assert!(prepared.unsupported().is_empty(), "{name}: {:?}", prepared.unsupported());
+        assert!(
+            prepared.unsupported().is_empty(),
+            "{name}: {:?}",
+            prepared.unsupported()
+        );
         let bounds = crate::common::bounds(crate::common::ROOMY);
         let expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&clause_name, &observations, ctx)
@@ -1660,8 +1666,14 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             )
         })
         .expect("ordinary evaluate projects from the same prepared JIT entry");
-        assert_eq!(scalar.location, actual.evaluation.location, "{name} projection location");
-        assert_eq!(scalar.losses, actual.evaluation.losses, "{name} projection losses");
+        assert_eq!(
+            scalar.location, actual.evaluation.location,
+            "{name} projection location"
+        );
+        assert_eq!(
+            scalar.losses, actual.evaluation.losses,
+            "{name} projection losses"
+        );
         match (&scalar.outcome, &actual.evaluation.outcome) {
             (
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(left))),
@@ -1676,20 +1688,171 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             .body()
             .root();
         let location = root.location();
-        let actual_stop = actual.stop(location).unwrap_or_else(|| panic!("{name} JIT reports its witness"));
+        let actual_stop = actual
+            .stop(location)
+            .unwrap_or_else(|| panic!("{name} JIT reports its witness"));
         let expected_stop = expected
             .stop(location)
             .unwrap_or_else(|| panic!("{name} interpreter reports its witness"));
-        assert_eq!(actual_stop.quantifier, expected_stop.quantifier, "{name} quantifier occurrence");
-        assert_eq!(actual_stop.index, expected_stop.index, "{name} source index");
-        assert_eq!(actual_stop.index, expected_index, "{name} expected source index");
-        assert!(crate::common::same_value(&actual_stop.element, &expected_stop.element));
+        assert_eq!(
+            actual_stop.quantifier, expected_stop.quantifier,
+            "{name} quantifier occurrence"
+        );
+        assert_eq!(
+            actual_stop.index, expected_stop.index,
+            "{name} source index"
+        );
+        assert_eq!(
+            actual_stop.index, expected_index,
+            "{name} expected source index"
+        );
+        assert!(crate::common::same_value(
+            &actual_stop.element,
+            &expected_stop.element
+        ));
         assert!(
             same_runtime_path(&actual_stop.value_path, &expected_stop.value_path),
             "{name} JIT path {:?}, interpreter path {:?}",
             actual_stop.value_path,
             expected_stop.value_path
         );
+        assert_eq!(
+            actual.reads().len(),
+            expected.reads().len(),
+            "{name} read count"
+        );
+        for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+            assert_eq!(actual.location, expected.location, "{name} read location");
+            match (&actual.path, &expected.path) {
+                (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+                (None, None) => {}
+                _ => panic!("{name} query-body read paths differ"),
+            }
+        }
+    }
+}
+
+#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[test]
+fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_paths() {
+    for (name, body) in [
+        (
+            "GuardedAll",
+            "let values = seq(i in 0 .. 3: i) in forall(x in values: x < 1 and self.home.level > 0)",
+        ),
+        (
+            "MatchesParent",
+            "self.home.level = self.home.pump.home.level",
+        ),
+    ] {
+        let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
+        let observations = navigation_observations(&package);
+        let clause_name = crate::common::name("TankLevel");
+        let prepared = Jit
+            .prepare(
+                &package,
+                &[EntrySelection::clause(clause_name.clone())],
+                &PrepareLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the named clause prepares");
+        assert!(
+            prepared.unsupported().is_empty(),
+            "{name}: {:?}",
+            prepared.unsupported()
+        );
+        let limits = fsl_eval::execution::CallLimits {
+            session: filament_eval::SessionLimits::default(),
+        };
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&clause_name, &observations, ctx)
+        })
+        .expect("the interpreter returns the complete report");
+        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(&clause_name, &observations, &limits, ctx, bounds.cancel())
+        })
+        .expect("the JIT returns the complete report");
+        assert_eq!(
+            actual.evaluation.location, expected.evaluation.location,
+            "{name} location"
+        );
+        assert_eq!(
+            actual.evaluation.losses, expected.evaluation.losses,
+            "{name} losses"
+        );
+        assert_eq!(
+            actual.completed_boolean(),
+            expected.completed_boolean(),
+            "{name} completed result"
+        );
+        match (actual.receiver_path(), expected.receiver_path()) {
+            (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+            (None, None) => {}
+            _ => panic!("{name} receiver paths differ"),
+        }
+        assert_eq!(actual.reads().len(), expected.reads().len(), "{name} reads");
+        for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+            assert_eq!(actual.location, expected.location, "{name} read location");
+            match (&actual.path, &expected.path) {
+                (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+                (None, None) => {}
+                _ => panic!("{name} read paths differ"),
+            }
+        }
+        let root = package
+            .checked()
+            .state_clause("TankLevel")
+            .unwrap()
+            .body()
+            .root();
+        assert_eq!(
+            actual.decision(root.location()),
+            expected.decision(root.location()),
+            "{name} decision"
+        );
+        if name == "GuardedAll" {
+            let mut pending = vec![root];
+            let query = loop {
+                let node = pending.pop().expect("GuardedAll contains its quantified query");
+                if matches!(node.kind(), NodeKind::Query { .. }) {
+                    break node;
+                }
+                pending.extend(node.children());
+            };
+            let actual_stop = actual.stop(query.location()).expect("JIT retains the decisive quantifier");
+            let expected_stop = expected.stop(query.location()).expect("interpreter retains the decisive quantifier");
+            assert_eq!(actual_stop.quantifier, expected_stop.quantifier);
+            assert_eq!(actual_stop.index, expected_stop.index);
+            assert_eq!(actual_stop.index, 1);
+            assert!(same_runtime_path(&actual_stop.value_path, &expected_stop.value_path));
+        } else {
+            let mut pending = vec![root];
+            let mut compared = false;
+            while let Some(node) = pending.pop() {
+                if let Some(actual_comparison) = actual.comparison(node.location()) {
+                    let expected_comparison = expected
+                        .comparison(node.location())
+                        .expect("matching comparison");
+                    assert!(comparison_matches(
+                        actual_comparison,
+                        expected_comparison,
+                        actual_comparison.result
+                    ));
+                    assert!(
+                        !comparison_matches(
+                            actual_comparison,
+                            expected_comparison,
+                            !actual_comparison.result
+                        ),
+                        "detail mutation must fail"
+                    );
+                    compared = true;
+                }
+                pending.extend(node.children());
+            }
+            assert!(compared, "MatchesParent has a decisive comparison report");
+        }
     }
 }
 
