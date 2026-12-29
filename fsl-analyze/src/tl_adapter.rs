@@ -1788,6 +1788,15 @@ fn shared_verdicts(
         &mut host,
     )
     .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete plan: {error:?}")))?;
+    let minimum_past_carry = match plan.summary().past_reach {
+        tl_mltl::discrete::TemporalReach::Finite(reach) => {
+            reach.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?
+        }
+        tl_mltl::discrete::TemporalReach::Unbounded => u64::try_from(nodes.len())
+            .map_err(|_| TlLoweringError::FormulaTooLarge)?
+            .checked_add(1)
+            .ok_or(TlLoweringError::FormulaTooLarge)?,
+    };
     let property = plan.property();
     let stream = ExecutionStream {
         extent,
@@ -1800,7 +1809,7 @@ fn shared_verdicts(
         ExecutionBindingIdentity::new(1),
         stream,
         ExecutionLimits {
-            max_carried_positions: last.saturating_add(1),
+            max_carried_positions: last.saturating_add(1).max(minimum_past_carry),
             max_storage_bytes: CROSS_EVALUATION_MAX_BYTES,
         },
         &mut host,
