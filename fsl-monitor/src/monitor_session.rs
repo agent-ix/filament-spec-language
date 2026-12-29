@@ -115,6 +115,7 @@ pub fn reset_mark_prior_allocation_profile() {
     MARK_PRIOR_PROFILE.with(|state| {
         state.set(MarkPriorProfileState {
             profile: MarkPriorAllocationProfile::default(),
+            operation_net_bytes: 0,
             enabled: true,
         })
     });
@@ -1710,7 +1711,7 @@ impl<'a> MonitorSession<'a> {
         cancel: &Cancel,
         context: &mut fsl_eval::context::EvalContext<'_>,
         checkpoint: &dyn Fn(),
-        mut call: F,
+        call: F,
     ) -> Result<(Vec<Prior<'a>>, Option<ProgressLedger>), Failure>
     where
         F: FnMut(
