@@ -1304,22 +1304,22 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
         "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("reference-bearing model JSON");
-    let object = model["types"]
+    let version_number = model["types"]
         .as_array_mut()
         .expect("model types")
         .iter_mut()
-        .find(|object| object["identity"] == "ix://example/config-version/ConfigVersion")
-        .expect("reference-bearing object type");
-    for operation in object["operations"]
+        .find(|value_type| value_type["identity"] == "ix://example/config-version/VersionNumber")
+        .expect("bounded version-number type");
+    let max_constraint = version_number["constraints"]
         .as_array_mut()
-        .expect("model operations")
-    {
-        let _ = operation
-            .as_object_mut()
-            .expect("operation object")
-            .remove("returns");
-    }
-    let model_bytes = serde_json::to_vec(&model).expect("model with finite void operation");
+        .expect("version-number constraints")
+        .iter_mut()
+        .find(|constraint| {
+            constraint["identity"] == "ix://example/config-version/VersionNumber/constraints/max"
+        })
+        .expect("version-number maximum");
+    max_constraint["operands"]["value"] = serde_json::Value::String("1".to_owned());
+    let model_bytes = serde_json::to_vec(&model).expect("model with bounded finite operation");
     let models = fsl_model_intake::package_input(
         [model_bytes.as_slice()],
         setup_ctx.bounds(),
