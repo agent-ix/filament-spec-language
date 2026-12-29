@@ -115,6 +115,7 @@ fn has_direct_dependency(manifest: &str, workspace: &str, dependency: &str) -> b
 #[cfg(test)]
 mod dependency_inspection_tests {
     use super::has_direct_dependency;
+    use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1059-AC-4")]
