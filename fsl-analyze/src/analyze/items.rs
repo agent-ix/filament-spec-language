@@ -1536,6 +1536,7 @@ pub(super) fn settle_zone_item_with_claim(
     } = item;
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
+    let certificate_limits = evidence.as_ref().map(|evidence| evidence.certificate_limits);
     let settlement = evidence.map(|evidence| ZoneSettlementRequest {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         exploration,
@@ -1680,7 +1681,7 @@ pub(super) fn settle_zone_item_with_claim(
             Err(refusal) => EngineReport::Refused(zone_refusal(refusal)?),
         })
     })()?;
-    if checked.get() {
+    if let Some(certificate_limits) = certificate_limits.filter(|_| checked.get()) {
         super::accounting::update(&mut accounting, |record| {
             super::accounting::zone_checker(record, certificate_limits)
         });
@@ -1978,7 +1979,7 @@ pub fn derived_model_item<'a>(
             &certificate.subject,
             exec,
         ) {
-            Ok(checked) => checked,
+            Ok(checked) => Some(checked),
             Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
                 return Err(DerivedItemMismatch::Stopped {
                     index,
@@ -2201,31 +2202,34 @@ pub fn derived_zone_item<'a>(
     // The run's own package as well as the check's: a symmetry-reduced
     // deadlock-freedom run settles `Proved{Reduced, Uncertified}` with no
     // certificate check (FR-160), so the run alone can decide the verdict.
-    let packages = [
-        JoinPackage::Source(source(
-            item.request.subject.system().source_package(),
-            derived,
-        )?),
-        JoinPackage::Source(source(
-            match item.certificate.subject.package {
+    let mut packages = vec![JoinPackage::Source(source(
+        item.request.subject.system().source_package(),
+        derived,
+    )?)];
+    if let Some(evidence) = &item.evidence {
+        packages.push(JoinPackage::Source(source(
+            match evidence.certificate.subject.package {
                 fsl_replay::SubjectPackage::Source { package, .. } => Some(package),
                 fsl_replay::SubjectPackage::Package(_) => None,
             },
             derived,
-        )?),
-    ];
-    join_anchor(derived, packages.clone())?;
+        )?));
+    }
+    join_anchor(derived, packages.iter().cloned())?;
     if kind == ItemKind::DeadlockFreedom {
         let expected = join_terminals(derived, packages)?;
-        item.replay = joined_replay(item.replay, expected);
+        if let Some(evidence) = &mut item.evidence {
+            if let Ok(replay) = &mut evidence.replay {
+                replay.terminals = Some(expected);
+            }
+        }
     }
     // The clock bound is fixed when the timed subject is built, so the
     // adapter checks it rather than setting it.
     let expected = derived_limit(limits, DerivedLimit::MaxClocks, DEFAULT_MAX_CLOCKS.get());
-    for run in [
-        item.request.subject.max_clocks().get(),
-        item.certificate.max_clocks.get(),
-    ] {
+    for run in std::iter::once(item.request.subject.max_clocks().get()).chain(
+        item.evidence.iter().map(|evidence| evidence.certificate.max_clocks.get()),
+    ) {
         if run != expected {
             return Err(DerivedItemMismatch::ClockBound {
                 index,

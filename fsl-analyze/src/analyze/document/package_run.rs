@@ -4650,9 +4650,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject
-                    .configured(form)
-                    .item_with_evidence(item.request_index, self.evidence_mode)
+                subject.configured(form).item(item.request_index)
             }
             (_, Some(Route::ProtocolAnalysis)) => super::super::request::protocol_analysis_item(
                 Box::new(self.input.package().package().clone()),

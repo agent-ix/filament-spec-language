@@ -515,6 +515,7 @@ pub(super) fn with_pending_finish(
     let stats = outcome.stats();
     let holding = match &outcome {
         Outcome::Holds { .. }
+        | Outcome::HoldsUnchecked { .. }
         | Outcome::HoldsReduced { .. }
         | Outcome::FingerprintComplete { .. }
         | Outcome::BoundReached { .. } => true,
@@ -522,6 +523,7 @@ pub(super) fn with_pending_finish(
         | Outcome::Memory { .. }
         | Outcome::RecoveryView { .. }
         | Outcome::Violated { .. }
+        | Outcome::ViolatedUnchecked { .. }
         | Outcome::RefutedIgnoringConstraints { .. }
         | Outcome::Undecided { .. }
         | Outcome::Incomplete { .. }

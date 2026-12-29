@@ -150,8 +150,7 @@ pub struct ExactProbabilityEvidence {
 /// is at hand.
 pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
-type NativeProbabilityWitness =
-    ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>;
+type NativeProbabilityWitness = ProbabilisticCounterexample;
 
 /// A reproduced path set with its spelling.
 pub(crate) enum SpelledWitness {
@@ -1909,15 +1908,15 @@ fn run_timed<'a>(
                     },
                 };
                 if *start_state == start {
-                    selected_lower = Some(lower.value().clone());
-                    selected_upper = Some(upper.value().clone());
+                    selected_lower = Some((*lower.value()).clone());
+                    selected_upper = Some((*upper.value()).clone());
                 }
                 fsl_replay::ExactOrBounds::Bounds {
                     lower,
                     upper: fsl_replay::ExactBound::Finite(upper),
                 }
             } else {
-                let Some(value) = values.get(start_state.index()) else {
+                let Some(ExtRational::Finite(value)) = values.get(start_state.index()) else {
                     return broken();
                 };
                 let value = match arithmetic::owned_copy(exec, value) {
@@ -1937,7 +1936,7 @@ fn run_timed<'a>(
                     },
                 };
                 if *start_state == start {
-                    selected_value = Some(exact.value().clone());
+                    selected_value = Some((*exact.value()).clone());
                 }
                 fsl_replay::ExactOrBounds::Exact { value: exact }
             };

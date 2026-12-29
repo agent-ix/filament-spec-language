@@ -2005,6 +2005,7 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
