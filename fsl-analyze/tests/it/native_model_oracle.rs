@@ -729,6 +729,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     let layout = system
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
+    let packed_view = layout
+        .packed_view()
+        .expect("the shared packed-layout view exports");
+    assert!(
+        packed_view.row_stride_bytes > packed_view.logical_byte_len,
+        "the fixture layout has padded bytes after its non-byte-aligned logical row"
+    );
 
     let packed_parent = |keys: &[&[u8]]| {
         let mut bytes = vec![0; layout.bit_len.div_ceil(8)];
@@ -870,6 +877,189 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     assert_eq!(summary.candidates, expected.len() as u128);
     assert_eq!(summary.charged, expected.len() as u128);
     assert_eq!(summary.pages, expected.len() as u128 + 3);
+
+    let row_arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the stored-parent fixture row arena allocates");
+    let stored_ids = parents
+        .rows()
+        .iter()
+        .map(|parent| {
+            let padded = packed_view
+                .pad_logical_row(&parent.packed_state)
+                .expect("the logical fixture row pads to the declared stride");
+            row_arena
+                .intern(&padded)
+                .expect("the packed parent is interned without changing its bytes")
+        })
+        .collect::<Vec<_>>();
+    let stored_rows = parents
+        .rows()
+        .iter()
+        .zip(&stored_ids)
+        .map(
+            |(parent, row)| fsl_eval::simulation::NativeStoredParentRow {
+                ordinal: parent.ordinal,
+                row,
+            },
+        )
+        .collect::<Vec<_>>();
+    let mut stored_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &row_arena,
+        &stored_rows,
+        &setup_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(0),
+    )
+    .expect("stored parent ordinals are strictly increasing");
+    let mut stored_range_ctx = root.exec();
+    let mut stored_actual = Vec::<RangeCandidate>::new();
+    loop {
+        let global_before = stored_range.next_global_ordinal();
+        let mut session =
+            match stored_range.start_next_parent(&mut stored_range_ctx, u64::MAX, u64::MAX) {
+                Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(session)) => session,
+                Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Complete) => break,
+                Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Paused { .. }) => {
+                    panic!("unbounded stored-parent preflight does not pause")
+                }
+                Err(error) => panic!("the stored parent starts without error: {error:?}"),
+            };
+
+        let paused = session.next_page(1, u64::MAX, 0);
+        assert!(
+            matches!(
+                paused.state,
+                fsl_eval::simulation::NativeExpansionPageState::Paused { .. }
+            ),
+            "zero scratch allowance pauses before advancing the retained cursor"
+        );
+        assert_eq!(
+            paused.next_local_ordinal,
+            fsl_eval::simulation::NativeExpansionOrdinal(0),
+            "a bounded pause leaves the parent-local ordinal unchanged"
+        );
+        assert_eq!(
+            paused.next_global_ordinal, global_before,
+            "a bounded pause leaves the range-global ordinal unchanged"
+        );
+
+        let mut output_cap = 1_000_000;
+        let mut scratch_cap = 1_000_000;
+        let mut page = session.next_page(1, output_cap, scratch_cap);
+        loop {
+            assert!(page.events.len() <= 1, "stored pages respect the row limit");
+            for event in page.events {
+                match event {
+                    fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
+                        stored_actual.push((
+                            candidate.parent,
+                            candidate.ordinal.0,
+                            candidate.global_ordinal,
+                            candidate_identity(candidate),
+                        ));
+                    }
+                    fsl_eval::simulation::NativeExpansionPageEvent::Invariant(_) => {
+                        panic!("the fixture has no invariant events")
+                    }
+                }
+            }
+            match page.state {
+                fsl_eval::simulation::NativeExpansionPageState::Complete => {
+                    assert!(page.output_bytes <= output_cap);
+                    assert!(page.scratch_bytes <= scratch_cap);
+                    break;
+                }
+                fsl_eval::simulation::NativeExpansionPageState::More => {
+                    assert!(page.output_bytes <= output_cap);
+                    assert!(page.scratch_bytes <= scratch_cap);
+                    page = session.next_page(1, output_cap, scratch_cap);
+                }
+                fsl_eval::simulation::NativeExpansionPageState::Paused {
+                    required_output_bytes,
+                    required_scratch_bytes,
+                    ..
+                } => {
+                    let next_output_cap = output_cap.max(required_output_bytes);
+                    let next_scratch_cap = scratch_cap.max(required_scratch_bytes);
+                    assert!(
+                        next_output_cap > output_cap || next_scratch_cap > scratch_cap,
+                        "a reported page pause gives a larger retry bound"
+                    );
+                    output_cap = next_output_cap;
+                    scratch_cap = next_scratch_cap;
+                    page = session.next_page(1, output_cap, scratch_cap);
+                }
+                other => panic!("the stored parent completes without a stop: {other:?}"),
+            }
+        }
+    }
+    assert!(stored_range.is_complete());
+    assert_eq!(
+        stored_actual, expected,
+        "row-backed pages preserve candidate identity, order, and global ordinals"
+    );
+
+    let wrong_owner_arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the wrong-owner fixture arena allocates");
+    let wrong_owner_padded = packed_view
+        .pad_logical_row(&parents.rows()[0].packed_state)
+        .expect("the wrong-owner fixture row pads");
+    let wrong_owner_id = wrong_owner_arena
+        .intern(&wrong_owner_padded)
+        .expect("the wrong-owner row is interned");
+    let wrong_owner_rows = [fsl_eval::simulation::NativeStoredParentRow {
+        ordinal: parents.rows()[0].ordinal,
+        row: &wrong_owner_id,
+    }];
+    let mut wrong_owner_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &row_arena,
+        &wrong_owner_rows,
+        &setup_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(0),
+    )
+    .expect("a single stored parent has a valid ordinal");
+    let mut wrong_owner_ctx = root.exec();
+    match wrong_owner_range.start_next_parent(&mut wrong_owner_ctx, u64::MAX, u64::MAX) {
+        Err(fsl_eval::simulation::NativeStoredParentStartError::RowStorage {
+            error: fsl_eval::simulation::ModelRowError::WrongOwner,
+            ..
+        }) => {}
+        Ok(_) => panic!("the wrong-owner row must be rejected by its arena"),
+        Err(other) => panic!("the row arena returns the exact wrong-owner error: {other:?}"),
+    }
+
+    let mut nonzero_padding = packed_view
+        .pad_logical_row(&parents.rows()[0].packed_state)
+        .expect("the malformed-row fixture first pads correctly");
+    nonzero_padding[packed_view.logical_byte_len] = 1;
+    let nonzero_padding_id = row_arena
+        .intern(&nonzero_padding)
+        .expect("the malformed padded row is interned");
+    let nonzero_padding_rows = [fsl_eval::simulation::NativeStoredParentRow {
+        ordinal: parents.rows()[0].ordinal,
+        row: &nonzero_padding_id,
+    }];
+    let mut nonzero_padding_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &row_arena,
+        &nonzero_padding_rows,
+        &setup_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(0),
+    )
+    .expect("a single malformed parent still has a valid ordinal");
+    let mut nonzero_padding_ctx = root.exec();
+    match nonzero_padding_range.start_next_parent(&mut nonzero_padding_ctx, u64::MAX, u64::MAX) {
+        Err(fsl_eval::simulation::NativeStoredParentStartError::PackedRow {
+            error: fsl_eval::simulation::NativePackedRowError::NonzeroPadding,
+            ..
+        }) => {}
+        Ok(_) => panic!("nonzero row padding must be rejected before preflight"),
+        Err(other) => panic!("the packed-row validator reports its exact error: {other:?}"),
+    }
 
     let mut limited_subject = world.subject(&["x", "y"]);
     limited_subject.simulation.input = limited_subject

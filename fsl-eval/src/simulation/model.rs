@@ -58,6 +58,7 @@ mod input;
 mod native_expansion;
 mod native_export;
 pub mod native_ir;
+mod native_stored_range;
 pub use native_expansion::{
     NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeExpansionCandidate,
     NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
@@ -69,6 +70,11 @@ pub use native_expansion::{
     NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
     NativeParentPreflight, NativeParentPreflightResult, NativeTransitionDescriptor,
     NativeTransitionKeyError, NativeTransitionKeyOutcome,
+};
+pub use native_stored_range::{
+    ModelRowArena, ModelRowError, ModelRowId, NativeStoredParentRange,
+    NativeStoredParentRangeBuildError, NativeStoredParentRow, NativeStoredParentSession,
+    NativeStoredParentSessionStart, NativeStoredParentStartError,
 };
 mod nested_shape;
 mod plan_native;
