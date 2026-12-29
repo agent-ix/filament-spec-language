@@ -1786,7 +1786,9 @@ fn shared_verdicts(
                 extended.extend_from_slice(source_values);
                 owned_values.push(extended);
                 #[cfg(feature = "test-support")]
-                lasso_copies = lasso_copies.saturating_add(1);
+                {
+                    lasso_copies = lasso_copies.saturating_add(1);
+                }
             }
         }
     }
@@ -2080,6 +2082,53 @@ fn shared_verdicts(
             host.polls_by_phase[1],
             host.polls_by_phase[2],
             batch.completed.len(),
+        );
+        let mut reused_evaluation_us = Vec::new();
+        reused_evaluation_us
+            .try_reserve_exact(5)
+            .map_err(|_| TlLoweringError::TraceTooLong)?;
+        let mut reused_work_units = 0_u64;
+        let mut reused_cancel_polls = 0_u64;
+        for _ in 0..5 {
+            host.work_by_phase[2] = 0;
+            host.polls_by_phase[2] = 0;
+            let started = std::time::Instant::now();
+            let reused = tl_mltl::discrete::evaluate_all(
+                property,
+                &state,
+                anchors,
+                tl_mltl::discrete::DistanceMode::Position,
+                DiscreteEvaluationLimits {
+                    max_diagnostic_polls: max_work,
+                    max_work,
+                    max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
+                    max_scratch_bytes: u64::MAX,
+                },
+                &mut host,
+            )
+            .map_err(|error| host.failure("reused discrete evaluation", error))?;
+            if reused.stopped_at.is_some()
+                || reused.completed.len() != batch.completed.len()
+                || reused
+                    .completed
+                    .iter()
+                    .zip(&batch.completed)
+                    .any(|(warm, cold)| warm.possibilities != cold.possibilities)
+            {
+                return Err(TlLoweringError::PackageInvariant(
+                    "a reused discrete evaluation matches the cold batch".to_owned(),
+                ));
+            }
+            reused_evaluation_us.push(started.elapsed().as_micros());
+            reused_work_units = host.work_by_phase[2];
+            reused_cancel_polls = host.polls_by_phase[2];
+        }
+        reused_evaluation_us.sort_unstable();
+        eprintln!(
+            "tl-profile reused_evaluation_median_us={} reused_work_units={} reused_cancel_polls={} repeats=5",
+            reused_evaluation_us[reused_evaluation_us.len() / 2],
+            reused_work_units,
+            reused_cancel_polls,
         );
     }
     if let Some((_, _, stop)) = batch.stopped_at {
