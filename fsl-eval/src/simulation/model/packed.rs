@@ -870,7 +870,70 @@ impl PackedLayout {
                 Err(_) => return Ok(None),
             },
         };
+        let Some(writer) = self.encode_row(state, bounds, storage, false)? else {
+            return Ok(None);
+        };
+        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
+            Ok(id) => id,
+            Err(ModelRowError::Allocation) => return Ok(None),
+            Err(
+                ModelRowError::OffsetOverflow
+                | ModelRowError::ReferenceOverflow
+                | ModelRowError::WrongOwner
+                | ModelRowError::UnknownRow
+                | ModelRowError::EmptyTile
+                | ModelRowError::InsufficientLease,
+            ) => return Ok(None),
+        };
+        Ok(Some(PackedModelState {
+            _rows: self.rows.clone(),
+            id,
+            schema: SharedArc::clone(&self.schema),
+        }))
+    }
+
+    /// The scalar route needs only the root word. Do not intern a temporary
+    /// row or turn a failed reservation into an unsupported model.
+    #[implements("FR-1070-AC-1")]
+    pub(super) fn scalar_root(
+        &self,
+        state: &ModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<u64>, Stop> {
+        if self.packed_row_bytes() != 8
+            || !state.extents.is_empty()
+            || state.populations.len() != self.schema.populations.len()
+        {
+            return Ok(None);
+        }
+        bounds.poll()?;
+        let _lease = storage.reserve(8)?;
+        let Some(writer) = self.encode_row(state, bounds, storage, true)? else {
+            return Ok(None);
+        };
+        Ok(writer
+            .bytes
+            .as_slice()
+            .try_into()
+            .ok()
+            .map(u64::from_le_bytes))
+    }
+
+    #[implements("FR-101-AC-21", "FR-1070-AC-1")]
+    fn encode_row(
+        &self,
+        state: &ModelState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        strict: bool,
+    ) -> Result<Option<BitWriter>, Stop> {
         let Ok(mut writer) = BitWriter::with_capacity(self.schema.bit_len) else {
+            if strict {
+                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: self.packed_row_bytes(),
+                }));
+            }
             return Ok(None);
         };
         for population in &self.schema.populations {
@@ -917,6 +980,7 @@ impl PackedLayout {
                                 Err(Stop::Cancelled { cause }) => {
                                     return Err(Stop::Cancelled { cause });
                                 }
+                                Err(error) if strict => return Err(error),
                                 Err(_) => return Ok(None),
                             }
                         }
@@ -954,23 +1018,7 @@ impl PackedLayout {
         if writer.failed {
             return Ok(None);
         }
-        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
-            Ok(id) => id,
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::EmptyTile
-                | ModelRowError::InsufficientLease,
-            ) => return Ok(None),
-        };
-        Ok(Some(PackedModelState {
-            _rows: self.rows.clone(),
-            id,
-            schema: SharedArc::clone(&self.schema),
-        }))
+        Ok(Some(writer))
     }
 
     /// Reconstruct the typed state represented by `packed`; `None` when the

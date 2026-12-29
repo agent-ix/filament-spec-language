@@ -104,6 +104,16 @@ impl Family {
 
 /// Build the authored model with the requested action grouping.
 pub fn fixture(family: Family, size: usize, variant: Variant) -> Model {
+    fixture_with_property(family, size, variant, None)
+}
+
+/// Select a single named invariant, defaulting to the family's safety check.
+pub fn fixture_with_property(
+    family: Family,
+    size: usize,
+    variant: Variant,
+    property: Option<(&str, &str)>,
+) -> Model {
     let package = format!("bench/qsl1907-{}", family.label());
     let mut fields = Vec::<(String, String)>::new();
     let mut initial = Vec::<(String, i64)>::new();
@@ -320,8 +330,9 @@ pub fn fixture(family: Family, size: usize, variant: Variant) -> Model {
         }
     }
     let type_checks = type_checks.join(" and ");
+    let (name, predicate) = property.unwrap_or(("TypeSafety", &type_checks));
     clauses.push(format!(
-        "invariant TypeSafety using v on M::System at current {{ {type_checks} }}"
+        "invariant {name} using v on M::System at current {{ {predicate} }}"
     ));
     clauses.push("possible Reachable using v over (system: M::System) { true }".to_owned());
     let body = format!("{}\n", clauses.join("\n"));

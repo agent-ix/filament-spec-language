@@ -4,13 +4,14 @@
 
 use super::tlc_runtime::run_tlc_with_trace;
 use super::{
-    action_count, download_tlc_jar, fixture, measure_tlc_output, parse_tlc_measurement,
-    run_tlc_config, tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
+    action_count, download_tlc_jar, measure_tlc_output, parse_tlc_measurement, run_tlc_config,
+    tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
 };
 #[path = "tlc_witness.rs"]
 mod tlc_witness;
 use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_bench::field_fixture::fixture_with_property;
 use fsl_bench::{
     route,
     rss::peak_rss_kib,
@@ -283,6 +284,7 @@ struct RouteProbe {
     packed_edges: std::sync::atomic::AtomicU64,
     packed_observations: std::sync::atomic::AtomicU64,
     actions: std::sync::atomic::AtomicU64,
+    key_bits: std::sync::atomic::AtomicU32,
     attempted: std::sync::atomic::AtomicU64,
     serializations: std::sync::atomic::AtomicU64,
     unpacks: std::sync::atomic::AtomicU64,
@@ -331,8 +333,9 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn scalar_ready(&self, actions: u32) {
+    fn scalar_ready(&self, actions: u32, key_bits: u32) {
         use std::sync::atomic::Ordering::Relaxed;
+        self.key_bits.store(key_bits, Relaxed);
         self.actions.store(actions.into(), Relaxed);
         self.prepared_serializations
             .store(self.serializations.load(Relaxed), Relaxed);
@@ -368,9 +371,8 @@ fn qsl_inner(
         Ok("full-frame") if matches!(case, Case::Baseline) => Variant::FullFrame,
         _ => return Err("expected split or full-frame (baseline only)".into()),
     };
-    let mut model = fixture(family, size, variant);
     let (name, predicate) = case.predicate(family, size);
-    if !predicate.is_empty() {
+    let model = if !predicate.is_empty() {
         let predicate = if matches!(case, Case::Baseline) {
             // Native intake enforces the declared integer field types. Make the
             // matching TypeOK read explicit in this invariant as well.
@@ -383,19 +385,10 @@ fn qsl_inner(
         } else {
             predicate
         };
-        // Keep precisely the property under test. Leaving the baseline
-        // declaration here would introduce a second applicable finding.
-        model.body = model
-            .body
-            .lines()
-            .filter(|line| !line.starts_with("invariant TypeSafety "))
-            .collect::<Vec<_>>()
-            .join("\n");
-        model.body.push('\n');
-        model.body.push_str(&format!(
-            "invariant {name} using v on M::System at current {{ {predicate} }}\n"
-        ));
-    }
+        fixture_with_property(family, size, variant, Some((name, &predicate)))
+    } else {
+        fixture_with_property(family, size, variant, None)
+    };
     let world = World::build_with_context(&model, &ParserContext::new())
         .map_err(|error| format!("QSL safety fixture: {error}"))?;
     let invariant = world
@@ -544,6 +537,7 @@ fn qsl_inner(
     });
     record["work"] = json!({
         "prepared_actions": actions, "attempted_operations": attempted,
+        "dense_key_bits": probe.key_bits.load(Relaxed),
         "transition_serializations": serializations, "row_unpacks": unpacks,
         "after_prepare_transition_serializations": after_prepare_serializations,
         "after_prepare_row_unpacks_including_witness": after_prepare_unpacks,

@@ -406,7 +406,7 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     /// One compiled pure state predicate evaluated.
     fn scalar_observed(&self) {}
     /// A checked scalar plan is ready, after label and key validation.
-    fn scalar_ready(&self, _actions: u32) {}
+    fn scalar_ready(&self, _actions: u32, _key_bits: u32) {}
     /// Actual action positions tested, including disabled guards.
     fn scalar_attempts(&self, _positions: u32) {}
     /// Entered a transition identity encoder (cache hits excluded).

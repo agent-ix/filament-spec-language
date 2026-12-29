@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
-//! One live object, one variant, required bounded integers and a fixed frame.
+//! One live object, one variant, mandatory Boolean or bounded integer fields.
 //! Every operation is parameterless and resultless, with no precondition and
 //! one fully determined write per modified field. Checked equalities on the
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
@@ -50,6 +50,15 @@ impl Bits {
 struct Action {
     guard: Bits,
     write: Bits,
+    copies: Vec<FieldCopy>,
+}
+
+struct FieldCopy {
+    source_mask: u64,
+    source_shift: usize,
+    destination_shift: usize,
+    // Source minimum expressed as a rank in the destination domain.
+    bias: u64,
 }
 
 struct Plan<'a> {
@@ -86,7 +95,11 @@ impl NativeScalarPlan for Plan<'_> {
             if parent & action.guard.mask != action.guard.value {
                 continue;
             }
-            let successor = (parent & !action.write.mask) | action.write.value;
+            let mut successor = (parent & !action.write.mask) | action.write.value;
+            for copy in &action.copies {
+                let rank = (parent & copy.source_mask) >> copy.source_shift;
+                successor |= (rank + copy.bias) << copy.destination_shift;
+            }
             if !emit(index as u32, successor) {
                 return index as u32 + 1;
             }
@@ -160,6 +173,72 @@ fn operand(clause: &NativeClause, mut index: usize) -> Option<(usize, bool)> {
     None
 }
 
+fn field_operand<'a>(
+    clause: &NativeClause,
+    (index, wrapped): (usize, bool),
+    fields: &'a [NativeFieldLayout],
+) -> Option<(bool, &'a NativeFieldLayout)> {
+    let Expr::Field {
+        object,
+        field,
+        observation,
+    } = clause.nodes.get(index)?.expression
+    else {
+        return None;
+    };
+    if let Some(obj) = object {
+        let Expr::Local(slot) = clause.nodes.get(obj)?.expression else {
+            return None;
+        };
+        clause
+            .parameters
+            .iter()
+            .find(|p| p.slot == slot && p.name.as_deref() == Some("self"))?;
+    }
+    if observation == NativeObservation::Current {
+        return None;
+    }
+    Some((
+        wrapped || observation == NativeObservation::Pre,
+        fields.iter().find(|f| f.index == field)?,
+    ))
+}
+
+fn copy_assignment(
+    action: &mut Action,
+    clause: &NativeClause,
+    a: usize,
+    b: usize,
+    fields: &[NativeFieldLayout],
+) -> Option<()> {
+    let left = field_operand(clause, operand(clause, a)?, fields)?;
+    let right = field_operand(clause, operand(clause, b)?, fields)?;
+    let (source, target) = match (left, right) {
+        ((true, source), (false, target)) | ((false, target), (true, source)) => (source, target),
+        _ => return None,
+    };
+    let (low, high) = interval(&source.domain)?;
+    let (base, top) = interval(&target.domain)?;
+    if low < base
+        || high > top
+        || matches!(source.domain, Domain::Boolean) != matches!(target.domain, Domain::Boolean)
+    {
+        return None;
+    }
+    let clear = encode(target, base)?;
+    if action.write.mask & clear.mask != 0 {
+        return None;
+    }
+    action.write.merge(clear)?;
+    action.copies.push(FieldCopy {
+        source_mask: encode(source, low)?.mask,
+        source_shift: source.bit_offset,
+        destination_shift: target.bit_offset,
+        bias: low.checked_sub(base)?.try_into().ok()?,
+    });
+    Some(())
+}
+
 fn equality(
     clause: &NativeClause,
     index: usize,
@@ -173,27 +252,7 @@ fn equality(
     if matches!(clause.nodes[left.0].expression, Expr::Literal(_)) {
         std::mem::swap(&mut left, &mut right);
     }
-    let Expr::Field {
-        object,
-        field,
-        observation,
-    } = clause.nodes[left.0].expression
-    else {
-        return None;
-    };
-    if let Some(obj) = object {
-        let Expr::Local(slot) = clause.nodes.get(obj)?.expression else {
-            return None;
-        };
-        clause
-            .parameters
-            .iter()
-            .find(|p| p.slot == slot && p.name.as_deref() == Some("self"))?;
-    }
-    let pre = left.1 || observation == NativeObservation::Pre;
-    if !pre && observation != NativeObservation::Post {
-        return None;
-    }
+    let (pre, field) = field_operand(clause, left, fields)?;
     let literal = &clause.nodes[right.0];
     let value = match literal.expression {
         Expr::Literal(NativeLiteral::Integer(rank)) => {
@@ -202,12 +261,17 @@ fn equality(
         Expr::Literal(NativeLiteral::Boolean(value)) => i128::from(value),
         _ => return None,
     };
-    let field = fields.iter().find(|f| f.index == field)?;
     Some((pre, encode(field, value)?))
 }
 
-fn lower(action: &mut Action, clause: &NativeClause, fields: &[NativeFieldLayout]) -> Option<()> {
-    let mut pending = vec![clause.root];
+fn lower(
+    action: &mut Action,
+    clause: &NativeClause,
+    fields: &[NativeFieldLayout],
+    pending: &mut Vec<usize>,
+) -> Option<()> {
+    pending.clear();
+    pending.push(clause.root);
     let mut remaining = clause.nodes.len();
     while let Some(index) = pending.pop() {
         remaining = remaining.checked_sub(1)?;
@@ -223,8 +287,11 @@ fn lower(action: &mut Action, clause: &NativeClause, fields: &[NativeFieldLayout
                 };
                 action.guard.merge(x.union(y)?)?;
             }
-            Expr::Equal(..) => {
-                let (pre, bits) = equality(clause, index, fields)?;
+            Expr::Equal(a, b) => {
+                let Some((pre, bits)) = equality(clause, index, fields) else {
+                    copy_assignment(action, clause, a, b, fields)?;
+                    continue;
+                };
                 if pre {
                     action.guard.merge(bits)?;
                 } else {
@@ -285,7 +352,6 @@ struct Shape {
     shift: u32,
     bits: u32,
     largest: u64,
-    actions: Vec<Action>,
 }
 
 fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shape> {
@@ -346,43 +412,46 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
         return None;
     }
     u32::try_from(ir.operations.len()).ok()?;
-    let mut actions = Vec::new();
-    for op in &ir.operations {
-        if !op.parameters.is_empty() || !op.preconditions.is_empty() {
-            return None;
-        }
-        let mut frame = 0;
-        for item in &op.frame {
-            let NativeFrameAction::WriteField {
-                field,
-                object: NativeFrameObject::Receiver(0) | NativeFrameObject::Fixed(0),
-                ..
-            } = item
-            else {
-                return None;
-            };
-            let slot = variant.fields.iter().find(|f| f.index == *field)?;
-            let mask = encode(slot, interval(&slot.domain)?.0)?.mask;
-            if frame & mask != 0 {
-                return None;
-            }
-            frame |= mask;
-        }
-        let mut action = Action::default();
-        for clause in &op.postconditions {
-            lower(&mut action, clause, &variant.fields)?;
-        }
-        if action.write.mask != frame {
-            return None;
-        }
-        actions.push(action);
-    }
     Some(Shape {
         shift: shift as u32,
         bits: (end - shift) as u32,
         largest,
-        actions,
     })
+}
+
+fn lower_operation(
+    op: &fsl_eval::simulation::NativeOperation,
+    fields: &[NativeFieldLayout],
+    mut action: Action,
+    pending: &mut Vec<usize>,
+) -> Option<Action> {
+    if !op.parameters.is_empty() || !op.preconditions.is_empty() {
+        return None;
+    }
+    let mut frame = 0;
+    for item in &op.frame {
+        let NativeFrameAction::WriteField {
+            field,
+            object: NativeFrameObject::Receiver(0) | NativeFrameObject::Fixed(0),
+            ..
+        } = item
+        else {
+            return None;
+        };
+        let slot = fields.iter().find(|f| f.index == *field)?;
+        let mask = encode(slot, interval(&slot.domain)?.0)?.mask;
+        if frame & mask != 0 {
+            return None;
+        }
+        frame |= mask;
+    }
+    for clause in &op.postconditions {
+        lower(&mut action, clause, fields, pending)?;
+    }
+    if action.write.mask != frame {
+        return None;
+    }
+    Some(action)
 }
 
 #[implements("FR-1070-AC-1")]
@@ -398,17 +467,38 @@ pub(super) fn prepare<'a>(
     };
     let ir = &model.ir;
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
+    let fields = &ir.layout.objects[0].variants[0].fields;
+    let mut actions = reserved(ir.operations.len())?;
+    let max_nodes = ir
+        .operations
+        .iter()
+        .flat_map(|op| &op.postconditions)
+        .map(|c| c.nodes.len())
+        .max()
+        .unwrap_or(0);
+    let mut pending = reserved(max_nodes.saturating_add(1))?;
+    for op in &ir.operations {
+        ctx.bounds().poll()?;
+        let action = Action {
+            copies: reserved(fields.len())?,
+            ..Action::default()
+        };
+        let Some(action) = lower_operation(op, fields, action, &mut pending) else {
+            return Ok(None);
+        };
+        actions.push(action);
+    }
+    // The exporter already refused result-bearing operations, probabilistic
+    // effects and constraints before installing this kernel. Any disagreement
+    // here is a broken binding, never a capability downgrade.
     if !system.native_scalar_matches(ir) {
         return Err(invalid().into());
     }
     system
         .native_scalar_state_key(shape.largest, ctx)?
         .ok_or_else(invalid)?;
-    let mut pairs = Vec::new();
-    pairs
-        .try_reserve_exact(shape.actions.len())
-        .map_err(|_| allocation())?;
-    for (index, action) in shape.actions.into_iter().enumerate() {
+    let mut pairs = reserved(actions.len())?;
+    for (index, action) in actions.drain(..).enumerate() {
         ctx.bounds().poll()?;
         pairs.push((system.native_scalar_action(ir, index, ctx)?, action));
     }
@@ -416,8 +506,24 @@ pub(super) fn prepare<'a>(
     if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
         return Ok(None);
     }
-    let (labels, actions) = pairs.into_iter().unzip();
-    let locals = bind_clause_locals(&ir.invariants[0], None, &[], ir, 0).map_err(|_| invalid())?;
+    let mut labels = reserved(pairs.len())?;
+    for (label, action) in pairs {
+        labels.push(label);
+        actions.push(action);
+    }
+    use super::provider::RunError;
+    use fsl_eval::simulation::NativeKernelProviderFailure;
+    let locals = bind_clause_locals(&ir.invariants[0], None, &[], ir, 0).map_err(
+        |error| -> ModelKeyExpansionError {
+            match error {
+                RunError::Provider(NativeKernelProviderFailure::Allocation) => {
+                    allocation(usize::MAX)
+                }
+                RunError::Semantic(failure) => failure.into(),
+                _ => invalid().into(),
+            }
+        },
+    )?;
     let invariant = *model
         .clauses
         .invariant_indices()
@@ -435,9 +541,13 @@ pub(super) fn prepare<'a>(
     })))
 }
 
-fn allocation() -> ModelKeyExpansionError {
-    fsl_eval::simulation::ExpansionFailure::Allocation {
-        requested_bytes: usize::MAX,
-    }
-    .into()
+fn reserved<T>(count: usize) -> Result<Vec<T>, ModelKeyExpansionError> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)
+        .map_err(|_| allocation(count.saturating_mul(std::mem::size_of::<T>())))?;
+    Ok(rows)
+}
+
+fn allocation(requested_bytes: usize) -> ModelKeyExpansionError {
+    fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes }.into()
 }

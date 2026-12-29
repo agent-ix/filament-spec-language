@@ -101,23 +101,14 @@ impl ModelSystem<'_> {
         let Some(layout) = self.packed_layout(ctx)? else {
             return Ok(None);
         };
-        if layout.packed_row_bytes() != 8 {
-            return Ok(None);
-        }
-        let Some(row) = layout.pack(root.state(), ctx.bounds(), ctx.builder())? else {
+        let Some(word) = layout.scalar_root(root.state(), ctx.bounds(), ctx.builder())? else {
             return Ok(None);
         };
-        let word = row
-            .with_row_bytes(|bytes| bytes.try_into().ok().map(u64::from_le_bytes))
-            .map_err(|_| super::ModelKeyError::Unsupported("invalid packed root owner"))?
-            .ok_or(super::ModelKeyError::Unsupported(
-                "invalid packed root width",
-            ))?;
         let Some(inner) = kernel.scalar_plan(self, word, invariant, ctx)? else {
             return Ok(None);
         };
         if let Some(probe) = self.input().native_probe() {
-            probe.scalar_ready(inner.action_count());
+            probe.scalar_ready(inner.action_count(), inner.key_bits());
             return Ok(Some(Box::new(Observed { inner, probe })));
         }
         Ok(Some(inner))

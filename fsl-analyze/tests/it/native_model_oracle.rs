@@ -2764,13 +2764,75 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_plan_copies_both_fields_from_the_predecessor() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source.fields.push(("w".into(), source.fields[0].1.clone()));
+    source.objects[0].1.push(("w".into(), 3));
+    source.operations[0].modifies.push("w".into());
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { self.v = pre(self.w) and pre(self.v) = self.w }\n",
+        "invariant Safe using v on M::Cell at current { self.v < self.w }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let plan = system
+        .native_scalar_plan(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.key_bits(), 4);
+    let step = |parent| {
+        let mut next = None;
+        assert_eq!(
+            plan.expand(parent, &mut |_, row| {
+                assert!(next.replace(row).is_none());
+                true
+            }),
+            1
+        );
+        next.unwrap()
+    };
+    let swapped = step(plan.root());
+    assert_ne!(plan.dense_key(swapped), plan.dense_key(plan.root()));
+    assert_eq!(plan.holds(plan.root()), Some(true));
+    assert_eq!(plan.holds(swapped), Some(false));
+    assert_eq!(step(swapped), plan.root());
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() {
-    for post in ["true", "self.v = 1 or self.v = 2"] {
+    for (post, other) in [
+        ("true", ""),
+        ("self.v = 1 or self.v = 2", ""),
+        ("self.v = 1 and self.v = 1", ""),
+        (
+            "self.v = 1",
+            "invariant Other using v on M::Cell at current { self.v = 0 }\n",
+        ),
+    ] {
         let mut source = fsl_bench::mc::ring(1, 4, false, "");
         source
             .profiles
             .push_str("profile val = \"filament.value.complete/v1\";\n");
         source.body = format!("post Step using v on M::Cell::step {{ {post} }}\ninvariant Safe using v on M::Cell at current {{ self.v != 3 }}\n");
+        source.body.push_str(other);
         let world =
             fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
                 .unwrap();
