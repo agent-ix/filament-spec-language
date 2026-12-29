@@ -172,7 +172,7 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 }
 
 #[test]
-#[trace("FR-059-AC-9")]
+#[trace("FSpec-FR-059-AC-9")]
 fn pinned_prot_019_package_vectors_are_strictly_admitted() {
     const VECTOR_IDS: [&str; 2] = [
         "V1-PROT-019-positive-package",
@@ -320,6 +320,11 @@ fn assert_authored_json(actual: &Value, expected: &Value, path: &str) {
             let actual_fields = actual
                 .as_object()
                 .unwrap_or_else(|| panic!("{path} is an object in the native result"));
+            assert_eq!(actual_fields.len(), expected_fields.len(), "{path} key count");
+            assert!(
+                expected_fields.keys().all(|key| actual_fields.contains_key(key)),
+                "{path} has exactly the authored keys"
+            );
             for (key, expected_value) in expected_fields {
                 assert_authored_json(
                     actual_fields
