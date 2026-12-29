@@ -564,6 +564,45 @@ pub fn run_named_probe(
     Ok((work, atoms, snapshot))
 }
 
+/// One requested QSL-5067 named handoff measurement.
+#[cfg(feature = "handoff-allocation")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NamedProbeCase {
+    pub axis: &'static str,
+    pub objects: usize,
+    pub values: usize,
+}
+
+/// The named ring cases required for the current QSL-5067 handoff sample.
+#[cfg(feature = "handoff-allocation")]
+pub const QSL_5067_NAMED_PROBE_SUITE: [NamedProbeCase; 5] = [
+    NamedProbeCase {
+        axis: "safety",
+        objects: 4,
+        values: 4,
+    },
+    NamedProbeCase {
+        axis: "safety",
+        objects: 5,
+        values: 4,
+    },
+    NamedProbeCase {
+        axis: "liveness",
+        objects: 4,
+        values: 4,
+    },
+    NamedProbeCase {
+        axis: "liveness",
+        objects: 5,
+        values: 4,
+    },
+    NamedProbeCase {
+        axis: "liveness",
+        objects: 2,
+        values: 2,
+    },
+];
+
 #[cfg(feature = "handoff-allocation")]
 fn run_named_probe_world(
     world: &World,
@@ -1317,6 +1356,42 @@ mod tests {
         let world = ring_safety(2, 2, &parser).expect("the ring builds");
         assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 8));
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    #[test]
+    #[trace("NFR-141-AC-31", "FR-126-AC-18")]
+    fn qsl_5067_named_probe_suite_requests_the_five_recorded_ring_cases() {
+        assert_eq!(
+            QSL_5067_NAMED_PROBE_SUITE,
+            [
+                NamedProbeCase {
+                    axis: "safety",
+                    objects: 4,
+                    values: 4,
+                },
+                NamedProbeCase {
+                    axis: "safety",
+                    objects: 5,
+                    values: 4,
+                },
+                NamedProbeCase {
+                    axis: "liveness",
+                    objects: 4,
+                    values: 4,
+                },
+                NamedProbeCase {
+                    axis: "liveness",
+                    objects: 5,
+                    values: 4,
+                },
+                NamedProbeCase {
+                    axis: "liveness",
+                    objects: 2,
+                    values: 2,
+                },
+            ]
+        );
     }
 
     #[cfg(feature = "handoff-allocation")]
