@@ -1252,7 +1252,7 @@ fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::An
 
 #[cfg(test)]
 mod closure_request_decode_tests {
-    use super::{decode, RunCause};
+    use super::{decode, decode_parts, require_closure_check, ProviderOptions, RunCause};
 
     #[test]
     #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
@@ -1265,6 +1265,46 @@ mod closure_request_decode_tests {
         };
         assert_eq!(member, "closure");
         assert!(reason.contains("dedicated command route"));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-24")]
+    fn closure_preflight_requires_an_available_checker_and_the_linked_inventory() {
+        for (engine_set, checker, eligible) in [
+            ("linked", "ordinary", true),
+            ("linked", "compact", false),
+            ("empty", "ordinary", false),
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "format": "native-analyze-closure/1",
+                "request": {
+                    "engine_set": engine_set,
+                    "program": {"source": {
+                        "file": "p.native", "authority": "a", "identity": "i",
+                        "document": "d", "formal_revision": 1,
+                    }},
+                    "items": [{"claim": "I", "backend": "en-1"}],
+                },
+                "closure": {"mode": "check", "artifact": {"file": "proof.json"}, "checker": checker},
+            }))
+            .unwrap();
+            let decoded =
+                decode_parts(&bytes, super::super::request_shape::Family::Analyze).unwrap();
+            let result = require_closure_check(
+                &decoded.request,
+                &decoded.closure.unwrap(),
+                &[],
+                &ProviderOptions::default(),
+            );
+            if eligible {
+                result.unwrap();
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(RunCause::AnalyzeNotYetImplemented { .. })
+                ));
+            }
+        }
     }
 }
 
@@ -1311,7 +1351,11 @@ impl OpenRequest {
         caller: &CommandLimits,
         operation: fsl_replay::Operation,
     ) -> Option<Self> {
-        let mut request = decode(bytes, family).ok()?;
+        let decoded = decode_parts(bytes, family).ok()?;
+        if let Some(closure) = decoded.closure {
+            require_closure_check(&decoded.request, &closure, &providers, options).ok()?;
+        }
+        let mut request = decoded.request;
         let engine_set = read_engine_set(request.engine_set.take()).ok()?;
         let engines =
             engines_with(providers, &request_provider_options(engine_set, options)).ok()?;
@@ -2012,6 +2056,7 @@ pub fn analyze_with_providers_and_limits(
         options,
         cancel,
         None,
+        Some(|execution, closure| execution.check_closure(closure)),
         |execution| execution.execute(),
         |bytes, cause, ledger| {
             settle_unadmitted_analyze(bytes, cause, ledger, registered, options, caller, cancel)
@@ -2040,16 +2085,16 @@ fn settle_unadmitted_analyze(
         return Err(cause);
     };
     let settled = open.settle(cancel, cause, ledger)?;
-    Ok(interrupted_analyze_result(settled))
+    Ok(analyze_run_result(settled, crate::Sources::default()))
 }
 
-fn interrupted_analyze_result(settled: SettledRun) -> RunResult {
+fn analyze_run_result(settled: SettledRun, sources: crate::Sources) -> RunResult {
     RunResult {
         exit_code: settled.exit_code,
         value: NativeResult::analyze_document(settled.document),
         outcome: None,
         requirements: None,
-        sources: crate::Sources::default(),
+        sources,
     }
 }
 
@@ -2087,6 +2132,7 @@ pub fn with_analyze_execution<R>(
         options,
         cancel,
         None,
+        None,
         visit,
         |_, cause, _| Err(cause),
     )
@@ -2120,6 +2166,7 @@ pub fn with_analyze_execution_observing_phases<R>(
         options,
         cancel,
         Some(phases),
+        None,
         visit,
         |_, cause, _| Err(cause),
     )
@@ -2140,6 +2187,7 @@ fn with_analyze_execution_or<R>(
     options: &ProviderOptions,
     cancel: &Cancel,
     phases: Option<AnalyzePhaseObserver<'_>>,
+    closure_visit: Option<fn(AnalyzeExecution<'_>, ClosureInput<'_, '_>) -> R>,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
     unadmitted: impl FnOnce(&[u8], RunCause, &SettledLedger) -> Result<R>,
 ) -> std::result::Result<R, Box<RunError>> {
@@ -2169,16 +2217,66 @@ fn with_analyze_execution_or<R>(
                         deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
                             route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let readout = read(
+                        let family = super::request_shape::Family::Analyze;
+                        let decoded = decode_parts(bytes, family)?;
+                        let closure = match decoded.closure {
+                            Some(closure) => {
+                                let visit = closure_visit.ok_or_else(|| {
+                                    invalid(
+                                        "closure",
+                                        "the caller needs a dedicated closure continuation",
+                                    )
+                                })?;
+                                require_closure_check(
+                                    &decoded.request,
+                                    &closure,
+                                    &providers,
+                                    options,
+                                )?;
+                                Some((closure, visit))
+                            }
+                            None => None,
+                        };
+                        let readout = admit_decoded_request(
                             directory,
                             bytes,
+                            decoded.request,
                             limits,
                             caller,
-                            super::request_shape::Family::Analyze,
+                            family,
                             &route_exec(&bounds),
+                            None,
                         )?;
                         drop(intake);
                         let preparation = AnalyzePhase::Preparation.begin(phases);
+                        if let Some((closure, visit)) = closure {
+                            let Readout::Source(input, mut intake) = readout else {
+                                return Err(RunCause::AnalyzeFault);
+                            };
+                            return run_input_with_intake(
+                                &mut intake,
+                                *input,
+                                caller,
+                                negotiate,
+                                providers,
+                                options,
+                                cancel,
+                                deadline,
+                                fsl_replay::Operation::Analyze,
+                                &ledger,
+                                |execution, intake| {
+                                    drop(preparation);
+                                    visit(
+                                        execution,
+                                        ClosureInput {
+                                            intake,
+                                            request: closure,
+                                            ledger: &ledger,
+                                        },
+                                    )
+                                },
+                            );
+                        }
                         let visit = move |execution: AnalyzeExecution<'_>| {
                             drop(preparation);
                             visit(execution)
@@ -2250,6 +2348,116 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-620-AC-19")]
     pub fn selection(&self) -> &AnalyzeSelection<'_> {
         self.admitted.selection()
+    }
+
+    fn check_closure(
+        self,
+        source: ClosureInput<'_, '_>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        let sources = self.sources.clone();
+        let (open, cancel, ledger) = (self.open, self.cancel, source.ledger);
+        self.check_closure_inner(source)
+            .or_else(|cause| {
+                open.settle(cancel, cause, ledger)
+                    .map(|settled| analyze_run_result(settled, sources.clone()))
+            })
+            .map_err(|cause| {
+                Box::new(RunError::new(
+                    fsl_replay::Operation::Analyze,
+                    cause,
+                    sources,
+                ))
+            })
+    }
+
+    #[implements("FR-620-AC-24", "FR-621-AC-53", "FR-621-AC-54")]
+    fn check_closure_inner(self, source: ClosureInput<'_, '_>) -> Result<RunResult> {
+        use fsl_analyze::analyze::SuppliedModelClosureLimits;
+        use fsl_foundation::Setting;
+
+        let selection = self
+            .selection()
+            .supplied_model_closure_selection()
+            .map_err(|cause| closure_unsupported(format!(": {cause}")))?;
+        let ClosureInput {
+            intake, request, ..
+        } = source;
+        let limits = request.check_limits;
+        let setting = |name: Setting| {
+            self.inputs
+                .limits
+                .engines
+                .get(name)
+                .or(name.default_bound())
+                .ok_or(RunCause::AnalyzeFault)
+        };
+        let input_bytes = setting(Setting::CertificateCheckMaxCertificateBytes)?;
+        let workspace_bytes = setting(Setting::CertificateCheckMaxWorkingBytes)?;
+        let file_bytes = limits
+            .as_ref()
+            .and_then(|limits| limits.input_bytes)
+            .map_or(input_bytes, |given| input_bytes.min(given.get()));
+        let root = self.inputs.limits.route_root(self.cancel);
+        let exec = root.exec();
+        let meaning = self
+            .request_meaning_digest(input_bytes, workspace_bytes, &exec)
+            .map_err(|cause| match cause {
+                super::RecoveryRefusal::Stopped(stop) => super::ctx_stop(&exec, stop),
+                super::RecoveryRefusal::Limit => closure_artifact_limit(
+                    Setting::CertificateCheckMaxWorkingBytes,
+                    workspace_bytes,
+                ),
+                other => invalid("closure.meaning", other.to_string()),
+            })?;
+
+        let overrides =
+            limits
+                .as_ref()
+                .map_or_else(SuppliedModelClosureLimits::default, |limits| {
+                    SuppliedModelClosureLimits {
+                        check_states: limits.check_states.map(std::num::NonZeroU64::get),
+                        check_transitions: limits.check_transitions.map(std::num::NonZeroU64::get),
+                    }
+                });
+        let rows = selection.effective_limits(overrides).limits.max_states;
+        let path = intake.directory.join(&request.artifact.file);
+        let file_ceiling = usize::try_from(file_bytes).unwrap_or(usize::MAX);
+        let read_ceiling = file_ceiling.min(intake.remaining);
+        let bytes =
+            super::read_file_with_cancel(&path, read_ceiling, self.cancel).map_err(|cause| {
+                match cause {
+                    RunCause::Limit(IntakeLimitKind::FileBytes)
+                        if file_ceiling < intake.remaining =>
+                    {
+                        closure_artifact_limit(
+                            Setting::CertificateCheckMaxCertificateBytes,
+                            file_bytes,
+                        )
+                    }
+                    RunCause::Limit(IntakeLimitKind::FileBytes) => intake.dependent_bytes_refusal(),
+                    other => other,
+                }
+            })?;
+        intake.admit_dependent_bytes(bytes.len())?;
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            workspace_bytes,
+        );
+        let certificate = closure_artifact::read(
+            &bytes,
+            &meaning,
+            file_bytes,
+            filament_exact::length_amount(rows),
+            exec.bounds(),
+            &storage,
+        )
+        .map_err(|cause| closure_artifact_cause(cause, &exec))?;
+        let (_, execute) = self
+            .admitted
+            .into_supplied_observable_parts()
+            .map_err(|(_, cause)| closure_unsupported(format!(": {cause}")))?;
+        let settled = execute(None, None, certificate.certificate(), overrides)?;
+        Ok(analyze_run_result(settled, self.sources))
     }
 
     fn settle_prove_observed(
@@ -2889,6 +3097,38 @@ fn run_input_with<R>(
     ledger: &SettledLedger,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
+    run_input_with_intake(
+        intake,
+        input,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        deadline,
+        operation,
+        ledger,
+        |execution, _| visit(execution),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Share one source admission with continuations that need the original intake allowance."
+)]
+fn run_input_with_intake<R>(
+    intake: &mut super::Intake<'_>,
+    input: AnalyzeInput,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+    visit: impl FnOnce(AnalyzeExecution<'_>, &mut super::Intake<'_>) -> R,
+) -> Result<R> {
     // The registry is fixed before the program is read, so a provider that
     // cannot register refuses the request before any stage runs.
     let effective_options = request_provider_options(input.engine_set, options);
@@ -2898,9 +3138,109 @@ fn run_input_with<R>(
     let context = SourceCheckContext::from_intake(intake);
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     run_admitted_input_with(
-        input, selected, &context, sources, caller, negotiate, &engines, options, cancel, deadline,
-        operation, ledger, visit,
+        input,
+        selected,
+        &context,
+        sources,
+        caller,
+        negotiate,
+        &engines,
+        options,
+        cancel,
+        deadline,
+        operation,
+        ledger,
+        |execution| visit(execution, intake),
     )
+}
+
+struct ClosureInput<'i, 'd> {
+    intake: &'i mut super::Intake<'d>,
+    request: wire::AnalyzeClosure,
+    ledger: &'i SettledLedger,
+}
+
+fn closure_unsupported(detail: String) -> RunCause {
+    RunCause::AnalyzeNotYetImplemented {
+        member: "closure",
+        detail,
+        locus: None,
+        item: None,
+    }
+}
+
+fn closure_artifact_limit(setting: fsl_foundation::Setting, bound: u64) -> RunCause {
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::StageLimitExceeded,
+        cause: Some(setting.kind().catalog_cause().to_owned()),
+        pointer: Some("/closure/artifact/file".to_owned()),
+        message: format!(
+            "closure artifact reached the {} bound of {bound}",
+            setting.name()
+        ),
+    }
+}
+
+fn closure_artifact_cause(
+    cause: closure_artifact::ArtifactError,
+    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+) -> RunCause {
+    use closure_artifact::ArtifactError;
+    use fsl_foundation::Setting;
+    use fsl_replay_base::result::CauseCodecError;
+
+    match cause {
+        ArtifactError::Stopped(stop) | ArtifactError::Authority(CauseCodecError::Stopped(stop)) => {
+            super::ctx_stop(exec, stop)
+        }
+        ArtifactError::Rows { limit } => {
+            closure_artifact_limit(Setting::ModelCheckMaxStates, limit)
+        }
+        ArtifactError::Bytes { limit, .. } => {
+            closure_artifact_limit(Setting::CertificateCheckMaxCertificateBytes, limit)
+        }
+        ArtifactError::Allocation(requested)
+        | ArtifactError::Canonical(filament_canonical::ReadError::Allocation { requested })
+        | ArtifactError::Encoding(filament_canonical::Error::Allocation { requested }) => {
+            RunCause::NativeConstruction {
+                requested,
+                location: None,
+            }
+        }
+        other => invalid("closure.artifact.file", other.to_string()),
+    }
+}
+
+fn require_closure_check(
+    request: &wire::AnalyzeRequest,
+    closure: &wire::AnalyzeClosure,
+    providers: &[Engine],
+    options: &ProviderOptions,
+) -> Result<()> {
+    if !matches!(closure.mode, wire::AnalyzeClosureMode::Check) {
+        return Err(closure_unsupported(" in emit mode".to_owned()));
+    }
+    if matches!(closure.checker, wire::AnalyzeClosureChecker::Compact) {
+        return Err(closure_unsupported(
+            " for the required compact checker".to_owned(),
+        ));
+    }
+    let selected = read_engine_set(request.engine_set.clone())?;
+    let resolved = request_provider_options(selected, options);
+    if !providers.is_empty() || resolved.engine_set != EngineSet::Linked {
+        return Err(closure_unsupported(
+            " outside the linked engine inventory".to_owned(),
+        ));
+    }
+    if request.package.is_some()
+        || request.program.is_none()
+        || !matches!(request.items.as_deref(), Some([_]))
+    {
+        return Err(closure_unsupported(
+            " without one explicit source claim".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 #[allow(
