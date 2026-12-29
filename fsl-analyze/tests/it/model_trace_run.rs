@@ -405,11 +405,11 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
             let started = Instant::now();
             let observed = run(&original, ("Narrow", "Wide"), &wide, purpose)
                 .expect("the qualified native temporal scope remains admitted");
-            let elapsed = started.elapsed();
             let receipt = format!(
                 "{:?} {:?} {:?}",
                 observed.original, observed.mutant, observed.result
             );
+            let elapsed = started.elapsed();
             let witness_position = match &observed.result {
                 TemporalCaseResult::Different(witness) | TemporalCaseResult::Detected(witness) => {
                     Some(witness.witness.trace_position.index())
@@ -435,7 +435,8 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
                     "measurement_scope": "request-side construction through native paired clause readings, replay settlement, and full Debug receipt string; outer JSON and stderr write excluded",
                     "possible_mutant_trace_pairs": 1,
                     "assessed_mutant_trace_pairs": 1,
-                    "native_clause_evaluations": 2,
+                    "initial_pair_clause_evaluations": 2,
+                    "additional_native_witness_replay": "settle invokes the existing confirm path for each detected difference; replay cell count is not exposed",
                     "witness_replay_confirmed": replay_confirmed,
                     "witness_trace_position": witness_position,
                     "matches_first_receipt": matched,
