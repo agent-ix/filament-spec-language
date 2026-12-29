@@ -270,25 +270,28 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Observation, Strin
 
 fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Observation, String> {
     let start = Instant::now();
-    let (returned_exit, encoded, request_error) = match invoke(case) {
+    let result = invoke(case);
+    let (returned_exit, encoded) = match &result {
         Ok(outcome) => {
             let returned_exit = i32::from(outcome.exit_code);
-            let encoded = serde_json::to_vec(&outcome.value)
-                .map_err(|error| format!("encode {system}/{id} native outcome: {error}"))?;
-            (returned_exit, encoded, None)
+            let encoded = outcome.value.to_bytes();
+            (returned_exit, encoded)
         }
         Err(error) => {
             let returned_exit = i32::from(error.category().exit_code());
-            let encoded = serde_json::to_vec(&error.outcome_document())
-                .map_err(|encoding| format!("encode {system}/{id} refusal outcome: {encoding}"))?;
-            let request_error = RequestError {
-                category: format!("{:?}", error.category()),
-                typed_cause: format!("{:?}", error.cause),
-            };
-            (returned_exit, encoded, Some(request_error))
+            let document = error.outcome_document();
+            let encoded = fsl_command::outcome_format::outcome_document_bytes(&document);
+            (returned_exit, encoded)
         }
     };
     let request_wall_ns = start.elapsed().as_nanos();
+    let encoded =
+        encoded.map_err(|error| format!("encode {system}/{id} native outcome: {error}"))?;
+    let request_error = result.as_ref().err().map(|error| RequestError {
+        category: error.category().as_str().to_owned(),
+        typed_cause: format!("{:?}", error.cause),
+    });
+    drop(result);
     let native_outcome_json = String::from_utf8(encoded)
         .map_err(|error| format!("encode {system}/{id} outcome as UTF-8 JSON: {error}"))?;
     Ok(Observation {

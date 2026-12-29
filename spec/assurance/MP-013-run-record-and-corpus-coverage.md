@@ -122,6 +122,17 @@ and non-Engine request executions remain unobserved by this callback.
 Prebuilt refusal-only closures that never enter native item dispatch emit no
 native invocation callback; their absence is not evidence that a provider ran.
 
+The pilot collector `fsl-bench-probe example-observation <system> <case>
+<examples-root>` is a one-off command-pipeline observation. Its timer starts at
+native request intake and ends after the native canonical outcome is
+serialized. It excludes process startup, manifest resolution, report encoding
+and output, and post-timer debug metadata. The pilot preserves the original
+result or typed refusal bytes, records their byte length, and compares the
+result with the pinned example manifest's integer `expect_exit`. These rows
+are preliminary command-pipeline observations only. They do not establish
+exact parity and are not complete-request observations for schema-v3 paired
+summaries or corpus-coverage counts.
+
 ## Interpretation
 
 The decision rule's `prior-collection` means the current-main arm of the same
