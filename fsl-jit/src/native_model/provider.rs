@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-1 adapter for the compiled native candidate and clause entries.
 
-use super::frame_candidates::{for_each_candidate, FrameInputs, FrameTrial};
+use super::frame_candidates::{for_each_candidate, FrameCursor, FrameInputs, FrameTrial};
 use super::odometer::{cardinality, Odometer};
 use super::{
     compile::{meter_table, CompiledClauses, CompiledFrames},
@@ -9,13 +9,13 @@ use super::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    model::ModelSystem, ExpansionFailure, NativeClause, NativeExpansionCandidate,
-    NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
-    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
-    NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
-    NativeParentOrdinal, NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel,
-    NativeValueDomain,
+    model::ModelSystem, ExpansionFailure, NativeCandidateCursor, NativeClause,
+    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
+    NativeExpansionStop, NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError,
+    NativeKernelCompiler, NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr,
+    NativeOperation, NativeParentOrdinal, NativeRowOrdinal, NativeStateLayout,
+    NativeSuccessorKernel, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,6 +88,25 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         let mut ordinal = NativeExpansionOrdinal(0);
         let result = self.visit_live_candidates(system, parent, ctx, visit, &mut ordinal);
         Some(result.map_err(|error| error.at(ordinal)))
+    }
+
+    fn candidate_cursor<'a>(
+        &'a self,
+        system: &'a ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'a mut EvalContext<'_>,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        let result = (|| {
+            let packed = packed_parent(system, parent, ctx)?;
+            let predecessor: Arc<[u8]> = Arc::from(packed.as_ref());
+            self.validate_parent(&predecessor)?;
+            Ok::<_, RunError>(PreparedCandidateCursor::new(self, system, predecessor, ctx))
+        })();
+        Some(
+            result
+                .map(|cursor| Box::new(cursor) as Box<dyn NativeCandidateCursor + 'a>)
+                .map_err(|error| error.at(NativeExpansionOrdinal(0))),
+        )
     }
 
     fn invariant_outcomes(
@@ -334,6 +353,300 @@ impl PreparedNativeModel {
         }
         Ok(meter.used())
     }
+}
+
+struct OperationCursor {
+    index: usize,
+    ranks: Vec<ParameterRanks>,
+    order: ReceiverParameterOrder,
+}
+
+struct InvocationCursor {
+    operation_index: usize,
+    receiver: u64,
+    arguments: Vec<u128>,
+}
+
+/// Retains the canonical nested invocation and frame odometers across caller
+/// requests. It owns no emitted rows and keeps the original route context
+/// exclusively borrowed for exact charging and cancellation continuity.
+struct PreparedCandidateCursor<'a, 'system, 'ctx> {
+    prepared: &'a PreparedNativeModel,
+    system: &'a ModelSystem<'system>,
+    predecessor: Arc<[u8]>,
+    ctx: &'a mut EvalContext<'ctx>,
+    meter: fsl_eval::simulation::NativeCandidateMeter,
+    operation_index: usize,
+    operation: Option<OperationCursor>,
+    pending_frame: Option<InvocationCursor>,
+    frame: Option<(InvocationCursor, FrameCursor)>,
+    ordinal: NativeExpansionOrdinal,
+    done: bool,
+}
+
+impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
+    fn new(
+        prepared: &'a PreparedNativeModel,
+        system: &'a ModelSystem<'system>,
+        predecessor: Arc<[u8]>,
+        ctx: &'a mut EvalContext<'ctx>,
+    ) -> Self {
+        Self {
+            prepared,
+            system,
+            predecessor,
+            meter: system.native_candidate_meter(),
+            ctx,
+            operation_index: 0,
+            operation: None,
+            pending_frame: None,
+            frame: None,
+            ordinal: NativeExpansionOrdinal(0),
+            done: false,
+        }
+    }
+
+    fn candidate(
+        &self,
+        invocation: &InvocationCursor,
+        ordinal: NativeExpansionOrdinal,
+        disposition: NativeExpansionCandidateDisposition,
+        trial: Option<FrameTrial<'_>>,
+    ) -> Result<NativeExpansionCandidate, RunError> {
+        let (disposition, post_state, writes) = match (disposition, trial) {
+            (NativeExpansionCandidateDisposition::FrameRejected, None) => (
+                NativeExpansionCandidateDisposition::FrameRejected,
+                None,
+                Vec::new(),
+            ),
+            (
+                NativeExpansionCandidateDisposition::PreconditionAccepted
+                | NativeExpansionCandidateDisposition::PreconditionRejected,
+                None,
+            ) => (disposition, None, Vec::new()),
+            (_, Some(trial)) => {
+                let operation = self
+                    .prepared
+                    .ir
+                    .operations
+                    .get(invocation.operation_index)
+                    .ok_or_else(broken)?;
+                let holds = self.prepared.postconditions_hold(
+                    invocation.operation_index,
+                    operation,
+                    &self.predecessor,
+                    &trial.post,
+                    trial.locals,
+                    invocation.receiver,
+                )?;
+                let writes = trial.writes();
+                (
+                    if holds {
+                        NativeExpansionCandidateDisposition::Successor
+                    } else {
+                        NativeExpansionCandidateDisposition::PostconditionRejected
+                    },
+                    Some(trial.post),
+                    writes,
+                )
+            }
+            _ => return Err(broken()),
+        };
+        Ok(NativeExpansionCandidate {
+            parent: NativeParentOrdinal(0),
+            ordinal,
+            global_ordinal: NativeRowOrdinal(ordinal.0),
+            model: self.prepared.ir.clone(),
+            operation: u32::try_from(invocation.operation_index).map_err(|_| broken())?,
+            receiver: u32::try_from(invocation.receiver).map_err(|_| broken())?,
+            argument_ranks: invocation.arguments.clone(),
+            predecessor: self.predecessor.clone(),
+            disposition,
+            post_state,
+            writes,
+            invariants: Vec::new(),
+        })
+    }
+
+    fn next_operation(&mut self) -> Result<bool, RunError> {
+        let Some(operation) = self.prepared.ir.operations.get(self.operation_index) else {
+            return Ok(false);
+        };
+        let index = self.operation_index;
+        self.operation_index = self.operation_index.checked_add(1).ok_or_else(broken)?;
+        let ranks = operation
+            .parameters
+            .iter()
+            .map(|parameter| {
+                live_parameter_ranks(
+                    &parameter.domain,
+                    &self.prepared.ir.layout,
+                    &self.predecessor,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let radices = ranks.iter().map(ParameterRanks::len).collect();
+        self.operation = Some(OperationCursor {
+            index,
+            ranks,
+            order: ReceiverParameterOrder::new(radices),
+        });
+        Ok(true)
+    }
+}
+
+impl NativeCandidateCursor for PreparedCandidateCursor<'_, '_, '_> {
+    fn next_candidate(&mut self) -> Result<Option<NativeExpansionCandidate>, NativeExpansionError> {
+        if self.done {
+            return Ok(None);
+        }
+        let result = self.next_candidate_inner();
+        match result {
+            Ok(candidate) => Ok(candidate),
+            Err(error) => {
+                self.done = true;
+                Err(error.at(self.ordinal))
+            }
+        }
+    }
+}
+
+impl PreparedCandidateCursor<'_, '_, '_> {
+    fn next_candidate_inner(&mut self) -> Result<Option<NativeExpansionCandidate>, RunError> {
+        loop {
+            if let Some((invocation, mut frame)) = self.frame.take() {
+                let operation = self
+                    .prepared
+                    .ir
+                    .operations
+                    .get(invocation.operation_index)
+                    .ok_or_else(broken)?;
+                let input = FrameInputs {
+                    ir: &self.prepared.ir,
+                    operation_index: invocation.operation_index,
+                    operation,
+                    clauses: &self.prepared.clauses,
+                    frames: &self.prepared.frames,
+                    predecessor: &self.predecessor,
+                    receiver: invocation.receiver,
+                };
+                if frame.advance(&input)? {
+                    let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+                    let trial = frame.apply(&input)?;
+                    let disposition = if trial.is_some() {
+                        NativeExpansionCandidateDisposition::Successor
+                    } else {
+                        NativeExpansionCandidateDisposition::FrameRejected
+                    };
+                    let candidate = self
+                        .candidate(&invocation, ordinal, disposition, trial)
+                        .map(Some)?;
+                    self.frame = Some((invocation, frame));
+                    return Ok(candidate);
+                }
+                continue;
+            }
+
+            if let Some(invocation) = self.pending_frame.take() {
+                let operation = self
+                    .prepared
+                    .ir
+                    .operations
+                    .get(invocation.operation_index)
+                    .ok_or_else(broken)?;
+                let input = FrameInputs {
+                    ir: &self.prepared.ir,
+                    operation_index: invocation.operation_index,
+                    operation,
+                    clauses: &self.prepared.clauses,
+                    frames: &self.prepared.frames,
+                    predecessor: &self.predecessor,
+                    receiver: invocation.receiver,
+                };
+                let frame = FrameCursor::new(&input, &invocation.arguments, self.ctx)?;
+                self.frame = Some((invocation, frame));
+                continue;
+            }
+
+            if self.operation.is_none() && !self.next_operation()? {
+                self.done = true;
+                return Ok(None);
+            }
+            let operation_cursor = self.operation.as_mut().ok_or_else(broken)?;
+            let Some(binding) = operation_cursor.order.next(&self.prepared.receiver_order)? else {
+                self.operation = None;
+                continue;
+            };
+            let receiver_index = binding.receiver;
+            let operation_index = operation_cursor.index;
+            let operation = self
+                .prepared
+                .ir
+                .operations
+                .get(operation_index)
+                .ok_or_else(broken)?;
+            let layout = self
+                .prepared
+                .ir
+                .layout
+                .objects
+                .get(receiver_index)
+                .ok_or_else(broken)?;
+            if !object_is_operation_receiver(self.system, &self.predecessor, layout, operation)? {
+                operation_cursor.order.skip_receiver();
+                continue;
+            }
+            let arguments = binding
+                .digits
+                .into_iter()
+                .zip(&operation_cursor.ranks)
+                .map(|(position, ranks)| ranks.encoding(position))
+                .collect::<Result<Vec<_>, _>>()?;
+            let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
+            let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+            let enabled = self.prepared.preconditions_hold(
+                operation_index,
+                operation,
+                &self.predecessor,
+                &arguments,
+                receiver,
+            )?;
+            let invocation = InvocationCursor {
+                operation_index,
+                receiver,
+                arguments,
+            };
+            if enabled {
+                self.pending_frame = Some(InvocationCursor {
+                    operation_index: invocation.operation_index,
+                    receiver: invocation.receiver,
+                    arguments: invocation.arguments.clone(),
+                });
+            }
+            return self
+                .candidate(
+                    &invocation,
+                    ordinal,
+                    if enabled {
+                        NativeExpansionCandidateDisposition::PreconditionAccepted
+                    } else {
+                        NativeExpansionCandidateDisposition::PreconditionRejected
+                    },
+                    None,
+                )
+                .map(Some);
+        }
+    }
+}
+
+fn charge_candidate(
+    meter: &mut fsl_eval::simulation::NativeCandidateMeter,
+    ctx: &mut EvalContext<'_>,
+    ordinal: &mut NativeExpansionOrdinal,
+) -> Result<NativeExpansionOrdinal, RunError> {
+    meter.charge(ctx)?;
+    *ordinal = NativeExpansionOrdinal(u128::from(meter.used().checked_sub(1).ok_or_else(broken)?));
+    Ok(*ordinal)
 }
 
 struct TrialBinding<'a> {
@@ -927,9 +1240,18 @@ mod tests {
         assert_eq!(receivers, [1, 0], "canonical identity sorts key a before z");
         let mut order = ReceiverParameterOrder::new(vec![2, 2]);
         let mut actual = Vec::new();
-        while let Some(position) = order.next(&receivers).unwrap() {
-            actual.push((position.receiver, position.digits));
+        // Treat each pair as a bounded page boundary: the same retained
+        // odometer must continue in place without rebuilding prior rows.
+        for _page in 0..4 {
+            for _row in 0..2 {
+                let position = order
+                    .next(&receivers)
+                    .expect("ordered binding remains valid")
+                    .expect("two rows remain in this page");
+                actual.push((position.receiver, position.digits));
+            }
         }
+        assert!(order.next(&receivers).unwrap().is_none());
 
         // Independent FR-120 reference loop: canonical receiver rows outermost,
         // then argument values in declaration order with the final argument

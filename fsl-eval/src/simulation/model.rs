@@ -59,12 +59,11 @@ mod native_expansion;
 mod native_export;
 pub mod native_ir;
 pub use native_expansion::{
-    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionCursor,
+    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
     NativeExpansionPageVisitor, NativeExpansionParent, NativeExpansionProviderStop,
     NativeExpansionRangeError, NativeExpansionRangeStop, NativeExpansionRangeSummary,
-    NativeExpansionStop,
-    NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
+    NativeExpansionStop, NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
 };
 mod nested_shape;
 mod plan_native;
@@ -1751,6 +1750,28 @@ pub trait NativeSuccessorKernel: Send + Sync {
     ) -> Option<Result<u64, NativeExpansionError>> {
         None
     }
+
+    /// Start a retained candidate walk for one packed parent. The returned
+    /// cursor owns the provider traversal state and the exclusive route
+    /// context borrow, so each call to `next_candidate` continues without
+    /// replaying or recharging earlier rows.
+    fn candidate_cursor<'a>(
+        &'a self,
+        _system: &'a ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &'a mut EvalContext<'_>,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        None
+    }
+}
+
+/// Retained CPU-owned cursor over one parent's canonical charged candidate
+/// stream. The cursor stops at semantic/provider failures with their original
+/// local ordinal; callers may request the next row repeatedly without
+/// restarting enumeration.
+pub trait NativeCandidateCursor {
+    /// Advance the retained walk by at most one charged event.
+    fn next_candidate(&mut self) -> Result<Option<NativeExpansionCandidate>, NativeExpansionError>;
 }
 
 /// Safe compiler boundary for the complete checked native-model profile.
@@ -2807,6 +2828,25 @@ impl<'a> ModelSystem<'a> {
         self.native_successors
             .get()?
             .expand_live(self, parent, ctx, visit)
+    }
+
+    /// Start a retained native candidate walk for one parent. The cursor
+    /// holds `ctx` exclusively until it is dropped, preserving one route's
+    /// exact charging and cancellation state across calls.
+    /// Invariant outcomes remain a separate prelude through
+    /// [`ModelSystem::native_invariant_outcomes`].
+    pub fn native_expansion_cursor<'a>(
+        &'a self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'a mut EvalContext<'_>,
+    ) -> Option<Result<NativeExpansionCursor<'a>, NativeExpansionError>> {
+        let provider = self
+            .native_successors
+            .get()?
+            .candidate_cursor(self, parent, ctx)?;
+        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
     }
 
     /// Evaluate ordered invariants through the installed compiled provider.

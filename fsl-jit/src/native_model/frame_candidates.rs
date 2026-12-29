@@ -49,7 +49,7 @@ pub(super) struct FrameInputs<'a> {
 }
 
 /// The two odometers hold one invocation's membership and resulting fields.
-struct FrameCursor {
+pub(super) struct FrameCursor {
     locals: Vec<u128>,
     ranges: FieldRanges,
     selection_dimensions: Vec<Dimension>,
@@ -59,7 +59,7 @@ struct FrameCursor {
 }
 
 impl FrameCursor {
-    fn new(
+    pub(super) fn new(
         input: &FrameInputs<'_>,
         arguments: &[u128],
         ctx: &mut EvalContext<'_>,
@@ -114,7 +114,7 @@ impl FrameCursor {
         })
     }
 
-    fn advance(&mut self, input: &FrameInputs<'_>) -> Result<bool, RunError> {
+    pub(super) fn advance(&mut self, input: &FrameInputs<'_>) -> Result<bool, RunError> {
         loop {
             if let Some(digits) = self.values.as_mut().and_then(Odometer::next) {
                 for (field, digit) in self.fields.iter().zip(digits) {
@@ -160,7 +160,10 @@ impl FrameCursor {
         }
     }
 
-    fn apply(&self, input: &FrameInputs<'_>) -> Result<Option<FrameTrial<'_>>, RunError> {
+    pub(super) fn apply(
+        &self,
+        input: &FrameInputs<'_>,
+    ) -> Result<Option<FrameTrial<'_>>, RunError> {
         let post = input
             .frames
             .apply(
@@ -194,9 +197,8 @@ pub(super) fn for_each_candidate(
     let mut frame = FrameCursor::new(&input, arguments, ctx)?;
     while frame.advance(&input)? {
         meter.charge(ctx)?;
-        *next_charge = NativeExpansionOrdinal(u128::from(
-            meter.used().checked_sub(1).ok_or_else(broken)?,
-        ));
+        *next_charge =
+            NativeExpansionOrdinal(u128::from(meter.used().checked_sub(1).ok_or_else(broken)?));
         visit(frame.apply(&input)?, *next_charge, ctx)?;
     }
     Ok(())
