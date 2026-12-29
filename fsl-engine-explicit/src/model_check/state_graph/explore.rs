@@ -1491,7 +1491,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-390-AC-11", "TC-1169")]
+    #[trace("FR-101-AC-1")]
     fn edge_positions_keep_candidate_order_separate_from_canonical_edge_order() {
         let candidates = [
             CandidatePos {
@@ -1562,7 +1562,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-390-AC-11", "TC-1169")]
+    #[trace("FR-101-AC-1")]
     fn equal_edge_keys_retain_the_minimum_candidate_occurrence() {
         let transition = b"\"same-transition\"";
         let post_state = StateKey::from_canonical_bytes(b"\"same-state\"".to_vec());
@@ -1585,11 +1585,12 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-101-AC-1")]
     fn safety_and_state_graph_call_sites_share_transition_post_key_occurrence_order() {
         use crate::model_check::check::compare_materialized_successor_order;
 
-        let transition_10 = b"10";
-        let transition_2 = b"2";
+        let transition_10 = &b"10"[..];
+        let transition_2 = &b"2"[..];
         let post_key_10 = StateKey::from_canonical_bytes(b"10".to_vec());
         let post_key_2 = StateKey::from_canonical_bytes(b"2".to_vec());
 
