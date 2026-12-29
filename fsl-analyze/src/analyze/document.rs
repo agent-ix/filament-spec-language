@@ -6316,10 +6316,7 @@ fn with_settlement<'a, R>(
             return Err(analysis_failure(exec, stop.into_stage()));
         }
         (Err(crate::provider::NotAdmitted::EmitterCancelled(cause)), _) => {
-            return Err(analysis_failure(
-                exec,
-                fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
-            ));
+            return Err(source_emitter_cancelled_error(cause));
         }
         read => read,
     };
@@ -6986,6 +6983,46 @@ fn analysis_failure(
         }
         fsl_foundation::diagnostic::StageFailure::Fault(_) => AnalyzeDocumentError::Fault,
         _ => AnalyzeDocumentError::Fault,
+    }
+}
+
+/// Keep source-emitter cancellation on the typed emission-refusal path so the
+/// command boundary can retain its origin instead of treating it as analysis
+/// cancellation.
+#[implements("FR-531-AC-68")]
+fn source_emitter_cancelled_error(cause: filament_exact::CancelCause) -> AnalyzeDocumentError {
+    AnalyzeDocumentError::from(super::AnalyzeRefusal::Emission(
+        super::GraphUnavailable::EmitRefused(Box::new(fsl_package::EmitRefusal::Cancelled {
+            cause,
+        })),
+    ))
+}
+
+#[cfg(test)]
+mod source_emitter_cancelled_error_tests {
+    use super::{source_emitter_cancelled_error, AnalyzeDocumentError};
+    use super::super::{AnalyzeRefusal, GraphUnavailable};
+    use filament_exact::CancelCause;
+    use fsl_package::EmitRefusal;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-68")]
+    fn source_emitter_cancel_stays_an_emission_refusal_across_document_bridge() {
+        let AnalyzeDocumentError::Refused(refusal) =
+            source_emitter_cancelled_error(CancelCause::Deadline)
+        else {
+            panic!("emitter cancellation remains a typed refusal");
+        };
+        assert!(matches!(
+            refusal.as_ref(),
+            AnalyzeRefusal::Emission(
+                GraphUnavailable::EmitRefused(refusal)
+            ) if matches!(
+                refusal.as_ref(),
+                EmitRefusal::Cancelled { cause: CancelCause::Deadline }
+            )
+        ));
     }
 }
 

@@ -3709,6 +3709,12 @@ fn not_admitted_emission(refusal: fsl_package_base::EmitRefusal) -> NotAdmitted 
         fsl_package_base::EmitRefusal::Cancelled { cause } => {
             NotAdmitted::EmitterCancelled(cause)
         }
+        fsl_package_base::EmitRefusal::Stopped(stop) => match *stop {
+            filament_exact::Stop::Cancelled { cause } => NotAdmitted::EmitterCancelled(cause),
+            stop => NotAdmitted::Other(Some(Box::new(
+                fsl_package_base::EmitRefusal::Stopped(Box::new(stop)),
+            ))),
+        },
         refusal => NotAdmitted::Other(Some(Box::new(refusal))),
     }
 }
@@ -3723,12 +3729,19 @@ mod emitter_cancellation_tests {
     #[test]
     #[trace("FR-531-AC-68")]
     fn source_emitter_cancellation_keeps_its_acquisition_marker() {
-        assert!(matches!(
-            not_admitted_emission(EmitRefusal::Cancelled {
+        for refusal in [
+            EmitRefusal::Cancelled {
                 cause: CancelCause::Requested,
-            }),
-            NotAdmitted::EmitterCancelled(CancelCause::Requested)
-        ));
+            },
+            EmitRefusal::Stopped(Box::new(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })),
+        ] {
+            assert!(matches!(
+                not_admitted_emission(refusal),
+                NotAdmitted::EmitterCancelled(CancelCause::Requested)
+            ));
+        }
     }
 }
 
