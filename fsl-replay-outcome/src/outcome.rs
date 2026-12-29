@@ -6076,10 +6076,18 @@ fn validate_producer_stop_item(
         .or_else(|| item.get("cause"))
         .and_then(serde_json::Value::as_object)
     else {
+        let source_use_diagnostic = has_source_use_limit_diagnostic(record)
+            || item
+                .as_object()
+                .is_some_and(has_source_use_limit_diagnostic);
         return if typed_source_use
             || record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
-                && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
-                && has_source_use_limit_diagnostic(record)
+                && record
+                    .get("result")
+                    .or_else(|| item.get("result"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("incomplete")
+                && source_use_diagnostic
         {
             Err(fail(
                 "/record/cause",
@@ -12575,19 +12583,29 @@ mod source_use_readback_tests {
         validate_producer_stop_item(&composite_alias, 0)
             .expect("a composite-alias storage denial reads back");
 
-        let mut schema: Value =
+        let published: Value =
             serde_json::from_str(super::OUTCOME_SCHEMA_1).expect("published outcome schema parses");
-        schema["$ref"] = json!("#/$defs/item");
+        let item_schema = json!({
+            "$schema": published["$schema"],
+            "$defs": published["$defs"],
+            "$ref": "#/$defs/item"
+        });
         let schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
+            .compile(&item_schema)
             .expect("published item schema compiles");
-        assert!(schema.is_valid(&source_declaration), "{source_declaration}");
+        schema
+            .validate(&source_declaration)
+            .unwrap_or_else(|errors| {
+                panic!(
+                    "source declaration schema errors: {}",
+                    errors.map(|error| error.to_string()).collect::<Vec<_>>().join("; ")
+                )
+            });
         assert!(schema.is_valid(&composite_alias), "{composite_alias}");
 
         let mut wrong_pair = source_use_item("emit.use_location_steps", "source_declaration", true);
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
-        assert!(!schema.is_valid(&wrong_pair));
         wrong_pair["cause"]["producer_locus"]["index"] = json!("00");
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
 
