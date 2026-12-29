@@ -2105,7 +2105,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: fsl_analyze::model_check::protocol_certificate_request(
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
                 world.subject(),
                 &exec,
                 &temporal_clock_selections,
@@ -2116,15 +2117,15 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 None,
             )
             .expect("the protocol certificate route remains bounded")
-            .expect("the protocol item names its package"),
+            .expect("the protocol item names its package")),
             engines: Default::default(),
             value: fsl_foundation::default_value_limits(),
-            replay: Err(ReplayRefusal::Fault(
+            replay: Some(Err(ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "stopped-replay-not-demanded",
                 ),
-            )),
+            ))),
         };
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,

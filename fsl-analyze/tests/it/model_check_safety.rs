@@ -475,7 +475,8 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             reductions: Default::default(),
         },
         stutter_closure: false,
-        certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             |subject| {
                 fsl_analyze::analyze::checked_model_subject(
                     subject,
@@ -1534,7 +1535,7 @@ fn a_liveness_clause_is_decided_with_or_without_a_guarded_activation() {
                 certificate: fsl_replay::ProofCertificate::Component(_),
                 ..
             }
-        ),
+        )),
         "{refusal:?}"
     );
     let refusal = proved(
@@ -1797,12 +1798,12 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
                 temporal_clock_selections.clone(),
             ),
             reading: None,
-            replay: Err(fsl_replay::ReplayRefusal::Fault(
+        replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "proof-replay-not-demanded",
                 ),
-            )),
+        ))),
         },
         &mut output_owner,
         &mut crate::route::TestRoot::new().exec(),

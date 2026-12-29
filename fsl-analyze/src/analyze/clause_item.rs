@@ -2552,13 +2552,17 @@ impl<'a> PackageProtocolWork<'a> {
                         ));
                     }
                 };
-                let certificate_subject = match make_subject() {
-                    Ok(subject) => subject,
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ));
+                let certificate_subject = if self.evidence_mode.is_checked() {
+                    match make_subject() {
+                        Ok(subject) => Some(subject),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
                     }
+                } else {
+                    None
                 };
                 let search = self.limits.effective_model_check_search();
                 let request = ProtocolCheckRequest {
@@ -2576,44 +2580,49 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let certificate = match crate::model_check::protocol_certificate_request(
-                    certificate_subject,
-                    &exec,
-                    &[],
-                    make_item(),
-                    self.form.max_store_buffer,
-                    self.form.max_messages,
-                    self.form.max_live_instances,
-                    Some(&self.occurrence),
-                ) {
-                    Ok(Some(certificate)) => certificate,
-                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ));
-                    }
-                };
-                let trace = ProtocolTraceSubject {
-                    model: ModelTraceSubject {
-                        timed: None,
-                        initial: self.binding.initial.clone(),
-                        universes: self.binding.universes.clone(),
-                        expansion: ExpansionLimits {
-                            max_candidates: self.form.max_candidates,
+                let (certificate, replay) = if let Some(certificate_subject) = certificate_subject {
+                    let certificate = match crate::model_check::protocol_certificate_request(
+                        certificate_subject,
+                        &exec,
+                        &[],
+                        make_item(),
+                        self.form.max_store_buffer,
+                        self.form.max_messages,
+                        self.form.max_live_instances,
+                        Some(&self.occurrence),
+                    ) {
+                        Ok(Some(certificate)) => certificate,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
+                    };
+                    let trace = ProtocolTraceSubject {
+                        model: ModelTraceSubject {
+                            timed: None,
+                            initial: self.binding.initial.clone(),
+                            universes: self.binding.universes.clone(),
+                            expansion: ExpansionLimits {
+                                max_candidates: self.form.max_candidates,
+                            },
+                            stutter_closure: false,
                         },
-                        stutter_closure: false,
-                    },
-                    protocol: self.protocol.protocol.clone(),
-                    over,
-                    roles: self.protocol.roles.clone(),
-                    capacities: self.protocol.capacities.clone(),
-                    memory: resolved_memory,
-                    max_store_buffer: self.form.max_store_buffer,
-                    max_messages: self.form.max_messages,
-                    max_live_instances: self.form.max_live_instances,
+                        protocol: self.protocol.protocol.clone(),
+                        over,
+                        roles: self.protocol.roles.clone(),
+                        capacities: self.protocol.capacities.clone(),
+                        memory: resolved_memory,
+                        max_store_buffer: self.form.max_store_buffer,
+                        max_messages: self.form.max_messages,
+                        max_live_instances: self.form.max_live_instances,
+                    };
+                    let replay = self.settlement_replay_data(&trace, cancel);
+                    (Some(certificate), Some(replay))
+                } else {
+                    (None, None)
                 };
-                let replay = self.settlement_replay_data(&trace, cancel);
                 let transform = |report| match clause_letters
                     .as_ref()
                     .and_then(|letters| letters.take_use_failure())

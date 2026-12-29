@@ -762,7 +762,7 @@ pub(super) fn result_record(
             identity: result.profile.identity().to_owned(),
         },
         result: result.evidence,
-        checking: wire::model_based_test_result::CheckingStatus::NotChecked,
+        checking: Some(wire::model_based_test_result::CheckingStatus::NotChecked),
         cause: result
             .undefined
             .as_ref()
@@ -1565,6 +1565,27 @@ mod tests {
         );
         assert!(record.get("retained").is_some(), "{record}");
         assert_eq!(record["cases"]["failed"], 1, "{record}");
+
+        let decode = |record: &serde_json::Value| {
+            let document = json!({
+                "format": "native-model-based-test-result/1",
+                "model_based_test": record
+            });
+            let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
+            wire::read_model_based_test_result(
+                &bytes,
+                fsl_replay::spine::NativeRunLimits::UNBOUNDED,
+            )
+        };
+        let mut legacy = record.clone();
+        legacy.as_object_mut().unwrap().remove("checking");
+        decode(&legacy).expect("legacy records remain readable");
+        let mut malformed = record;
+        malformed["checking"] = serde_json::Value::Null;
+        assert!(decode(&malformed).is_err());
+        malformed["checking"] = json!("not-checked");
+        malformed.as_object_mut().unwrap().remove("counterexample");
+        assert!(decode(&malformed).is_err());
     }
 
     /// FSpec FR-190-AC-37: the `frame` clause of an operation with no

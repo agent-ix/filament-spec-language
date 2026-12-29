@@ -47,7 +47,7 @@ use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest,
+    manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
 use crate::statistical::{
@@ -455,6 +455,7 @@ pub(super) fn clause_report(
     let bound = system.zip(
         record
             .counterexample()
+            .or_else(|| record.finding())
             .and_then(|found| found.over_binding.as_ref())
             .zip(clause),
     );
@@ -465,7 +466,7 @@ pub(super) fn clause_report(
         },
         None => None,
     };
-    let output = match (system, record.counterexample()) {
+    let output = match (system, record.counterexample().or_else(|| record.finding())) {
         (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
             let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                 Ok(wire) => wire,
@@ -504,9 +505,9 @@ pub struct ProtocolItem<'a> {
     pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The protocol closure checker's request over the same subject and
     /// item.
-    pub certificate: ProtocolCertificateRequest<'a>,
+    pub certificate: Option<ProtocolCertificateRequest<'a>>,
     /// Replays the run's counterexample.
-    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    pub replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     /// The caller's engine settings, as [`ModelItem::engines`].
     pub engines: EngineBounds,
     /// The value limits the run's execution context is built under.
@@ -751,7 +752,7 @@ where
         replay,
         engines,
         value: _,
-        evidence_mode: _,
+        evidence_mode,
     } = item;
     let retained = engines.item_budget(cancel);
     let limits = request.limits;
@@ -762,6 +763,11 @@ where
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     let max_live_instances =
         fsl_eval::simulation::protocol::live_instance_bound(request.max_live_instances);
+    let memory_bound = fsl_replay::native_protocol_memory_bound(
+        &request.subject,
+        request.max_store_buffer,
+        request.max_messages,
+    );
     let roles: Vec<_> = request
         .subject
         .roles
@@ -783,18 +789,32 @@ where
                        ctx: &mut EvalContext<'_>| {
         Ok(match result {
             Ok(outcome) => {
-                let settlement = fsl_replay::ProtocolSettlementRequest {
-                    clocks,
-                    certificate: &certificate,
-                    limits: &limits,
-                    replay,
-                };
-                let record = if legacy_diagnostics {
-                    fsl_replay::settle_protocol_check(outcome, settlement, owner, ctx)
-                } else {
-                    fsl_replay::settle_protocol_verdict_before_diagnostics(
-                        outcome, settlement, owner, ctx,
+                let record = if !evidence_mode.is_checked() {
+                    fsl_replay::settle_protocol_check_unchecked(
+                        outcome,
+                        &limits,
+                        memory_bound,
+                        on_each.then_some(max_live_instances),
+                        owner,
+                        ctx,
                     )
+                } else {
+                    let (Some(certificate), Some(replay)) = (certificate.as_ref(), replay) else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let settlement = fsl_replay::ProtocolSettlementRequest {
+                        clocks,
+                        certificate,
+                        limits: &limits,
+                        replay,
+                    };
+                    if legacy_diagnostics {
+                        fsl_replay::settle_protocol_check(outcome, settlement, owner, ctx)
+                    } else {
+                        fsl_replay::settle_protocol_verdict_before_diagnostics(
+                            outcome, settlement, owner, ctx,
+                        )
+                    }
                 };
                 let record = match record {
                     Ok(record) => record,
@@ -804,14 +824,19 @@ where
                     Ok(record) => record,
                     Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
                 };
-                let subject = record.counterexample().and(native_over).map(|over| {
-                    Box::new(fsl_replay::outcome::ProtocolWire {
-                        protocol,
-                        over,
-                        roles,
-                        capacities,
-                        max_live_instances: on_each.then_some(max_live_instances),
-                    })
+                let subject = record
+                    .counterexample()
+                    .or_else(|| record.finding())
+                    .and(native_over)
+                    .map(|over| {
+                        Box::new(fsl_replay::outcome::ProtocolWire {
+                            protocol,
+                            over,
+                            roles,
+                            capacities,
+                            max_live_instances: on_each.then_some(max_live_instances),
+                        })
+                    });
                 });
                 EngineReport::Protocol(Box::new(record), subject)
             }
@@ -2041,9 +2066,7 @@ pub fn derived_protocol_item<'a, S>(
         (ObligationKind::ProtocolDeadlockFreedom { models, .. }, ItemKind::DeadlockFreedom)
         | (ObligationKind::RaceFreedom { models, .. }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat, .. }, ItemKind::LoopInvariant) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2052,9 +2075,7 @@ pub fn derived_protocol_item<'a, S>(
             ObligationKind::ProtocolLoopTermination { models, repeat, .. },
             ItemKind::LoopTermination,
         ) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopTermination { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2071,8 +2092,8 @@ pub fn derived_protocol_item<'a, S>(
                     resolved.parallel == *parallel && resolved.model == *model
                 })
     };
-    let certificate_decides = matches!(
-        (&item.certificate.item, kind),
+    let certificate_decides = item.certificate.as_ref().is_some_and(|certificate| matches!(
+        (&certificate.item, kind),
         (
             fsl_replay::CheckItemData::DeadlockFreedom,
             ItemKind::DeadlockFreedom
@@ -2086,11 +2107,15 @@ pub fn derived_protocol_item<'a, S>(
             fsl_replay::CheckItemData::LoopTermination { .. },
             ItemKind::LoopTermination
         )
-    );
+    ));
+    let certificate_over = item
+        .certificate
+        .as_ref()
+        .is_some_and(|certificate| over(&certificate.subject.memory));
     if !decides(&item.request.item)
-        || !certificate_decides
+        || (item.evidence_mode.is_checked() && !certificate_decides)
         || !over(&item.request.subject.memory)
-        || !over(&item.certificate.subject.memory)
+        || (item.certificate.is_some() && !certificate_over)
     {
         return Err(DerivedItemMismatch::OtherItem { index, kind });
     }
@@ -2102,9 +2127,11 @@ pub fn derived_protocol_item<'a, S>(
     item.request.max_store_buffer = max_store_buffer;
     item.request.max_messages = max_messages;
     item.request.max_live_instances = max_live_instances;
-    item.certificate.max_store_buffer = max_store_buffer;
-    item.certificate.max_messages = max_messages;
-    item.certificate.max_live_instances = max_live_instances;
+    if let Some(certificate) = &mut item.certificate {
+        certificate.max_store_buffer = max_store_buffer;
+        certificate.max_messages = max_messages;
+        certificate.max_live_instances = max_live_instances;
+    }
     let family = claim_family(
         source(
             item.request.subject.model.simulation.source_package(),

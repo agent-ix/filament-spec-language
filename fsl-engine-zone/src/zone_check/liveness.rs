@@ -372,6 +372,7 @@ impl Run<'_, '_, '_, '_> {
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
         let instances = claim.instances.clone();
         let capture = claim.clause.capture_site();
+        let reports_non_zeno = states_non_zeno(claim.clause);
         let mut constrained = BTreeSet::new();
         for constraint in claim.clause.fairness() {
             let operation = constraint.operation();
@@ -488,10 +489,7 @@ impl Run<'_, '_, '_, '_> {
                 Some(std::mem::take(&mut live.product))
             }
         };
-        let non_zeno = super::live_certificate::non_zeno(
-            &proofs,
-            states_non_zeno(claim.clause),
-        );
+        let non_zeno = super::live_certificate::non_zeno(&proofs, reports_non_zeno);
         Ok(Liveness::Proved(proofs, admission, non_zeno))
     }
 
@@ -2106,7 +2104,7 @@ mod tests {
             let q = automaton
                 .initial(&bounds, &builder)
                 .expect("initial claim state");
-            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
+            let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, true, &mut ctx)
                 .unwrap_or_else(|_| panic!("a run"));
             let Ok(Some(state)) =
                 run.visit_starts(|_, _, state| Ok(Some(state.discrete().clone())))

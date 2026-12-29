@@ -111,7 +111,9 @@ impl ModelBasedTestResultRecord {
         );
         body.insert("profile".to_owned(), json(&record.profile)?);
         body.insert("result".to_owned(), json(&record.result)?);
-        body.insert("checking".to_owned(), json(&record.checking)?);
+        if let Some(checking) = record.checking {
+            body.insert("checking".to_owned(), json(&checking)?);
+        }
         if let Some(cause) = &record.cause {
             body.insert(
                 "cause".to_owned(),
@@ -1044,8 +1046,14 @@ pub struct ModelBasedTestResultRecord {
     pub profile: Profile,
     /// The FR-331 result value.
     pub result: ModelBasedTestEvidence,
-    /// Whether the retained finding was independently checked.
-    pub checking: CheckingStatus,
+    /// Whether the retained finding was independently checked. Older records
+    /// omit this member and do not establish a checking status.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub checking: Option<CheckingStatus>,
     /// The settlement cause, by result.
     #[serde(
         default,
@@ -1205,9 +1213,9 @@ impl PresenceError {
 
 impl ModelBasedTestResultRecord {
     /// FSpec FR-190 "Result record" presence rules that span members: the
-    /// state-model members come together, `retained` comes with `refuted`,
-    /// and `cause` and `diagnostic` follow the result. A concrete
-    /// `counterexample` may be omitted while `checking` is `not-checked`.
+    /// state-model members come together, `retained` and the concrete
+    /// `counterexample` come with `refuted`, and `cause` and `diagnostic`
+    /// follow the result.
     /// The refusal names the member.
     fn check_presence(&self) -> Result<(), PresenceError> {
         let state_model = self.limits.max_trace_length.is_some();
@@ -1247,9 +1255,7 @@ impl ModelBasedTestResultRecord {
         }
         let refuted = self.result == ModelBasedTestEvidence::Refuted;
         present("retained", self.retained.is_some(), refuted)?;
-        if !refuted {
-            present("counterexample", self.counterexample.is_some(), false)?;
-        }
+        present("counterexample", self.counterexample.is_some(), refuted)?;
         if let Some(counterexample) = &self.counterexample {
             let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
             if over_a_model != state_model {

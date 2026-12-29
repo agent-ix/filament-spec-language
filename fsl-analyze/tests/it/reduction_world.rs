@@ -526,10 +526,11 @@ impl World {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request,
             stutter_closure: false,
-            certificate,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            certificate: Some(certificate),
             engines: Default::default(),
             value: UNLIMITED,
-            replay: Ok(self.replay_data(clause_index)),
+            replay: Some(Ok(self.replay_data(clause_index))),
         };
         let analyze_item =
             fsl_analyze::analyze::model_item(fsl_foundation::RequestIndex::new(0), model_item)

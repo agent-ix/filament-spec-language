@@ -1093,6 +1093,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             cancel,
             &exec,
             certification,
+            evidence_mode,
             limits.diagnostics,
             &mut output_admission,
             checkpoint,

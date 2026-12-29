@@ -207,6 +207,7 @@ fn native_premise_presence_reaches_structural_keys() {
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             selections: &selections,
         },

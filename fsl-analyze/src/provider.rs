@@ -621,6 +621,7 @@ impl WorkPackage<'_> {
 /// limit set, and each item's claim target: what a linked provider reads to
 /// build its query, and what a reported counterexample is replayed at.
 pub struct ProviderRequest<'r> {
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     induction: induction::Bindings,
     batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
@@ -652,6 +653,12 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
+    /// Whether this request authorizes optional independent solver checking
+    /// and evidence materialization.
+    pub fn evidence_mode(&self) -> fsl_foundation::evidence::EvidenceMode {
+        self.evidence_mode
+    }
+
     /// The original strict view and retained handoff bytes, if both were acquired.
     #[implements("FR-621-AC-51")]
     pub(crate) fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'r>> {
@@ -4009,6 +4016,7 @@ pub(crate) fn settle_items(
     items: &[AnalyzeItem<'_>],
     cancel: &Cancel,
     exec: &EvalContext<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, fsl_foundation::budget::OutputAdmissionFailure> {
     let mut settled = Settled::new();
@@ -4297,6 +4305,7 @@ pub(crate) fn settle_items(
             }
         };
         let request = ProviderRequest {
+            evidence_mode,
             induction,
             batch: std::sync::Arc::new(()),
             dependencies,

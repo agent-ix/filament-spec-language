@@ -980,6 +980,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
         },
         &mut crate::analyze_cli_support::Fr290,

@@ -2295,7 +2295,8 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: fsl_analyze::model_check::protocol_certificate_request(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
             &crate::route::TestRoot::new().exec(),
             &[],
@@ -2306,9 +2307,9 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             None,
         )
         .expect("certificate request stays within route bounds")
-        .expect("the protocol item names its package"),
+        .expect("the protocol item names its package")),
         engines: Default::default(),
-        replay: Ok(case.replay_data("Fill")),
+        replay: Some(Ok(case.replay_data("Fill"))),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2422,7 +2423,8 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: fsl_analyze::model_check::protocol_certificate_request(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
             &crate::route::TestRoot::new().exec(),
             &[],
@@ -2433,9 +2435,9 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             None,
         )
         .expect("certificate request stays within route bounds")
-        .expect("the protocol item names its package"),
+        .expect("the protocol item names its package")),
         engines: Default::default(),
-        replay: Err(crate::model_settle_support::allocation_refusal(7332)),
+        replay: Some(Err(crate::model_settle_support::allocation_refusal(7332))),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -3188,7 +3190,8 @@ fn analyzed(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: fsl_analyze::model_check::protocol_certificate_request(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
             &crate::route::TestRoot::new().exec(),
             &[],
@@ -3199,9 +3202,9 @@ fn analyzed(
             None,
         )
         .expect("certificate request stays within route bounds")
-        .expect("the protocol item names its package"),
+        .expect("the protocol item names its package")),
         engines: Default::default(),
-        replay: Ok(case.replay_data("P")),
+        replay: Some(Ok(case.replay_data("P"))),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -4210,7 +4213,8 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: fsl_analyze::model_check::protocol_certificate_request(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
             &crate::route::TestRoot::new().exec(),
             &[],
@@ -4221,14 +4225,14 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             None,
         )
         .expect("certificate request stays within route bounds")
-        .expect("the protocol item names its package"),
+        .expect("the protocol item names its package")),
         engines: Default::default(),
-        replay: Err(ReplayRefusal::Fault(
+        replay: Some(Err(ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "test",
                 "refused-item-replay-not-demanded",
             ),
-        )),
+        ))),
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

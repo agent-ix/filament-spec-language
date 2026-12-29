@@ -869,6 +869,7 @@ pub(crate) fn native_with_search_checkpoint(
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: input.invocation,
             selections: &selections,
         },

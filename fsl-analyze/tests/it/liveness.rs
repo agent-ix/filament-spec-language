@@ -912,18 +912,19 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
         let mut item = ModelItem {
             request,
             stutter_closure: false,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 fixture.temporal_clock_selections.clone(),
             ),
-            certificate: fixture.certificate_request(&letters, UNLIMITED),
+            certificate: Some(fixture.certificate_request(&letters, UNLIMITED)),
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Err(fsl_replay::ReplayRefusal::Fault(
+            replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "holding-claim-replay-not-demanded",
                 ),
-            )),
+            ))),
         };
         if let Some(bound) = bound {
             assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));

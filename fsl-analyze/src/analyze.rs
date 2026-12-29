@@ -6354,6 +6354,7 @@ pub fn analyze_items(
         cancel,
         exec,
         certification,
+        fsl_foundation::evidence::EvidenceMode::Checked,
         None,
         output_admission,
         &|_| None,
@@ -6510,6 +6511,7 @@ pub fn analyze_items_with_diagnostics(
         cancel,
         exec,
         certification,
+        fsl_foundation::evidence::EvidenceMode::Checked,
         grant,
         output_admission,
         &|_| None,
@@ -6524,6 +6526,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     cancel: &Cancel,
     exec: &EvalContext<'_>,
     certification: CertificationPolicy,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
@@ -6548,6 +6551,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         cancel,
         exec,
         certification,
+        evidence_mode,
         context,
         output_admission,
         checkpoint,
@@ -6563,15 +6567,22 @@ fn analyze_items_with_context(
     cancel: &Cancel,
     exec: &EvalContext<'_>,
     certification: CertificationPolicy,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
     mut observer: Option<AnalyzeRouteObserver<'_>>,
     phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled =
-        crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
-            .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
+    let mut settled = crate::provider::settle_items(
+        engines,
+        &items,
+        cancel,
+        exec,
+        evidence_mode,
+        output_admission,
+    )
+    .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
     let records: Vec<AnalyzeRecord> = items
         .into_iter()
         .map(|item| {

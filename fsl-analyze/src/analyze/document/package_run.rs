@@ -1540,6 +1540,7 @@ fn with_package_settlement<R>(
             cancel,
             &exec,
             certification,
+            evidence_mode,
             limits.diagnostics,
             &mut output_admission,
             checkpoint,

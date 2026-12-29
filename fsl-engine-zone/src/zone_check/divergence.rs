@@ -419,7 +419,7 @@ mod component_tests {
         let mut ctx = crate::zone_check::test_exec::context(&bounds);
         let timed = TimedSystem::new(&system, "M", &ctx).expect("a timed subject");
         let limits = super::super::ZoneCheckLimits::default();
-        let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
+        let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, true, &mut ctx)
             .unwrap_or_else(|_| panic!("a run"));
         assert!(run.search().is_ok(), "the search completes");
         let searched = format!("{:?}", run.spent());

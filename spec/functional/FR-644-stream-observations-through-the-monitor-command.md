@@ -332,6 +332,8 @@ admitted package does not hold; no source-route assessment is attempted.
   streaming monitor has no independent evidence checker. It does not build
   portable residual evidence for its temporal findings. Provider-routed items
   retain their own `checking` result under the request's evidence mode.
+  Readers admit older events and summaries with no `checking` member
+  and preserve the absent status.
 - One `filament.monitor-event/1` object per status of each clause whose status
   changed at a record, in `clauses` order (one, or one per breach when the
   record shows several, FR-643 "Later breaches"): `{"format", "record", "position", "clause",

@@ -68,6 +68,7 @@ fn package_item(
             engines: &fsl_analyze::analyze::Engines::fsl().unwrap(),
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: input.invocation,
             source_observation: input.source_observation,
         },

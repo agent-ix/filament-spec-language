@@ -396,16 +396,17 @@ impl Invariant {
                 reductions: Default::default(),
             },
             stutter_closure: false,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-            certificate: self.request(world),
+            certificate: Some(self.request(world)),
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Err(fsl_replay::ReplayRefusal::Fault(
+            replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "proof-replay-not-demanded",
                 ),
-            )),
+            ))),
         }
     }
 

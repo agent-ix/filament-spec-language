@@ -1072,7 +1072,9 @@ fn settle_plans<S>(
                 },
                 // Unreachable by design: a run under a selected symmetry sets
                 // `reduced`, whose proof is always `HoldsReduced`.
-                (Some(_), _) => return Err(ZoneCheckRefusal::Fault("reduced-certificate")),
+                (Some(_), _) | (None, Some(_)) => {
+                    return Err(ZoneCheckRefusal::Fault("inconsistent-proof-route"))
+                }
                 (None, None) => ZoneCheckOutcome::HoldsReduced {
                     reductions: applied,
                     stats,

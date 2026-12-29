@@ -9,7 +9,7 @@
   "$defs": {
     "clauseEvent": {
       "type": "object",
-      "required": ["format", "checking", "record", "position", "clause", "settled", "category", "basis", "disposition"],
+      "required": ["format", "record", "position", "clause", "settled", "category", "basis", "disposition"],
       "properties": {
         "format": {"const": "filament.monitor-event/1"},
         "checking": {"const": "not-checked"},
@@ -30,7 +30,7 @@
     },
     "protocolEvent": {
       "type": "object",
-      "required": ["format", "checking", "record", "protocol", "settled"],
+      "required": ["format", "record", "protocol", "settled"],
       "properties": {
         "format": {"const": "filament.monitor-event/1"},
         "checking": {"const": "not-checked"},

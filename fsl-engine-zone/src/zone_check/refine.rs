@@ -250,7 +250,7 @@ fn check_refinement_with_time_source<'a, S>(
         {
             return Err(ZoneCheckRefusal::CarriedClocks.into());
         }
-        let mut run = match Run::new(&timed, Judged::Refinement, None, &[], request.limits, ctx) {
+        let mut run = match Run::new(&timed, Judged::Refinement, None, &[], request.limits, true, ctx) {
             Ok(run) => run,
             Err(halt) => {
                 return Ok(TimedRefinementOutcome {
@@ -361,6 +361,7 @@ fn safety_of_halt<S>(halt: Halt) -> Result<TimedSafetyOutcome<S>, ZoneCheckRefus
             }),
             Searched::Graph { .. }
             | Searched::Holds { .. }
+            | Searched::HoldsUnchecked { .. }
             | Searched::HoldsReduced { .. }
             | Searched::Violated { .. } => Err(ZoneCheckRefusal::Fault("refinement-halt")),
         },
@@ -404,6 +405,7 @@ fn liveness(
             },
             Searched::Graph { .. }
             | Searched::Holds { .. }
+            | Searched::HoldsUnchecked { .. }
             | Searched::HoldsReduced { .. }
             | Searched::Violated { .. } => {
                 return Err(ZoneCheckRefusal::Fault("liveness-halt").into());

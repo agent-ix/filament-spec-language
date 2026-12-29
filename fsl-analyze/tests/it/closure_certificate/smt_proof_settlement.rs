@@ -307,6 +307,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: request_limits,
         certification: Default::default(),
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         invocation: None,
     };
     let duplicated = vec![
@@ -455,6 +456,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: request_limits,
         certification: Default::default(),
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         invocation: None,
     };
     assert!(matches!(

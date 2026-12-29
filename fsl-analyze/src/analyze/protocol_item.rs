@@ -449,7 +449,10 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let model_subject_package = model_subject_route.flatten();
+    let model_subject_package = evidence_mode
+        .is_checked()
+        .then(|| model_subject_route.flatten())
+        .flatten();
     let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
@@ -500,11 +503,18 @@ pub(super) fn protocol_clause_item<'a>(
                         ),
                     })
                 };
-                let (run_subject, certificate_subject) =
-                    match (subject(form.max_candidates), subject(form.max_candidates)) {
-                        (Ok(run), Ok(certificate)) => (run, certificate),
-                        (Err(refusal), _) | (_, Err(refusal)) => return Ok(refused(&refusal)),
-                    };
+                let run_subject = match subject(form.max_candidates) {
+                    Ok(run) => run,
+                    Err(refusal) => return Ok(refused(&refusal)),
+                };
+                let certificate_subject = if evidence_mode.is_checked() {
+                    match subject(form.max_candidates) {
+                        Ok(certificate) => Some(certificate),
+                        Err(refusal) => return Ok(refused(&refusal)),
+                    }
+                } else {
+                    None
+                };
                 let root = limits.route_root(cancel);
                 let mut exec = root.exec();
                 let system = match ModelSystem::new(
@@ -548,73 +558,78 @@ pub(super) fn protocol_clause_item<'a>(
                     }
                     None => ModelCheckItem::DeadlockFreedom,
                 };
-                let inputs = ReplayInputs {
-                    cancel,
-                    reference_budget: super::clause_item::replay_budget(&input),
-                    backend: en1::BACKEND_ID,
-                    package,
-                    binding: &binding,
-                    limits: &limits,
-                    provision,
-                    max_candidates: form.max_candidates,
-                    timed: None,
-                    stutter_closure: false,
-                    invocation: invocation.as_ref(),
-                    source_observation: source_observation.as_ref(),
-                };
-                let shape = match node {
-                    Some(node) => clause_name(node, exec.bounds(), exec.builder())
-                        .map(|name| ReplayShape {
-                            target: RequestTargetWire::state_clause(name.clone()),
-                            members: ReplayTargetMembers::state_clause(name),
-                            node: node.identity().clone(),
-                            occurrence: OccurrenceKey::new(
-                                node.identity().clone(),
-                                node.claim().clone(),
-                            ),
-                            transcript: CLAUSE_TRANSCRIPT,
-                        })
-                        .map_err(|_| {
-                            ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name"))
-                        }),
-                    None => match model_subject_package.as_deref().map(|package| {
-                        super::clause_item::selected_model_subject_occurrence(
-                            &input, package, &exec,
-                        )
-                    }) {
-                        Some(Ok(Some(occurrence))) => Ok(ReplayShape {
-                            target: RequestTargetWire::default(),
-                            members: Default::default(),
-                            node: occurrence.node().clone(),
-                            occurrence,
-                            transcript: CLAUSE_TRANSCRIPT,
-                        }),
-                        Some(Err(stop)) => Err(super::clause_item::replay_stop(stop, &exec)),
-                        Some(Ok(None)) | None => Err(ReplayRefusal::Fault(InternalFault::new(
-                            "analyze",
-                            "model-subject-root",
-                        ))),
-                    },
-                };
-                let replay =
-                    shape.and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
-                let certificate = match crate::model_check::protocol_certificate_request(
-                    certificate_subject,
-                    &exec,
-                    &[],
-                    item(),
-                    form.max_store_buffer,
-                    form.max_messages,
-                    form.max_live_instances,
-                    Some(&claim),
-                ) {
-                    Ok(Some(certificate)) => certificate,
-                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                            stop,
-                        )));
-                    }
+                let (certificate, replay) = if let Some(certificate_subject) = certificate_subject {
+                    let inputs = ReplayInputs {
+                        cancel,
+                        reference_budget: super::clause_item::replay_budget(&input),
+                        backend: en1::BACKEND_ID,
+                        package,
+                        binding: &binding,
+                        limits: &limits,
+                        provision,
+                        max_candidates: form.max_candidates,
+                        timed: None,
+                        stutter_closure: false,
+                        invocation: invocation.as_ref(),
+                        source_observation: source_observation.as_ref(),
+                    };
+                    let shape = match node {
+                        Some(node) => clause_name(node, exec.bounds(), exec.builder())
+                            .map(|name| ReplayShape {
+                                target: RequestTargetWire::state_clause(name.clone()),
+                                members: ReplayTargetMembers::state_clause(name),
+                                node: node.identity().clone(),
+                                occurrence: OccurrenceKey::new(
+                                    node.identity().clone(),
+                                    node.claim().clone(),
+                                ),
+                                transcript: CLAUSE_TRANSCRIPT,
+                            })
+                            .map_err(|_| {
+                                ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name"))
+                            }),
+                        None => match model_subject_package.as_deref().map(|package| {
+                            super::clause_item::selected_model_subject_occurrence(
+                                &input, package, &exec,
+                            )
+                        }) {
+                            Some(Ok(Some(occurrence))) => Ok(ReplayShape {
+                                target: RequestTargetWire::default(),
+                                members: Default::default(),
+                                node: occurrence.node().clone(),
+                                occurrence,
+                                transcript: CLAUSE_TRANSCRIPT,
+                            }),
+                            Some(Err(stop)) => Err(super::clause_item::replay_stop(stop, &exec)),
+                            Some(Ok(None)) | None => Err(ReplayRefusal::Fault(InternalFault::new(
+                                "analyze",
+                                "model-subject-root",
+                            ))),
+                        },
+                    };
+                    let replay = shape
+                        .and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
+                    let certificate = match crate::model_check::protocol_certificate_request(
+                        certificate_subject,
+                        &exec,
+                        &[],
+                        item(),
+                        form.max_store_buffer,
+                        form.max_messages,
+                        form.max_live_instances,
+                        Some(&claim),
+                    ) {
+                        Ok(Some(certificate)) => certificate,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
+                    };
+                    (Some(certificate), Some(replay))
+                } else {
+                    (None, None)
                 };
                 let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
