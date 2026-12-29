@@ -485,6 +485,36 @@ fn matching_model_test_retains_the_source_record_without_source() {
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
 }
 
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_model_test_writes_its_result_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({
+        "window_cases": 3,
+        "walk_horizon": 5,
+        "coverage": {
+            "horizon": 4,
+            "max_path_steps": 5,
+            "position_limit": 100,
+            "max_contexts": 100,
+            "max_transition_visits": 500,
+            "max_suite_paths": 20,
+            "max_suite_steps": 100,
+            "max_report_bytes": 65536
+        }
+    });
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(actual.1["model_based_test"]["guided"]["status"], "bounded");
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
 #[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
 #[test]
 fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {

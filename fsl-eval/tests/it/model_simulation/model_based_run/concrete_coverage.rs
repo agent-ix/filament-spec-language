@@ -198,7 +198,7 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
     ));
 }
 
-#[trace("FR-1074-AC-2")]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
 #[test]
 fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     use std::num::NonZeroUsize;
@@ -305,9 +305,9 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     }
 }
 
-#[trace("FR-1074-AC-2")]
+#[trace("FR-1074-AC-2", "FR-1074-AC-5")]
 #[test]
-fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
+fn guided_incomplete_closure_reports_undetermined_without_global_claim() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
