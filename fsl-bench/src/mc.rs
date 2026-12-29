@@ -34,10 +34,10 @@ use fsl_analyze::model_check::{
     ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ProtocolSubject, RoleBinding,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
@@ -537,6 +537,100 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
     model_work(&outcome, letters.evaluations())
 }
 
+/// Run the exact named safety or liveness ring axis with the engine probe
+/// attached, returning the ordinary axis work and probe snapshot.
+#[cfg(feature = "handoff-allocation")]
+#[ix_trace_rs::string_edge]
+pub fn run_named_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<
+    (
+        Work,
+        u64,
+        fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    ),
+    AxisError,
+> {
+    let world = match axis {
+        "safety" => ring_safety(objects, values, parser)?,
+        "liveness" => ring_liveness(objects, values, parser)?,
+        _ => return Err(fail("named probe axis", axis)),
+    };
+    let (outcome, atoms, snapshot) = run_named_probe_world(&world, axis)?;
+    let (work, _) = model_work(&outcome, atoms)?;
+    Ok((work, atoms, snapshot))
+}
+
+#[cfg(feature = "handoff-allocation")]
+fn run_named_probe_world(
+    world: &World,
+    axis: &str,
+) -> Result<
+    (
+        ModelCheckOutcome,
+        u64,
+        fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    ),
+    AxisError,
+> {
+    let holds: fn(i64) -> bool = match axis {
+        "safety" => |value| value >= 0,
+        "liveness" => |value| value == 0,
+        _ => return Err(fail("named probe axis", axis)),
+    };
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", holds);
+    let item = ModelCheckItem::Clause {
+        clause,
+        letters: &letters,
+    };
+    let (outcome, snapshot) = run_item_with_probe(world, item)?;
+    Ok((outcome, letters.evaluations(), snapshot))
+}
+
+#[cfg(feature = "handoff-allocation")]
+fn run_item_with_probe(
+    world: &World,
+    item: ModelCheckItem<'_>,
+) -> Result<
+    (
+        ModelCheckOutcome,
+        fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    ),
+    AxisError,
+> {
+    use fsl_analyze::model_check::ModelCheckRequest;
+    use fsl_engine_explicit::model_check::{check_model_with_probe_counters, ModelCheckProbe};
+
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut context = crate::route::root(&bounds);
+    let outcome = check_model_with_probe_counters(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject,
+            item,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &probe,
+        &mut context,
+    )
+    .map_err(|refusal| fail("named model-check probe", refusal))?;
+    Ok((outcome, probe.snapshot()))
+}
+
 /// Run a two-atom safety or liveness clause while collecting engine-owned
 /// counters for one focused measurement.
 #[cfg(feature = "engine-probe")]
@@ -857,10 +951,7 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 ///
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
-pub fn run_encode(
-    system: &ModelSystem<'_>,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Work, AxisError> {
+pub fn run_encode(system: &ModelSystem<'_>, ctx: &mut EvalContext<'_>) -> Result<Work, AxisError> {
     let initial = system
         .try_initial(ctx)
         .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
@@ -1228,6 +1319,117 @@ mod tests {
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
     }
 
+    #[cfg(feature = "handoff-allocation")]
+    #[test]
+    #[trace("NFR-141-AC-31", "FR-126-AC-18")]
+    fn named_probe_matches_safety_and_liveness_axis_requests() {
+        use fsl_replay::ProofCertificate;
+
+        let parser = ParserContext::new();
+        let safety = ring_safety(2, 2, &parser).expect("the safety ring builds");
+        let safety_clause = first_clause(&safety).expect("the safety clause exists");
+        let expected_safety_letters = FieldLetters::new(&safety, "Cell", "v", |value| value >= 0);
+        let expected_safety_outcome = check_item(
+            &safety,
+            ModelCheckItem::Clause {
+                clause: safety_clause,
+                letters: &expected_safety_letters,
+            },
+        )
+        .expect("the ordinary safety check holds");
+        let (expected_safety_work, expected_safety_atoms) = model_work(
+            &expected_safety_outcome,
+            expected_safety_letters.evaluations(),
+        )
+        .expect("the safety outcome has work counts");
+        assert_eq!(
+            run_safety(&safety, false).expect("the ordinary safety run holds"),
+            (expected_safety_work, expected_safety_atoms)
+        );
+        let (safety_outcome, safety_atoms, safety_probe) =
+            run_named_probe_world(&safety, "safety").expect("the safety probe holds");
+        assert_eq!(
+            model_work(&safety_outcome, safety_atoms).expect("probe work counts"),
+            (expected_safety_work, expected_safety_atoms)
+        );
+        let (
+            fsl_replay::ModelCheckOutcome::Holds {
+                certificate: expected,
+                ..
+            },
+            fsl_replay::ModelCheckOutcome::Holds {
+                certificate: actual,
+                ..
+            },
+        ) = (&expected_safety_outcome, &safety_outcome)
+        else {
+            panic!("safety outcomes carry closure certificates");
+        };
+        assert_eq!(actual, expected);
+        let certificate_bytes = |certificate: &ProofCertificate| match certificate {
+            ProofCertificate::Closure(certificate) => serde_json::to_vec(certificate),
+            ProofCertificate::Component(certificate) => certificate.canonical_bytes(),
+        };
+        assert_eq!(
+            certificate_bytes(actual).expect("the probed safety certificate serializes"),
+            certificate_bytes(expected).expect("the ordinary safety certificate serializes")
+        );
+        assert!(safety_probe.product_states > 0);
+        assert!(safety_probe.model_expansions > 0);
+        assert!(safety_probe.safety_atom_evaluations > 0);
+
+        let liveness = ring_liveness(2, 2, &parser).expect("the liveness ring builds");
+        let liveness_clause = first_clause(&liveness).expect("the liveness clause exists");
+        let expected_liveness_letters =
+            FieldLetters::new(&liveness, "Cell", "v", |value| value == 0);
+        let expected_liveness_outcome = check_item(
+            &liveness,
+            ModelCheckItem::Clause {
+                clause: liveness_clause,
+                letters: &expected_liveness_letters,
+            },
+        )
+        .expect("the ordinary liveness check holds");
+        let (expected_liveness_work, expected_liveness_atoms) = model_work(
+            &expected_liveness_outcome,
+            expected_liveness_letters.evaluations(),
+        )
+        .expect("the liveness outcome has work counts");
+        assert_eq!(
+            run_liveness(&liveness).expect("the ordinary liveness run holds"),
+            (expected_liveness_work, expected_liveness_atoms)
+        );
+        let (liveness_outcome, liveness_atoms, liveness_probe) =
+            run_named_probe_world(&liveness, "liveness").expect("the liveness probe holds");
+        assert_eq!(
+            model_work(&liveness_outcome, liveness_atoms).expect("liveness probe work counts"),
+            (expected_liveness_work, expected_liveness_atoms)
+        );
+        let (
+            fsl_replay::ModelCheckOutcome::Holds {
+                certificate: expected,
+                ..
+            },
+            fsl_replay::ModelCheckOutcome::Holds {
+                certificate: actual,
+                ..
+            },
+        ) = (&expected_liveness_outcome, &liveness_outcome)
+        else {
+            panic!("liveness outcomes carry component certificates");
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(
+            certificate_bytes(actual).expect("the probed liveness certificate serializes"),
+            certificate_bytes(expected).expect("the ordinary liveness certificate serializes")
+        );
+        assert!(liveness_probe.product_states > 0);
+        assert!(liveness_probe.raw_liveness_expansions > 0);
+        assert!(liveness_probe.liveness_atom_evaluations > 0);
+        assert!(liveness_probe.liveness_component_handoff_peak_net_live_bytes > 0);
+        assert!(liveness_probe.liveness_component_handoff_retained_vec_capacity_slots > 0);
+    }
+
     /// Exact spill shares model keys across per-object product states without
     /// changing the sorted closure certificate.
     #[test]
@@ -1315,7 +1517,8 @@ mod tests {
         let world = keys(1, 1, &parser).expect("the state builds");
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
-        let system = ModelSystem::new(world.simulation(), &mut context).expect("the subject admits");
+        let system =
+            ModelSystem::new(world.simulation(), &mut context).expect("the subject admits");
         assert_eq!(
             run_encode(&system, &mut context).expect("runs"),
             Work {
@@ -1327,7 +1530,8 @@ mod tests {
         let larger = keys(2, 1, &parser).expect("the state builds");
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
-        let system = ModelSystem::new(larger.simulation(), &mut context).expect("the subject admits");
+        let system =
+            ModelSystem::new(larger.simulation(), &mut context).expect("the subject admits");
         assert!(run_encode(&system, &mut context).expect("runs").key_bytes > 845);
     }
 

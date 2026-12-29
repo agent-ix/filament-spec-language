@@ -15,6 +15,7 @@
 //! fsl-bench-probe model-widening <normalize|assemble> <types> # one-shot scaling sample
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
+//! fsl-bench-probe mc-named-probe <safety|liveness> <objects> <values> # exact named axis plus engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe census <initial-prepared-probe|source-and-controls> # inventory only
@@ -59,6 +60,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 fn usage() -> ExitCode {
     eprintln!(
         "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
@@ -932,6 +934,24 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
     }
 }
 
+#[cfg(feature = "handoff-allocation")]
+#[string_edge]
+fn probe_named_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
+    match mc::run_named_probe(axis, objects, values, parser) {
+        Ok((work, atom_evaluations, snapshot)) => {
+            println!(
+                "mc_named_probe axis={axis} objects={objects} values={values} work_states={} work_edges={} atom_evaluations={atom_evaluations} snapshot={snapshot:?}",
+                work.states, work.edges
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `mc-marginal <axis> <small sizes...> -- <large sizes...>`: the small run
 /// then the large one in one process, so the peak is monotone, and the
 /// bytes the large run added per state it added.
@@ -1379,6 +1399,25 @@ fn main() -> ExitCode {
                 {
                     let _ = (axis, objects, values);
                     eprintln!("enable the `engine-probe` feature for model-check counters");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
+        },
+        Some("mc-named-probe") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+                #[cfg(feature = "handoff-allocation")]
+                {
+                    probe_named_mc(axis, objects, values, parser.context())
+                }
+                #[cfg(not(feature = "handoff-allocation"))]
+                {
+                    let _ = (axis, objects, values);
+                    eprintln!("enable the `handoff-allocation` feature for named engine probes");
                     ExitCode::from(2)
                 }
             }
