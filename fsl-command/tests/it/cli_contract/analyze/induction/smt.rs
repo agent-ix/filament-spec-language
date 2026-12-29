@@ -809,7 +809,11 @@ fn checked_induction_round_trips_from_source_and_package() {
     let mut exact_queries = None;
     for mut input in inputs {
         let ordinary = prove(&case, &input, vec![engine()]);
-        for item in ordinary["items"].as_array().unwrap() {
+        let ordinary_items = ordinary["items"].as_array().unwrap();
+        assert_eq!(ordinary_items.len(), 2);
+        for (position, (item, claim)) in ordinary_items.iter().zip(["P", "Q"]).enumerate() {
+            assert_eq!(item["request_index"], position);
+            assert_eq!(item["claim_name"], claim);
             assert_eq!(item["record"]["result"], "proved", "{item}");
             assert_eq!(item["record"]["certification"], "uncertified", "{item}");
             assert_eq!(item["checking"], "not-checked", "{item}");
@@ -834,6 +838,12 @@ fn checked_induction_round_trips_from_source_and_package() {
 
         input["request"]["evidence"] = json!("checked");
         let document = prove(&case, &input, vec![engine()]);
+        let checked_items = document["items"].as_array().unwrap();
+        assert_eq!(checked_items.len(), ordinary_items.len());
+        for (checked, ordinary) in checked_items.iter().zip(ordinary_items) {
+            assert_eq!(checked["request_index"], ordinary["request_index"]);
+            assert_eq!(checked["request"], ordinary["request"]);
+        }
         check_certificate(&document["items"][0]);
         check_certificate(&document["items"][1]);
         let stored = command::with_analyze_execution(
