@@ -160,6 +160,23 @@ fn orders_package_with_population_bound_and_functions(
             position: 0,
         }),
         DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("Tank/raw"),
+            owner: key("Tank"),
+            value_type: ValueTypeRef::Resolved(
+                filament_exact::StorageBox::admitted(
+                    filament_exact::ValueType::Integer,
+                    &crate::common::fixture_bounds(),
+                    crate::common::fixture_storage(),
+                )
+                .unwrap(),
+            ),
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 1,
+        }),
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Tank/levels"),
             owner: key("Tank"),
             value_type: ValueTypeRef::Resolved(
@@ -183,7 +200,7 @@ fn orders_package_with_population_bound_and_functions(
             presence: Presence::Required,
             subsets: Vec::new(),
             redefines: None,
-            position: 1,
+            position: 2,
         }),
         DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Pump/levels"),
@@ -429,6 +446,10 @@ fn navigation_observations_with_levels(
                 vec![
                     (
                         "level",
+                        FieldValue::Present(Value::Integer(Integer::from(level))),
+                    ),
+                    (
+                        "raw",
                         FieldValue::Present(Value::Integer(Integer::from(level))),
                     ),
                     ("levels", FieldValue::Present(levels)),
@@ -2159,8 +2180,7 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
 fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
-    let functions =
-        "function tank_level using v(t: Reference<M::Tank>): M::Level pure { t.level }\n";
+    let functions = "function tank_raw using v(t: Reference<M::Tank>): Integer pure { t.raw }\n";
     for (name, body, declarations) in [
         (
             "reference-binder",
@@ -2169,7 +2189,7 @@ fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
         ),
         (
             "called-frame",
-            "present(self.home) implies tank_level(value(self.home)) = self.home.level",
+            "present(self.home) implies tank_raw(value(self.home)) > 0",
             functions,
         ),
     ] {
