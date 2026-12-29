@@ -159,11 +159,17 @@ fn assert_rational(evaluation: &Evaluation, expected: Rational) {
     assert_eq!(value, &expected);
 }
 
-fn undefined(evaluation: &Evaluation, reason: Undefined) {
-    assert!(matches!(
-        &evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(found)))) if found == &reason
-    ));
+fn malformed_number(evaluation: &Evaluation, index: u64) {
+    assert!(
+        matches!(
+            &evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::MalformedNumber { scalar_index },
+            )))) if *scalar_index == index
+        ),
+        "expected malformed scalar {index}, got {:?}",
+        evaluation.outcome
+    );
 }
 
 fn ieee_flags(evaluation: &Evaluation) -> Vec<IeeeFlag> {
@@ -353,7 +359,7 @@ fn conversion_reads_input_then_target_and_stops_at_a_value_bound() {
         "convert_integer",
         text_value("abc", TextProfile::UnicodeScalars),
     );
-    undefined(&malformed, Undefined::MalformedNumber);
+    malformed_number(&malformed, 0);
 
     let outside = call(
         &package,
@@ -480,14 +486,23 @@ fn conversion_reads_input_then_target_and_stops_at_a_value_bound() {
 #[test]
 fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
     let package = package();
-    for text in ["", "+5", "05", "-0", " 5", "1e3", "٣", "５"] {
-        undefined(
+    for (text, index) in [
+        ("", 0),
+        ("+5", 0),
+        ("05", 1),
+        ("-0", 1),
+        (" 5", 0),
+        ("1e3", 1),
+        ("٣", 0),
+        ("５", 0),
+    ] {
+        malformed_number(
             &call(
                 &package,
                 "convert_integer",
                 text_value(text, TextProfile::UnicodeScalars),
             ),
-            Undefined::MalformedNumber,
+            index,
         );
     }
     assert_integer(
@@ -498,14 +513,11 @@ fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
         ),
         Integer::from(5_i64),
     );
-    undefined(
+    malformed_number(
         &call(&package, "convert_nfc", text_value("５", TextProfile::Nfc)),
-        Undefined::MalformedNumber,
+        0,
     );
-    undefined(
-        &call(&package, "convert_string_integer", string("５")),
-        Undefined::MalformedNumber,
-    );
+    malformed_number(&call(&package, "convert_string_integer", string("５")), 0);
     assert_integer(
         &call(&package, "convert_string_integer", string("42")),
         Integer::from(42_i64),
@@ -545,30 +557,43 @@ fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
         Value::Quantity(value)
             if value.magnitude() == &kernel::whole(Integer::from(3_i64))
     ));
-    undefined(
-        &call(&package, "convert_string_float", string("５")),
-        Undefined::MalformedNumber,
-    );
-    for text in [".5", "5.", "-0.00", "1.2.3", "1,5", "1e3", "3/4"] {
-        undefined(
+    malformed_number(&call(&package, "convert_string_float", string("５")), 0);
+    for (text, index) in [
+        (".5", 0),
+        ("5.", 2),
+        ("-0.00", 5),
+        ("1.2.3", 3),
+        ("1,5", 1),
+        ("1e3", 1),
+        ("3/4", 1),
+    ] {
+        malformed_number(
             &call(
                 &package,
                 "convert_decimal_exact",
                 text_value(text, TextProfile::UnicodeScalars),
             ),
-            Undefined::MalformedNumber,
+            index,
         );
     }
-    for text in [
-        "1/0", "1/-2", "-0/3", "+1/2", "1 / 2", "01/2", "1/02", "1.5/2", "1e1",
+    for (text, index) in [
+        ("1/0", 2),
+        ("1/-2", 2),
+        ("-0/3", 2),
+        ("+1/2", 0),
+        ("1 / 2", 1),
+        ("01/2", 1),
+        ("1/02", 2),
+        ("1.5/2", 3),
+        ("1e1", 1),
     ] {
-        undefined(
+        malformed_number(
             &call(
                 &package,
                 "convert_rational",
                 text_value(text, TextProfile::UnicodeScalars),
             ),
-            Undefined::MalformedNumber,
+            index,
         );
     }
 }
@@ -626,14 +651,14 @@ fn range_and_quantity_unit_outcomes_are_typed() {
         );
     }
 
-    for text in ["3 s", "3ms", "3  ms", "3 MS", "ms"] {
-        undefined(
+    for (text, index) in [("3 s", 2), ("3ms", 1), ("3  ms", 2), ("3 MS", 2), ("ms", 0)] {
+        malformed_number(
             &call(
                 &package,
                 "convert_quantity",
                 text_value(text, TextProfile::UnicodeScalars),
             ),
-            Undefined::MalformedNumber,
+            index,
         );
     }
 }
@@ -688,13 +713,13 @@ fn a_domain_package_quantity_uses_its_short_unit_name() {
         Value::Quantity(value)
             if value.magnitude() == &kernel::whole(Integer::from(3_i64))
     ));
-    undefined(
+    malformed_number(
         &call(
             &package,
             "package_quantity",
             text_value("3 M::ms", TextProfile::UnicodeScalars),
         ),
-        Undefined::MalformedNumber,
+        2,
     );
 }
 
@@ -851,16 +876,27 @@ fn finite_ieee_text_rounds_once_to_the_target_width() {
             ..
         })))) if would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Overflow, IeeeFlag::Inexact]
     ));
-    for text in [
-        "1E3", "1e+3", "1e03", "1e-0", ".5", "5.", "1e", "Infinity", "NaN", "-nan", "+inf", "0x1p3",
+    for (text, index) in [
+        ("1E3", 1),
+        ("1e+3", 2),
+        ("1e03", 3),
+        ("1e-0", 3),
+        (".5", 0),
+        ("5.", 2),
+        ("1e", 2),
+        ("Infinity", 0),
+        ("NaN", 0),
+        ("-nan", 1),
+        ("+inf", 0),
+        ("0x1p3", 1),
     ] {
-        undefined(
+        malformed_number(
             &call(
                 &package,
                 "convert_float",
                 text_value(text, TextProfile::UnicodeScalars),
             ),
-            Undefined::MalformedNumber,
+            index,
         );
     }
 }

@@ -1806,6 +1806,78 @@ pub(super) fn apply_bound(
     )
 }
 
+/// Apply an already restored, typed operation tuple directly. Unlike
+/// [`apply_bound`], this path checks each value against its native domain
+/// without enumerating that domain. Replay payloads carry the exact values,
+/// so constructing candidate vectors adds no information here.
+pub(super) fn apply_exact(
+    walk: &Walk<'_, '_, '_>,
+    row: &Row,
+    application: &Application,
+    clauses: &Selected<'_>,
+    values: &[Value],
+    budget: &mut CandidateCount,
+    outputs: Outputs<'_>,
+) -> Result<(), ExpansionFailure> {
+    let parameters = application.declaration.parameters();
+    if parameters.len() != values.len() {
+        return Ok(());
+    }
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(parameters.len())
+        .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+    let mut references = Vec::new();
+    references
+        .try_reserve_exact(walk.rows.len())
+        .map_err(|_| room_stop::<ObjectReference>(walk.rows.len()))?;
+    references.extend(walk.rows.iter().map(|row| row.reference.clone()));
+    for (position, ((name, value_type), value)) in parameters.iter().zip(values).enumerate() {
+        let admitted = if let Some(support) = walk.system.probabilistic.support(
+            application.declaring.clone(),
+            &application.name,
+            position,
+        ) {
+            support
+                .items
+                .iter()
+                .any(|item| super::probabilistic::same_value(item.value, value))
+        } else if let Some(domain) = walk.value_domain(value_type, &references)? {
+            domain
+                .index_of(value, &walk.ctx())
+                .map_err(construction_stop)?
+                .is_some()
+        } else {
+            if !matches!(value_type, ValueType::Integer) {
+                false
+            } else {
+                let ctx = walk.ctx();
+                value_type
+                    .admits(value, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionFailure::from_stop)?
+            }
+        };
+        if !admitted {
+            return Ok(());
+        }
+        arguments.push((name.clone(), copied(walk, value)?));
+    }
+    budget.charge(&mut walk.ctx())?;
+    apply_argument(
+        walk,
+        ApplicationContext {
+            row,
+            application,
+            clauses,
+            argument_origins: None,
+        },
+        arguments,
+        &ArgumentFrames::default(),
+        budget,
+        outputs,
+    )
+}
+
 /// Where [`apply`] records what one application found: its contract
 /// findings, its successors and, when given, its enabled argument vectors.
 pub(super) struct Outputs<'o> {

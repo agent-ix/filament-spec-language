@@ -459,10 +459,13 @@ pub fn stopped_reason(
         CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
             return Err(fault("separation-check-admits-no-relationship"));
         }
-        CallOutcome::Undefined { reason, .. } => Ok(SeparationReason::UndefinedEvaluation {
-            expression: location.ok_or_else(|| fault("undefined-evaluation-is-located"))?,
-            cause: reason.to_owned(),
-        }),
+        CallOutcome::Undefined { reason, detail, .. } => {
+            Ok(SeparationReason::UndefinedEvaluation {
+                expression: location.ok_or_else(|| fault("undefined-evaluation-is-located"))?,
+                cause: reason.to_owned(),
+                detail,
+            })
+        }
         CallOutcome::Refused(refusal) => Ok(SeparationReason::Refused(separation_refusal(refusal))),
         CallOutcome::Completed(_) => return Err(fault("stopped-evaluation-completes-no-value")),
     })

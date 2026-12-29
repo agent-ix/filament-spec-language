@@ -3051,7 +3051,12 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         first.pointer().as_deref(),
         Some("/family_payload/observation")
     );
-    let crate::spine::clause::DerivationRefusal::Undefined { expression, cause } = &first else {
+    let crate::spine::clause::DerivationRefusal::Undefined {
+        expression,
+        cause,
+        detail,
+    } = &first
+    else {
         panic!("expected the public undefined refusal, got {first:?}");
     };
     // TC-3121 row 5: the clause's domain call that ended undefined, not the
@@ -3075,15 +3080,18 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         "u(self.versionNumber)"
     );
     assert_eq!(*cause, "division-by-zero");
+    assert_eq!(*detail, None);
     let crate::spine::clause::DerivationRefusal::Undefined {
         expression: repeated_expression,
         cause: repeated_cause,
+        detail: repeated_detail,
     } = second
     else {
         panic!("repeated call changed refusal: {second:?}");
     };
     assert_eq!(&repeated_expression, expression);
     assert_eq!(repeated_cause, *cause);
+    assert_eq!(repeated_detail, *detail);
 
     let (wire, envelope) = replay_case(
         &unit,
@@ -3733,11 +3741,41 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         &context,
     )
     .expect("the mapping settles");
-    let Ok(SeparationReason::UndefinedEvaluation { expression, cause }) = reason else {
+    let Ok(SeparationReason::UndefinedEvaluation {
+        expression,
+        cause,
+        detail,
+    }) = reason
+    else {
         panic!("expected UndefinedEvaluation, got {reason:?}");
     };
     assert_eq!(expression, at);
     assert_eq!(cause, "precondition-false");
+    assert_eq!(detail, None);
+
+    let malformed = filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Undefined(
+                filament_exact::Undefined::MalformedNumber { scalar_index: 3 },
+            )),
+        )),
+        location: Some(at.clone()),
+        losses: Vec::new(),
+        stop: None,
+        peak_live_occurrences: 0,
+    };
+    let reason = stopped_reason(
+        malformed,
+        unit.compiled.package.checker_record(),
+        std::slice::from_ref(&unit.compiled.source),
+        &context,
+    )
+    .expect("the kernel undefined outcome settles");
+    assert!(matches!(reason, Ok(SeparationReason::UndefinedEvaluation {
+        expression,
+        cause,
+        detail: Some(detail),
+    }) if expression == at && cause == "malformed-number" && detail.scalar_index.0 == 3));
 }
 
 #[derive(Debug)]

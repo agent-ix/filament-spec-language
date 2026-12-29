@@ -180,6 +180,20 @@ impl TemporalVerdict {
 }
 
 impl TemporalUndefinedCause {
+    /// The native diagnostic scalar index when the kernel cause carries it.
+    pub const fn malformed_number_detail(
+        &self,
+    ) -> Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail> {
+        match self {
+            Self::Kernel(undefined) => {
+                fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail::from_kernel(
+                    undefined,
+                )
+            }
+            _ => None,
+        }
+    }
+
     /// The undefined value's FR-100 reason: the kernel's own spelling, a
     /// family record's reason, or `insufficient-data` for a window.
     pub fn reason(&self) -> &'static str {
@@ -603,6 +617,12 @@ pub fn trace_refusal(
             }
         }
         TemporalRefusal::Fault(fault) => TemporalTraceRefusal::Fault(fault),
+        TemporalRefusal::PackageInstanceMismatch => {
+            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "temporal",
+                "package-instance-mismatch",
+            ))
+        }
         TemporalRefusal::Stopped(record) => TemporalTraceRefusal::Stopped(record),
         // The observed letters keep every refused condition whole, and the
         // caller reports that stop before it reads this refusal.

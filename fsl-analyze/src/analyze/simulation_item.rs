@@ -24,6 +24,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::{RequestIndex, Setting};
+use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -750,9 +751,17 @@ fn clause_cause(
     exec: &EvalContext<'_>,
 ) -> Result<Value, SimulationFault> {
     if let Some(cause) = outcome.undefined_cause() {
-        return Ok(
-            json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)}),
-        );
+        let mut fields = Map::from_iter([
+            ("kind".to_owned(), json!("undefined-evaluation")),
+            (
+                "code".to_owned(),
+                json!(fsl_replay::undefined_reason(&cause)),
+            ),
+        ]);
+        if let Some(detail) = MalformedNumberDetail::from_cause(&cause) {
+            fields.insert("detail".to_owned(), json!(detail));
+        }
+        return Ok(Value::Object(fields));
     }
     Ok(match outcome.as_ref() {
         ClauseOutcome::Allocation { .. } => {
@@ -996,10 +1005,40 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use super::{not_simulated, stopped_category, Emission, EmissionAccountFailure};
+    use super::{clause_cause, not_simulated, stopped_category, Emission, EmissionAccountFailure};
+    use filament_exact::Undefined;
     use filament_semantic_value::catalog::{CatalogCode, Category};
+    use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
     use fsl_eval::simulation::NotSimulated;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13")]
+    fn simulation_finding_retains_only_the_reached_malformed_number_detail() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 16,
+        });
+        for (reason, expected) in [
+            (
+                Undefined::MalformedNumber { scalar_index: 3 },
+                json!({"kind": "undefined-evaluation", "code": "malformed-number",
+                       "detail": {"scalar_index": "3"}}),
+            ),
+            (
+                Undefined::DivisionByZero,
+                json!({"kind": "undefined-evaluation", "code": "division-by-zero"}),
+            ),
+        ] {
+            let outcome = std::sync::Arc::new(ClauseOutcome::KernelUndefined(reason));
+            let Ok(actual) = clause_cause(&outcome, &mut output, &exec) else {
+                panic!("the original kernel cause projects into the simulation finding");
+            };
+            assert_eq!(actual, expected);
+        }
+    }
 
     /// FR-285-AC-1: a run stopped with an unsupported code is category
     /// `unsupported`, exit 21; an undefined code is an internal failure.

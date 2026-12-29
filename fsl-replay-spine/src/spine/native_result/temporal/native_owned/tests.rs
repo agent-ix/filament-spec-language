@@ -201,6 +201,45 @@ fn envelope(temporal: Value, model: bool, undefined: bool) -> Value {
     value
 }
 
+#[test]
+#[trace("FSpec-FR-478-AC-13")]
+fn malformed_number_requires_the_exact_scalar_index_in_temporal_readback() {
+    let mut value = envelope(counterexample(id(), false, true), true, true);
+    let cause = "/disposition/temporal/counterexample/kind";
+    let outcome = "/disposition/outcome";
+    value.pointer_mut(cause).unwrap()["cause"] = json!("malformed-number");
+    value.pointer_mut(outcome).unwrap()["reason"] = json!("malformed-number");
+    let read = |value: &Value| {
+        let bytes = serde_json::to_vec(value).unwrap();
+        read_native_run_result_bounded(&bytes, NativeRunLimits::UNBOUNDED)
+    };
+    assert!(read(&value).is_err());
+    for expected in [3, 2] {
+        value.pointer_mut(outcome).unwrap()["detail"] = json!({"scalar_index": expected.to_string()});
+        let NativeRunResult::Clause(record) = read(&value).unwrap() else {
+            panic!("expected a clause result");
+        };
+        let Some(TemporalRecord::Undefined { counterexample, .. }) = record.temporal() else {
+            panic!("expected undefined temporal evidence");
+        };
+        assert!(matches!(
+            counterexample.undefined_cause(),
+            Some(crate::spine::TemporalUndefinedCause::Kernel(
+                filament_exact::Undefined::MalformedNumber { scalar_index }
+            )) if scalar_index == expected
+        ));
+    }
+    let mut extra = value.clone();
+    extra.pointer_mut(cause).unwrap()["detail"] = json!({"scalar_index": "2"});
+    assert!(read(&extra).is_err());
+    for index in [json!("03"), json!(3), Value::Null] {
+        value.pointer_mut(outcome).unwrap()["detail"]["scalar_index"] = index;
+        assert!(read(&value).is_err());
+    }
+    value.pointer_mut(outcome).unwrap()["detail"] = json!(["3"]);
+    assert!(read(&value).is_err());
+}
+
 fn deep_identity(depth: usize) -> String {
     let mut text = String::new();
     for _ in 0..depth {

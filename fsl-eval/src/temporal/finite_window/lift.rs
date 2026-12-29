@@ -337,4 +337,4 @@ impl Lifter<'_> {
 }
 
 /// The most ambiguous atoms of one activation [`Lifter::exact`] enumerates.
-const EXACT_ATOMS: usize = 12;
+const EXACT_ATOMS: usize = 13;

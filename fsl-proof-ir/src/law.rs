@@ -414,10 +414,7 @@ impl<'a> CatalogLaw<'a> {
                 };
                 Some(ExactApplication::IntegerDivision(profile, member))
             }
-            operation => STRICT_EXACT
-                .iter()
-                .find(|(id, _)| *id == operation)
-                .map(|(_, evaluator)| *evaluator)
+            operation => strict_exact_application(operation)
                 .or_else(|| {
                     RationalApplication::from_operation(operation).map(ExactApplication::Rational)
                 })
@@ -454,6 +451,7 @@ pub(crate) enum ExactApplication<'a> {
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
+    BytesConcat,
     CollectionContains,
     CollectionConvert,
     CollectionFlatten,
@@ -579,6 +577,11 @@ impl ExactApplication<'_> {
                         operands.next(),
                         Some(ValueType::Collection(_) | ValueType::Map(_))
                     )
+            }
+            Self::BytesConcat => {
+                result == &ValueType::Bytes
+                    && operands.len() == 2
+                    && operands.all(|operand| operand == &ValueType::Bytes)
             }
             Self::CollectionContains if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
@@ -847,6 +850,9 @@ impl ExactApplication<'_> {
                 let size = fsl_eval_kernel::collections::map_size(map);
                 return Ok(Some(Value::Integer(size)));
             }
+            (Self::BytesConcat, [Value::Bytes(left), Value::Bytes(right)]) => {
+                return Value::concat_bytes(left, right, bounds, storage).map(Some);
+            }
             (Self::CollectionContains, [Value::Map(map), key]) => {
                 return fsl_eval_kernel::collections::map_contains(map, key, bounds, storage)
                     .map(Value::Boolean)
@@ -902,7 +908,15 @@ impl ExactApplication<'_> {
     }
 }
 
+fn strict_exact_application(operation: OperationId) -> Option<ExactApplication<'static>> {
+    STRICT_EXACT
+        .iter()
+        .find(|(id, _)| *id == operation)
+        .map(|(_, evaluator)| *evaluator)
+}
+
 const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
+    (OperationId::BytesConcat, ExactApplication::BytesConcat),
     (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
     (
         OperationId::IntegerAdd,
@@ -1148,6 +1162,78 @@ mod tests {
                 }))) if matches!(&target, ValueType::Rational(domain) if &*refused == domain)
             ));
         }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-322-AC-103", "FR-049-AC-6")]
+    fn bytes_concat_uses_the_bounded_exact_operation() {
+        use filament_exact::{
+            Cancel, LimitKind, Needed, StorageClass, Value as ExactValue, ValueLimits,
+        };
+
+        let application = strict_exact_application(OperationId::BytesConcat)
+            .expect("the strict catalog binds Bytes concat to Exact");
+        let limits = |text_input_bytes| ValueLimits {
+            integer_bits: 128,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes,
+            text_scalars: 128,
+            normalized_scalars: 128,
+            unit_edges: 128,
+            value_occurrences: 128,
+        };
+        let bounds = Bounds::new(limits(128), Cancel::new());
+        let narrow = Bounds::new(limits(2), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
+        let output_storage = StorageBudget::new(StorageClass::Workspace, 3);
+        let left = ExactValue::bytes(&[1, 2], &bounds, &storage).unwrap();
+        let right = ExactValue::bytes(&[3], &bounds, &storage).unwrap();
+        let operands = [&left, &right];
+        assert!(application
+            .admits_domains(
+                [&ValueType::Bytes, &ValueType::Bytes].into_iter(),
+                &ValueType::Bytes,
+                &bounds,
+                &storage,
+            )
+            .unwrap());
+        assert!(!application
+            .admits_domains(
+                [&ValueType::Bytes, &ValueType::JsonObject].into_iter(),
+                &ValueType::Bytes,
+                &bounds,
+                &storage,
+            )
+            .unwrap());
+
+        let Some(ScalarEvaluation::Value(ExactValue::Bytes(joined), None)) =
+            application
+                .evaluate(&operands, &ValueType::Bytes, &bounds, &output_storage)
+                .unwrap()
+        else {
+            panic!("bounded Bytes concatenation returns a Bytes value");
+        };
+        assert_eq!(joined.as_slice(), [1, 2, 3]);
+        assert_eq!(output_storage.live(), 3);
+        drop(joined);
+        assert_eq!(output_storage.live(), 0);
+
+        assert!(matches!(
+            application.evaluate(&operands, &ValueType::Bytes, &narrow, &storage),
+            Err(Stop::ValueLimit {
+                limit: LimitKind::TextInputBytes,
+                bound: 2,
+                needed: Needed::Exact(3),
+            })
+        ));
+        let no_space = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            application.evaluate(&operands, &ValueType::Bytes, &bounds, &no_space),
+            Err(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            ))
+        ));
     }
 
     #[test]

@@ -31,8 +31,10 @@ use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_checked::model::temporal::{
-    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
+    TemporalProfile,
 };
+use filament_exact::{PhysicalStop, StorageLease};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::stop_record::StopRecord;
@@ -365,10 +367,7 @@ pub(super) fn bad_prefix_bound(
 pub(super) enum Goal {
     Clause,
     At(TemporalPosition),
-    Activation {
-        at: TemporalPosition,
-        open: bool,
-    },
+    Activation { at: TemporalPosition, open: bool },
 }
 
 /// Whether the loop of the lasso `trace` has no counted step, its closing step
@@ -532,15 +531,29 @@ fn run_goal<L: TemporalLetters>(
         None
     };
     let seek = observers.decisive.is_some();
-    let evaluation = Evaluator::new(clause, plan, shape, steps, ctx).and_then(|mut evaluator| {
-        evaluator.seek = seek;
-        let outcome = evaluator.execute(clause, goal, source, observers.activation);
-        if let Some(slot) = observers.decisive {
-            *slot = evaluator.decisive.take();
+    let mut atom_classes: Vec<usize> = (0..plan.nodes.len()).collect();
+    for node in plan.atoms.iter().copied() {
+        if !matches!(clause.formula.nodes().get(node), Some(FormulaNode::Holds)) {
+            continue;
         }
-        *observers.inactive = evaluator.inactive;
-        outcome
-    });
+        let Some(id) = clause.formula.node_id(node) else {
+            return Err(TemporalRefusal::Fault(fault("atom-has-node-id")));
+        };
+        let Some(class) = atom_classes.get_mut(node) else {
+            return Err(TemporalRefusal::Fault(fault("atom-class-index")));
+        };
+        *class = source.atom_class(id);
+    }
+    let evaluation =
+        Evaluator::new(clause, plan, atom_classes, shape, steps, ctx).and_then(|mut evaluator| {
+            evaluator.seek = seek;
+            let outcome = evaluator.execute(clause, goal, source, observers.activation);
+            if let Some(slot) = observers.decisive {
+                *slot = evaluator.decisive.take();
+            }
+            *observers.inactive = evaluator.inactive;
+            outcome
+        });
     match evaluation {
         Ok(outcome) => Ok(outcome),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
@@ -839,6 +852,139 @@ impl PositionReader<'_> {
     }
 }
 
+/// Assign one exact structural identity to each checked plan node. Children
+/// follow their parents in the formula arena, so a reverse pass can compare
+/// nodes using already-assigned child identities without an unbounded walk.
+#[implements("FR-328-AC-1")]
+fn structural_classes(
+    plan: &Plan,
+    atom_classes: &[usize],
+    ctx: &mut EvalContext<'_>,
+) -> Result<(Vec<usize>, StorageLease), Stop> {
+    let count = plan.nodes.len();
+    let class_bytes = count
+        .checked_mul(std::mem::size_of::<usize>())
+        .ok_or_else(|| Stop::Fault(fault("structural-classes-size")))?;
+    let class_lease = ctx
+        .pending()
+        .reserve(
+            u64::try_from(class_bytes)
+                .map_err(|_| Stop::Fault(fault("structural-classes-size")))?,
+        )
+        .map_err(|stop| match super::visit::portable(ctx, stop) {
+            Ok(record) => Stop::Incomplete(record),
+            Err(filament_exact::Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
+                Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            Err(filament_exact::Stop::Physical(PhysicalStop::Capacity { .. })) => {
+                Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: usize::MAX,
+                })
+            }
+            Err(_) => Stop::Fault(fault("structural-classes-storage-refusal")),
+        })?;
+    // `HashMap::try_reserve(count)` can round to the next bucket group and
+    // retains one control byte per bucket. Twice the requested entry count
+    // covers that temporary allocation conservatively; this lease is dropped
+    // with the map below, while the class vector's lease stays with the run.
+    let map_bytes = count
+        .checked_mul(
+            std::mem::size_of::<(StructuralSignature, usize)>()
+                .saturating_add(1)
+                .saturating_mul(2),
+        )
+        .ok_or_else(|| Stop::Fault(fault("structural-classes-size")))?;
+    let map_lease = ctx
+        .pending()
+        .reserve(
+            u64::try_from(map_bytes).map_err(|_| Stop::Fault(fault("structural-classes-size")))?,
+        )
+        .map_err(|stop| match super::visit::portable(ctx, stop) {
+            Ok(record) => Stop::Incomplete(record),
+            Err(filament_exact::Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => {
+                Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            Err(filament_exact::Stop::Physical(PhysicalStop::Capacity { .. })) => {
+                Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: usize::MAX,
+                })
+            }
+            Err(_) => Stop::Fault(fault("structural-classes-storage-refusal")),
+        })?;
+    let mut classes = Vec::new();
+    classes.try_reserve_exact(count).map_err(|_| {
+        Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested: count.saturating_mul(std::mem::size_of::<usize>()),
+        })
+    })?;
+    classes.resize(count, 0);
+    let mut signatures = HashMap::new();
+    signatures.try_reserve(count).map_err(|_| {
+        Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested: map_bytes,
+        })
+    })?;
+    for index in (0..count).rev() {
+        super::visit::visit(ctx).map_err(Stop::Incomplete)?;
+        let Some(node) = plan.nodes.get(index) else {
+            return Err(Stop::Fault(fault("structural-class-index")));
+        };
+        let child = |index: usize| {
+            classes
+                .get(index)
+                .copied()
+                .ok_or_else(|| Stop::Fault(fault("structural-class-child-index")))
+        };
+        let signature = match *node {
+            Node::Constant(value) => StructuralSignature::Constant(value),
+            Node::Atom => StructuralSignature::Atom(
+                *atom_classes
+                    .get(index)
+                    .ok_or_else(|| Stop::Fault(fault("structural-class-atom-index")))?,
+            ),
+            Node::Not(operand) => StructuralSignature::Not(child(operand)?),
+            Node::And(left, right) => StructuralSignature::And(child(left)?, child(right)?),
+            Node::Or(left, right) => StructuralSignature::Or(child(left)?, child(right)?),
+            Node::Implies(left, right) => StructuralSignature::Implies(child(left)?, child(right)?),
+            Node::Scan(scan) => StructuralSignature::Scan {
+                base: scan.base,
+                dual: scan.dual,
+                window: scan.window,
+                guard: scan.guard.map(child).transpose()?,
+                witness: child(scan.witness)?,
+            },
+        };
+        let class = *signatures.entry(signature).or_insert(index);
+        let Some(destination) = classes.get_mut(index) else {
+            return Err(Stop::Fault(fault("structural-class-index")));
+        };
+        *destination = class;
+    }
+    drop(map_lease);
+    Ok((classes, class_lease))
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum StructuralSignature {
+    Constant(bool),
+    Atom(usize),
+    Not(usize),
+    And(usize, usize),
+    Or(usize, usize),
+    Implies(usize, usize),
+    Scan {
+        base: super::plan::Base,
+        dual: bool,
+        window: Window,
+        guard: Option<usize>,
+        witness: usize,
+    },
+}
+
 struct Evaluator<'a, 'c> {
     formula: &'a CheckedFormula,
     plan: Plan,
@@ -855,6 +1001,10 @@ struct Evaluator<'a, 'c> {
     steps: Option<Steps>,
     /// The atoms read, by (node, represented position).
     letters: HashMap<(usize, u64), Tri>,
+    /// Exact structural classes used to recognize a formula and its negation.
+    structural_classes: Option<Vec<usize>>,
+    /// The structural-class arena's bytes, charged to the caller's context.
+    _structural_lease: Option<StorageLease>,
     /// Positions whose activation has at least one short window atom.
     insufficient_positions: HashSet<u64>,
     /// The first represented position the letter does not supply.
@@ -873,10 +1023,17 @@ impl<'a, 'c> Evaluator<'a, 'c> {
     fn new(
         clause: Subject<'a>,
         plan: Plan,
+        atom_classes: Vec<usize>,
         shape: Shape,
         steps: Option<Steps>,
         ctx: &'a mut EvalContext<'c>,
     ) -> Result<Self, Stop> {
+        let (structural_classes, structural_lease) = if shape.mode == Mode::Prefix {
+            let (classes, lease) = structural_classes(&plan, &atom_classes, ctx)?;
+            (Some(classes), Some(lease))
+        } else {
+            (None, None)
+        };
         let unrolled = unroll(
             &plan,
             shape.prefix,
@@ -908,6 +1065,8 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             },
             steps,
             letters: HashMap::new(),
+            structural_classes,
+            _structural_lease: structural_lease,
             insufficient_positions: HashSet::new(),
             unknown_from: None,
             memo: HashMap::new(),
@@ -1123,8 +1282,10 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         };
         let from = match goal {
             Goal::Activation { at, .. }
-                if self.plan.nodes.iter().all(|node| !matches!(node,
-                    Node::Scan(scan) if scan.base.direction() == Direction::Past)) =>
+                if self.plan.nodes.iter().all(|node| {
+                    !matches!(node,
+                    Node::Scan(scan) if scan.base.direction() == Direction::Past)
+                }) =>
             {
                 at.index()
             }
@@ -1647,6 +1808,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
 
     /// Run `frame` as far as the visits already made allow: to its value,
     /// or to the first operand visit it still needs.
+    #[implements("FR-328-AC-1")]
     fn advance(&mut self, frame: &mut Frame) -> Result<Advance, Stop> {
         let pos = frame.pos;
         match slot(&self.plan.nodes, frame.node)? {
@@ -1657,14 +1819,34 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 if first == Tri::False {
                     return Ok(Advance::Done(Tri::False));
                 }
-                Ok(Advance::Done(first.and(ready!(self, right, pos))))
+                let second = ready!(self, right, pos);
+                let value = first.and(second);
+                if value == Tri::Unknown
+                    && self.mode == Mode::Prefix
+                    && self.unknown_from.is_none()
+                    && self.complements(left, right)
+                {
+                    Ok(Advance::Done(Tri::False))
+                } else {
+                    Ok(Advance::Done(value))
+                }
             }
             Node::Or(left, right) => {
                 let first = ready!(self, left, pos);
                 if first == Tri::True {
                     return Ok(Advance::Done(Tri::True));
                 }
-                Ok(Advance::Done(first.or(ready!(self, right, pos))))
+                let second = ready!(self, right, pos);
+                let value = first.or(second);
+                if value == Tri::Unknown
+                    && self.mode == Mode::Prefix
+                    && self.unknown_from.is_none()
+                    && self.complements(left, right)
+                {
+                    Ok(Advance::Done(Tri::True))
+                } else {
+                    Ok(Advance::Done(value))
+                }
             }
             Node::Implies(left, right) => {
                 let first = ready!(self, left, pos).negate();
@@ -1674,6 +1856,24 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 Ok(Advance::Done(first.or(ready!(self, right, pos))))
             }
             Node::Scan(scan) => self.advance_scan(scan, frame),
+        }
+    }
+
+    /// Whether two plan nodes are the same checked expression, modulo their
+    /// source-provided atom identities.
+    fn equivalent(&self, left: usize, right: usize) -> bool {
+        self.structural_classes
+            .as_ref()
+            .and_then(|classes| classes.get(left).zip(classes.get(right)))
+            .is_some_and(|(left, right)| left == right)
+    }
+
+    /// Whether an `And`/`Or` pair contains one expression and its negation.
+    fn complements(&self, left: usize, right: usize) -> bool {
+        match (self.plan.nodes.get(left), self.plan.nodes.get(right)) {
+            (Some(Node::Not(operand)), _) if self.equivalent(*operand, right) => true,
+            (_, Some(Node::Not(operand))) => self.equivalent(left, *operand),
+            _ => false,
         }
     }
 

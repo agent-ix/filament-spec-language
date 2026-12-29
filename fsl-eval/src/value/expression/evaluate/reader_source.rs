@@ -107,6 +107,10 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    fn conversion_operation(self) -> Option<&'static str> {
+        self.projection.conversion_operation(self.index)
+    }
+
     #[implements("FR-295-AC-2")]
     fn child_location(self, child: Self::Child) -> Option<Location> {
         let child_node = self.at(child);

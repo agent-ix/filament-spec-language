@@ -663,6 +663,9 @@ fn undefined_cause_record(
             )?,
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
+        detail: fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail::from_cause(
+            &undefined.cause,
+        ),
     })
 }
 

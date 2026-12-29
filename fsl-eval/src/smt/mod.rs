@@ -65,3 +65,18 @@ pub fn model_initial_index<'m>(
     let layout = self::layout::StateLayout::of(&subject, ctx.bounds(), ctx.builder())?;
     Ok(layout.model_initial_index(&subject, lookup, ctx.bounds())?)
 }
+
+/// Rebuild one scalar state copy from an FR-315 solver model, using the
+/// selected native initial state as the population and object-shape source.
+///
+/// The returned state is a native model state and can be keyed by the same
+/// `ModelSystem`. A missing or unsupported field value returns `None`.
+pub fn model_state_copy<'m>(
+    system: &crate::simulation::model::ModelSystem<'_>,
+    initial_index: usize,
+    position: usize,
+    lookup: impl Fn(&str) -> Option<&'m filament_exact::Value>,
+    ctx: &mut crate::context::EvalContext<'_>,
+) -> Result<Option<crate::simulation::model::ModelSimState>, SmtEncodingRefusal> {
+    system.model_state_copy(initial_index, position, lookup, ctx)
+}

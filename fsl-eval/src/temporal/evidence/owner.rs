@@ -820,6 +820,13 @@ fn rational_value(
 fn undefined_value(cause: &crate::temporal::letters::UndefinedCause) -> Value {
     use crate::temporal::letters::UndefinedCause;
     match cause {
+        UndefinedCause::Kernel(filament_exact::Undefined::MalformedNumber { scalar_index }) => {
+            json!({
+                "cause": "kernel",
+                "reason": "malformed-number",
+                "scalar_index": scalar_index.to_string(),
+            })
+        }
         UndefinedCause::Kernel(reason) => json!({
             "cause": "kernel",
             "reason": kernel_reason(reason),
@@ -853,7 +860,7 @@ fn kernel_reason(reason: &filament_exact::Undefined) -> &'static str {
         Undefined::NoneValue => "none-value",
         Undefined::NoElement => "no-element",
         Undefined::SumOutOfDomain => "sum-out-of-domain",
-        Undefined::MalformedNumber => "malformed-number",
+        Undefined::MalformedNumber { .. } => "malformed-number",
     }
 }
 

@@ -6663,6 +6663,7 @@ impl<'a> Lowering<'a> {
         )))
     }
 
+    #[implements("FSpec-FR-478-AC-13")]
     fn lower_convert_text<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -6672,70 +6673,11 @@ impl<'a> Lowering<'a> {
     ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let plain = Operation::plain;
         let (keyed, operands) = {
-            let target_kind = match target {
-                ValueType::Integer | ValueType::Int(_) => "integer",
-                ValueType::Decimal(_) => "decimal",
-                ValueType::Rational(_) => "rational",
-                ValueType::Float(float) => match float.width() {
-                    filament_exact::IeeeWidth::Binary32 => "float32",
-                    filament_exact::IeeeWidth::Binary64 => "float64",
-                },
-                ValueType::Quantity(_) => "quantity",
-                ValueType::Boolean
-                | ValueType::CarriedQuantity(_)
-                | ValueType::Text(_)
-                | ValueType::String
-                | ValueType::Bytes
-                | ValueType::JsonObject
-                | ValueType::Uuid
-                | ValueType::Timestamp
-                | ValueType::Enum(_)
-                | ValueType::Option(_)
-                | ValueType::Composite(_)
-                | ValueType::Collection(_)
-                | ValueType::Map(_)
-                | ValueType::BoundedQuantity(_)
-                | ValueType::Reference(_)
-                | ValueType::ClockReference
-                | ValueType::Population(_) => {
-                    return Err(refuse(
-                        node.location(),
-                        CheckCause::IllTyped(filament_exact::IllTypedCause::OperatorIneligible),
-                    ));
-                }
-            };
-            let source_family = match node.at(*operand).value_type() {
-                ValueType::String => "string",
-                ValueType::Text(_) => "text",
-                ValueType::Boolean
-                | ValueType::Integer
-                | ValueType::Int(_)
-                | ValueType::Rational(_)
-                | ValueType::Decimal(_)
-                | ValueType::Float(_)
-                | ValueType::Quantity(_)
-                | ValueType::CarriedQuantity(_)
-                | ValueType::Bytes
-                | ValueType::JsonObject
-                | ValueType::Uuid
-                | ValueType::Timestamp
-                | ValueType::Enum(_)
-                | ValueType::Option(_)
-                | ValueType::Composite(_)
-                | ValueType::Collection(_)
-                | ValueType::Map(_)
-                | ValueType::BoundedQuantity(_)
-                | ValueType::Reference(_)
-                | ValueType::ClockReference
-                | ValueType::Population(_) => {
-                    return Err(refuse(
-                        node.location(),
-                        CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
-                    ));
-                }
-            };
+            let source = node.at(*operand).value_type();
+            let identity = filament_checked::node::text_conversion_operation(source, target)
+                .map_err(|cause| refuse(node.location(), CheckCause::IllTyped(cause)))?;
             let mut laws = Vec::new();
-            if matches!(node.at(*operand).value_type(), ValueType::Text(_)) {
+            if matches!(source, ValueType::Text(_)) {
                 laws.push(self.law(LawRole::TextProfile, node.location())?);
             }
             if matches!(target, ValueType::Float(_)) {
@@ -6769,7 +6711,6 @@ impl<'a> Lowering<'a> {
                 | ValueType::Population(_) => None,
             };
             let member = self.type_argument(target, node.location())?;
-            let identity = format!("filament.op.{source_family}.to_{target_kind}");
             (
                 Keyed::Application(
                     Operator::Convert,
@@ -6777,7 +6718,7 @@ impl<'a> Lowering<'a> {
                         laws,
                         mode,
                         member: Some(member),
-                        ..plain(&identity)
+                        ..plain(identity)
                     },
                 ),
                 Operands::One(operand),

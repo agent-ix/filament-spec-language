@@ -114,14 +114,41 @@ impl<'a> TemporalTarget<'a> {
     pub(super) fn letters<'s, 'm>(
         &'s self,
         system: &'s ModelSystem<'m>,
-        ctx: &EvalContext<'_>,
-    ) -> Result<super::super::ClauseLetters<'s, 'm>, super::super::LettersRefusal> {
-        match self {
-            Self::Source(node) => system.clause_letters(node, ctx),
-            Self::Package { clause, claim, .. } => {
-                system.package_clause_letters_for_use(clause, claim, ctx)
-            }
-        }
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<super::super::ClauseLetters<'s, 'm>, super::super::ModelBasedTestError> {
+        let source = match self {
+            Self::Source(node) => super::super::ClauseSource::Source(node),
+            Self::Package { clause, claim, .. } => super::super::ClauseSource::Package {
+                clause,
+                key: claim.node(),
+                use_claim: Some(claim),
+                parameter: None,
+            },
+        };
+        system
+            .clause_source_letters_with_context(source, ctx)
+            .map_err(|error| match error {
+                super::super::LettersPreparationError::Admission(
+                    super::super::LettersRefusal::Stopped(record),
+                )
+                | super::super::LettersPreparationError::Policy(
+                    crate::automaton::PolicyStateError::Stopped(record),
+                ) => super::settled_record(Box::new(record)),
+                super::super::LettersPreparationError::Policy(
+                    crate::automaton::PolicyStateError::NativeKey(
+                        super::super::ModelKeyError::Stopped(stop),
+                    ),
+                ) => super::settled_record(Box::new(stop)),
+                super::super::LettersPreparationError::Admission(refusal) => {
+                    super::super::ModelBasedTestError::ClauseLetters(refusal)
+                }
+                super::super::LettersPreparationError::Policy(error) => {
+                    super::super::ModelBasedTestError::ClauseUndetermined {
+                        clause: self.clause().name().to_owned(),
+                        outcome: format!("{error:?}"),
+                    }
+                }
+            })
     }
 
     pub(super) fn reads_captures(&self, atom: FormulaNodeId) -> bool {
