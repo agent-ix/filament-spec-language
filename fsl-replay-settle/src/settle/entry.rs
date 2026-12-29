@@ -614,146 +614,6 @@ pub fn read_analyze_record(
     }
 }
 
-/// Read the typed producer stop carried by an analyze disposition's item cause.
-/// This is a separate path because dispositions have no result or backend.
-///
-/// # Errors
-/// Returns a refusal for malformed result, stop or producer-locus details.
-#[implements("FR-621-AC-52")]
-pub fn read_analyze_stopped_at_producer(
-    record: &Value,
-    request_index: u64,
-    kind: &str,
-    backend: &str,
-    origin: ProviderParty,
-    exec: &Exec<'_>,
-) -> Result<(StopRecord, fsl_semantics::check::SourceUseLocus), ResultEntryRefusal> {
-    let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
-        item_index: usize::MAX,
-        pointer: "/request_index".to_owned(),
-        cause: EntryCause::InvalidValue,
-        original_inconclusive: None,
-    })?;
-    let Value::Object(record_members) = record else {
-        return Err(ResultEntryRefusal {
-            item_index: index,
-            pointer: String::new(),
-            cause: EntryCause::WrongValueKind,
-            original_inconclusive: None,
-        });
-    };
-    if record_members.get("settled_by").and_then(Value::as_str) != Some("disposition")
-        || record_members.get("result").and_then(Value::as_str) != Some("incomplete")
-    {
-        return Err(ResultEntryRefusal {
-            item_index: index,
-            pointer: "/settled_by".to_owned(),
-            cause: EntryCause::InvalidValue,
-            original_inconclusive: None,
-        });
-    }
-    let mut result_record = record.clone();
-    let Value::Object(result_members) = &mut result_record else {
-        unreachable!("object checked above")
-    };
-    result_members.remove("diagnostic");
-    result_members.insert("settled_by".to_owned(), Value::String("result".to_owned()));
-    result_members.insert("backend".to_owned(), Value::String(backend.to_owned()));
-    result_members.insert("request_index".to_owned(), Value::from(request_index));
-    result_members.insert("kind".to_owned(), Value::String(kind.to_owned()));
-    let parsed = analyze_record(
-        &result_record,
-        (request_index, index),
-        kind,
-        origin,
-        false,
-        exec,
-    )
-    .map_err(|defect| match defect.into_read(index) {
-        Ok(Err(refusal)) => refusal,
-        Ok(Ok(_)) => unreachable!("record reader cannot return a different entry"),
-        Err(_) => unreachable!("this result reader does not stop"),
-    })?;
-    let cause_wire = record_members
-        .get("cause")
-        .ok_or_else(|| ResultEntryRefusal {
-            item_index: index,
-            pointer: "/cause".to_owned(),
-            cause: EntryCause::MissingMember,
-            original_inconclusive: None,
-        })?;
-    let normalized_cause = normalize_analyze_cause(
-        cause_wire.clone(),
-        record_members.get("result").unwrap_or(&Value::Null),
-    )
-    .map_err(|defect| match defect.into_read(index) {
-        Ok(Err(refusal)) => refusal,
-        Ok(Ok(_)) => unreachable!("cause normalization cannot return an entry"),
-        Err(_) => unreachable!("cause normalization does not stop"),
-    })?;
-    let cause =
-        read_incomplete(&normalized_cause).map_err(|defect| match defect.into_read(index) {
-            Ok(Err(refusal)) => refusal,
-            Ok(Ok(_)) => unreachable!("cause parsing cannot return a result entry"),
-            Err(_) => unreachable!("cause parsing does not run bounded work"),
-        })?;
-    match cause {
-        CauseValue::Incomplete(
-            IncompleteCause::StoppedAtProducer {
-                stop,
-                producer_locus,
-            },
-            _,
-            _,
-        ) if parsed.stop.as_ref() == Some(stop.as_ref()) => Ok((*stop, producer_locus)),
-        CauseValue::Incomplete(IncompleteCause::StoppedAtProducer { .. }, _, _) => {
-            Err(ResultEntryRefusal {
-                item_index: index,
-                pointer: "/cause/stop".to_owned(),
-                cause: EntryCause::InvalidValue,
-                original_inconclusive: None,
-            })
-        }
-        _ => Err(ResultEntryRefusal {
-            item_index: 0,
-            pointer: "/cause".to_owned(),
-            cause: EntryCause::InvalidValue,
-            original_inconclusive: None,
-        }),
-    }
-}
-
-/// Apply the analyzer wire's `kind` to native-entry `type` projection.
-#[implements("FR-621-AC-52")]
-fn normalize_analyze_cause(cause: Value, result: &Value) -> Result<Value, Defect> {
-    match cause {
-        Value::Null if matches!(result.as_str(), Some("proved" | "refuted")) => Ok(Value::Null),
-        Value::Object(mut cause)
-            if cause
-                .get("type")
-                .is_some_and(|tag| tag == "spill-storage-failed")
-                && result == "failed" =>
-        {
-            search::native_counter(&mut cause, "segment")?;
-            Ok(Value::Object(cause))
-        }
-        Value::Object(mut cause) => {
-            if cause.contains_key("type") {
-                return Err(Defect::new("/cause/type", EntryCause::UnknownMember));
-            }
-            let kind = cause
-                .remove("kind")
-                .ok_or_else(|| Defect::new("/cause/kind", EntryCause::MissingMember))?;
-            if kind == "fingerprint-collision-bound" {
-                search::native_fingerprint(&mut cause)?;
-            }
-            cause.insert("type".to_owned(), kind);
-            Ok(Value::Object(cause))
-        }
-        other => Ok(other),
-    }
-}
-
 fn analyze_record(
     record: &Value,
     (request_index, index): (u64, usize),
@@ -808,9 +668,38 @@ fn analyze_record(
     let mut entry = record.clone();
     entry.remove("settled_by");
     if let Some(cause) = entry.remove("cause") {
-        let normalized =
-            normalize_analyze_cause(cause, entry.get("result").unwrap_or(&Value::Null))?;
-        entry.insert("cause".to_owned(), normalized);
+        match cause {
+            Value::Null
+                if matches!(
+                    entry.get("result").and_then(Value::as_str),
+                    Some("proved" | "refuted")
+                ) => {}
+            Value::Object(mut cause)
+                if cause
+                    .get("type")
+                    .is_some_and(|tag| tag == "spill-storage-failed")
+                    && entry["result"] == "failed" =>
+            {
+                search::native_counter(&mut cause, "segment")?;
+                entry.insert("cause".to_owned(), Value::Object(cause));
+            }
+            Value::Object(mut cause) => {
+                if cause.contains_key("type") {
+                    return Err(fault("/cause/type", EntryCause::UnknownMember));
+                }
+                let kind = cause
+                    .remove("kind")
+                    .ok_or_else(|| fault("/cause/kind", EntryCause::MissingMember))?;
+                if kind == "fingerprint-collision-bound" {
+                    search::native_fingerprint(&mut cause)?;
+                }
+                cause.insert("type".to_owned(), kind);
+                entry.insert("cause".to_owned(), Value::Object(cause));
+            }
+            other => {
+                entry.insert("cause".to_owned(), other);
+            }
+        }
     } else {
         return Err(fault("/cause", EntryCause::MissingMember));
     }
@@ -827,11 +716,9 @@ fn analyze_record(
         }
         defect
     })?;
-    let limit_reached = record.get("cause").filter(|cause| {
-        cause
-            .get("kind")
-            .is_some_and(|kind| kind == "limit-reached")
-    });
+    let limit_reached = record
+        .get("cause")
+        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
     if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
         if cause.get("required").is_some() {
             return Err(fault(
@@ -1213,7 +1100,7 @@ fn typed_object_at<'a>(
     table: Table,
 ) -> Result<(&'a Map<String, Value>, &'static str), Defect> {
     let Value::Object(members) = value else {
-        return Err(Defect::wrong_kind(base));
+        return Err(Defect::wrong_kind(base.to_owned()));
     };
     let type_pointer = child(&base, "type");
     let kind = match members.get("type") {
@@ -1360,8 +1247,7 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         } else if let Some(setting) = value.get("setting").and_then(Value::as_str).filter(|_| {
             matches!(
                 message.as_str(),
-                "stop.setting: unknown stop setting"
-                    | "stop.setting: stop cause disagrees with its setting"
+                "stop.setting: unknown stop setting" | "stop.setting: stop cause disagrees with its setting"
             )
         }) {
             Defect::unsupported(member, setting)
@@ -1376,10 +1262,7 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
 #[ix_trace_rs::string_edge]
 fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
     let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
-    let setting = read_text(
-        member_of(members, "setting", base)?,
-        &child(base, "setting"),
-    )?;
+    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
     let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
     let needed = match members.get("required") {
         None => None,
@@ -1488,7 +1371,6 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
     }
 }
 
-#[implements("FR-621-AC-52")]
 fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseLocus, Defect> {
     const PRODUCER_LOCUS: Table = &[
         ("root", &["index"], &[]),
@@ -1497,7 +1379,6 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         ("source_map", &["index"], &[]),
         ("output_row", &["index"], &[]),
         ("model_alias", &["index"], &[]),
-        ("composite_alias", &["index"], &[]),
         ("source_declaration", &["index"], &[]),
         ("canonical_node", &["index"], &[]),
     ];
@@ -1519,7 +1400,6 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         "source_map" => ProducerLocusWire::SourceMap { index },
         "output_row" => ProducerLocusWire::OutputRow { index },
         "model_alias" => ProducerLocusWire::ModelAlias { index },
-        "composite_alias" => ProducerLocusWire::CompositeAlias { index },
         "source_declaration" => ProducerLocusWire::SourceDeclaration { index },
         "canonical_node" => ProducerLocusWire::CanonicalNode { index },
         _ => return Err(Defect::invalid("/cause/producer_locus/type".to_owned())),
@@ -1528,7 +1408,6 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         .ok_or_else(|| Defect::invalid("/cause/producer_locus/index".to_owned()))
 }
 
-#[implements("FR-621-AC-52")]
 fn is_source_use_stop(stop: &StopRecord) -> bool {
     use fsl_foundation::stop_record::{StopCause, StopUnit};
 
@@ -2245,15 +2124,9 @@ mod analyze_spill {
         stop["position"] = json!({"kind": "step", "index": "7"});
         stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
         let stop = read(&valid).unwrap().stop.unwrap();
-        assert_eq!(
-            serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(),
-            valid["cause"]["stop"]
-        );
+        assert_eq!(serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(), valid["cause"]["stop"]);
         let mut missing = valid;
-        missing["cause"]["stop"]
-            .as_object_mut()
-            .unwrap()
-            .remove("location");
+        missing["cause"]["stop"].as_object_mut().unwrap().remove("location");
         let refusal = read(&missing).expect_err("location is required even when null");
         assert_eq!(refusal.pointer, "/cause/stop/location");
         assert_eq!(refusal.cause, EntryCause::MissingMember);
@@ -2270,8 +2143,9 @@ mod analyze_spill {
         body.insert("request_index".into(), json!(7));
         body.insert("kind".into(), json!("temporal-satisfaction"));
         entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
-        let read =
-            |entry: &Value| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
+        let read = |entry: &Value| {
+            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap()
+        };
         assert!(read(&entry).is_ok());
 
         entry["cause"]["stop"]["setting"] = json!("model_check.max_states");

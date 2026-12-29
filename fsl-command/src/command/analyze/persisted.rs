@@ -14,7 +14,7 @@ use filament_exact::{Cancel, CancelCause, Stop, StorageLease};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
-use fsl_replay::planner::{read_analyze_record, read_analyze_stopped_at_producer};
+use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
 use fsl_replay::{
     Certification, CrossCheck, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue,
 };
@@ -854,131 +854,6 @@ struct ReadItem {
     notes: Option<Value>,
 }
 
-/// Admit the result-less analyzer disposition emitted when source-use
-/// accounting stopped the package graph's first unpaid producer operation.
-#[implements("FR-621-AC-52")]
-fn read_producer_disposition(
-    item: &Value,
-    request_index: u64,
-    record: &Value,
-    kind: &str,
-    backend: &str,
-    origin: ProviderParty,
-    exec: &EvalContext<'_>,
-    expected_source_stop: Option<(
-        fsl_foundation::stop_record::StopRecord,
-        fsl_semantics::check::SourceUseLocus,
-    )>,
-) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
-    let context = || AnalyzeReadError::Context("/items/record");
-    let object = record.as_object().ok_or_else(context)?;
-    if object.len() != 4
-        || object.get("settled_by").and_then(Value::as_str) != Some("disposition")
-        || object.get("result").and_then(Value::as_str) != Some("incomplete")
-    {
-        return Err(context());
-    }
-    let (stop, producer_locus) =
-        read_analyze_stopped_at_producer(record, request_index, kind, backend, origin, exec)
-            .map_err(|_| AnalyzeReadError::Context("/items/record/cause"))?;
-    if !expected_source_stop
-        .as_ref()
-        .is_some_and(|(expected_stop, expected_locus)| {
-            expected_stop == &stop && *expected_locus == producer_locus
-        })
-    {
-        return Err(AnalyzeReadError::Context(
-            "/items/record/cause/producer_locus",
-        ));
-    }
-    let accounting = item
-        .get("accounting")
-        .and_then(|value| value.as_object())
-        .ok_or(AnalyzeReadError::Context("/items/accounting"))?;
-    if accounting.get("request_index").and_then(Value::as_u64) != Some(request_index)
-        || accounting.get("settled_by").and_then(Value::as_str) != Some("disposition")
-    {
-        return Err(AnalyzeReadError::Context("/items/accounting/settled_by"));
-    }
-    let diagnostic = object
-        .get("diagnostic")
-        .and_then(Value::as_object)
-        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic"))?;
-    if diagnostic.len() != 3 {
-        return Err(AnalyzeReadError::Context("/items/record/diagnostic"));
-    }
-    let code_text = diagnostic
-        .get("code")
-        .and_then(Value::as_str)
-        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/code"))?;
-    let code = fsl_foundation::diagnostic::Code::from_code(code_text)
-        .filter(|code| *code == fsl_foundation::diagnostic::Code::StageLimitExceeded)
-        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/code"))?;
-    let cause_text = diagnostic
-        .get("cause")
-        .and_then(Value::as_str)
-        .filter(|cause| !cause.is_empty())
-        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/cause"))?;
-    let expected_catalog = fsl_foundation::stop_record::stage_limit_code(&stop);
-    if expected_catalog.code().as_str() != code_text || expected_catalog.cause() != cause_text {
-        return Err(AnalyzeReadError::Context("/items/record/diagnostic"));
-    }
-    let detail = diagnostic
-        .get("detail")
-        .and_then(Value::as_object)
-        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/detail"))?;
-    let setting = stop
-        .setting
-        .and_then(fsl_foundation::Setting::from_name)
-        .ok_or(AnalyzeReadError::Context(
-            "/items/record/cause/stop/setting",
-        ))?;
-    let bound = stop
-        .bound
-        .ok_or(AnalyzeReadError::Context("/items/record/cause/stop/bound"))?;
-    let actual = stop
-        .needed
-        .map(|needed| match needed.amount {
-            filament_exact::Needed::Exact(value) | filament_exact::Needed::AtLeast(value) => {
-                u128::from(value)
-            }
-            filament_exact::Needed::Unrepresentable => 1_u128 << 64,
-        })
-        .ok_or(AnalyzeReadError::Context("/items/record/cause/stop/needed"))?;
-    let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
-    let expected_detail = std::collections::BTreeMap::from([
-        ("reason".to_owned(), format!("{limit} was reached")),
-        ("kind".to_owned(), setting.kind().catalog_cause().to_owned()),
-        ("bound".to_owned(), bound.to_string()),
-        ("actual".to_owned(), actual.to_string()),
-        ("setting".to_owned(), setting.name().to_owned()),
-    ]);
-    let supplied_detail = detail
-        .iter()
-        .map(|(key, value)| {
-            value
-                .as_str()
-                .map(|value| (key.clone(), value.to_owned()))
-                .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/detail"))
-        })
-        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    if supplied_detail != expected_detail {
-        return Err(AnalyzeReadError::Context("/items/record/diagnostic/detail"));
-    }
-    let index = usize::try_from(request_index)
-        .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
-    Ok(
-        ObservedTerminalRecord::disposition_unavailable_graph_stopped_at_producer(
-            fsl_foundation::RequestIndex::new(index),
-            code,
-            expected_catalog,
-            detail.clone(),
-            stop,
-            producer_locus,
-        ),
-    )
-}
-
 /// Retain the comparison only after the persisted primary result has passed
 /// its own request binding and any required certificate check.
 #[implements("FR-621-AC-49", "FR-290-AC-16")]
@@ -1708,8 +1583,13 @@ impl<'a> AnalyzeReadContext<'a> {
         }
         let bounds = self.bounds();
         let mut ctx = read_ctx(&bounds);
-        let mut graph = None;
-        let mut accounting_references_checked = false;
+        let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
+        document.validate_accounting_references(
+            &graph,
+            &Default::default(),
+            ctx.bounds(),
+            ctx.builder(),
+        )??;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();
@@ -1726,6 +1606,8 @@ impl<'a> AnalyzeReadContext<'a> {
             let mut read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
+                || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
+                    != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/request"));
             }
@@ -1738,6 +1620,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
             let origin = provider.origin();
             let party = provider.party();
+            if read.record["backend"].as_str() != Some(provider.id().as_str()) {
+                return Err(AnalyzeReadError::Context("/items/record/backend"));
+            }
             if read.axes.is_some() || read.notes.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/evidence"));
             }
@@ -1755,64 +1640,6 @@ impl<'a> AnalyzeReadContext<'a> {
                 return Err(AnalyzeReadError::Unsupported(
                     "/items/accounting/cross_check_tool",
                 ));
-            }
-            if read.record.get("settled_by").and_then(Value::as_str) == Some("disposition") {
-                if read.counterexample.is_some()
-                    || read.replay.is_some()
-                    || read.exploration.is_some()
-                    || read.diagnostics.is_some()
-                    || !read.request.is_null()
-                {
-                    return Err(AnalyzeReadError::Unsupported("/items/evidence"));
-                }
-                let record = read_producer_disposition(
-                    item,
-                    read.request_index,
-                    &read.record,
-                    kind,
-                    provider.id().as_str(),
-                    origin,
-                    ctx.route(),
-                    self.selection.source_use_stop(),
-                )?;
-                if record.value().category().as_str() != read.category {
-                    return Err(AnalyzeReadError::Context("/items/category"));
-                }
-                if self.inputs.required(&self.selection, read.request_index) {
-                    gaps.push(ExpectedGap {
-                        request_index: read.request_index,
-                        reason: "not-proved",
-                        result: "incomplete".to_owned(),
-                    });
-                }
-                records.push(record);
-                origins.push(Some(origin));
-                continue;
-            }
-            let graph = match graph.as_ref() {
-                Some(graph) => graph,
-                None => {
-                    graph = Some(self.inputs.wire_graph(&self.selection, &ctx)?);
-                    let graph = graph.as_ref().expect("just inserted graph");
-                    if !accounting_references_checked {
-                        document.validate_accounting_references(
-                            graph,
-                            &Default::default(),
-                            ctx.bounds(),
-                            ctx.builder(),
-                        )??;
-                        accounting_references_checked = true;
-                    }
-                    graph
-                }
-            };
-            if graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
-                != *expected
-            {
-                return Err(AnalyzeReadError::Context("/items/request"));
-            }
-            if read.record["backend"].as_str() != Some(provider.id().as_str()) {
-                return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
             let cross_check = read
                 .record
@@ -2229,9 +2056,7 @@ mod cross_check_tests {
         let index = RequestIndex::new(4);
         let proved = || {
             ObservedTerminalRecord::proved_by_provider(
-                index,
-                backend.clone(),
-                Certification::Uncertified,
+                index, backend.clone(), Certification::Uncertified,
             )
         };
         let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});

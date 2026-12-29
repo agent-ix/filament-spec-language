@@ -1696,7 +1696,6 @@ fn with_package_settlement<R>(
             super::AnalyzeSelection {
                 registry: &registry,
                 source_read: None,
-                source_emit_refusal: None,
                 source_authored_induction_handoff: None,
                 selected: selection.selected,
                 requests: selection.requests,

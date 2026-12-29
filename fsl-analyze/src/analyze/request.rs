@@ -763,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, _, _, execute| execute(None, None),
+        |_, _, _, execute| execute(None, None),
     )?
 }
 
@@ -784,7 +784,6 @@ pub(crate) fn with_analyze_bound<'a, R>(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
         &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
-        Option<Box<fsl_package_base::EmitRefusal>>,
         Box<
             dyn FnOnce(
                     Option<AnalyzeRouteObserver<'_>>,
@@ -930,7 +929,6 @@ pub(crate) fn with_analyze_bound<'a, R>(
             Err(BoundedWireGraphError::Stop(stop)) => Err(StageFailure::Stopped(stop)),
         }
     };
-    let source_emit_refusal = own_refusal.clone();
     let mut unavailable_nodes = BTreeMap::new();
     let own = match (&read, retained) {
         (Some(read), _) => read_graph(read.emission().package().bytes())?,
@@ -1181,7 +1179,6 @@ pub(crate) fn with_analyze_bound<'a, R>(
         read.as_ref(),
         &authored_induction_handoff,
         source_input,
-        source_emit_refusal,
         Box::new(execute),
     ))
 }

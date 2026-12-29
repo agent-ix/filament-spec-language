@@ -6219,13 +6219,11 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
          source_read,
          source_authored_induction_handoff,
          reference_budget,
-         source_emit_refusal,
          execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
                     source_read,
-                    source_emit_refusal,
                     source_authored_induction_handoff: Some(source_authored_induction_handoff),
                     selected,
                     requests,
@@ -8277,13 +8275,10 @@ pub(super) fn unavailable_graph_terminal(
             if matches!(
                 refusal.as_ref(),
                 fsl_package_base::EmitRefusal::UseLocationLimit { .. }
-            ) =>
-        {
-            refusal.limit().map_or_else(
+            ) => refusal.limit().map_or_else(
                 || "source-use location limit was reached".to_owned(),
                 |limit| format!("{limit} was reached"),
-            )
-        }
+            ),
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
             "the package has no complete emitted node graph".to_owned()

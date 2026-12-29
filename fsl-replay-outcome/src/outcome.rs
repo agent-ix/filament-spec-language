@@ -2150,18 +2150,17 @@ impl RecordingHeaderStorage {
         let value = record.value();
         let mut cause_present = true;
         let (kind, code, source) = match value {
+            TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { .. }) => return None,
             TerminalValue::Declined {
                 cause,
                 code: DeclineCode::Fsl(code),
             } => (Some(cause.as_str()), Some(code.as_str()), None),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            | TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { stop, .. })
                 if required_count(stop).is_some() =>
             {
                 return None
             }
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            | TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { stop, .. }) => {
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
                 match stop_source(stop) {
                     Some(source) => (Some("cancelled"), None, Some(source)),
                     None => (Some("limit-reached"), None, None),
@@ -6049,11 +6048,82 @@ fn validate_producer_stop_item(
     let Some(record) = item.get("record").and_then(serde_json::Value::as_object) else {
         return Ok(());
     };
-    let Some(cause) = record.get("cause").and_then(serde_json::Value::as_object) else {
-        return Ok(());
+    let source_setting = record
+        .get("diagnostic")
+        .and_then(|diagnostic| diagnostic.get("detail"))
+        .and_then(|detail| detail.get("setting"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|setting| {
+            matches!(setting, "emit.use_location_steps" | "emit.use_location_storage")
+        });
+    let Some(cause) = record
+        .get("cause")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return if source_setting {
+            Err(fail(
+                "/record/cause",
+                "source-use disposition is missing its stopped cause",
+            ))
+        } else {
+            Ok(())
+        };
     };
-    if !cause.contains_key("producer_locus") {
-        return Ok(());
+    let has_locus = cause.contains_key("producer_locus");
+    let Some(stop_value) = cause.get("stop") else {
+        return if has_locus || source_setting {
+            Err(fail(
+                "/record/cause/stop",
+                "source-use disposition is missing its FR-286 stop",
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let stop = fsl_replay_spine::spine::native_result::read_result_entry_stop(stop_value)
+        .map_err(|_| fail("/record/cause/stop", "producer stop has an invalid FR-286 stop"))?;
+    let exceeds_bound = |needed: fsl_foundation::stop_record::StopNeeded| match needed.amount {
+        filament_exact::Needed::Exact(actual) | filament_exact::Needed::AtLeast(actual) => {
+            u128::from(actual) > u128::from(stop.bound.unwrap_or(0))
+        }
+        filament_exact::Needed::Unrepresentable => true,
+    };
+    let source_use_stop = match stop.setting {
+        Some("emit.use_location_steps") => {
+            stop.cause == StopCause::SearchLimit
+                && stop
+                    .needed
+                    .is_some_and(|needed| needed.unit == StopUnit::Count && exceeds_bound(needed))
+        }
+        Some("emit.use_location_storage") => {
+            stop.cause == StopCause::StorageLimit
+                && stop
+                    .needed
+                    .is_some_and(|needed| needed.unit == StopUnit::Bytes && exceeds_bound(needed))
+        }
+        _ => false,
+    };
+    if !source_use_stop && has_locus {
+        return Err(fail(
+            "/record/cause/producer_locus",
+            "producer locus requires a matching source-use stop",
+        ));
+    }
+    if !source_use_stop {
+        return if source_setting {
+            Err(fail(
+                "/record/cause/stop",
+                "diagnostic source-use setting disagrees with stop",
+            ))
+        } else {
+            Ok(())
+        };
+    }
+    if !has_locus {
+        return Err(fail(
+            "/record/cause/producer_locus",
+            "source-use stop is missing its producer locus",
+        ));
     }
     if cause.len() != 3
         || record.len() != 4
@@ -6067,17 +6137,6 @@ fn validate_producer_stop_item(
             "producer stop requires an incomplete disposition",
         ));
     }
-    let stop_value = cause
-        .get("stop")
-        .ok_or_else(|| fail("/record/cause/stop", "producer stop has no FR-286 stop"))?;
-    let stop = fsl_replay_spine::spine::native_result::read_result_entry_stop(stop_value).map_err(
-        |_| {
-            fail(
-                "/record/cause/stop",
-                "producer stop has an invalid FR-286 stop",
-            )
-        },
-    )?;
     let locus_value = cause
         .get("producer_locus")
         .ok_or_else(|| fail("/record/cause/producer_locus", "producer locus is missing"))?;
@@ -6093,41 +6152,28 @@ fn validate_producer_stop_item(
             "producer locus index is not canonical",
         ));
     }
-    let source_use_stop = match stop.setting {
-        Some("emit.use_location_steps") => {
-            stop.cause == StopCause::SearchLimit
-                && stop
-                    .needed
-                    .is_some_and(|needed| needed.unit == StopUnit::Count)
-        }
-        Some("emit.use_location_storage") => {
-            stop.cause == StopCause::StorageLimit
-                && stop
-                    .needed
-                    .is_some_and(|needed| needed.unit == StopUnit::Bytes)
-        }
-        _ => false,
-    };
-    if !source_use_stop {
-        return Err(fail(
-            "/record/cause/producer_locus",
-            "producer locus requires a matching source-use stop",
-        ));
-    }
     let diagnostic = record
         .get("diagnostic")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| fail("/record/diagnostic", "producer stop diagnostic is missing"))?;
-    let code = diagnostic
+    if diagnostic.len() != 3 {
+        return Err(fail(
+            "/record/diagnostic",
+            "producer stop diagnostic has an invalid shape",
+        ));
+    }
+    let code_text = diagnostic
         .get("code")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| fail("/record/diagnostic/code", "diagnostic code is missing"))?;
+    let code = fsl_foundation::diagnostic::Code::from_code(code_text)
+        .ok_or_else(|| fail("/record/diagnostic/code", "diagnostic code is unknown"))?;
     let catalog_cause = diagnostic
         .get("cause")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| fail("/record/diagnostic/cause", "diagnostic cause is missing"))?;
     let expected_catalog = fsl_foundation::stop_record::stage_limit_code(&stop);
-    if code != expected_catalog.code().as_str() || catalog_cause != expected_catalog.cause() {
+    if code != expected_catalog.code() || catalog_cause != expected_catalog.cause() {
         return Err(fail(
             "/record/diagnostic",
             "diagnostic catalog does not match the producer stop",

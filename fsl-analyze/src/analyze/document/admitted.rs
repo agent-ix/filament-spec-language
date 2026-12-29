@@ -112,7 +112,6 @@ mod retained_authority_tests {
             AnalyzeSelection {
                 registry: &registry,
                 source_read: None,
-                source_emit_refusal: None,
                 source_authored_induction_handoff: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
@@ -149,9 +148,6 @@ mod retained_authority_tests {
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
-    /// The original typed emitter refusal retained for contextual result
-    /// reopening when no complete source emission was admitted.
-    pub(super) source_emit_refusal: Option<Box<fsl_package_base::EmitRefusal>>,
     pub(super) source_authored_induction_handoff:
         Option<&'a dyn crate::provider::SourceAuthoredInductionHandoff>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
@@ -371,26 +367,6 @@ impl<'a> AnalyzeSelection<'a> {
     pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
         self.source_read
             .map(fsl_package::AdmittedPackageRead::emission)
-    }
-
-    /// The original source-use stop and producer locus, when source emission
-    /// was refused by that exact typed limit.
-    #[implements("FR-621-AC-52")]
-    pub fn source_use_stop(
-        &self,
-    ) -> Option<(
-        fsl_foundation::stop_record::StopRecord,
-        fsl_semantics::check::SourceUseLocus,
-    )> {
-        let fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus } =
-            self.source_emit_refusal.as_deref()?
-        else {
-            return None;
-        };
-        Some((
-            crate::provider::source_use_limit_stop(limit.clone()),
-            *locus,
-        ))
     }
 
     /// The checked package from the source route's original strict read.
@@ -947,7 +923,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             AnalyzeSelection {
                 registry,
                 source_read: None,
-                source_emit_refusal: None,
                 source_authored_induction_handoff: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
