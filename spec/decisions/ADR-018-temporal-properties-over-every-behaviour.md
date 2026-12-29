@@ -866,6 +866,99 @@ witness, resource stop or proof strength disqualifies the cost claim.
 This design does not switch any consumer, choose a compact search
 representation or qualify an implementation.
 
+### 14. Discrete producer inventory and removal controls
+
+An inventory entry names the public request, profile and backend mode,
+the source or admitted-package dispatch, and the defining Rust symbol
+that makes the temporal decision. Follow re-exports, generated calls,
+and dynamically selected providers to the implementation. The unit of
+retirement is the exact producer call site. One evaluator may have both
+production and independent-reader
+callers. Classify each caller before changing it.
+
+The following entries describe the source baseline at FSL
+`63b2177ba270e041bbb019811ade8b6fa7cdde6e`. The external source audit uses
+Driver `0b1e6f70fbba00b5924c56bb2271c62cc4eca20b` and Codegen
+`2fc72916dc312cf9402db76852b02b567a799d85`. Driver still pins FSL
+`982031707a55494814bf11939cfe45b8760cd714`. A source match in this
+inventory records a candidate for a control. Qualification requires a
+separate release receipt. Production entries retain their current disposition
+until the ordinary request consumes the TL program and passes the
+controls below.
+
+| Public entry and profile | Current defining route and boundary | Positive control and required behavior with TL execution disconnected after adoption |
+|---|---|---|
+| Native `run` and Analyze, source and checked package, including observed finite/lasso and retained clauses | `fsl-command/src/command.rs::execute_prepared_clause_with_phases` calls `fsl-replay-clause/src/spine/clause.rs::run_clause_with_cancel_and_selection` for ordinary execution. The observed diagnostic's `execute_lowering` dispatch uses `run_temporal_valuation_with_cancel_and_selection` and `run_temporal_behaviours_with_cancel_and_selection` before comparison. `fsl-eval/src/temporal/evidence/call.rs::evaluate_temporal_evidence` and the replay clause evaluation own native temporal facts. Source and package admission remain checked owners. | Run the same selected clause from source and package, with captured and unknown observations, exact boundaries and an accepted result. Disconnect the producer from each entry before execution and require no completed native verdict or alternative producer attempt. |
+| Monitor batch and live sessions, for model and protocol observations | Driver `fsl-cli/src/cli/monitor.rs::run` calls `fsl-command/src/command/monitor.rs::monitor`. The FSL monitor dispatch enters `fsl-monitor/src/monitor.rs::monitor_with_evaluator` or `fsl-monitor/src/monitor_session.rs::MonitorSession`. Its `advance_slots`, `checkpoint` and `resume` use native `fsl-replay-clause/src/spine/clause/clause_state.rs::ClauseState`. Keep exact time, clock reset, progress, correction, capture and observation ownership. | Extend `event_position_monitor_generation_and_host_streams_agree` in Driver's `fsl-cli/tests/monitor_cli.rs` and require consumed TL instructions in timestamped, end-only and resumed sessions, including overlapping activations, repeated eviction, correction and failed-close rollback. Disconnect before append and after resume. Require the typed failure at the selected operation, zero settlement from the abandoned append, and preservation of the prior checkpoint. Timed/window controls test their own admitted authority. |
+| EN-1 model and counted protocol clauses, safety, liveness and bounded or graph-witness products | `fsl-analyze/src/analyze/items.rs` dispatches to `fsl-engine-explicit/src/model_check/check.rs::{check_model_retaining_system_with_accounting,check_model_with_stutter_closure_with_accounting,check_protocol_finalizing_with_accounting}`. `fsl-engine-explicit/src/model_check/liveness.rs` and `state_graph/explore.rs` reach native automata under `fsl-eval/src/automaton` and `fsl-eval-kernel/src/automaton`. FSL retains graph expansion, witness traversal, fairness and scheduler semantics. Pure reachability and operation predicates do not qualify as a temporal-program positive. | Use the §13 model/protocol controls for first witnesses and counted closing edges, including a graph witness with a temporal property. Disconnect each producer on eligible source and package requests. Require refusal rather than a native machine or a graph-only result substituting for the property. |
+| EN-1 hyperproperty and refinement-dependent premise | `fsl-engine-explicit/src/model_check/hyper.rs::check_hyper` and `hyper/single.rs::check_single_existential` use native property machines. The FR-1030 abstract-claim premise in Analyze invokes the model route with stutter closure when needed. Independent hyper replay, match predicates, relation construction and fairness remain separate from temporal reductions. | Use distinct quantifier lane identities, match-before-letter faults, an actual skip and a closure-only lasso from §13. Disable the temporal producer in each eligible input form. Require failure of the original member with no substituted tuple, fairness result, or legacy premise. |
+| EN-5 exact probability and reward products | `fsl-analyze/src/analyze/exact.rs::{exact_probabilistic_item,run_package_exact}` calls the product builder. `fsl-engine-probabilistic/src/exact_probabilistic/plan.rs::Plan::of` uses `translate_body` and native `Monitor<PropertyAutomaton>`; `build.rs` constructs the product. Include bounded, cyclic, on-each, reward and long-run requests wherever an actual discrete property is admitted. Masses, quotient assumptions, optimization, timed regions and arithmetic remain FSL responsibilities. | Use the §13 horizon-2 product and eligible cyclic, on-each, reward and long-run property controls under original bounds. Disconnect only the temporal program. Each eligible request fails production rather than manufacturing a probability value from a graph missing the property. A pure reward solve with no temporal property records no TL work. |
+| EN-4 statistical observation and settlement | `fsl-analyze/src/analyze/items.rs` calls `fsl-engine-statistical/src/statistical/model.rs::check_statistical_with_references`; its bounded event builds a native `Monitor<PropertyAutomaton>`. Windows, idle clocks, seeded observations, early stop and sample order stay distinct from the test decision. | Compare the §13 seeded Health/Steady result and first retained path, including early terminal and idle-clock controls. Disconnect production before its temporal observation. Require no accepted/rejected statistical conclusion as a substitute for the refusal. The independent audit still reopens the original draw evidence. |
+| Simulation, ordinary model tester, guided sampling and batched walks | `fsl-analyze/src/analyze/simulation_item.rs::simulate` dispatches sampled work to `sample_model_runs` or `fsl-eval/src/simulation/model/prepared_walk.rs::sample_model_runs_with_walk_backend`. Source and package model-test commands call `run_model_based_test`. Guided scoring through `fsl-bench/src/guided_suites.rs` exercises a library route and does not qualify an ordinary guided command. Pure choice, effect, transition and sample transport work consumes no temporal instructions. | Run a public simulation or tester request with real discrete observation settlement across multiple rows and a later typed stop. Disconnect the observation evaluator without changing scheduling/effects. Require the first stop and no substituted verdict. Require an installed ordinary guided route with a matching positive before crediting its removal control. |
+| Operational protocol replay and offline corpus | `fsl-command/src/command/analyze/protocol_replay.rs::prepare_protocol_replay` and `fsl-analyze/src/protocol_analysis/finite_replay.rs::{replay_trace,package_replay_trace}` use the operational evaluator that calls `fsl-replay-engine/src/model_check/trace_engine/mod.rs::evaluate_protocol_trace`. `fsl-command/src/command/corpus_replay.rs::replay_temporal_corpus` invokes the native clause request path. Resuming or correcting a monitor belongs to the live session entry, even when observations come from a recorded stream. | Re-run a real admitted finite protocol trace and a retained corpus member, preserving selection, evidence and first failing occurrence. Disconnect operational production and require its typed failure. A corpus leg that only reopens an evidence record under ADR-029 remains independent. |
+| Semantic mutation evaluation | `fsl-command/src/semantic_mutation.rs` and `fsl-engine-mutation/src/lib.rs` implement bounded function support. Function/scalar mutation or `fsl-certificate-mutation` checking is not evidence of a production temporal mutation route. An ordinary temporal mutation producer with receipt is still unverified. | A product temporal mutation fixture must exercise a surviving and a killed mutation by the original selected observation/capture and preserve first fault. Disconnection fails qualification without credit for a killed mutant. Checker-side artifact mutations remain independent. |
+| Symbolic product/proof and temporal executable lowering | Driver `fsl-cli/src/cli/commands.rs::start_providers` installs the linked SMT engine. Codegen `crates/routed/src/routed/smt/provider.rs::{settle_temporal_item,settle_exact_temporal_item}` consumes FSL queries from `fsl-analyze/src/provider/temporal.rs::prepare_linked_temporal_queries`. Inventory the linked hyper and refinement requests separately. Ordinary export dispatch is `fsl-command/src/command/export.rs::run_selected_bytes`. A forwarded process provider requires its own implementation classification and nonlocal provenance. | Extend Driver's `fsl-cli/tests/linked_smt_cli.rs::linked_smt_certifies_bounded_counter_through_analyze` with consumed TL instructions and independently checked solver evidence. Keep the solver available and disable TL at query construction before any producer query or alternative settlement. Qualify eligible executed export requests through their published artifact. Translation-only output remains diagnostic. |
+| Generated Rust and embedded monitors | Driver `src/drive/generate_callback.rs::generate_runtime_monitor` calls `src/monitor/emit.rs::emit`, whose emitter writes position progression and verdict in `Monitor::observe` for its restricted origin-activated, unwindowed `always holds` shape. Its supported profiles are infinite trace and event-position false extension. Driver's separate `src/monitor/prepare.rs::prepare_monitor` constructs the Runtime `monitor::Program` expression closure and layout for an application-defined tick/event contract. Runtime `bf17979` executes the checked expression program. An ordinary CLI consumer of that Runtime preparation is unverified. | Extend Driver's `tests/generate.rs::runtime_monitor_emits_the_same_working_module_from_source_and_handoff` positive with a consumed TL program receipt. Remove the TL-generated artifact or its bound provenance and require generation or use to refuse. For a standalone binary, disconnect its required instructions or linkage at build time. |
+| Native compiled and device execution | `fsl-engine-explicit/src/model_check/native_prepare.rs::prepare_native_model` can use an installed successor compiler. `fsl-jit/src/native_model/provider.rs` and `fsl-gpu-plan/src/lib.rs::lower_function` cover native functions/transition or predicate work. Admission of an atom or successor kernel does not establish temporal interpreter equivalence or a device TL route. No qualified device route is required to retire the corresponding replaced CPU evaluator. | Compare the genuine eligible public route to its reference with original predicate bindings, representation, resource stops and final evidence. Disable TL instruction delivery for the specialized artifact; require typed refusal with no silent restart or scalar substitution. If the selected backend lacks this admitted capability, require its typed exclusion with no consumed-work credit. |
+| Optional native/TL comparison, offline lowering and static processing | `fsl-command/src/command/tl.rs::{lower,lower_over_package}` dispatches the optional `tl_lowering` request to `fsl-analyze/src/tl_adapter.rs::{lower_package_clause,cross_evaluate}`. Native publication and explicit FR-932 correspondence remain separate. Static checking, parsing, profile selection, and display do not settle temporal truth. | Exercise the explicit diagnostic and its unavailable-provider response separately. Ordinary positives must omit `tl_lowering` and demonstrate execution through the installed producer. |
+| Public AGPL owner assessment | Bridge `src/report.rs::evaluate` calls the Apache retained helpers for closed future, online prefix and past. `src/report.rs::read` opens an existing assessment without evaluation. The audited product cohort has no verified ordinary FSL caller settling through this library assessment. | Extend Bridge `tests/tc_086_native_correspondence.rs` with a separate disconnection control for each retained assessment helper and require no settled assessment. `tests/tc_088_nonevaluating_read.rs` must continue to reopen admitted bytes independently. This callable control does not qualify ordinary monitor execution. |
+| Independent S6a reconstruction and audit | `fsl-replay-certificate-check/src/certificate/closure.rs::{check_closure,check_components,check_protocol_closure,check_protocol_components}` and `model_check/replay.rs::{replay_model_trace_from_package,replay_protocol_trace_from_package}` reconstruct using original checked input. Probability verification and EN-4 draw replay retain their independent evidence readers. Classify by proof of independent call-site authority under ADR-029, including evidence replay dispatched from the ordinary `replay` verb. | Disable the producer and independently reopen matching evidence from a retained request; require acceptance and rejection of corrupted successor, mark, bound, draw or first-witness controls. Prove the production entry cannot reach the independent reader as fallback to make a fresh claim. |
+| Dense-time, zone, hybrid, window and tick semantics | `fsl-engine-zone/src/zone_check/search.rs::check_timed_model` and `fsl-hybrid-reference/src/lib.rs::one_step_schedule` serve their admitted non-discrete semantics. Timed and hybrid engines can feed discrete observations, which are inventoried separately. A different clock contract is not an alternate discrete evaluator. | Preserve independent known-good and refusal controls at tied stamps, terminal windows, exact zone bounds and hybrid/tick admission. Disconnect discrete TL only at the admitted observation part of mixed routes. Do not count a wholly nondiscrete result as TL work. |
+
+#### Checking the inventory
+
+Reuse the Rust architecture guard's source inventory
+(`tools/arch-lint/workspace.rs::SourceIndex`) and definition resolution
+(`tools/arch-lint/reexports.rs::Workspace`). Follow the
+`evaluator-imports` pattern for alias, re-export and test-only negative
+controls, and preserve the independent checker restrictions already
+checked by `arch-lint-trusted-base`. A source match is an enforcement
+input. Dispatch and generated/link evidence cover dynamic calls that the
+source scanner cannot resolve. Fail the guard for unclassified production
+calls, ambiguous duplicate classifications, stale definition rows, or
+missing configuration or external artifacts. Exercise a planted new call
+under a facade alias and an unclassified dynamic registration, and require
+both to fail. Also remove a qualified route's link or generated artifact
+and require the linked positive to fail at the original route. Record
+which source census, package/feature graph, artifact and provider the
+check actually inspected. Absence from an incomplete scan supplies no
+clearance.
+
+At this source baseline `fsl-analyze` directly pins Apache `tl-mltl`
+at `9531e270`. `fsl-command` depends on the AGPL
+`filament-mltl` bridge at `ba78ad89`, which pins a different TL
+`a05e74aa`. The lock resolves both identities. The published AGPL bridge
+`f9fc16f1` has its owner-assertion adapter in
+`src/dispatch.rs::consume_temporal`. Its property-machine execution
+remains pending. The adopted route uses the
+reviewed `filament-mltl` bridge with its execution and automata features
+as applicable and a matching Apache operation-set identity. Qualification
+checks the installed product's resolved graph and actual link or generated
+references across FSL, Driver, Codegen and admitted external consumers.
+Use the existing layering, direction and trusted-base checks for the
+dependency policy, including build, optional, target and test edges.
+An Apache dependency or public ABI crossing into FSL or the AGPL bridge,
+an unexplained second instruction authority, or a generated evaluator
+whose TL operation set or provenance cannot be verified each fails
+qualification. The current guards do not implement this product link or
+generated-source census.
+
+Each producer positive uses the linked release, original public request
+and result writer. Its existing qualification receipt must identify
+selected, started and completed implementation, checked occurrence and
+binding, TL program identity, version and consumed instructions, typed
+exclusions, work and evidence disposition. Test disconnection against the
+same request and settings, requiring the designated typed failure and
+zero replacement producer executions. Compare the verdict, first witness
+or typed stop, canonical evidence and independent reconstruction under
+identical limits before measuring phases. Sweep length, window, nesting,
+activation density, period, ambiguity and width. Record preparation,
+construction, execution, verification and fixed product overhead under
+the shared product receipt. After the last verified caller transfers, remove duplicate comparison construction, replaced native scans, replaced
+discrete residuals and automata, and finally obsolete shadow switches
+and exceptions. A review of these rows establishes their classification
+contract. Executable clearance requires all of the controls.
+
 ## Consequences
 
 - A temporal claim over a finite model subject gets a `proved` or `refuted`
