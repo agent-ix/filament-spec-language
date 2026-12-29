@@ -937,8 +937,8 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     };
     let mut original =
         MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let sample = text(0);
     for stamp in [0_u64, 2, 1, 4, 3] {
-        let sample = text(i64::try_from(stamp).unwrap());
         original.step(stamped(&sample, stamp), &cancel).unwrap();
     }
     original.assert_progress(progress(2), &cancel).unwrap();
