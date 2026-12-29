@@ -286,7 +286,7 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
     };
     let pump_type = object_type("Pump").clone();
     let tank_type = object_type("Tank").clone();
-    let (pump, tank, levels) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (pump, tank, levels, pump_levels) = crate::common::with_ctx(&bounds, None, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("navigation".to_owned())],
@@ -320,10 +320,27 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
             Outcome::Completed(levels) => levels,
             outcome => panic!("the stored levels are admitted: {outcome:?}"),
         };
+        let pump_levels = match filament_exact::form(
+            &filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                filament_exact::ValueType::Integer,
+                Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
+            ),
+            vec![0_i64, 1, 2, 3]
+                .into_iter()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .collect(),
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Outcome::Completed(levels) => levels,
+            outcome => panic!("the context levels are admitted: {outcome:?}"),
+        };
         Ok::<_, filament_exact::Stop>((
             reference(&pump_type, "pump")?,
             reference(&tank_type, "tank")?,
             levels,
+            pump_levels,
         ))
     })
     .expect("navigation references are admitted");
@@ -373,7 +390,7 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
         [
             (
                 pump.clone(),
-                vec![("levels", FieldValue::Present(levels.clone()))],
+                vec![("levels", FieldValue::Present(pump_levels))],
             ),
             (
                 tank.clone(),
@@ -1249,24 +1266,24 @@ fn comparison_matches(
 fn stop_matches(
     actual: &fsl_eval::value::StopReport,
     expected: &fsl_eval::value::StopReport,
-    actual_index: u64,
 ) -> bool {
     actual.quantifier == expected.quantifier
-        && actual_index == expected.index
+        && actual.index == expected.index
         && crate::common::same_value(&actual.element, &expected.element)
         && same_runtime_path(&actual.value_path, &expected.value_path)
 }
 
 fn derive_clause_basis(
     package: &CheckedPackage,
-    clause: &filament_exact::QualifiedName,
+    clause: &fsl_foundation::QualifiedName,
     evaluation: &mut fsl_eval::value::ClauseEvaluation,
 ) -> (
     fsl_replay_base::proof_result::SettlementBasis,
     Option<fsl_replay_base::result::SeparatingWitnessRecord>,
 ) {
-    let graph = package.checker_record().checked();
+    let graph = package.checker_record();
     let checked = graph
+        .checked()
         .state_clause(&clause.render_double_colon())
         .expect("the settled clause is checked");
     let bounds = crate::common::bounds(crate::common::ROOMY);
@@ -1893,17 +1910,27 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             expected_stop.value_path
         );
         assert!(
-            stop_matches(actual_stop, expected_stop, actual_stop.index),
+            stop_matches(actual_stop, expected_stop),
             "{name} complete stop detail matches the interpreter"
         );
-        let mutated = fsl_eval::value::StopReport {
-            quantifier: actual_stop.quantifier.clone(),
-            index: actual_stop.index + 1,
-            element: actual_stop.element.clone(),
-            value_path: actual_stop.value_path.clone(),
-        };
+        let mut mutated = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(
+                &clause_name,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("a fresh JIT report is available for the mutation control");
+        let mut mutated = mutated
+            .take_stop(location)
+            .expect("the mutation control has a quantifier detail");
+        mutated.index += 1;
         assert!(
-            !stop_matches(&mutated, expected_stop, mutated.index),
+            !stop_matches(&mutated, expected_stop),
             "{name} deliberate source-index detail mutation must fail parity"
         );
         assert_eq!(
