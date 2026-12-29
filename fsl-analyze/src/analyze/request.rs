@@ -1034,7 +1034,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = Box::new(|observer: Option<NativeAnalyzeObserver<'_>>, phases| {
+    let execute = |observer: Option<NativeAnalyzeObserver<'_>>,
+                   phases: Option<AnalyzePhaseObserver<'_>>| {
         let preparation = super::AnalyzePhase::Preparation.begin(phases);
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
@@ -1159,12 +1160,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             },
             output_admission: std::cell::RefCell::new(output_admission),
         }))
-    });
+    };
     Ok(visit(
         read.as_ref(),
         &authored_induction_handoff,
         source_input,
-        execute,
+        Box::new(execute),
     ))
 }
 
