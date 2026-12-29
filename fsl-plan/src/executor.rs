@@ -2608,7 +2608,7 @@ impl Executor<'_, '_> {
         }
         let spec = Spec::new(data.shape, data.value_type);
         let keep_origins = observer.is_some()
-            && matches!(data.shape, Shape::Query(Visit::Filter | Visit::Map));
+            && matches!(data.shape, IterationShape::Query(Visit::Filter | Visit::Map));
         let finished = state
             .finish(&spec, keep_origins, exec)
             .map_err(iteration_halt)?;
