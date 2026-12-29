@@ -3,6 +3,8 @@ id: ADR-018
 title: "Temporal properties over every behaviour of a model"
 type: ADR
 relationships:
+  - target: ix://agent-ix/tl-mltl/FR-043
+    type: depends_on
   - target: ix://agent-ix/filament-mltl/FR-007
     type: depends_on
   - target: ix://agent-ix/filament-mltl/TC-001
@@ -744,11 +746,14 @@ representation does not qualify an implementation.
 
 ### 13. Binding and qualifying the shared property machine
 
-[MLTL FR-007](ix://agent-ix/filament-mltl/FR-007) owns the
-specification-derived compile, initial, successors and acceptance
-operations in the optional AGPL `filament-mltl` automata feature. No
-automaton source moves across the repository boundary. FSL binds views of
-the immutable compilation to separately admitted uses. Each view retains
+Apache TL owns the versioned executable transition program, its
+interpreter, and executable lowering for supported backends. The public
+program contract is pending in TL-459, extending the prepared-property
+surface in [TL FR-043](ix://agent-ix/tl-mltl/FR-043).
+[MLTL FR-007](ix://agent-ix/filament-mltl/FR-007) binds the original
+prepared property to that program through the optional AGPL automata
+feature and exposes initial states, ordered successors, property acceptance
+and structural views. Each separately admitted FSL use retains
 the original checked subject, clause occurrence, profile, role, ordered
 binding and source captures and takes the original request's limits and
 cancellation. An incompatible profile, in-process substitution of a
@@ -756,6 +761,14 @@ machine or view from a foreign owner, or absent checked fact yields the
 original typed refusal at its original locus. Matching letters or local
 identifiers do not authorize a different binding. FSL supplies the
 letters and owns product search, evidence and settlement.
+
+Generated Rust, symbolic and device routes consume the TL program or its
+executable lowering. Their specializations preserve ordered reads, clocks,
+obligations, property marks and unknown propagation. QSL-5066 owns
+production adoption and the provenance and consumed-program receipt for
+each adopted route. [ADR-029](./ADR-029-lifecycle-cli-provider-plugin-cache-codegen-boundaries.md)
+governs independent S6a reconstruction from original checked inputs. That
+checker remains separate from the producer and its generated lowering.
 
 | Consumer and requirements | Eligible machine use and ordered letters | Evidence and independent reconstruction |
 |---|---|---|
@@ -817,8 +830,12 @@ Exercise competing guard and atom faults, inactive guards, reordered acceptance 
 stops before insertion and synthetic closure versus terminal stutter.
 Require the same canonical evidence bytes, independently re-encoded,
 schema, first witness or refusal, certificate result, reproduction and
-settlement strength. Feature-off builds retain their existing routes
-and dependency boundary.
+settlement strength. For each candidate production route, verify the
+QSL-5066 receipt for the original TL program identity and version and
+the consumed instructions. Disable the provider and require the
+route-specific negative result without replacement execution. Before
+adoption, feature-off builds retain the reference route and dependency
+boundary.
 
 Collect old and new costs over those same subjects, bindings and caller
 budgets. Count model expansions across bindings separately from property
