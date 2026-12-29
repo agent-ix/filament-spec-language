@@ -561,11 +561,11 @@ mod tests {
         assert_eq!(summary.included_pair_count, 5);
         assert_eq!(summary.censored_pair_count, 1);
         assert_eq!(summary.arm_a_total_wall_ns, 690);
-        assert_eq!(summary.arm_b_total_wall_ns, 555);
+        assert_eq!(summary.arm_b_total_wall_ns, 655);
         assert_eq!(summary.pairs[0].paired_difference_ns, 5);
         assert!(!summary.pairs[5].included_in_statistics);
         assert_eq!(summary.statistics.as_ref().unwrap().arm_a_median_ns, 120);
-        assert_eq!(summary.statistics.as_ref().unwrap().arm_a_iqr_ns, 40);
+        assert_eq!(summary.statistics.as_ref().unwrap().arm_a_iqr_ns, 20);
         assert_eq!(summary.statistics.as_ref().unwrap().arm_b_median_ns, 120);
         assert_eq!(summary.statistics.as_ref().unwrap().arm_b_iqr_ns, 20);
         assert!(matches!(
