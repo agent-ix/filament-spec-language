@@ -505,6 +505,15 @@ impl NativePackedLayoutView {
     /// This performs only ABI padding; finite-value encoding remains owned by
     /// `NativeStateLayout` and its single CPU packer.
     pub fn pad_logical_row(&self, logical: &[u8]) -> Result<Vec<u8>, NativePackedRowError> {
+        self.validate_logical_row(logical)?;
+        let mut padded = vec![0; self.row_stride_bytes];
+        padded[..logical.len()].copy_from_slice(logical);
+        Ok(padded)
+    }
+
+    /// Validate one packed owner's logical byte row and its final-byte
+    /// padding without allocating the padded row stride.
+    pub fn validate_logical_row(&self, logical: &[u8]) -> Result<(), NativePackedRowError> {
         if !self.has_valid_row_dimensions() {
             return Err(NativePackedRowError::InvalidLayout);
         }
@@ -521,9 +530,7 @@ impl NativePackedLayoutView {
         {
             return Err(NativePackedRowError::NonzeroPadding);
         }
-        let mut padded = vec![0; self.row_stride_bytes];
-        padded[..logical.len()].copy_from_slice(logical);
-        Ok(padded)
+        Ok(())
     }
 
     /// Validate exact row stride and the zero-padding portion of one row.
@@ -2389,6 +2396,22 @@ fn candidate_reference<'a>(
 }
 
 impl NativeCandidateVerifierBinding {
+    /// Bind one verifier directly to the exact view projected from a checked
+    /// model's evaluator-owned native layout and one checked operation.
+    ///
+    /// This is the canonical construction path when the model exporter has
+    /// already obtained its layout from the shared packed owner.
+    pub fn from_model_layout(
+        model: std::sync::Arc<NativeModelIr>,
+        operation: u32,
+    ) -> Result<Self, NativeCandidateBindingError> {
+        let layout = model
+            .layout
+            .packed_view()
+            .map_err(|_| NativeCandidateBindingError::LayoutMismatch)?;
+        Self::new(model, layout, operation)
+    }
+
     /// Bind a verifier to one immutable model, its exact owner-projected
     /// format-v1 layout, and one checked operation. A mismatch with the model's
     /// checked layout is rejected before any batch is verified.
