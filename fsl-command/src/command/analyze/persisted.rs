@@ -340,7 +340,7 @@ impl<'a> AnalyzeCompute<'a> {
 
     pub(super) fn execute_with_observer(
         self,
-        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        observer: Option<fsl_analyze::analyze::AnalyzeRouteObserver<'_>>,
         phases: Option<fsl_analyze::analyze::AnalyzePhaseObserver<'_>>,
     ) -> Result<RunResult, Box<RunError>> {
         let session = self.session.clone();
@@ -423,7 +423,7 @@ impl<'a> AnalyzeCompute<'a> {
     fn execute_owned(
         self,
         observe: bool,
-        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        observer: Option<fsl_analyze::analyze::AnalyzeRouteObserver<'_>>,
         phases: Option<fsl_analyze::analyze::AnalyzePhaseObserver<'_>>,
     ) -> Result<(RunResult, OriginalAnalyzeCompletion), Box<RunError>> {
         let has_recording = self

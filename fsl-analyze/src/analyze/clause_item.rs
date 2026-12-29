@@ -277,13 +277,13 @@ impl<'a> ClauseSubject<'a> {
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
         let subject = self;
         let output_claim = claim.clone();
-        AnalyzeItem::new_with_output_admission(
+        AnalyzeItem::new_with_observed_work(
             index,
             Capability::TemporalSatisfaction,
             CLAUSE_FAMILY,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, _engine, _claim, _diagnostic, output_owner, phases| {
                 let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
                 if let Some(temporal) = &subject.temporal {
                     if temporal.item_kind != fsl_route::request::ItemKind::Formula
@@ -414,6 +414,7 @@ impl<'a> ClauseSubject<'a> {
                     },
                     output_owner,
                     cancel,
+                    phases,
                 )?;
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
@@ -1796,13 +1797,13 @@ impl<'a> PackageClauseSubject<'a> {
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
-        AnalyzeItem::new_with_output_admission(
+        AnalyzeItem::new_with_observed_work(
             index,
             Capability::TemporalSatisfaction,
             CLAUSE_FAMILY,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, _engine, _claim, _diagnostic, output_owner, phases| {
                 let subject = &self;
                 let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
                 if let Some(temporal) = &subject.temporal {
@@ -1930,6 +1931,7 @@ impl<'a> PackageClauseSubject<'a> {
                     },
                     output_owner,
                     cancel,
+                    phases,
                 )?;
                 let report = match letters.take_use_failure() {
                     Some(failure) => {

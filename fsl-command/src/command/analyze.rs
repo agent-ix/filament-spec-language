@@ -2212,7 +2212,7 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(None, None)
+        self.execute_with_route_observer(None, None)
     }
 
     /// Execute once and observe entry into native Analyze item adapters.
@@ -2227,7 +2227,7 @@ impl<'a> AnalyzeExecution<'a> {
         self,
         observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
     ) -> std::result::Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(Some(observe), None)
+        self.execute_with_native_observer(observe, None)
     }
 
     /// Execute once with native invocation and elapsed boundary observations.
@@ -2242,12 +2242,47 @@ impl<'a> AnalyzeExecution<'a> {
         observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
         phases: AnalyzePhaseObserver<'_>,
     ) -> std::result::Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(Some(observe), Some(phases))
+        self.execute_with_native_observer(observe, Some(phases))
     }
 
-    fn execute_with_observer(
+    /// Execute once with shared item-runner receipts and phase observations.
+    ///
+    /// The observer must leave execution controls unchanged. Some refusals
+    /// and specialized paths do not enter the shared runner at all.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::execute`].
+    pub fn execute_observing_routes_and_phases(
         self,
-        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        observer: super::AnalyzeRouteObserver<'_>,
+        phases: AnalyzePhaseObserver<'_>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        self.execute_with_route_observer(Some(observer), Some(phases))
+    }
+
+    fn execute_with_native_observer(
+        self,
+        observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
+        phases: Option<AnalyzePhaseObserver<'_>>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        self.execute_with_route_observer(
+            Some(&mut |receipt: super::AnalyzeRouteObservation<'_>| {
+                if let (super::AnalyzeRouteStage::NativeEntry, Some(backend)) =
+                    (receipt.stage, receipt.backend)
+                {
+                    observe(fsl_analyze::analyze::NativeAnalyzeInvocation {
+                        request_index: receipt.request_index,
+                        backend,
+                    });
+                }
+            }),
+            phases,
+        )
+    }
+
+    fn execute_with_route_observer(
+        self,
+        observer: Option<super::AnalyzeRouteObserver<'_>>,
         phases: Option<AnalyzePhaseObserver<'_>>,
     ) -> std::result::Result<RunResult, Box<RunError>> {
         let (reader, compute) = self.into_parts();

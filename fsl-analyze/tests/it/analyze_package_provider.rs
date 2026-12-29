@@ -548,10 +548,10 @@ fn contract_package_keeps_unknown_names_and_candidate_refusals() {
 #[test]
 fn unbounded_operation_contract_item_is_written_requires_bound() {
     use crate::analyze_cli_support::Fr290;
-    use fsl_command::command::{self, CommandLimits, RunLimits};
+    use fsl_command::command::{self, AnalyzeRouteStage, CommandLimits, RunLimits};
 
-    let run = |path: &std::path::Path| {
-        let mut invocations = 0;
+    let run = |path: &std::path::Path, expect_runner: bool| {
+        let mut stages = Vec::new();
         let result = command::with_analyze_execution(
             path,
             RunLimits::default(),
@@ -571,11 +571,20 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
                         .as_str(),
                     "contract-checker"
                 );
-                execution.execute_observing_native(&mut |_| invocations += 1)
+                execution.execute_observing_routes_and_phases(
+                    &mut |receipt| stages.push(receipt.stage),
+                    &|_| {},
+                )
             },
         )
         .expect("admit selected unbounded operation contract");
-        assert_eq!(invocations, 0);
+        if expect_runner {
+            assert_eq!(stages, [AnalyzeRouteStage::Attempted]);
+        } else {
+            assert!(stages
+                .iter()
+                .all(|stage| *stage == AnalyzeRouteStage::Attempted));
+        }
         Run::from_analyze_result(result)
     };
     let ws = Workspace::new("contract-requires-bound-wire");
@@ -584,18 +593,21 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
         "",
         json!([{"claim": "Keeps", "kind": "operation-contract"}]),
     );
-    let source = run(&path);
+    let source = run(&path, true);
     // The package request is the source request with its program selected as a
     // package, so both name the same model, snapshot and items.
     let document: Json =
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
     let (members, _) = package_selection(&ws, &document["request"]);
-    let package = run(&ws.write(
-        "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
-            .to_string()
-            .as_bytes(),
-    ));
+    let package = run(
+        &ws.write(
+            "analyze-package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+        false,
+    );
     let item = source.item(0);
     let package_item = package.item(0);
     assert_eq!(package_item["request"]["extent"], item["request"]["extent"]);

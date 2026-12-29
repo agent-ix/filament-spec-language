@@ -13,7 +13,7 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind, Mode};
 use ix_trace_rs::implements;
 
-use super::{AnalyzePhaseObserver, DispositionDiagnostic, NativeAnalyzeObserver};
+use super::{AnalyzePhaseObserver, AnalyzeRouteObserver, DispositionDiagnostic};
 use fsl_replay_base::source_provision::SourceProvision;
 
 fn route_cache_owner(limits: &super::AnalyzeLimits) -> filament_exact::StorageBudget {
@@ -786,7 +786,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce(
-                    Option<NativeAnalyzeObserver<'_>>,
+                    Option<AnalyzeRouteObserver<'_>>,
                     Option<AnalyzePhaseObserver<'_>>,
                 ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
@@ -1034,7 +1034,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = |observer: Option<NativeAnalyzeObserver<'_>>,
+    let execute = |observer: Option<AnalyzeRouteObserver<'_>>,
                    phases: Option<AnalyzePhaseObserver<'_>>| {
         let preparation = super::AnalyzePhase::Preparation.begin(phases);
         let route_root = limits.route_root(cancel);
@@ -2563,7 +2563,7 @@ fn work<'a>(
             let unsupported_smt =
                 smt_engine.is_some() && item.kind == Capability::TemporalSatisfaction;
             built.work = Some(super::ItemWork::ReportOnly(Box::new(
-                move |_, _, _, _, _| {
+                move |_, _, _, _, _, _| {
                     let refusal = if unsupported_smt {
                         crate::provider::unsupported_temporal_smt_form(temporal_kind.to_wire())
                     } else {
@@ -2655,7 +2655,7 @@ pub(super) fn contract_checker_bound<'a>(
     };
     if finite_bound_available || matches!(item.extent, ExtentClassification::Unbounded { .. }) {
         built.work = Some(super::ItemWork::ReportOnly(Box::new(
-            move |_, _, _, _, _| {
+            move |_, _, _, _, _, _| {
                 Ok(super::EngineReport::Refused(
                     super::Refusal::OperationContractRequiresBound {
                         finite_bound_available,
@@ -3170,7 +3170,8 @@ mod tests {
                             engine,
                             Some(&claim),
                             None,
-                            &mut output_owner
+                            &mut output_owner,
+                            None,
                         ),
                         Ok(super::super::EngineReport::Refused(
                             super::super::Refusal::OperationContractRequiresBound {

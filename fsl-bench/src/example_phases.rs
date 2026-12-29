@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits, RunLimits};
+use fsl_command::command::{
+    self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits, RunLimits,
+};
 use serde::Serialize;
 
 use crate::external_examples::{self, CommandKind, Observation, RequestError, Supported};
@@ -25,6 +27,48 @@ pub struct Diagnostic {
     pub phases: Metric<Vec<PhaseObservation>>,
     /// Native Analyze adapter entries, in request order.
     pub native_invocations: Metric<Vec<NativeInvocationReceipt>>,
+    /// The reached stages of the shared Analyze item runner.
+    pub route_receipts: Metric<Vec<RouteReceipt>>,
+    /// Counts for the observed shared runner only.
+    pub shared_runner_counts: Metric<SharedRunnerCounts>,
+    /// Request-wide counts cannot be inferred from partial route receipts.
+    pub request_route_totals: Metric<SharedRunnerCounts>,
+    /// Phase names for which no interval could be attested.
+    pub unavailable_phases: Vec<UnavailablePhase>,
+}
+
+/// One route stage, with stable machine-readable names.
+#[derive(Debug, Serialize)]
+pub struct RouteReceipt {
+    request_index: u64,
+    backend: Option<String>,
+    stage: RouteStage,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum RouteStage {
+    Attempted,
+    Admitted,
+    NativeEntry,
+    NativeReturned { refused: bool },
+}
+
+/// Counts bounded to the reached shared-runner events.
+#[derive(Debug, Default, Serialize)]
+pub struct SharedRunnerCounts {
+    attempted: u64,
+    admitted: u64,
+    native_entries: u64,
+    native_returns: u64,
+    native_refusals: u64,
+}
+
+/// A phase outside the reached timing seams.
+#[derive(Debug, Serialize)]
+pub struct UnavailablePhase {
+    phase: Phase,
+    reason: &'static str,
 }
 
 /// Resolve and observe one example through its command's native path.
@@ -50,14 +94,18 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::Preparation => Phase::Preparation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
             AnalyzePhase::Settlement => Phase::Settlement,
+            AnalyzePhase::IndependentChecking => Phase::IndependentChecking,
         };
         phases.borrow_mut().push(PhaseObservation {
             phase,
             elapsed_ns: event.elapsed.as_nanos(),
-            may_overlap: false,
+            may_overlap: matches!(resolved.command, CommandKind::Analyze)
+                && matches!(phase, Phase::Evaluation | Phase::IndependentChecking),
         });
     };
     let mut invocations = Vec::new();
+    let mut routes = Vec::new();
+    let mut counts = SharedRunnerCounts::default();
     let mut admitted = false;
     let start = Instant::now();
     let result = match resolved.command {
@@ -72,11 +120,41 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             &observe_phase,
             |execution| {
                 admitted = true;
-                execution.execute_observing_native_and_phases(
-                    &mut |invocation| {
-                        invocations.push(NativeInvocationReceipt {
-                            request_index: crate::widen(invocation.request_index.get()),
-                            backend: invocation.backend.to_string(),
+                execution.execute_observing_routes_and_phases(
+                    &mut |receipt| {
+                        let request_index = crate::widen(receipt.request_index.get());
+                        let backend = receipt.backend.map(ToString::to_string);
+                        let stage = match receipt.stage {
+                            AnalyzeRouteStage::Attempted => {
+                                counts.attempted += 1;
+                                RouteStage::Attempted
+                            }
+                            AnalyzeRouteStage::Admitted => {
+                                counts.admitted += 1;
+                                RouteStage::Admitted
+                            }
+                            AnalyzeRouteStage::NativeEntry => {
+                                counts.native_entries += 1;
+                                if let Some(backend) = &backend {
+                                    invocations.push(NativeInvocationReceipt {
+                                        request_index,
+                                        backend: backend.clone(),
+                                    });
+                                }
+                                RouteStage::NativeEntry
+                            }
+                            AnalyzeRouteStage::NativeReturned { refused } => {
+                                counts.native_returns += 1;
+                                if refused {
+                                    counts.native_refusals += 1;
+                                }
+                                RouteStage::NativeReturned { refused }
+                            }
+                        };
+                        routes.push(RouteReceipt {
+                            request_index,
+                            backend,
+                            stage,
                         });
                     },
                     &observe_phase,
@@ -134,6 +212,8 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
         }
     };
     let returned_exit = i32::from(returned_exit);
+    let phases = phases.into_inner();
+    let unavailable_phases = missing_phases(&phases);
     Ok(Diagnostic {
         case: case.clone(),
         command,
@@ -154,19 +234,73 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
                 matches_manifest: returned_exit == resolved.expected_exit,
             },
         },
-        phases: Metric::Observed {
-            value: phases.into_inner(),
+        phases: Metric::Observed { value: phases },
+        native_invocations: shared_runner_metric(resolved.command, admitted, invocations),
+        route_receipts: shared_runner_metric(resolved.command, admitted, routes),
+        shared_runner_counts: shared_runner_metric(resolved.command, admitted, counts),
+        request_route_totals: Metric::Unavailable {
+            reason: "the observations do not cover early refusals, specialized routes, or provider tools".to_owned(),
         },
-        native_invocations: if matches!(resolved.command, CommandKind::Run) {
-            Metric::NotApplicable {
-                reason: "native Analyze invocation receipts apply only to Analyze".to_owned(),
-            }
-        } else if admitted {
-            Metric::Observed { value: invocations }
-        } else {
-            Metric::Unavailable {
-                reason: "the command refused before admitting an Analyze execution".to_owned(),
-            }
-        },
+        unavailable_phases,
     })
+}
+
+fn shared_runner_metric<T>(command: CommandKind, admitted: bool, value: T) -> Metric<T> {
+    if matches!(command, CommandKind::Run) {
+        Metric::NotApplicable {
+            reason: "shared Analyze item receipts apply only to Analyze".to_owned(),
+        }
+    } else if admitted {
+        Metric::Observed { value }
+    } else {
+        Metric::Unavailable {
+            reason: "the command refused before admitting an Analyze execution".to_owned(),
+        }
+    }
+}
+
+fn missing_phases(phases: &[PhaseObservation]) -> Vec<UnavailablePhase> {
+    use Phase::*;
+    [
+        (Intake, "the observed intake boundary was not reached"),
+        (
+            Preparation,
+            "the observed preparation boundary was not reached",
+        ),
+        (
+            Enumeration,
+            "no engine enumeration interval is exposed here",
+        ),
+        (
+            Evaluation,
+            "no observed native adapter or lasso evaluation was reached",
+        ),
+        (
+            IdentityOrder,
+            "no independent identity/order interval is exposed here",
+        ),
+        (Merge, "no engine merge interval is exposed here"),
+        (Property, "no separate property interval is exposed here"),
+        (
+            ParentRetention,
+            "no separate parent retention interval is exposed here",
+        ),
+        (
+            Transfer,
+            "no provider or device transfer interval is exposed here",
+        ),
+        (
+            Settlement,
+            "the observed settlement boundary was not reached",
+        ),
+        (Serialization, "the canonical encoder did not run"),
+        (
+            IndependentChecking,
+            "no observed model witness or certificate check was reached",
+        ),
+    ]
+    .into_iter()
+    .filter(|(phase, _)| !phases.iter().any(|observed| observed.phase == *phase))
+    .map(|(phase, reason)| UnavailablePhase { phase, reason })
+    .collect()
 }

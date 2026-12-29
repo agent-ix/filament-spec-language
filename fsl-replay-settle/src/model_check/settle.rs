@@ -841,6 +841,23 @@ pub fn settle_model_check(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    settle_model_check_observing(outcome, request, output_owner, ctx, None)
+}
+
+/// Settle a model-check outcome while observing actual independent checker calls.
+///
+/// The observer receives only the elapsed intervals of reached closure,
+/// component or witness checks and must leave execution controls unchanged.
+///
+/// # Errors
+/// Preserves the original settlement error.
+pub fn settle_model_check_observing(
+    outcome: ModelCheckOutcome,
+    request: ModelSettlementRequest<'_, '_>,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+    observe: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_product(
         outcome,
         request.limits,
@@ -848,25 +865,38 @@ pub fn settle_model_check(
         &request.clocks,
         output_owner,
         ctx,
+        observe,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
-                data.model(
-                    ModelTraceReplaySelection {
-                        selected: request.certificate,
-                        identity: request.limits.identity,
-                        clocks: &request.clocks,
-                        reading: request.reading.as_ref(),
-                    },
-                    payload,
-                    false,
-                    owner,
-                    ctx,
-                )
+                observe_check(observe, || {
+                    data.model(
+                        ModelTraceReplaySelection {
+                            selected: request.certificate,
+                            identity: request.limits.identity,
+                            clocks: &request.clocks,
+                            reading: request.reading.as_ref(),
+                        },
+                        payload,
+                        false,
+                        owner,
+                        ctx,
+                    )
+                })
             })
         },
     )
     .map_err(|failure| failure.1)
     .map(SettlementProduct::into_record)
+}
+
+fn observe_check<T>(observe: Option<&dyn Fn(std::time::Duration)>, check: impl FnOnce() -> T) -> T {
+    let Some(observe) = observe else {
+        return check();
+    };
+    let start = std::time::Instant::now();
+    let result = check();
+    observe(start.elapsed());
+    result
 }
 
 /// Settle a model outcome while retaining its original Holds or Violated
@@ -896,6 +926,7 @@ pub fn settle_model_check_with_source(
         &request.clocks,
         output_owner,
         ctx,
+        None,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
@@ -917,6 +948,10 @@ pub fn settle_model_check_with_source(
 }
 
 #[implements("FR-1030-AC-13")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the optional observer adds no authority to the original settlement inputs"
+)]
 fn settle_model_check_product(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
@@ -924,6 +959,7 @@ fn settle_model_check_product(
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
+    observe: Option<&dyn Fn(std::time::Duration)>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -945,7 +981,7 @@ fn settle_model_check_product(
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
-                    check_closure(certificate, closure, limits, ctx),
+                    observe_check(observe, || check_closure(certificate, closure, limits, ctx)),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,
@@ -955,7 +991,9 @@ fn settle_model_check_product(
                     ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
-                    check_components(certificate, components, limits, ctx),
+                    observe_check(observe, || {
+                        check_components(certificate, components, limits, ctx)
+                    }),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,

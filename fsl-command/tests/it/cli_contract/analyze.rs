@@ -147,12 +147,14 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 #[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19")]
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
-    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+    use fsl_command::command::{
+        self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
+    };
 
     #[derive(Debug, Eq, PartialEq)]
     enum Event {
         Phase(AnalyzePhase),
-        NativeEntry(usize),
+        Route(usize, AnalyzeRouteStage),
     }
 
     let (_case, path) = counter(
@@ -200,12 +202,15 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .registry()
                 .descriptors()
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
-            execution.execute_observing_native_and_phases(
-                &mut |invocation| {
-                    assert_eq!(invocation.backend.as_str(), "en-1");
+            execution.execute_observing_routes_and_phases(
+                &mut |receipt| {
+                    assert_eq!(
+                        receipt.backend.map(|backend| backend.as_str()),
+                        Some("en-1")
+                    );
                     events
                         .borrow_mut()
-                        .push(Event::NativeEntry(invocation.request_index.get()));
+                        .push(Event::Route(receipt.request_index.get(), receipt.stage));
                 },
                 &observe_phase,
             )
@@ -214,17 +219,33 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     .expect("admit")
     .expect("execute");
     assert_eq!(visits, 1);
+    let events = events.into_inner();
+    assert!(events.windows(2).any(|pair| pair
+        == [
+            Event::Phase(AnalyzePhase::IndependentChecking),
+            Event::Phase(AnalyzePhase::Evaluation),
+        ]));
+    let main_events: Vec<_> = events
+        .into_iter()
+        .filter(|event| !matches!(event, Event::Phase(AnalyzePhase::IndependentChecking)))
+        .collect();
     assert_eq!(
-        events.into_inner(),
+        main_events,
         [
             Event::Phase(AnalyzePhase::Intake),
             Event::Phase(AnalyzePhase::Preparation),
             Event::Phase(AnalyzePhase::Preparation),
-            Event::NativeEntry(0),
+            Event::Route(0, AnalyzeRouteStage::Attempted),
+            Event::Route(0, AnalyzeRouteStage::Admitted),
+            Event::Route(0, AnalyzeRouteStage::NativeEntry),
             Event::Phase(AnalyzePhase::Evaluation),
+            Event::Route(0, AnalyzeRouteStage::NativeReturned { refused: false }),
             Event::Phase(AnalyzePhase::Settlement),
-            Event::NativeEntry(1),
+            Event::Route(1, AnalyzeRouteStage::Attempted),
+            Event::Route(1, AnalyzeRouteStage::Admitted),
+            Event::Route(1, AnalyzeRouteStage::NativeEntry),
             Event::Phase(AnalyzePhase::Evaluation),
+            Event::Route(1, AnalyzeRouteStage::NativeReturned { refused: false }),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),

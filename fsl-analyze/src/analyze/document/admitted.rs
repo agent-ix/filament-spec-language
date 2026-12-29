@@ -443,16 +443,16 @@ pub struct AdmittedAnalyze<'a, E> {
 pub(super) type ExecuteAnalyze<'a, E> = Box<
     dyn FnOnce(
             Option<&mut super::super::simulation_item::WalkProvider<'_>>,
-            Option<super::super::NativeAnalyzeObserver<'_>>,
+            Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
 
-/// One-shot settlement continuation accepting an optional native invocation observer.
+/// One-shot settlement continuation accepting optional route and phase observers.
 pub type ObserveAnalyze<'a, E> = Box<
     dyn FnOnce(
-            Option<super::super::NativeAnalyzeObserver<'_>>,
+            Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
         ) -> Result<SettledRun, E>
         + 'a,

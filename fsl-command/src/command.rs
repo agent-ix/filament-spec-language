@@ -51,7 +51,10 @@ pub use analyze::{
     AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze, PreparedProtocolReplay,
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
-pub use fsl_analyze::analyze::{AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver};
+pub use fsl_analyze::analyze::{
+    AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver, AnalyzeRouteObservation,
+    AnalyzeRouteObserver, AnalyzeRouteStage,
+};
 pub use fsl_replay::spine::RouteResult;
 pub use generate::api::*;
 pub use limits::{
