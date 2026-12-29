@@ -1326,10 +1326,7 @@ trait FormulaWork {
 enum CanonicalLeafFailure {
     Stopped(Stop),
     View(ViewRefusal),
-    Allocation {
-        requested_bytes: usize,
-        source: std::collections::TryReserveError,
-    },
+    Allocation { requested_bytes: usize },
 }
 
 fn canonicalize_leaf_ids<'p>(
@@ -1356,24 +1353,19 @@ fn canonicalize_leaf_ids<'p>(
     let mut identities = Vec::new();
     identities
         .try_reserve_exact(count)
-        .map_err(|source| CanonicalLeafFailure::Allocation {
-            requested_bytes,
-            source,
-        })?;
+        .map_err(|_| CanonicalLeafFailure::Allocation { requested_bytes })?;
     identities.extend(leaves.iter().copied());
 
     let ranks = crate::wire_id::rank_node_ids_native(&identities, budget).map_err(|error| {
         use crate::wire_id::NativeWireGraphError;
         match error {
             NativeWireGraphError::Funding(stop) => CanonicalLeafFailure::Stopped(stop),
-            NativeWireGraphError::Allocation(source) => CanonicalLeafFailure::Allocation {
-                requested_bytes,
-                source,
-            },
-            NativeWireGraphError::NativeAllocation { requested, source } => {
+            NativeWireGraphError::Allocation(_) => {
+                CanonicalLeafFailure::Allocation { requested_bytes }
+            }
+            NativeWireGraphError::NativeAllocation { requested, .. } => {
                 CanonicalLeafFailure::Allocation {
                     requested_bytes: requested,
-                    source,
                 }
             }
             NativeWireGraphError::Wire(_)
@@ -1387,10 +1379,7 @@ fn canonicalize_leaf_ids<'p>(
     let mut canonical = Vec::new();
     canonical
         .try_reserve_exact(count)
-        .map_err(|source| CanonicalLeafFailure::Allocation {
-            requested_bytes,
-            source,
-        })?;
+        .map_err(|_| CanonicalLeafFailure::Allocation { requested_bytes })?;
     canonical.resize(count, None);
     for (position, leaf) in leaves.iter_mut().enumerate() {
         let rank = ranks
