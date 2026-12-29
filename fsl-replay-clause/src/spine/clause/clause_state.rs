@@ -352,8 +352,8 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
 
 #[implements("FR-501-AC-18", "FR-643-AC-29")]
 fn position_precedes_seen(position: &AdmittedPosition<'_>, seen: &Seen) -> bool {
-    let key = move |key: Option<&TimestampedOrderKey>| {
-        key.map(move |order| (order.authority.as_str(), order.key))
+    fn key(order: Option<&TimestampedOrderKey>) -> Option<(&str, i64)> {
+        order.map(|order| (order.authority.as_str(), order.key))
     };
     position
         .stamp
@@ -5695,9 +5695,10 @@ impl<'a> ClauseState<'a> {
                     ctx,
                 )?;
             } else if let Some(document) = position.get("document").and_then(Json::as_str) {
-                state
-                    .snapshots
-                    .insert(reference.clone(), document.into_bytes());
+                state.snapshots.insert(
+                    reference.clone(),
+                    fallible_clone_text(document)?.into_bytes(),
+                );
             }
             if matches!(state.reading, Reading::Subject | Reading::Observed) || state.lettered() {
                 let entry = match &position["letter"] {

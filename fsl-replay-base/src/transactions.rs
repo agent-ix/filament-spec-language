@@ -602,7 +602,8 @@ impl<T> VecJournal<T> {
                         } else {
                             source = source.saturating_sub(1);
                             if source != destination {
-                                values[destination] = std::mem::take(&mut values[source]);
+                                values[destination] =
+                                    std::mem::replace(&mut values[source], make_default());
                             }
                         }
                     }
