@@ -1515,7 +1515,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         let identity = std::ptr::from_ref(sidecar);
         assert!(sidecar_identity.is_none_or(|first| first == identity));
         sidecar_identity = Some(identity);
-        let mut delta_ctx = root.exec();
+        let delta_ctx = root.exec();
         let origin_page = page
             .candidate_origin_deltas(&system, &delta_ctx, &mut || {
                 Ok::<(), std::convert::Infallible>(())
@@ -1644,8 +1644,9 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     };
     let plain_page = plain_session.next_page(1, u64::MAX, u64::MAX);
     assert!(plain_page.origin_custody().is_none());
+    let plain_delta_ctx = root.exec();
     assert!(plain_page
-        .candidate_origin_deltas(&plain_system, &plain_run, &mut || Ok::<
+        .candidate_origin_deltas(&plain_system, &plain_delta_ctx, &mut || Ok::<
             (),
             std::convert::Infallible,
         >(()),)
