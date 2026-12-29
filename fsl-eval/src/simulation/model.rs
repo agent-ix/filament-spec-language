@@ -3942,17 +3942,22 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        references.sort();
-        references.dedup();
         let mut reference_domains =
             BTreeMap::<EffectiveId, Vec<filament_exact::ObjectReference>>::new();
+        // Match the packed owner: the first occurrence fixes each reference
+        // rank. The IR's independent reference table is sorted separately.
+        let mut seen = std::collections::BTreeSet::new();
         for reference in &references {
             meter().map_err(Error::Meter)?;
-            reference_domains
-                .entry(reference.reference.object_type().clone())
-                .or_default()
-                .push(reference.reference.clone());
+            if seen.insert(&reference.reference) {
+                reference_domains
+                    .entry(reference.reference.object_type().clone())
+                    .or_default()
+                    .push(reference.reference.clone());
+            }
         }
+        references.sort();
+        references.dedup();
         let layout = packed::PackedLayout::new_metered(
             &self.populations,
             &self.universes,
