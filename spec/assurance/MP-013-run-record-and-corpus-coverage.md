@@ -150,11 +150,16 @@ are preliminary command-pipeline observations only. They do not establish
 exact parity and are not complete-request observations for schema-v3 paired
 summaries or corpus-coverage counts.
 
-The `example-campaign` collector is planned as a same-binary A/A calibration
-using fresh, identical subprocesses. Its wall interval covers parent spawn
-through captured output. Exact canonical result bytes must match before the
-calibration can be interpreted. This is a non-performance calibration, and no
-result is claimed here.
+The `example-campaign` collector runs same-binary A/A calibration using fresh,
+identical subprocesses in alternating order. It verifies the clean examples
+revision before collection and again at close. Its wall interval covers parent
+spawn through captured output and process exit. A pair contributes statistics
+only after both processes return the manifest's expected completed outcome and
+their canonical result bytes match. The raw artifact retains refused or
+otherwise censored pairs. A/A calibration estimates repeatability. Route
+identity, absence of fallback, and baseline/candidate speedup each require
+their own evidence. QSL-5070 holds the collected observations and the
+denominator for each reported coverage share.
 
 ## Interpretation
 
