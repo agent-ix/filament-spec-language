@@ -285,6 +285,20 @@ fn certificate_has_value(item: &Value, numerator: &str, denominator: &str) -> bo
         })
 }
 
+fn initial_exact_value_is(item: &Value, numerator: &str, denominator: &str) -> bool {
+    item["record"]["basis"]["type"] == "exact-value"
+        && item["record"]["basis"]["entries"]
+            .as_array()
+            .is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    entry["initial"] == 0
+                        && entry["value"]["type"] == "exact"
+                        && entry["value"]["value"]
+                            == json!({"numerator": numerator, "denominator": denominator})
+                })
+            })
+}
+
 fn decimal_power(base: u32, exponent: u64) -> String {
     let mut digits = String::from("1");
     for _ in 0..exponent {
@@ -635,6 +649,7 @@ fn exact_probability_observer_reports_large_sparse_control() {
 
 #[test]
 #[trace("TC-638", "FR-203-AC-42")]
+#[ignore = "QSL-5088 NoFault size ladder is run explicitly, not on the default integration path"]
 fn exact_probability_observer_profiles_nofault_size_ladder() {
     use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
 
@@ -666,7 +681,7 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
         assert_eq!(results(observed.value.as_value()), ["proved"]);
         let expected_numerator = decimal_power(9_999_999, attempt_count);
         let expected_denominator = decimal_power(10_000_000, attempt_count);
-        assert!(certificate_has_value(
+        assert!(initial_exact_value_is(
             &observed.value.as_value()["items"][0],
             &expected_numerator,
             &expected_denominator

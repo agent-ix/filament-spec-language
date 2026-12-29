@@ -9,7 +9,7 @@ fixed across the external solver runs.
 | `deliver.prism` | minimum reachability | `24/25` | ADR-028 §15.4 `Deliver`, `under every scheduler` |
 | `deliver.prism` | maximum reachability | `99/100` | ADR-028 §15.4 `Deliver`, `under every scheduler` |
 | `deliver-even.prism` | reachability | `391/400` | ADR-028 §15.4 `DeliverEven` workload |
-| `nofault-1000.prism` | min/max probability of always healthy through 1,000 ticks | `(9,999,999/10,000,000)^1000` for both | ADR-024 §7.1 `NoFault` |
+| `nofault-1000.prism` | fixed-workload probability of always healthy through 1,000 ticks | `(9,999,999/10,000,000)^1000` | ADR-024 §7.1 `NoFault` |
 | `large-sparse.prism` | always healthy through step 10,000 | `1` | QSL-5088 sparse control, deterministic healthy chain |
 
 The Deliver rows terminate after two sends. Both tools' exact engines reject
@@ -18,10 +18,10 @@ used after the model's two-step terminal boundary. The implementation row
 still uses the FSpec bounded event; the state graph and admitted claim are
 otherwise identical.
 
-NoFault's external MDP keeps both `Even` choices as action labels. They have
-the same loss distribution, so minimum and maximum scheduler values equal the
-workload's value. The fault state is absorbing, matching the source terminal
-condition. Rewards are absent from this probability-only objective.
+NoFault's external DTMC matches the fixed `Even` workload: each healthy tick
+has survival probability `9,999,999/10,000,000`, and the fault state is
+absorbing. This avoids comparing FSL's fixed workload with external scheduler
+extrema. Rewards are absent from this probability-only objective.
 
 The external runs use PRISM 4.12 with `-exact` (configured epsilon `1e-6`)
 and Storm 2.0.0 with `--exact rationals --precision 1e-6 --tolerance 1e-9`.
@@ -33,7 +33,7 @@ the small results; the small decimals equal the listed rationals.
 | --- | ---: | ---: | --- |
 | Deliver (min/max) | exact engine, result `24/25` / `99/100` | exact rationals, same | `24/25`, `99/100` |
 | DeliverEven | exact engine, result `391/400` | exact rationals, same | `391/400` |
-| NoFault-1000 | model construction 0.192 s / min check 103.717 s / max check 94.912 s | model construction 0.038 s / min check 0.130 s / max check 0.119 s | `(9,999,999/10,000,000)^1000` |
+| NoFault-1000 | DTMC, 2,001 states / 3,001 transitions; construction 0.125 s / check 38.086 s | DTMC, same states/transitions; construction 0.029 s / check 0.101 s | `(9,999,999/10,000,000)^1000` |
 | LargeSparse | build 0.186 s / check 0.140 s | build 0.034 s / check 0.008 s | `1` |
 
 FSL's DeliverEven row settled both ordinary and observed runs to `proved`. The
@@ -41,8 +41,8 @@ observed phase times were product construction 8.963 ms, repeated sparse matrix
 work 0.015 ms, rational solve 0.147 ms, evidence 23.771 ms and independent
 checking 56.240 ms. The FSL NoFault profile uses the fixed Attempts domain and
 an `always[0,n]` horizon, so n grows the temporal product rather than the
-probability distribution. It is an observed-only exact ladder, run in the
-Cargo test/debug profile:
+probability distribution. It is an observed-only exact ladder, run explicitly
+in the Cargo test/debug profile, outside the default integration path:
 
 | n | End to end | Product construction | Sparse matrix | Rational solve | Evidence | Independent checking |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

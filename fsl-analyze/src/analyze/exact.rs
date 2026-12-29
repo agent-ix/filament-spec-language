@@ -2036,6 +2036,7 @@ fn run_timed<'a>(
                 )
             },
             accounting,
+            None,
         );
     }
     let mut certificate = match certificate_of(
@@ -6010,6 +6011,7 @@ fn settle_interval_claim<'exec>(
                 )
             },
             accounting,
+            cx.phases,
         );
     }
     match settle_interval(
@@ -6768,6 +6770,7 @@ fn raise_until_accepted(
         &mut accounting::Capture,
     ) -> Result<EngineReport, Box<EngineReport>>,
     accounting: &mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
     loop {
         let rejected = match settle(&interval, accounting) {
@@ -6786,12 +6789,31 @@ fn raise_until_accepted(
             precision_bits: raised,
             ..*limits
         };
-        match decide_bounded_event(
+        let mut solving = super::AnalyzePhase::ExactRationalSolve.begin(phases);
+        let sparse_work = std::cell::Cell::new(std::time::Duration::ZERO);
+        let observe_sparse_work = |elapsed: std::time::Duration| {
+            sparse_work.set(sparse_work.get().saturating_add(elapsed));
+        };
+        let decided = crate::exact_probabilistic::decide_bounded_event_observing_sparse_work(
             product,
             bound,
             accounting::bounded_solver(accounting, &next),
             exec,
-        ) {
+            phases.map(|_| &observe_sparse_work as &dyn Fn(std::time::Duration)),
+        );
+        if let Some(solving) = solving.as_mut() {
+            solving.exclude(sparse_work.get());
+        }
+        drop(solving);
+        if let (Some(observer), elapsed) = (phases, sparse_work.get()) {
+            if !elapsed.is_zero() {
+                observer(super::AnalyzePhaseObservation {
+                    phase: super::AnalyzePhase::SparseRepeatedMatrix,
+                    elapsed,
+                });
+            }
+        }
+        match decided {
             Ok(FhResult::Bounds {
                 lower,
                 upper,

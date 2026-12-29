@@ -108,6 +108,7 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
                     phase,
                     Phase::Evaluation
                         | Phase::ExactProductConstruction
+                        | Phase::SparseRepeatedMatrix
                         | Phase::ExactRationalSolve
                         | Phase::ExactEvidence
                         | Phase::IndependentChecking
