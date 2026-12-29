@@ -1510,12 +1510,22 @@ struct CrossEvaluationHost<'values, 'context, 'bounds> {
     values: &'values [Vec<bool>],
     context: &'context mut fsl_eval::context::EvalContext<'bounds>,
     stop: Option<filament_exact::Stop>,
+    #[cfg(feature = "test-support")]
+    phase: usize,
+    #[cfg(feature = "test-support")]
+    work_by_phase: [u64; 3],
+    #[cfg(feature = "test-support")]
+    polls_by_phase: [u64; 3],
 }
 
 impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
     type Payload = ();
 
     fn poll_cancel(&mut self) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        #[cfg(feature = "test-support")]
+        {
+            self.polls_by_phase[self.phase] = self.polls_by_phase[self.phase].saturating_add(1);
+        }
         self.context.begin_dispatch().map(drop).map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
@@ -1526,6 +1536,10 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         &mut self,
         _units: u64,
     ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        #[cfg(feature = "test-support")]
+        {
+            self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
+        }
         self.context.begin_dispatch().map(drop).map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
@@ -1747,6 +1761,12 @@ fn shared_verdicts(
         values: &owned_values,
         context,
         stop: None,
+        #[cfg(feature = "test-support")]
+        phase: 0,
+        #[cfg(feature = "test-support")]
+        work_by_phase: [0; 3],
+        #[cfg(feature = "test-support")]
+        polls_by_phase: [0; 3],
     };
     // The values live through preparation and all execution below.
     let graph_nodes = match formula {
@@ -1908,6 +1928,10 @@ fn shared_verdicts(
         &mut host,
     )
     .map_err(|error| host.failure("discrete plan", error))?;
+    #[cfg(feature = "test-support")]
+    {
+        host.phase = 1;
+    }
     let minimum_past_carry = match plan.summary().past_reach {
         tl_mltl::discrete::TemporalReach::Finite(reach) => {
             reach.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?
@@ -1973,6 +1997,10 @@ fn shared_verdicts(
             )
             .map_err(|error| host.failure("discrete loop close", error))?;
     }
+    #[cfg(feature = "test-support")]
+    {
+        host.phase = 2;
+    }
     let batch = tl_mltl::discrete::evaluate_all(
         property,
         &state,
@@ -1987,6 +2015,19 @@ fn shared_verdicts(
         &mut host,
     )
     .map_err(|error| host.failure("discrete evaluation", error))?;
+    #[cfg(feature = "test-support")]
+    if std::env::var_os("FSL_TL_PROFILE").is_some() {
+        eprintln!(
+            "tl-profile prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            host.work_by_phase[0],
+            host.work_by_phase[1],
+            host.work_by_phase[2],
+            host.polls_by_phase[0],
+            host.polls_by_phase[1],
+            host.polls_by_phase[2],
+            batch.completed.len(),
+        );
+    }
     if let Some((_, _, stop)) = batch.stopped_at {
         use tl_mltl::discrete::{DiscreteEvaluationStop, DiscreteEvaluationStopLimit};
         let (setting, bound) = match stop {
