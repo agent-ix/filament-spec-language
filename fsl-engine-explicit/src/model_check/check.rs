@@ -437,7 +437,7 @@ where
     let mut tile = Vec::new();
     tile.try_reserve_exact(limit)
         .map_err(|_| CommitTileError::Allocation { bytes })?;
-    if tile.capacity() != limit {
+    if std::mem::size_of::<T>() != 0 && tile.capacity() != limit {
         return Err(CommitTileError::Allocation {
             bytes: u64::try_from(tile.capacity().saturating_mul(std::mem::size_of::<T>().max(1)))
                 .unwrap_or(u64::MAX),
@@ -516,7 +516,7 @@ impl<T: Ord> BoundedMaxHeap<T> {
                 bytes: u64::try_from(limit.saturating_mul(std::mem::size_of::<T>()))
                     .unwrap_or(u64::MAX),
             })?;
-        if entries.capacity() != limit {
+        if std::mem::size_of::<T>() != 0 && entries.capacity() != limit {
             return Err(CommitTileError::Allocation {
                 bytes: u64::try_from(entries.capacity().saturating_mul(std::mem::size_of::<T>()))
                     .unwrap_or(u64::MAX),
@@ -8834,6 +8834,15 @@ mod commit_tile_tests {
         assert_eq!(tile.rows.capacity(), 1);
         assert_eq!(tile.tail, CommitTileTail::ContinueAfterWatermark);
         assert_eq!(source.collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn ordered_zero_sized_descriptors_still_obey_the_row_limit() {
+        let mut source = [(), (), ()].into_iter();
+        let tile = ordered_commit_tile(&mut source, budget(2, 2, 0), true).unwrap();
+        assert_eq!(tile.rows.len(), 2);
+        assert_eq!(tile.tail, CommitTileTail::ContinueAfterWatermark);
+        assert_eq!(source.count(), 1);
     }
 
     #[test]
