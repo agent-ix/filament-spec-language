@@ -182,3 +182,88 @@ fn proves_range(nodes: &[Node], guard: usize, value: usize, target: usize) -> Op
     let (lower, upper) = endpoints(&nodes[target])?;
     Some(lo.checked_add(delta)? >= lower && hi.checked_add(delta)? <= upper)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{NativeIrNodeIdentity, NativeLiteral, NativeObservation, NativeSourceLocus};
+    use super::*;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-1070-AC-5")]
+    fn narrowing_requires_a_dominating_guard_on_the_same_pre_field() {
+        let key = DeclarationKey {
+            package: "test/guards".into(),
+            node: "ix://test/guards/Cell".into(),
+        };
+        let locus = NativeSourceLocus {
+            declaration: key.clone(),
+            node: NativeIrNodeIdentity::Declaration(key),
+            artifact_id: None,
+            coordinates: None,
+        };
+        let int = |lo: i64, hi: i64| Domain::Integer {
+            lower: lo.to_string(),
+            upper: hi.to_string(),
+            lower_value: Arc::new(Integer::from(lo)),
+            upper_value: Arc::new(Integer::from(hi)),
+        };
+        let node = |expression, domain| Node {
+            expression,
+            domain,
+            locus: locus.clone(),
+        };
+        let field = |field, observation| {
+            node(
+                Expr::Field {
+                    object: None,
+                    field,
+                    observation,
+                },
+                int(0, 2),
+            )
+        };
+        let template = vec![
+            field(0, NativeObservation::Pre),
+            field(1, NativeObservation::Pre),
+            field(0, NativeObservation::Post),
+            node(Expr::Literal(NativeLiteral::Integer(0)), int(2, 2)),
+            node(Expr::Literal(NativeLiteral::Integer(0)), int(1, 1)),
+            node(Expr::IntegerAdd(0, 4), int(1, 3)),
+            node(
+                Expr::Coerce {
+                    value: 5,
+                    lower: "0".into(),
+                    upper: "2".into(),
+                },
+                int(0, 2),
+            ),
+            node(Expr::Equal(2, 6), Domain::Boolean),
+        ];
+        for (guard, root, admitted) in [
+            (Expr::Less(0, 3), Expr::And(8, 7), true),
+            (Expr::Less(0, 3), Expr::And(7, 8), false),
+            (Expr::Less(1, 3), Expr::And(8, 7), false),
+            (Expr::Less(2, 3), Expr::And(8, 7), false),
+            (Expr::LessEqual(0, 3), Expr::And(8, 7), false),
+            (Expr::Less(0, 3), Expr::Or(8, 7), false),
+        ] {
+            let mut nodes = template.clone();
+            nodes.push(node(guard, Domain::Boolean));
+            nodes.push(node(root, Domain::Boolean));
+            let result = prove(&mut nodes, 9, &[6], &mut || Ok::<(), ()>(()));
+            if admitted {
+                result.unwrap();
+                assert_eq!(nodes[6].domain, int(1, 3));
+                assert_eq!(nodes[6].expression, Expr::IntegerIdentity(5));
+            } else {
+                assert!(matches!(result, Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression, locus: actual,
+                }) if actual == locus));
+            }
+        }
+    }
+}
