@@ -150,6 +150,9 @@ pub struct ExactProbabilityEvidence {
 /// is at hand.
 pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
+type NativeProbabilityWitness =
+    ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>;
+
 /// A reproduced path set with its spelling.
 pub(crate) enum SpelledWitness {
     /// A witness the core independently reproduced.
@@ -160,7 +163,7 @@ pub(crate) enum SpelledWitness {
     },
     /// The exact producer's concrete refuting witness, with no replay claim.
     Unchecked {
-        found: Box<ProbabilisticCounterexample>,
+        found: Box<NativeProbabilityWitness>,
         wire: ProbabilityWire,
         output: Option<fsl_replay::ReferenceOutput>,
     },
@@ -246,7 +249,7 @@ pub(crate) enum ExactReport {
     /// A native exact product refutation retained with its producer witness,
     /// but without independent replay.
     NativeRefuted {
-        witness: Box<ProbabilisticCounterexample>,
+        witness: Box<NativeProbabilityWitness>,
         wire: ProbabilityWire,
         output: Option<fsl_replay::ReferenceOutput>,
     },
@@ -8867,7 +8870,7 @@ fn refuted_output(
 }
 
 fn unchecked_probability_output(
-    witness: ProbabilisticCounterexample,
+    witness: NativeProbabilityWitness,
     claim: fsl_replay::ClaimRef<'_>,
     system: &ModelSystem<'_>,
     scheduler: &[(

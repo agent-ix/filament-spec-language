@@ -142,10 +142,10 @@ pub trait TerminalRecordSettlement: Sized {
 
     /// FR-203 native exact product refutation, retaining its original typed
     /// producer witness without claiming a replay.
-    fn refuted_by_native_probability(
+    fn refuted_by_native_probability<C>(
         request_index: RequestIndex,
         backend: BackendId,
-        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample,
+        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
     ) -> Option<Self>;
 
     /// FR-922-AC-6: settle an expected-elapsed refutation only from the
@@ -670,10 +670,10 @@ impl TerminalRecordSettlement for TerminalRecord {
         ))
     }
 
-    fn refuted_by_native_probability(
+    fn refuted_by_native_probability<C>(
         request_index: RequestIndex,
         backend: BackendId,
-        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample,
+        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
     ) -> Option<Self> {
         Some(crate::settling::probability_finding_record_value(
             request_index,

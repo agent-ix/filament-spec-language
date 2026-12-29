@@ -4903,7 +4903,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject
+                    .configured(form)
+                    .item_with_evidence(item.request_index, self.evidence_mode)
             }
             (_, Some(Route::OperationContract(input)))
                 if item.kind == Capability::OperationContract
@@ -4964,7 +4966,11 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 };
                 match PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form) {
                     None => AnalyzeItem::unadapted(item.request_index, item.kind, family),
-                    Some(subject) => match subject.item(item.request_index, self.exec) {
+                    Some(subject) => match subject.item_with_evidence_mode(
+                        item.request_index,
+                        self.exec,
+                        self.evidence_mode,
+                    ) {
                         Ok(Some(item)) => item,
                         Ok(None) => AnalyzeItem::unadapted(item.request_index, item.kind, family),
                         Err(stop) => AnalyzeItem::new(

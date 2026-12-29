@@ -437,10 +437,10 @@ pub(crate) fn engine_finding_record_value<T: fsl_eval::simulation::SubjectTransi
 
 /// Settle an unchecked native probability refutation while its producer's
 /// exact counterexample remains in custody. No replay receipt is written.
-pub(crate) fn probability_finding_record_value(
+pub(crate) fn probability_finding_record_value<C>(
     request_index: RequestIndex,
     backend: BackendId,
-    _finding: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample,
+    _finding: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
     value: TerminalValue,
 ) -> TerminalRecord {
     debug_assert!(matches!(value.native_value(), TerminalValue::Refuted));

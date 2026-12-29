@@ -106,7 +106,8 @@ pub(super) fn invariant_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
         smt_run: Default::default(),
     };
-    let certificate = if evidence_mode.is_checked() {
+    let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+    let certificate = if prepare_replay {
         let Some(certificate_subject) =
             fsl_replay::checked_subject(&simulation(binding), copy_proof_bounds(form, exec)?)
         else {
@@ -126,7 +127,7 @@ pub(super) fn invariant_item<'a>(
         None
     };
     let occurrence = claim.clone();
-    let replay = evidence_mode.is_checked().then(|| super::clause_item::trace_replay_data(
+    let replay = prepare_replay.then(|| super::clause_item::trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {
             bytes: provision.wire_entries(),
             dependencies: crate::source_acquisition::dependency_wires(package),
@@ -305,20 +306,25 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
             smt_run: Default::default(),
         };
-        let Some(certificate_subject) =
-            fsl_replay::checked_subject(&self.simulation(), copy_proof_bounds(self.form, exec)?)
-        else {
-            return Ok(None);
-        };
-        let certificate = CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: certificate_subject,
-            package_provision: Ok(None),
-            item: fsl_replay::CheckItem::Invariant {
-                node: &self.clause.identity,
-                claim: &self.clause.claim,
-            },
-            smt_encoding: self.form.smt_encoding.unwrap_or_default(),
+        let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+        let certificate = if prepare_replay {
+            let Some(certificate_subject) =
+                fsl_replay::checked_subject(&self.simulation(), copy_proof_bounds(self.form, exec)?)
+            else {
+                return Ok(None);
+            };
+            Some(CertificateRequest {
+                temporal_clock_selections: &[],
+                subject: certificate_subject,
+                package_provision: Ok(None),
+                item: fsl_replay::CheckItem::Invariant {
+                    node: &self.clause.identity,
+                    claim: &self.clause.claim,
+                },
+                smt_encoding: self.form.smt_encoding.unwrap_or_default(),
+            })
+        } else {
+            None
         };
         let claim = self.claim.clone();
         Ok(Some(
@@ -333,7 +339,7 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
                     certificate,
                     engines: self.limits.engines,
                     value: self.limits.value,
-                    replay: self.settlement_replay_data(exec),
+                    replay: prepare_replay.then(|| self.settlement_replay_data(exec)),
                 },
             )
             .claimed(claim),
