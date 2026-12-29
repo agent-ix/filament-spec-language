@@ -911,6 +911,7 @@ mod tests {
             .admit_monitor_window(&binding, assertion, 0, &positions, |_| None, (2, 2))
             .expect("batch admission");
         let mut checkpoints = Vec::with_capacity(positions.len());
+        let mut published_checkpoints = Vec::with_capacity(positions.len());
         let incremental = ProgressLedger::new()
             .admit_monitor_window_with_prefix(
                 &binding,
@@ -922,7 +923,7 @@ mod tests {
                 None,
                 None,
                 Some(&mut checkpoints),
-                Some(&mut published),
+                Some(&mut published_checkpoints),
             )
             .expect("checkpointed admission");
         assert_eq!(incremental, batch);
@@ -947,20 +948,15 @@ mod tests {
                 |_| None,
                 (2, 2),
                 Some(checkpoints.last().unwrap().clone()),
-                Some(published.last().unwrap().clone()),
+                Some(published_checkpoints.last().unwrap().clone()),
                 None,
                 None,
             )
             .expect("a one-row suffix advances bounded publication");
+        let mut all_positions = positions.to_vec();
+        all_positions.push(next);
         let oracle = ProgressLedger::new()
-            .admit_monitor_window(
-                &binding,
-                assertion,
-                0,
-                &[positions.clone(), vec![next]].concat(),
-                |_| None,
-                (2, 2),
-            )
+            .admit_monitor_window(&binding, assertion, 0, &all_positions, |_| None, (2, 2))
             .expect("the full retained-window oracle admits");
         assert_eq!(advanced, oracle);
         assert_eq!(
