@@ -4565,7 +4565,17 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     use fsl_replay::spine::NativeRunResultError;
     use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
     match error {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
+        AnalyzeDocumentError::Refused(refusal) => match *refusal {
+            fsl_analyze::analyze::AnalyzeRefusal::Emission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ) if matches!(
+                refusal.as_ref(),
+                fsl_package::EmitRefusal::Cancelled { .. }
+            ) => RunCause::AnalyzeEmission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ),
+            refusal => RunCause::AnalyzeRefused(Box::new(refusal)),
+        },
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::OutcomeRead(error) => {
             RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Outcome(error))

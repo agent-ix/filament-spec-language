@@ -1645,7 +1645,14 @@ pub enum RunCause {
         locus: Option<fsl_semantics::check::SourceUseLocus>,
     },
     /// A kernel stop while emitting a provider-routed monitor package.
-    #[error("monitor emission stopped: {stop:?}")]
+    #[error(
+        "monitor package emission {}",
+        if matches!(.stop, filament_exact::Stop::Cancelled { .. }) {
+            "cancelled"
+        } else {
+            "stopped"
+        }
+    )]
     MonitorEmissionStop {
         /// The emitter's stop, including requested cancellation.
         stop: filament_exact::Stop,
@@ -2664,13 +2671,14 @@ impl RunError {
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 let last_stage = (!matches!(stop, filament_exact::Stop::Cancelled { .. }))
                     .then_some(fsl_replay::OutcomeStage::S4);
+                let message = if matches!(stop, filament_exact::Stop::Cancelled { .. }) {
+                    "monitor package emission cancelled"
+                } else {
+                    "monitor package emission stopped"
+                };
                 OutcomeDocument::new(operation, last_stage, self.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.outcome_message(),
-                    ),
+                    OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
+                        .with_details(Some(kernel_stop_details(stop))),
                 ])
             }
             RunCause::SynthesisSnapshot { file, record } => {
@@ -2895,6 +2903,22 @@ impl RunError {
                     .with_details(details),
                 ])
             }
+            RunCause::AnalyzeEmission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => {
+                let stop = filament_exact::Stop::Cancelled { cause: *cause };
+                let (code, catalog_cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(catalog_cause),
+                        code.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(kernel_stop_details(&stop))),
+                ])
+            }
             RunCause::Io { .. }
             | RunCause::Json(_)
             | RunCause::ClauseRequest { .. }
@@ -2923,9 +2947,9 @@ impl RunError {
             | RunCause::UnknownExtensionCapability(_)
             | RunCause::CompleteRunSelection(_)
             | RunCause::AnalyzeRequest { .. }
+            | RunCause::AnalyzeEmission(_)
             | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
-            | RunCause::AnalyzeEmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
             | RunCause::ReplayRequest(_)

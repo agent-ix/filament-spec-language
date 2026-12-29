@@ -512,6 +512,9 @@ impl CompositionFront for Context<'_> {
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
                 Err(Unavailable::Stopped(stop.into()))
             }
+            Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => Err(
+                Unavailable::Stopped(filament_exact::Stop::Cancelled { cause }.into()),
+            ),
             Err(crate::provider::NotAdmitted::Other(refusal)) => Err(Unavailable::Emission(
                 GraphUnavailable::of_not_admitted(refusal),
             )),

@@ -6315,6 +6315,12 @@ fn with_settlement<'a, R>(
         (Err(crate::provider::NotAdmitted::Stopped(stop)), _) => {
             return Err(analysis_failure(exec, stop.into_stage()));
         }
+        (Err(crate::provider::NotAdmitted::EmitterCancelled(cause)), _) => {
+            return Err(analysis_failure(
+                exec,
+                fsl_foundation::diagnostic::StageFailure::Cancelled(cause),
+            ));
+        }
         read => read,
     };
     // Reduction admission and later settlement share the original prepared

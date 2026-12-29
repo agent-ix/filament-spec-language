@@ -2622,6 +2622,8 @@ fn command_monitor_provider_item_emission_limit_is_preserved() {
     assert_eq!(envelope["details"]["setting"], "emit.use_location_storage");
     assert_eq!(envelope["details"]["bound"], "0");
     assert_eq!(envelope["details"]["actual"], "64");
+    let expected_locus = json!({"kind": "root", "index": 0});
+    assert_eq!(envelope["details"]["locus"], expected_locus);
     let projected_outcome = projected.outcome_document();
     assert_eq!(
         projected_outcome.last_stage(),
@@ -2676,11 +2678,25 @@ fn command_monitor_provider_item_emission_stop_stages() {
         },
         fsl_command::Sources::default(),
     );
-    assert_eq!(stop.value().unwrap()["stage"], "emit");
+    let envelope = stop.value().unwrap();
+    assert_eq!(envelope["stage"], "emit");
+    assert_eq!(envelope["message"], "monitor package emission stopped");
+    assert_eq!(envelope["details"]["setting"], "evaluation.live_occurrences");
+    assert_eq!(envelope["details"]["bound"], "0");
+    assert_eq!(envelope["details"]["needed"], json!({"kind": "exact", "amount": "1"}));
     assert_eq!(
         stop.outcome_document().last_stage(),
         Some(fsl_replay::OutcomeStage::S4)
     );
+    let stop_details: Value = serde_json::to_value(
+        stop.outcome_document().diagnostics()[0]
+            .details()
+            .expect("kernel-stop outcome details"),
+    )
+    .expect("details serialize");
+    assert_eq!(stop_details["setting"], envelope["details"]["setting"]);
+    assert_eq!(stop_details["bound"], envelope["details"]["bound"]);
+    assert_eq!(stop_details["needed"], envelope["details"]["needed"]);
 
     let cancelled = RunError::new(
         fsl_replay::Operation::Monitor,
@@ -2691,7 +2707,9 @@ fn command_monitor_provider_item_emission_stop_stages() {
         },
         fsl_command::Sources::default(),
     );
-    assert_eq!(cancelled.value().unwrap()["stage"], "emit");
+    let cancelled_envelope = cancelled.value().unwrap();
+    assert_eq!(cancelled_envelope["stage"], "emit");
+    assert_eq!(cancelled_envelope["message"], "monitor package emission cancelled");
     assert_eq!(cancelled.outcome_document().last_stage(), None);
 }
 

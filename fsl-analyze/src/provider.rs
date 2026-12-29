@@ -3695,9 +3695,41 @@ pub(crate) enum NotAdmitted {
     Refused(fsl_package::PackageAdmissionRefusal),
     /// A bound, the caller's cancel or the host stopped the strict read.
     Stopped(ReadStop),
+    /// The package emitter's cancellation, kept distinct from a later strict
+    /// read or analysis stop so its originating stage can be projected.
+    EmitterCancelled(filament_exact::CancelCause),
     /// The package did not emit, or the read failed for a reason that is no
     /// admission refusal: the emitter's own refusal when it named one.
     Other(Option<Box<fsl_package_base::EmitRefusal>>),
+}
+
+#[implements("FR-531-AC-68")]
+fn not_admitted_emission(refusal: fsl_package_base::EmitRefusal) -> NotAdmitted {
+    match refusal {
+        fsl_package_base::EmitRefusal::Cancelled { cause } => {
+            NotAdmitted::EmitterCancelled(cause)
+        }
+        refusal => NotAdmitted::Other(Some(Box::new(refusal))),
+    }
+}
+
+#[cfg(test)]
+mod emitter_cancellation_tests {
+    use super::{not_admitted_emission, NotAdmitted};
+    use filament_exact::CancelCause;
+    use fsl_package_base::EmitRefusal;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-68")]
+    fn source_emitter_cancellation_keeps_its_acquisition_marker() {
+        assert!(matches!(
+            not_admitted_emission(EmitRefusal::Cancelled {
+                cause: CancelCause::Requested,
+            }),
+            NotAdmitted::EmitterCancelled(CancelCause::Requested)
+        ));
+    }
 }
 
 /// What stopped the strict read of a package.
@@ -3793,7 +3825,7 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
 
 /// Read the source acquisition once, retaining its canonical graph if only
 /// configured temporal clock selections prevent emission from completing.
-#[implements("FR-940-AC-21", "FR-621-AC-31")]
+#[implements("FR-940-AC-21", "FR-621-AC-31", "FR-531-AC-68")]
 pub(crate) fn read_package_with_graph<'p>(
     package: &'p CheckedPackage,
     packages: &ModelPackageInput,
@@ -3816,18 +3848,8 @@ pub(crate) fn read_package_with_graph<'p>(
                 Some(graph),
             );
         }
-        fsl_package_base::AnalysisEmission::Refused(fsl_package_base::EmitRefusal::Cancelled {
-            cause,
-        }) => {
-            return (
-                Err(NotAdmitted::Stopped(ReadStop::new(Stop::Cancelled {
-                    cause,
-                }))),
-                None,
-            );
-        }
         fsl_package_base::AnalysisEmission::Refused(refusal) => {
-            return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);
+            return (Err(not_admitted_emission(refusal)), None);
         }
     };
     let read = fsl_package::read_evaluation_emission_under(
@@ -4035,6 +4057,10 @@ pub(crate) fn settle_items(
                                 // not emit.
                                 let stop = match failure {
                                     NotAdmitted::Stopped(stop) => Some(stop),
+                                    NotAdmitted::EmitterCancelled(cause) => Some(emission_stop(
+                                        exec,
+                                        filament_exact::Stop::Cancelled { cause },
+                                    )),
                                     NotAdmitted::Other(Some(refusal)) => match *refusal {
                                         fsl_package_base::EmitRefusal::Stopped(stop) => {
                                             Some(emission_stop(exec, *stop))

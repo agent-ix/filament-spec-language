@@ -2247,6 +2247,11 @@ impl DocumentGraphs {
                 Err(AnalyzeRefusal::Package(refusal))
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
+            Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => {
+                Err(AnalyzeRefusal::Emission(GraphUnavailable::EmitRefused(Box::new(
+                    fsl_package::EmitRefusal::Cancelled { cause },
+                ))))
+            }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
                 None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(

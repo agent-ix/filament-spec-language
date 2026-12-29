@@ -797,7 +797,7 @@ fn monitor_emission_cause(refusal: fsl_package::EmitRefusal) -> RunCause {
 
 /// Give monitor emission refusals their emission-stage projection while
 /// retaining every non-emission failure from item settlement unchanged.
-#[implements("FR-644-AC-8")]
+#[implements("FR-286-AC-20", "FR-644-AC-8")]
 fn monitor_settlement_cause(cause: RunCause) -> RunCause {
     match cause {
         RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal)) => {
@@ -1985,6 +1985,39 @@ mod tests {
                 Some(super::cancel_cause(cause))
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-286-AC-20", "FR-644-AC-8")]
+    fn source_emitter_cancellation_maps_to_emit_without_remapping_analysis_stops() {
+        use filament_exact::{CancelCause, Stop};
+        use fsl_analyze::analyze::GraphUnavailable;
+        use fsl_package::EmitRefusal;
+        use super::{monitor_settlement_cause, RunCause};
+
+        let emitter = RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(
+            EmitRefusal::Cancelled {
+                cause: CancelCause::Requested,
+            },
+        )));
+        assert!(matches!(
+            monitor_settlement_cause(emitter),
+            RunCause::MonitorEmissionStop {
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                }
+            }
+        ));
+
+        let analysis = RunCause::NativeStop(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        });
+        assert!(matches!(
+            monitor_settlement_cause(analysis),
+            RunCause::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })
+        ));
     }
 
     #[trace("TC-769", "FR-285-AC-2")]

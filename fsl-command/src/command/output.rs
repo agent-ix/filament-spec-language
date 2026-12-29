@@ -774,6 +774,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 ("identity".to_owned(), serde_json::json!(refusal.identity)),
             ])),
         ),
+        RunCause::AnalyzeEmission(
+            fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+        ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => (
+            types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(
+                &filament_exact::Stop::Cancelled { cause: *cause },
+            )),
+        ),
         RunCause::CallSite(_) | RunCause::ModelPackageInput(_) => (
             types::Stage::Spine(fsl_replay::spine::SpineStage::Intake),
             types::Details::Empty {},
