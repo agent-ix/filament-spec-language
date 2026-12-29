@@ -35,6 +35,11 @@ pub use self::reader::{with_reader_runtime, ReaderInput};
 pub use self::reader_lowering::lower_reader_function;
 pub use self::runtime::RuntimePlan;
 pub use crate::executor::Executor as RuntimeState;
+pub use fsl_foundation::native_pl3::native_call::{NativeCallCodec, NativeCallWireError};
+pub use fsl_foundation::native_pl3::result_owner::{
+    FamilyResultCategory, FamilyResultDefinition, FamilyResultOwner, FamilyResultRegistry,
+    NativeResultLeafAuthorities, NativeResultOwners, StaticNativeResultLeafAuthorities,
+};
 
 const VERSION: &str = "filament.aot-plan/v1";
 pub use fsl_foundation::native_pl3::framing;

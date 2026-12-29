@@ -439,7 +439,7 @@ impl std::fmt::Display for ObservationForm {
 pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {
     AdmissionRecord {
         catalog: CatalogCode::new(code.as_str(), cause),
-        fields: BTreeMap::new(),
+        fields: BTreeMap::new().into(),
         path: Vec::new(),
         kernel: None,
     }
@@ -2757,7 +2757,9 @@ fn limit_refusal(limit: &LimitExceeded) -> AdmissionFailure {
 fn limit_record(limit: &LimitExceeded) -> AdmissionRecord {
     let mut record = admission_record(Code::StageLimitExceeded, limit.kind().catalog_cause());
     if let Some(fields) = limit.catalog_fields() {
-        record.fields.extend(fields);
+        for (key, value) in fields {
+            record.fields.insert(key, value);
+        }
     }
     record
 }

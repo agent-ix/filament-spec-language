@@ -105,7 +105,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         if !self.package.checked().model_selections().contains(model) {
             return Ok(ObservationAdmission::Refused(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
-                fields: BTreeMap::new(),
+                fields: BTreeMap::new().into(),
                 path: Vec::new(),
                 kernel: None,
             }));

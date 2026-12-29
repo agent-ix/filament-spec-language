@@ -537,7 +537,7 @@ impl CatalogCoded for ProtocolClauseFrameRefusal {
     /// The record's own input path (`population`, and `object` or `field`
     /// where the finding names one).
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(self.record.fields.clone())
+        Some(self.record.fields.clone().into_iter().collect())
     }
 }
 

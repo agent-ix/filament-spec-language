@@ -670,6 +670,12 @@ pub fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWire, Out
 #[doc(hidden)]
 pub fn contradiction_wire(refusal: &ProgressRefusal) -> (TemporalWire, Outcome) {
     let contradiction = &refusal.contradiction;
+    let fields = refusal
+        .record
+        .fields
+        .iter()
+        .map(|(name, value)| (*name, value.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
     (
         TemporalWire::ProgressContradicted {
             dimension: dimension(contradiction.dimension),
@@ -680,7 +686,7 @@ pub fn contradiction_wire(refusal: &ProgressRefusal) -> (TemporalWire, Outcome) 
         Outcome::refused(
             refusal.record.catalog.code(),
             refusal.record.catalog.cause(),
-            Some(&refusal.record.fields),
+            Some(&fields),
         ),
     )
 }

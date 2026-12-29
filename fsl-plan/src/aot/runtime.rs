@@ -64,6 +64,11 @@ impl Authority<'_> {
 }
 
 impl<'g> RuntimePlan<'g> {
+    /// The admitted type environment used by the linked runtime.
+    pub fn types(&self) -> &TypeEnvironment {
+        self.authority.types()
+    }
+
     /// Decode one canonical argument against this package's admitted type authority.
     pub fn decode_value(
         &self,

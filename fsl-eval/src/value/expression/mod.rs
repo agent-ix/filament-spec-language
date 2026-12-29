@@ -221,7 +221,7 @@ pub(crate) fn unsupported_construct_failure(
         filament_eval::CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-                fields: std::collections::BTreeMap::from([("what", what.to_owned())]),
+                fields: std::collections::BTreeMap::from([("what", what.to_owned())]).into(),
                 path: Vec::new(),
                 kernel: None,
             },

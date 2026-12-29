@@ -297,6 +297,7 @@ fn raw_clock_data_refusal_keeps_its_typed_value_locus() {
         assert_eq!(
             record.fields,
             BTreeMap::from([("reason", "missing-route-neutral-place-identity".to_owned())])
+                .into()
         );
         assert_eq!(record.path, path);
     }

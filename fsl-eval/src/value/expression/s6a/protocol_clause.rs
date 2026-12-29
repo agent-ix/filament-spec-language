@@ -319,7 +319,7 @@ fn bound_refusal(record: &StopRecord) -> EvalOutcome<Value> {
         ProtocolClauseFrameRefusal {
             record: AdmissionRecord {
                 catalog: CatalogCode::new(Code::StageLimitExceeded.as_str(), "search-limit"),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },

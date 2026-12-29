@@ -952,7 +952,11 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
         }
         DiagnosticStop::Stopped(_) => true,
         DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionStepLimit(record) => {
-            transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
+            transition::generic_pair_valid_with_fields(
+                record.catalog,
+                !record.fields.is_empty(),
+                false,
+            )
         }
         DiagnosticStop::Budget(_)
         | DiagnosticStop::KernelRefused(_)
@@ -1014,7 +1018,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
             if record
                 .fields
                 .keys()
-                .any(|name| matches!(*name, "path" | "kernel")) =>
+                .any(|name| matches!(name, "path" | "kernel")) =>
         {
             return Err(DiagnosticWireError::DuplicateDetail)
         }
@@ -1513,7 +1517,7 @@ fn admission_bytes(record: &AdmissionRecord) -> u128 {
                 record
                     .fields
                     .iter()
-                    .map(|(&name, value)| (name, value.as_str())),
+                    .map(|(name, value)| (name, value.as_str())),
             ),
             |bytes, step| {
                 bytes

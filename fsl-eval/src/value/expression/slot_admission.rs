@@ -122,7 +122,7 @@ fn refused(reference: &ObjectReference, field: Option<&str>) -> CallFailure {
         CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "wrong-value-kind"),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },

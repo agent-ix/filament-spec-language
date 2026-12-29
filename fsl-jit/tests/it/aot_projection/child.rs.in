@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
+use filament_canonical::Node;
 use filament_eval::{FamilyOutcome, SessionLimits, StorageLimits};
 use filament_exact::{Bounds, Cancel, Outcome, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
@@ -15,7 +16,10 @@ use fsl_foundation::value_wire::encode_element;
 use fsl_foundation::QualifiedName;
 use fsl_package::V2ReadLimits;
 use fsl_plan::aot::framing::{self, FrameBudget, FrameError};
-use fsl_plan::aot::{with_embedded_function, EmbeddedAuthorities, EmbeddedFunction};
+use fsl_plan::aot::{
+    with_embedded_function, EmbeddedAuthorities, EmbeddedFunction, FamilyResultOwner,
+    FamilyResultRegistry, NativeCallCodec, NativeResultOwners, StaticNativeResultLeafAuthorities,
+};
 use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -76,6 +80,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         wire,
         |runtime, binding| {
+            let family = FamilyResultOwner::new(
+                FamilyResultRegistry::new(&[])
+                    .map_err(|_| io::Error::other("fixture family registry"))?,
+                &bounds,
+                &storage,
+                runtime.types(),
+            );
+            let leaves = StaticNativeResultLeafAuthorities::new(&[], &[], &[], &[])
+                .map_err(|_| io::Error::other("fixture native leaf registry"))?;
+            let owners = NativeResultOwners::new(leaves, family);
+            let codec = NativeCallCodec::new(&owners, wire);
             if verify {
                 let request = fs::read("request.bin")?;
                 let expected = fs::read("expected.json")?;
@@ -92,31 +107,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if !output.status.success() {
                     return Err(io::Error::other("generated child failed").into());
                 }
-                let result = framing::read_response::<String, (u64, u64)>(
+                let retained = codec.receive(
                     &mut output.stdout.as_slice(),
                     &mut FrameBudget::new(4096, 8192),
                     REQUEST_ID,
                     binding,
                 )?;
-                if result.outcome.as_bytes() != expected.as_slice() {
+                let evaluation = retained
+                    .as_result()
+                    .as_ref()
+                    .map_err(|_| io::Error::other("generated child returned a call failure"))?;
+                let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome
+                else {
+                    return Err(io::Error::other("generated child result did not complete").into());
+                };
+                let result = encode_element(value, &wire)
+                    .map_err(|_| io::Error::other("generated child result encoding"))?;
+                if result.get().as_bytes() != expected.as_slice() {
                     return Err(io::Error::other("generated child differs from interpreter").into());
                 }
                 println!("generated Rust child matched the interpreter");
                 return Ok(());
             }
-            framing::serve(
+            codec.serve(
                 &mut io::stdin().lock(),
                 &mut io::stdout().lock(),
                 &mut FrameBudget::new(4096, 8192),
                 binding,
-                |kind, request: framing::Request<Vec<String>, u64, ()>| {
+                |kind, inputs, limits, state| -> Result<_, FrameError> {
                     if kind != framing::Kind::Call {
                         return Err(FrameError::Identity);
                     }
-                    let values = request
-                        .inputs
-                        .iter()
+                    let Node::Array(arguments) = inputs.node() else {
+                        return Err(FrameError::Identity);
+                    };
+                    let Node::Number(live_occurrences) = limits.node() else {
+                        return Err(FrameError::Identity);
+                    };
+                    let live_occurrences = live_occurrences
+                        .text()
+                        .parse::<u64>()
+                        .map_err(|_| FrameError::Identity)?;
+                    if !matches!(state.node(), Node::Null) {
+                        return Err(FrameError::Identity);
+                    }
+                    let values = arguments
                         .map(|value| {
+                            let Node::String(value) = value.node() else {
+                                return Err(FrameError::Identity);
+                            };
                             runtime
                                 .decode_value(value, wire)
                                 .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
@@ -136,38 +175,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         StorageBudget::new(StorageClass::Builder, 1 << 25),
                     )
                     .map_err(|_| FrameError::UnsupportedLeaf("fixture supplied state"))?;
-                    let evaluation = runtime
-                        .call_function(
-                            0,
-                            PreparedCall {
-                                entry: &function,
-                                arguments: &values,
-                                environment: &environment,
-                                limits: &CallLimits {
-                                    session: SessionLimits {
-                                        live_occurrences: request.limits,
-                                        ..SessionLimits::default()
-                                    },
+                    let result = runtime.call_function(
+                        0,
+                        PreparedCall {
+                            entry: &function,
+                            arguments: &values,
+                            environment: &environment,
+                            limits: &CallLimits {
+                                session: SessionLimits {
+                                    live_occurrences,
+                                    ..SessionLimits::default()
                                 },
-                                ctx: &mut context,
-                                run: &mut supplied,
-                                cancel: &cancel,
                             },
-                            body::compiled_body,
-                        )
-                        .map_err(|_| FrameError::UnsupportedLeaf("fixture call failure"))?;
-                    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome
-                    else {
-                        return Err(FrameError::UnsupportedLeaf("fixture outcome"));
-                    };
-                    if !evaluation.losses.is_empty() || evaluation.stop.is_some() {
-                        return Err(FrameError::UnsupportedLeaf("fixture loss or stop"));
-                    }
-                    let encoded = encode_element(&value, &wire)
-                        .map_err(|_| FrameError::UnsupportedLeaf("fixture exact result"))?;
+                            ctx: &mut context,
+                            run: &mut supplied,
+                            cancel: &cancel,
+                        },
+                        body::compiled_body,
+                    );
                     let usage_diagnostics =
                         (supplied.admission_spent(), supplied.conversion_spent());
-                    Ok((encoded.get().to_owned(), usage_diagnostics))
+                    Ok((result, usage_diagnostics))
                 },
             )?;
             Ok(())

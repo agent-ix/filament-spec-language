@@ -7425,7 +7425,8 @@ fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
                 fields: std::collections::BTreeMap::from([(
                     "requested",
                     requested_bytes.to_string(),
-                )]),
+                )])
+                .into(),
                 path: Vec::new(),
                 kernel: None,
             }))
@@ -7438,7 +7439,7 @@ fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
         }
         ExpansionFailure::Fault(code) => AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
             catalog: code,
-            fields: std::collections::BTreeMap::new(),
+            fields: std::collections::BTreeMap::new().into(),
             path: Vec::new(),
             kernel: None,
         })),

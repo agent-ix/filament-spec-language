@@ -69,7 +69,7 @@ engine-probe = []
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-eval-kernel = { path = "../fsl-eval-kernel", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f2501972f39624969eca076385c8642df8ddaeef" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "94818e56077d0540747dff494dcd09e602b1c92f" }
 tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the
 # declaration discriminants through layer 3 (FR-062-AC-6, ADR-011 section 6.1).
