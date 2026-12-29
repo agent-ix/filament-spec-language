@@ -2107,6 +2107,7 @@ fn shared_verdicts(
                 &mut host,
             )
             .map_err(|error| host.failure("reused discrete evaluation", error))?;
+            let reused_elapsed_us = started.elapsed().as_micros();
             if reused.stopped_at.is_some()
                 || reused.completed.len() != batch.completed.len()
                 || reused
@@ -2119,7 +2120,7 @@ fn shared_verdicts(
                     "a reused discrete evaluation matches the cold batch".to_owned(),
                 ));
             }
-            reused_evaluation_us.push(started.elapsed().as_micros());
+            reused_evaluation_us.push(reused_elapsed_us);
             reused_work_units = host.work_by_phase[2];
             reused_cancel_polls = host.polls_by_phase[2];
         }

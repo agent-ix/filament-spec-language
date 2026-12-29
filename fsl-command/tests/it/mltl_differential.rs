@@ -205,7 +205,10 @@ fn the_pre_origin_reading_is_one_reading() {
 /// the lowering route builds an `ObservedValuation` by seeking each active
 /// position separately, then evaluates all anchors in one prepared TL batch.
 /// The timing table therefore records the cost of that all-activation
-/// cross-check request, while the opt-in phase profile isolates TL work.
+/// cross-check request, while the opt-in phase profile isolates TL work. When
+/// `FSL_TL_PROFILE` is set, each prepared request also performs five verified
+/// warm TL evaluations, so those profiled end-to-end rows are not the ordinary
+/// cross-check overhead.
 #[test]
 #[ignore = "manual end-to-end performance evidence"]
 #[trace("FR-044-AC-10")]
