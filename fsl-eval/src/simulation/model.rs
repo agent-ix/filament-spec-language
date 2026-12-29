@@ -1749,6 +1749,12 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
+    /// Conservative scratch required to retain a cursor for one packed parent,
+    /// including its provider-owned parent backing and boxed cursor allocation.
+    fn candidate_cursor_setup_scratch_bytes(&self, _parent_bytes: u64) -> Option<u64> {
+        None
+    }
+
     /// Visit accepted packed successors in one parent's canonical order.
     /// The visitor completes before the provider evaluates a later candidate.
     /// `None` means the provider has no live streaming capability.
@@ -2883,19 +2889,14 @@ impl<'a> ModelSystem<'a> {
         &'cursor self,
         parent_ordinal: native_ir::NativeParentOrdinal,
         global_base: native_ir::NativeRowOrdinal,
-        parent: NativeExpansionParent<'_>,
         preflight: &NativeParentPreflight,
         ctx: &'cursor mut EvalContext<'_>,
     ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
-        let parent_bytes = match &parent {
-            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
-            NativeExpansionParent::State(_) => self
-                .packed_layout(ctx)
-                .ok()??
-                .logical_byte_len()
-                .saturating_mul(2) as u64,
-        };
-        if preflight.parent != parent_ordinal || preflight.pinned_parent_bytes != parent_bytes {
+        let kernel = self.native_successors.get()?;
+        if preflight.parent_ordinal() != parent_ordinal
+            || preflight.global_base() != global_base
+            || !preflight.matches_kernel(kernel)
+        {
             return Some(Err(NativeExpansionError::Provider(
                 NativeExpansionProviderStop {
                     ordinal: NativeExpansionOrdinal(0),
@@ -2903,12 +2904,18 @@ impl<'a> ModelSystem<'a> {
                 },
             )));
         }
-        let provider = self
-            .native_successors
-            .get()?
-            .candidate_cursor(self, parent, ctx)?;
+        let provider = self.native_successors.get()?.candidate_cursor(
+            self,
+            NativeExpansionParent::Packed(preflight.pinned_parent()),
+            ctx,
+        )?;
         Some(provider.map(|cursor| {
-            NativeExpansionCursor::new(cursor, parent_ordinal, global_base, parent_bytes)
+            NativeExpansionCursor::new(
+                cursor,
+                parent_ordinal,
+                global_base,
+                preflight.pinned_parent_len(),
+            )
         }))
     }
 
@@ -2923,20 +2930,15 @@ impl<'a> ModelSystem<'a> {
         &'cursor self,
         parent_ordinal: native_ir::NativeParentOrdinal,
         global_base: native_ir::NativeRowOrdinal,
-        parent: NativeExpansionParent<'_>,
         preflight: &NativeParentPreflight,
         ctx: &'cursor mut EvalContext<'_>,
         observer: &'cursor mut dyn native_ir::NativeCandidatePhaseObserver,
     ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
-        let parent_bytes = match &parent {
-            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
-            NativeExpansionParent::State(_) => self
-                .packed_layout(ctx)
-                .ok()??
-                .logical_byte_len()
-                .saturating_mul(2) as u64,
-        };
-        if preflight.parent != parent_ordinal || preflight.pinned_parent_bytes != parent_bytes {
+        let kernel = self.native_successors.get()?;
+        if preflight.parent_ordinal() != parent_ordinal
+            || preflight.global_base() != global_base
+            || !preflight.matches_kernel(kernel)
+        {
             return Some(Err(NativeExpansionError::Provider(
                 NativeExpansionProviderStop {
                     ordinal: NativeExpansionOrdinal(0),
@@ -2949,14 +2951,19 @@ impl<'a> ModelSystem<'a> {
             .get()?
             .candidate_cursor_with_observer(
                 self,
-                parent,
+                NativeExpansionParent::Packed(preflight.pinned_parent()),
                 ctx,
                 parent_ordinal,
                 global_base,
                 observer,
             )?;
         Some(provider.map(|cursor| {
-            NativeExpansionCursor::new(cursor, parent_ordinal, global_base, parent_bytes)
+            NativeExpansionCursor::new(
+                cursor,
+                parent_ordinal,
+                global_base,
+                preflight.pinned_parent_len(),
+            )
         }))
     }
 
@@ -2986,15 +2993,15 @@ impl<'a> ModelSystem<'a> {
     ) -> Option<Result<NativeParentPreflightResult, NativeExpansionRangeStop>> {
         let kernel = self.native_successors.get()?;
         let (required_output_bytes, invariant_scratch_bytes) = kernel.invariant_outcome_bounds()?;
-        let parent_bytes = match &parent {
-            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
+        let (logical_parent_bytes, owner_row_bytes, snapshot_copy_bytes) = match &parent {
+            NativeExpansionParent::Packed(bytes) => (bytes.len() as u64, bytes.len() as u64, 0),
             NativeExpansionParent::State(_) => match self.packed_layout(ctx) {
-                Ok(Some(layout)) => {
-                    // Packing owns a row and the prepared provider then retains
-                    // an Arc copy; both are live at cursor construction.
-                    (layout.logical_byte_len() as u64).saturating_mul(2)
-                }
-                Ok(None) => 0,
+                Ok(Some(layout)) => (
+                    layout.logical_byte_len() as u64,
+                    layout.packed_row_bytes() as u64,
+                    layout.logical_byte_len() as u64,
+                ),
+                Ok(None) => return None,
                 Err(failure) => {
                     return Some(Err(native_expansion::range_stop(
                         parent_ordinal,
@@ -3007,14 +3014,75 @@ impl<'a> ModelSystem<'a> {
                 }
             },
         };
-        let required_scratch_bytes = invariant_scratch_bytes.saturating_add(parent_bytes);
+        let cursor_setup_bytes =
+            kernel.candidate_cursor_setup_scratch_bytes(logical_parent_bytes)?;
+        let pinned_arc_header_bytes = (3 * std::mem::size_of::<usize>()) as u64;
+        let required_scratch_bytes = invariant_scratch_bytes
+            .checked_add(owner_row_bytes)?
+            .checked_add(logical_parent_bytes)?
+            .checked_add(pinned_arc_header_bytes)?
+            .checked_add(snapshot_copy_bytes)?
+            .checked_add(cursor_setup_bytes)?;
         if required_output_bytes > max_output_bytes || required_scratch_bytes > max_scratch_bytes {
             return Some(Ok(NativeParentPreflightResult::Paused {
                 required_output_bytes,
                 required_scratch_bytes,
             }));
         }
-        let findings = match kernel.invariant_outcomes(self, parent, ctx)? {
+        let pinned_parent: std::sync::Arc<[u8]> = match parent {
+            NativeExpansionParent::Packed(bytes) => std::sync::Arc::from(bytes),
+            NativeExpansionParent::State(state) => {
+                let packed = match self.pack_state(state, ctx) {
+                    Ok(Some(packed)) => packed,
+                    Ok(None) => return None,
+                    Err(failure) => {
+                        return Some(Err(native_expansion::range_stop(
+                            parent_ordinal,
+                            global_base.0,
+                            NativeExpansionError::Semantic(NativeExpansionStop {
+                                ordinal: NativeExpansionOrdinal(0),
+                                failure,
+                            }),
+                        )));
+                    }
+                };
+                let mut snapshot = Vec::new();
+                if snapshot
+                    .try_reserve_exact(logical_parent_bytes as usize)
+                    .is_err()
+                {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure: NativeKernelProviderFailure::Allocation,
+                        }),
+                    )));
+                }
+                let copied = packed.with_row_bytes(|row| {
+                    snapshot.extend_from_slice(&row[..logical_parent_bytes as usize]);
+                });
+                if copied.is_err() {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Semantic(NativeExpansionStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure: ExpansionFailure::allocation(
+                                logical_parent_bytes.min(usize::MAX as u64) as usize,
+                            ),
+                        }),
+                    )));
+                }
+                std::sync::Arc::from(snapshot)
+            }
+        };
+        let findings = match kernel.invariant_outcomes(
+            self,
+            NativeExpansionParent::Packed(&pinned_parent),
+            ctx,
+        )? {
             Ok(findings) => findings,
             Err(error) => {
                 return Some(Err(native_expansion::range_stop(
@@ -3034,7 +3102,11 @@ impl<'a> ModelSystem<'a> {
             .capacity()
             .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>())
             as u64)
-            .saturating_add(parent_bytes);
+            .saturating_add(owner_row_bytes)
+            .saturating_add(logical_parent_bytes)
+            .saturating_add(pinned_arc_header_bytes)
+            .saturating_add(snapshot_copy_bytes)
+            .saturating_add(cursor_setup_bytes);
         if output_bytes > required_output_bytes || scratch_bytes > required_scratch_bytes {
             return Some(Err(native_expansion::range_stop(
                 parent_ordinal,
@@ -3046,9 +3118,11 @@ impl<'a> ModelSystem<'a> {
             )));
         }
         Some(Ok(NativeParentPreflightResult::Ready(
-            native_expansion::NativeParentPreflight::new(
+            native_expansion::NativeParentPreflight::new_bound(
                 parent_ordinal,
-                parent_bytes,
+                global_base,
+                pinned_parent,
+                kernel.clone(),
                 findings.outcomes,
                 output_bytes,
                 scratch_bytes,

@@ -85,6 +85,17 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         true
     }
 
+    fn candidate_cursor_setup_scratch_bytes(&self, parent_bytes: u64) -> Option<u64> {
+        // The session already owns its immutable parent snapshot. Cursor
+        // startup makes one provider-owned predecessor copy and boxes the
+        // retained cursor; account both before either allocation occurs.
+        let parent_copies = parent_bytes;
+        let cursor =
+            u64::try_from(std::mem::size_of::<PreparedCandidateCursor<'_, '_, '_>>()).ok()?;
+        let arc_headers = u64::try_from(3 * std::mem::size_of::<usize>()).ok()?;
+        parent_copies.checked_add(cursor)?.checked_add(arc_headers)
+    }
+
     fn invariant_outcome_bounds(&self) -> Option<(u64, u64)> {
         let rows = u64::try_from(self.invariant_order.len())
             .ok()?
