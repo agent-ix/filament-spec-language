@@ -1395,7 +1395,13 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         ),
     ];
     for (name, body, decisive_basis) in cases {
-        let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
+        let package = orders_package_with_population_bound_and_functions(
+            body,
+            &["Pump", "Tank"],
+            2,
+            "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n",
+        )
+        .0;
         let clause = crate::common::name("TankLevel");
         let prepared = Jit
             .prepare(
