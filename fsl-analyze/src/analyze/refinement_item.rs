@@ -22,12 +22,15 @@ use fsl_engine_explicit::model_check::refinement_protocol::subject::{
 };
 use fsl_engine_kernel::model_check::refinement_kernel::subject::RefinementSystems;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay::{
-    settle_refinement, settle_refinement_refusal, AbstractInitial, RefinementReplayRequest,
+    settle_refinement_native_safety_finding, settle_refinement_refusal,
+    settle_refinement_with_evidence_mode, settle_refinement_without_finding,
+    AbstractInitial, LivenessHalf, ModelCheckOutcome, RefinementReplayRequest, SafetyOutcome,
     RefinementTraceSettlement, SimulationCertificateRequest,
 };
 use fsl_replay_base::refinement::read::vocabulary::{RefinementMemberView, RefinementRead};
@@ -39,7 +42,8 @@ use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
+use crate::model_check::RefinementCheckRequest;
+use fsl_engine_explicit::model_check::check_refinement_projecting;
 
 mod package;
 pub use package::read_package_refinement;
@@ -71,6 +75,7 @@ pub(super) fn refinement_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
@@ -119,6 +124,7 @@ pub(super) fn refinement_item<'a>(
                         package,
                         claim: &output_claim,
                         binding: &binding,
+                        evidence_mode,
                     },
                     &concrete,
                     abstract_initial,
@@ -140,6 +146,7 @@ struct RefinementTarget<'a> {
     package: &'a dyn fsl_replay::RefinementWorld,
     claim: &'a OccurrenceKey,
     binding: &'a SubjectBinding<'a>,
+    evidence_mode: EvidenceMode,
 }
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
@@ -168,6 +175,7 @@ fn run(
         package,
         claim,
         binding,
+        evidence_mode,
     } = target;
     let search = limits.effective_model_check_search();
     let retained = limits.engines.item_budget(cancel);
@@ -190,17 +198,6 @@ fn run(
         Ok(())
     });
     let report = (|| {
-        let proof_bounds = form
-            .proof_bounds
-            .iter()
-            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-            .collect::<Result<Vec<_>, _>>();
-        let proof_bounds = match proof_bounds {
-            Ok(bounds) => bounds,
-            Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
-            }
-        };
         let concrete_protocol_binding = if let Some(selected) = &form.protocol {
             let (Some(definition), Some(over)) = (
                 concrete.input.protocol_definition(&selected.protocol),
@@ -239,7 +236,8 @@ fn run(
             Ok(proof_bounds) => proof_bounds,
             Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
         };
-        let checked = check_refinement_with_accounting(
+        let mut native_projection = None;
+        let checked = check_refinement_projecting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
                 spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -256,6 +254,17 @@ fn run(
                 limits: form.limits,
                 retained: Some(&retained),
             },
+            evidence_mode,
+            |concrete, abstract_system, payload, mapped, exec| {
+                native_projection = Some(
+                    counterexample_steps(refinement, abstract_system, mapped, exec).map(|steps| {
+                        let output = super::reference_output::refinement_for_systems(
+                            concrete, abstract_system, payload, Some(&steps), Some(claim), exec,
+                        );
+                        (steps, output)
+                    }),
+                );
+            },
             limits.engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
@@ -271,6 +280,44 @@ fn run(
             }
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
         };
+        if let Some(projection) = native_projection {
+            let (steps, output) = match projection {
+                Ok(projected) => projected,
+                Err(refusal) => {
+                    return Ok(EngineReport::Refused(model_settlement_refusal(
+                        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)),
+                    )?));
+                }
+            };
+            let Some(settled) = settle_refinement_native_safety_finding(outcome, &form.limits)
+            else {
+                return Ok(EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN)));
+            };
+            super::accounting::update(&mut accounting, |core| {
+                super::settlement::accounting::model_parameters(core, &settled.record, output_owner, &exec)
+            });
+            return Ok(match output {
+                Ok(output) => EngineReport::Refinement(Box::new(settled.record), Some(steps), output, None),
+                Err(cause) => EngineReport::Refused(*cause),
+            });
+        }
+        let has_finding = matches!(&outcome.safety, SafetyOutcome::Violated { .. })
+            || matches!(
+                &outcome.liveness,
+                Some(LivenessHalf::Checked(ModelCheckOutcome::Violated { .. }))
+            );
+        if !evidence_mode.is_checked() && !has_finding {
+            let settled = match settle_refinement_without_finding(
+                outcome, &form.limits, output_owner, &mut exec,
+            ) {
+                Ok(settled) => settled,
+                Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
+            };
+            super::accounting::update(&mut accounting, |core| {
+                super::settlement::accounting::model_parameters(core, &settled.record, output_owner, &exec)
+            });
+            return Ok(EngineReport::Refinement(Box::new(settled.record), None, None, None));
+        }
         // The checker reads the concrete subject's model input from its package.
         let proof_bounds = form
             .proof_bounds
@@ -303,11 +350,13 @@ fn run(
             limits: form.limits,
             retained: Some(&retained),
         };
-        // FR-630 "Outputs": the replay that reproduces a counterexample gives
-        // the abstract image of each of its positions.
+        // FR-630's per-position abstract image is currently provided by the
+        // trace projection for both ordinary and independently checked findings.
         let mut steps = None;
         let mut output = Ok(None);
-        let settled = match settle_refinement(outcome, &replay_request, output_owner, &mut exec) {
+        let settled = match settle_refinement_with_evidence_mode(
+            outcome, &replay_request, evidence_mode, output_owner, &mut exec,
+        ) {
             Ok(settled) => settled,
             Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
         };
@@ -321,7 +370,7 @@ fn run(
                 let visit =
                     |systems: RefinementSystems<'_>,
                      exec: &mut fsl_eval::context::EvalContext<'_>| {
-                    steps = Some(counterexample_steps(refinement, &systems, mapped, exec)?);
+                    steps = Some(counterexample_steps(refinement, &systems.abstract_system, mapped, exec)?);
                     output = super::reference_output::refinement(
                         &systems,
                         payload,
@@ -368,7 +417,7 @@ fn run(
                 Box::new(settled.record),
                 steps,
                 output,
-                settled.replay_settlement,
+                if evidence_mode.is_checked() { settled.replay_settlement } else { None },
             ),
             Err(cause) => EngineReport::Refused(*cause),
         })
@@ -384,7 +433,7 @@ fn run(
 #[implements("FR-630-AC-1")]
 fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
-    systems: &RefinementSystems<'_>,
+    abstract_system: &ModelSystem<'_>,
     mapped: &[ModelState],
     exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value, fsl_replay::ReplayRefusal> {
@@ -394,8 +443,7 @@ fn counterexample_steps(
         .iter()
         .enumerate()
         .map(|(position, state)| {
-            let (_, key) = systems
-                .abstract_system
+            let (_, key) = abstract_system
                 .state_key_of(state, exec)
                 .map_err(|error| match error {
                     fsl_eval::simulation::StateKeyError::Stopped(stop) => {
@@ -615,7 +663,7 @@ impl<'a> PackageRefinementSubject<'a> {
     }
 
     #[implements("FR-1030-AC-13")]
-    pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+    pub(super) fn item(self, index: RequestIndex, evidence_mode: EvidenceMode) -> AnalyzeItem<'a> {
         let claim = self.claim.clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -646,6 +694,7 @@ impl<'a> PackageRefinementSubject<'a> {
                         package: self.input,
                         claim: &self.claim,
                         binding: &self.binding,
+                        evidence_mode,
                     },
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),

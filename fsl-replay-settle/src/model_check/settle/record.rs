@@ -200,7 +200,7 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
             )
     }
 
-    pub(super) fn with_finding(mut self, finding: Option<Box<TemporalCounterexample<T>>>) -> Self {
+    pub(crate) fn with_finding(mut self, finding: Option<Box<TemporalCounterexample<T>>>) -> Self {
         self.finding = finding;
         self
     }

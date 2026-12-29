@@ -33,6 +33,7 @@ use crate::model_check::settle::record::ModelCheckRecordExt as _;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use ix_trace_rs::implements;
 
@@ -250,13 +251,35 @@ pub fn settle_refinement(
     RefinementRecord,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
+    settle_refinement_with_evidence_mode(outcome, request, EvidenceMode::Checked, output_owner, ctx)
+}
+
+/// Settle a refinement that needs its original mapped counterexample
+/// projection. Only Checked mode retains custody for later proof transfer.
+///
+/// # Errors
+/// Returns the original checker, mapped finding or retention refusal.
+pub fn settle_refinement_with_evidence_mode(
+    outcome: RefinementOutcome,
+    request: &RefinementReplayRequest<'_, '_>,
+    evidence_mode: EvidenceMode,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<
+    RefinementRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let limits = &request.limits;
     let certified = &request.subject;
-    let transfer_storage = reserve_transfer_context(certified, ctx)?;
+    let transfer_storage = if evidence_mode.is_checked() {
+        reserve_transfer_context(certified, ctx)?
+    } else {
+        None
+    };
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
-        certified,
+        evidence_mode.is_checked().then_some(certified),
         output_owner,
         ctx,
         |payload, ctx| replay_refinement_trace(request, payload, ctx),
@@ -278,6 +301,57 @@ pub fn settle_refinement(
     let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
     retain_transfer_context(&mut settled, certified, transfer_storage);
     Ok(settled)
+}
+
+/// Settle a native exact refinement that produced no counterexample.
+///
+/// # Errors
+/// Returns the original row admission refusal. A supplied outcome that
+/// needs replay fails closed.
+pub fn settle_refinement_without_finding(
+    outcome: RefinementOutcome,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<
+    RefinementRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
+    let unavailable = |_: &TemporalCounterexample<ConcreteTransition>, _: &mut EvalContext<'_>| {
+        Err(ReplayRefusal::Fault(InternalFault::new(
+            "refinement", "unchecked-settlement-has-no-finding",
+        )))
+    };
+    let (safety, _) =
+        settle_refinement_safety_retaining(outcome.safety, limits, None, output_owner, ctx, unavailable)?;
+    let liveness = match outcome.liveness {
+        None => None,
+        Some(LivenessHalf::Unsupported(cause)) => {
+            Some(record_of(row_unsupported(cause), limits, None, None))
+        }
+        Some(LivenessHalf::Checked(outcome)) => {
+            Some(settle_liveness(outcome, limits, output_owner, ctx, unavailable)?.0)
+        }
+    };
+    Ok(refinement_record(safety, liveness, None))
+}
+
+/// Settle a native exact safety refutation whose mapped finding has already
+/// been projected from the original run. Other outcomes use their own rows.
+#[must_use]
+pub fn settle_refinement_native_safety_finding(
+    outcome: RefinementOutcome,
+    limits: &ModelCheckLimits,
+) -> Option<RefinementRecord> {
+    let RefinementOutcome {
+        safety: SafetyOutcome::Violated { counterexample, .. },
+        liveness: None,
+    } = outcome else {
+        return None;
+    };
+    let record = record_of(row_refuted(SettlementBasis::EngineFinding), limits, None, None)
+        .with_finding(Some(counterexample));
+    Some(refinement_record(record, None, None))
 }
 
 /// FR-144/FR-145: settle a refinement while replaying typed protocol
@@ -693,7 +767,7 @@ pub fn settle_refinement_safety(
     let (record, _) = settle_refinement_safety_retaining(
         outcome,
         &request.limits,
-        &request.subject,
+        Some(&request.subject),
         output_owner,
         ctx,
         |payload, ctx| replay_refinement_trace(request, payload, ctx),
@@ -706,7 +780,7 @@ pub fn settle_refinement_safety(
 fn settle_refinement_safety_retaining(
     outcome: SafetyOutcome,
     limits: &ModelCheckLimits,
-    certified: &SimulationCertificateRequest<'_>,
+    certified: Option<&SimulationCertificateRequest<'_>>,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
@@ -754,6 +828,9 @@ fn settle_refinement_safety_retaining(
             SettlementBasis::ClosedScope,
         ),
         SafetyOutcome::Holds { certificate, .. } => {
+            let Some(certified) = certified else {
+                return Ok((record_of(row_failed(), limits, None, None), None));
+            };
             match check_simulation_certificate(certified, certificate, limits, ctx) {
                 Err(SimulationRefusal::Undeclared {
                     certificate,
@@ -906,7 +983,7 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
             return settle_refinement_safety_retaining(
                 other,
                 limits,
-                certified,
+                Some(certified),
                 output_owner,
                 ctx,
                 replay,

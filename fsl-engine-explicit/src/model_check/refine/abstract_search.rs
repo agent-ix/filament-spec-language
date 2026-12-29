@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Initial and successor judgements use the same product-owned search controls.
 use super::{
-    check_initial, check_protocol_initial_with_transition_limit,
+    check_protocol_initial_with_transition_limit,
     check_protocol_step_with_transition_limit, widen, ConcreteStep, End, ModelCheckLimit,
     ModelSimState, Run, StepResult, StepVerdict,
 };
 use crate::model_check::refinement_protocol::step::ClosureSearch;
-use fsl_engine_kernel::model_check::refinement_kernel::step::{check_step_inner, StepProduct};
+use fsl_engine_kernel::model_check::refinement_kernel::step::{
+    check_initial_with_failure_image, check_step_with_failure_image, StepProduct,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_replay_base::refinement::step::vocabulary::RefinementPosition;
+use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 /// FR-142: check a step in the untimed explicit-state model checker.
@@ -25,9 +28,10 @@ fn check_step_for_model(
     abstract_system: &ModelSystem<'_>,
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
+    failed_image: &mut Option<ModelState>,
     ctx: &mut EvalContext<'_>,
 ) -> StepResult {
-    check_step_inner(
+    check_step_with_failure_image(
         refinement,
         concrete_system,
         abstract_system,
@@ -37,6 +41,7 @@ fn check_step_for_model(
             allow_protocol_node: false,
             merge_candidate_states: true,
         },
+        failed_image,
         ctx,
     )
 }
@@ -47,6 +52,7 @@ impl Run<'_, '_> {
         &mut self,
         index: usize,
         state: &ModelSimState,
+        failed_image: &mut Option<ModelState>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<StepVerdict, End> {
         let verdict = match self.abstract_protocol {
@@ -81,12 +87,13 @@ impl Run<'_, '_> {
                 }
                 checked.verdict
             }
-            None => check_initial(
+            None => check_initial_with_failure_image(
                 self.refinement,
                 self.concrete,
                 self.abstract_system,
                 index,
                 state.state(),
+                failed_image,
                 ctx,
             ),
         };
@@ -98,6 +105,7 @@ impl Run<'_, '_> {
         &mut self,
         at: usize,
         step: &ConcreteStep<'_>,
+        failed_image: &mut Option<ModelState>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<StepResult, End> {
         match self.abstract_protocol {
@@ -126,6 +134,7 @@ impl Run<'_, '_> {
                 self.abstract_system,
                 &self.nodes[at].position,
                 step,
+                failed_image,
                 ctx,
             )),
         }

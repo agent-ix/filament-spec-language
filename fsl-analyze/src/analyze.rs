@@ -6175,7 +6175,7 @@ impl AnalyzeRecord {
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
         self.refinement_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample().or_else(|| record.finding()))
     }
 
     /// The counterexample a `refuted` item over a protocol subject carries.
