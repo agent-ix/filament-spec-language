@@ -659,7 +659,7 @@ fn check_observed_member(uses_named_population: bool) {
     impl<'a> MemberSource<'a, (), ()> for Original<'a> {
         type Declarations = Types<'a>;
 
-        fn declarations(&'a self) -> &'a Self::Declarations {
+        fn declarations(&self) -> &Self::Declarations {
             &self.types
         }
         fn selection(&self) -> Option<MemberOrigin<'a>> {

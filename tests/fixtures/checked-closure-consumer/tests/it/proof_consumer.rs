@@ -94,7 +94,7 @@ struct OriginalMember<'a> {
 impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
     type Declarations = OriginalTypes<'a>;
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         self.types
     }
 

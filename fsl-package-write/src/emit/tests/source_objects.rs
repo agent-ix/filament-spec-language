@@ -2630,7 +2630,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     impl<'a> MemberSource<'a, (), ()> for Source<'a> {
         type Declarations = Self;
 
-        fn declarations(&'a self) -> &'a Self { self }
+        fn declarations(&self) -> &Self { self }
         fn original(&self) -> Occurrence<'a> { self.union }
         fn kind(&self) -> RuleKind { RuleKind::Function }
         fn bounds(&self) -> &Bounds { &self.bounds }

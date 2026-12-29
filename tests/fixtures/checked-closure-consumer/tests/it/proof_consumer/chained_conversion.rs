@@ -71,7 +71,7 @@ impl<'a> MemberSource<'a, (), ()> for ConversionMember<'a> {
         Some(MemberOrigin::Function(self.original))
     }
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         &self.declarations
     }
 
