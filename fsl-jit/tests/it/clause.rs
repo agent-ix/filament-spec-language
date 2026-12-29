@@ -2241,7 +2241,7 @@ fn jit_reference_binder_paths_match_the_interpreter() {
 #[test]
 fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
     let package = orders_package_with_population_bound(
-        "forall(c in sequence[self.home, self.home]: c.level < 1)",
+        "let refs: Sequence<M::Pump>[2, 2] = sequence[self.home, self.home] in forall(c in refs: c.level < 1)",
         &["Pump", "Tank"],
         2,
     )
