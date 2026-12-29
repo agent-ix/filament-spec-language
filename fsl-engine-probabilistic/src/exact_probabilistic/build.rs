@@ -145,6 +145,9 @@ test_support_public!(
     }
 );
 
+mod stationary;
+pub use stationary::stationary_guard_admissible;
+
 struct KeyPolicy {
     identity: IdentityLimits,
     /// Only the stationary entry requests a single closed source layer.
@@ -153,6 +156,8 @@ struct KeyPolicy {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LayerDisposition {
+    Examine,
+    Preserve,
     Unsupported,
     Closed,
     ContinueOrdered,
@@ -186,13 +191,13 @@ pub enum StationaryBuild {
     },
     /// An actual first undefined reading still needs native witness replay.
     Undefined(UndefinedPath, Option<Monitor<PropertyAutomaton>>),
-    /// The original traversal continued because workspace could bind.
+    /// The original traversal continued to preserve all ordered funding sites.
     Ordered(ProbBuild, Option<Monitor<PropertyAutomaton>>),
     /// The relation does not establish a stationary survival process.
     Unsupported,
 }
 
-/// Explore only the source layer needed for a stationary survival proof.
+/// Preserve all ordered work until accounting equivalence is established.
 ///
 /// # Errors
 /// Preserve key, cancellation, visit and expansion stops from the first pass.
@@ -204,9 +209,49 @@ pub fn build_stationary_layer<'i, N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<StationaryBuild, BudgetedProductError> {
+    stationary_build(
+        request,
+        identity,
+        item,
+        cancel,
+        operations,
+        LayerDisposition::Preserve,
+    )
+}
+
+/// Observe the candidate alone. Never used to authorize a public result.
+#[cfg(feature = "test-support")]
+pub fn build_stationary_experiment<'i, N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    identity: IdentityLimits,
+    item: &'i ItemExec<'i>,
+    cancel: &Cancel,
+    operations: N,
+) -> Result<StationaryBuild, BudgetedProductError> {
+    stationary_build(
+        request,
+        identity,
+        item,
+        cancel,
+        operations,
+        LayerDisposition::Examine,
+    )
+}
+
+fn stationary_build<'i, N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    identity: IdentityLimits,
+    item: &'i ItemExec<'i>,
+    cancel: &Cancel,
+    operations: N,
+    mode: LayerDisposition,
+) -> Result<StationaryBuild, BudgetedProductError> {
+    if !stationary_guard_admissible(&request) {
+        return Ok(StationaryBuild::Unsupported);
+    }
     let policy = KeyPolicy {
         identity,
-        stationary: Some(std::cell::Cell::new(LayerDisposition::Unsupported)),
+        stationary: Some(std::cell::Cell::new(mode)),
     };
     let (built, monitor) =
         build_configured(request, item, cancel, Some(&policy), None, operations)?;
@@ -984,8 +1029,15 @@ impl Builder<'_, '_, '_, '_> {
             if starts.len() != 1 {
                 return Ok(starts);
             }
-            if self.stationary_layer()? {
-                disposition.set(LayerDisposition::Closed);
+            let mode = disposition.replace(LayerDisposition::Unsupported);
+            if self.stationary_layer()? || (self.partial && mode == LayerDisposition::Preserve) {
+                // A numerical identity cannot stand in for the Exact owner's
+                // live leases, ordered visits, or intermediate denial sites.
+                disposition.set(if mode == LayerDisposition::Examine {
+                    LayerDisposition::Closed
+                } else {
+                    LayerDisposition::ContinueOrdered
+                });
             }
             if disposition.get() != LayerDisposition::ContinueOrdered {
                 return Ok(starts);
@@ -1007,10 +1059,9 @@ impl Builder<'_, '_, '_, '_> {
 
     // The caller has checked the [0,n] always shape. Model equality includes
     // the whole state, not a projection onto the observed Boolean.
+    #[implements("FR-741-AC-17", "FR-741-AC-18")]
     fn stationary_layer(&mut self) -> Step<bool> {
-        let (Some(horizon), Some(workload), Some(policy)) =
-            (self.event_horizon, self.workload, self.key_policy)
-        else {
+        let (Some(horizon), Some(_)) = (self.event_horizon, self.workload) else {
             return Ok(false);
         };
         if self.nodes[0].truths.as_slice() != [true] {
@@ -1065,74 +1116,23 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(false);
             }
         }
-        let Some(at) = fault else { return Ok(false) };
-        if horizon == 1 {
-            // The finite request has no contract reads after its endpoint.
-            return Ok(true);
+        if fault.is_none() {
+            return Ok(false);
         }
-        // A later healthy source repeats this identical workload and the same
-        // four charged labels. Only one healthy key is new, the fault key is
-        // interned and both predicate readings are cached. The first layer
-        // retained both keys. Its owner's high water includes scratch already
-        // released by the evaluator before expand returned.
-        let future = storage
-            .live()
-            .checked_sub(before)
-            .and_then(|delta| delta.checked_mul(horizon - 1));
-        let fits = |extra: u64| {
-            future
-                .and_then(|retained| retained.checked_add(storage.peak_live()))
-                .and_then(|peak| peak.checked_add(extra))
-                .is_some_and(|peak| peak <= storage.bound())
-        };
-        let ordered = || {
-            if let Some(disposition) = &policy.stationary {
-                disposition.set(LayerDisposition::ContinueOrdered);
-            }
-            Ok(false)
-        };
-        // The ordinary sweep retains the visited key and its root copy.
-        let key_len = self.nodes[at].key.model.len();
-        let Some(sweep_bytes) = key_len
-            .checked_mul(2)
-            .and_then(|size| size.checked_add(std::mem::size_of::<Vec<u8>>()))
-            .and_then(|size| size.checked_add(std::mem::size_of::<Swept>()))
-            .and_then(|size| u64::try_from(size).ok())
-        else {
-            return ordered();
-        };
-        if !fits(sweep_bytes) {
-            return ordered();
+        // For n >= 2 admission proves both actions start with the same
+        // negated Boolean as the predicate, on the sole receiver. The failed
+        // letter therefore disables both. FR-187-AC-2 gives a unit stutter,
+        // while the false-extension monitor has already rejected. At n=1 no
+        // outgoing guard is needed. Never evaluate speculative fault work.
+        #[cfg(feature = "test-support")]
+        if horizon >= 2 {
+            super::PRODUCT_CONSTRUCTION.with(|counts| {
+                let mut next = counts.get();
+                next.stationary_fault_closures += 1;
+                counts.set(next);
+            });
         }
-        self.poll()?;
-        let state = &self.nodes[at].model;
-        super::observe_relation_construction();
-        let _sweep = self.item.kernel(storage.reserve(sweep_bytes))?;
-        let result = self
-            .system
-            .weighted_steps_with_budget(state, workload, policy.identity, &mut self.item.ctx_mut())
-            .map_err(Self::expansion_error)?;
-        self.poll()?;
-        match result {
-            Ok(steps) => {
-                let [stutter] = steps.as_slice() else {
-                    return Ok(false);
-                };
-                // weighted_steps_with_budget emits identity=None only for
-                // its unit-weight stutter on the same model state.
-                if stutter.identity.is_some() {
-                    return Ok(false);
-                }
-                if !fits(0) {
-                    return ordered();
-                }
-                Ok(true)
-            }
-            Err(Unsteppable::UndecidedSuccessor(undecided)) => {
-                Err(self.undecided_successor(at, undecided))
-            }
-            Err(Unsteppable::NotMarkov(_)) => Ok(false),
-        }
+        Ok(true)
     }
 
     fn finish(
@@ -1498,6 +1498,43 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
+    // The path owns the box and a separate cause. Move the guard and clause
+    // once, funding their actual allocations before boxing on either route.
+    #[implements("FR-203-AC-33")]
+    fn retain_contract(
+        &self,
+        contract: fsl_eval::simulation::model::UndefinedContract,
+    ) -> Result<Box<fsl_eval::simulation::model::UndefinedContract>, Fail> {
+        let mut bytes = std::mem::size_of_val(&contract)
+            .saturating_add(contract.clause.capacity())
+            .saturating_add(
+                contract
+                    .guard_of
+                    .as_ref()
+                    .map_or(0, |guard| guard.retained_bytes()),
+            );
+        if let UndefinedCause::Family(record) = &contract.cause {
+            // One full B-tree node per entry bounds the 11 slots, 12 links
+            // and node header, for both the owned record and the path copy.
+            let node =
+                11 * std::mem::size_of::<(&str, String)>() + 16 * std::mem::size_of::<usize>();
+            for field in record.fields.values() {
+                bytes =
+                    bytes.saturating_add(node.saturating_add(field.capacity()).saturating_mul(2));
+            }
+        }
+        #[cfg(feature = "test-support")]
+        let before = self.item.storage().live();
+        self.retain_path_bytes(bytes)?;
+        #[cfg(feature = "test-support")]
+        super::PRODUCT_CONSTRUCTION.with(|counts| {
+            let mut next = counts.get();
+            next.retained_contract_bytes += self.item.storage().live() - before;
+            counts.set(next);
+        });
+        Ok(Box::new(contract))
+    }
+
     fn path_capacity_failure(&self) -> Fail {
         self.item.fail(filament_exact::Stop::Physical(
             filament_exact::PhysicalStop::Capacity {
@@ -1753,15 +1790,18 @@ impl Builder<'_, '_, '_, '_> {
     /// build with: an undefined contract conjunction refutes (ADR-018 UE-6)
     /// with the path to the state; only a refused one is undecided.
     #[implements("FR-196-AC-21")]
-    fn undecided_successor(&self, at: usize, undecided: UndecidedSuccessor) -> Halt {
+    fn undecided_successor(&self, at: usize, mut undecided: UndecidedSuccessor) -> Halt {
         // The replay of a bounded measure's undefined path (`measure.rs`)
         // does not yet read a contract site: that form stays undecided.
-        let contract = undecided
-            .undefined
-            .clone()
-            .filter(|_| !matches!(self.plan, Plan::Bounded(_)));
-        let Some(contract) = contract else {
+        if matches!(self.plan, Plan::Bounded(_)) {
             return ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into();
+        }
+        let Some(contract) = undecided.undefined.take() else {
+            return ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into();
+        };
+        let contract = match self.retain_contract(contract) {
+            Ok(value) => value,
+            Err(error) => return error.into(),
         };
         let node = &self.nodes[at];
         if let Err(error) = self.retain_state_key(undecided.state.byte_len()) {
@@ -1770,7 +1810,7 @@ impl Builder<'_, '_, '_, '_> {
         let hit = Hit {
             cause: contract.cause.clone(),
             state_key: undecided.state,
-            read: UndefinedRead::Contract(Box::new(contract)),
+            read: UndefinedRead::Contract(contract),
         };
         self.undefined(Some(at), None, None, node.initial, &node.key, hit)
     }
@@ -1819,6 +1859,13 @@ impl Builder<'_, '_, '_, '_> {
         if roots.is_empty() {
             return Ok(());
         }
+        // Tests can isolate sweep scratch from a higher earlier build peak
+        // by holding caller workspace on the same owner for this phase.
+        #[cfg(feature = "test-support")]
+        let _caller = match super::SWEEP_WORKSPACE.get() {
+            0 => None,
+            bytes => Some(self.item.kernel(self.item.storage().reserve(bytes))?),
+        };
         // The model states read, with the lowest trace position each was read
         // at: a state read at a position is read to the horizon from there, so
         // only a nearer position reads it again. An unbounded form reads every
@@ -1838,8 +1885,8 @@ impl Builder<'_, '_, '_, '_> {
                 self.nodes[root].key.monitor,
                 self.nodes[root].key.accumulator.clone(),
             );
-            let root_bytes = self.nodes[root].key.model.clone();
-            if !self.admit_swept(&mut visited, &root_bytes, first)? {
+            let root_bytes = &self.nodes[root].key.model;
+            if !self.admit_swept(&mut visited, root_bytes, first)? {
                 continue;
             }
             self.reserve_key(std::mem::size_of::<Swept>().saturating_add(root_bytes.len()))?;
@@ -1881,7 +1928,7 @@ impl Builder<'_, '_, '_, '_> {
                         }
                     }
                     Err(SweptStop::Undefined(contract, state)) => {
-                        return Err(self.swept_path(root, &swept, next, *contract, state));
+                        return Err(self.swept_path(root, &swept, next, contract, state));
                     }
                     Err(SweptStop::Halt(halt)) => return Err(halt),
                 }
@@ -1899,7 +1946,7 @@ impl Builder<'_, '_, '_, '_> {
         root: usize,
         swept: &[Swept],
         last: usize,
-        contract: fsl_eval::simulation::model::UndefinedContract,
+        contract: Box<fsl_eval::simulation::model::UndefinedContract>,
         state: StateKey,
     ) -> Halt {
         self.try_swept_path(root, swept, last, contract, state)
@@ -1914,7 +1961,7 @@ impl Builder<'_, '_, '_, '_> {
         root: usize,
         swept: &[Swept],
         last: usize,
-        contract: fsl_eval::simulation::model::UndefinedContract,
+        contract: Box<fsl_eval::simulation::model::UndefinedContract>,
         state: StateKey,
     ) -> Result<Halt, Fail> {
         let node = &self.nodes[root];
@@ -1922,7 +1969,7 @@ impl Builder<'_, '_, '_, '_> {
         let hit = Hit {
             cause: contract.cause.clone(),
             state_key: state,
-            read: UndefinedRead::Contract(Box::new(contract)),
+            read: UndefinedRead::Contract(contract),
         };
         let Halt::Undefined(mut path) = self.try_undefined(
             Some(root),
@@ -1972,7 +2019,7 @@ impl Builder<'_, '_, '_, '_> {
     /// Whether the model state `bytes` is new to the sweep, counted against
     /// the state limit like a product state.
     fn admit_swept(
-        &mut self,
+        &self,
         visited: &mut BTreeMap<Vec<u8>, u64>,
         bytes: &[u8],
         position: u64,
@@ -2040,7 +2087,10 @@ impl Builder<'_, '_, '_, '_> {
                     }
                     Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                         if let Some(contract) = undecided.undefined {
-                            return Err(SweptStop::Undefined(Box::new(contract), undecided.state));
+                            return Err(SweptStop::Undefined(
+                                self.retain_contract(contract)?,
+                                undecided.state,
+                            ));
                         }
                     }
                     Err(Unsteppable::NotMarkov(_)) => {}
@@ -2080,7 +2130,10 @@ impl Builder<'_, '_, '_, '_> {
                     }
                     Err(undecided) => {
                         if let Some(contract) = undecided.undefined {
-                            return Err(SweptStop::Undefined(Box::new(contract), undecided.state));
+                            return Err(SweptStop::Undefined(
+                                self.retain_contract(contract)?,
+                                undecided.state,
+                            ));
                         }
                     }
                 }

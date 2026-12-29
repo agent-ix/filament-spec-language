@@ -42,9 +42,9 @@ pub struct StationaryCounts {
 
 #[cfg(feature = "test-support")]
 impl StationaryCounts {
-    /// Capture a shared handle to the funded root during a single test request.
-    /// Commands never read this handle to publish a verdict.
-    pub fn with_answer<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
+    /// Explicitly run the unqualified one-layer experiment instead of the
+    /// ordered accounting control. Never available to the public command.
+    pub fn with_unqualified_experiment<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -58,6 +58,11 @@ impl StationaryCounts {
         let _reset = Reset;
         let result = run();
         (result, ANSWER.take().flatten())
+    }
+
+    /// Run the same producer power in isolation for the accounting control.
+    pub fn experimental_power(base: &Rational, n: u64, item: &ItemExec<'_>) -> Result<Q, Fail> {
+        power(base, n, item)
     }
 
     /// Return and clear this thread's counts.
@@ -199,7 +204,10 @@ fn transfer(
     if exec.add(survive, fail)? != exec.small(1, 2)? {
         return Ok(None);
     }
-    Ok(Some(exec.add(survive, survive)?))
+    let base = exec.add(survive, survive)?;
+    // The studied normalization and cross-cancellation template is specific
+    // to this source-derived pair. Other rational powers remain unqualified.
+    Ok((base == exec.small(9_999_999, 10_000_000)?).then_some(base))
 }
 
 fn multiply(exec: &ItemExec<'_>, a: &Integer, b: &Integer) -> Result<Integer, Fail> {
@@ -238,8 +246,23 @@ pub(super) fn build<'a>(
     let Some(candidate) = candidate else {
         return stop(unsupported(cx.claim));
     };
-    match build_stationary_layer(
-        accounting::product(accounting, request),
+    let request = accounting::product(accounting, request);
+    let build = build_stationary_layer::<candidate::NativeProbabilityOperations>;
+    #[cfg(feature = "test-support")]
+    let build = {
+        let observing = ANSWER.take();
+        let experiment = observing.is_some();
+        ANSWER.set(observing);
+        if experiment {
+            crate::exact_probabilistic::build_stationary_experiment::<
+                candidate::NativeProbabilityOperations,
+            >
+        } else {
+            build
+        }
+    };
+    match build(
+        request,
         candidate.identity,
         exec,
         cx.cancel,
@@ -249,7 +272,7 @@ pub(super) fn build<'a>(
             #[cfg(feature = "test-support")]
             StationaryCounts::observe(|counts| {
                 counts.ordered += 1;
-                counts.ordered_reason = Some("storage");
+                counts.ordered_reason = Some("ordered-funding");
             });
             Ok(ordered)
         }

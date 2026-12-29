@@ -771,6 +771,85 @@ fn run_stationary_case(
 }
 
 #[test]
+#[trace("FR-741-AC-17", "FR-741-AC-18")]
+fn exact_probability_stationary_checks_only_guards_within_the_horizon() {
+    for n in [0_u64, 1, 2] {
+        let (case, path) = no_fault_probability_case(n);
+        let source = std::fs::read_to_string(case.path("workflow.fsl")).unwrap();
+        let changed = if n == 0 {
+            source.replace(
+                "send_b(lost) ~ { true: 1, false: 9999999 }",
+                "send_b(lost) ~ { true: 2, false: 9999998 }",
+            )
+        } else {
+            // The failed state now has enabled actions. At n=1 these
+            // guards are outside the endpoint and cannot affect its truth.
+            source.replace(
+                "not self.delivered and self.attempts < 2",
+                "self.attempts < 2",
+            )
+        };
+        assert_ne!(changed, source);
+        case.write("workflow.fsl", changed.as_bytes());
+        let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let item = &mut request["request"]["items"][0];
+        item["backend"] = json!("en-5");
+        item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
+        let path = case.json("endpoint.json", &request);
+        let ((outcome, counts, source), value) =
+            fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
+                run_stationary_case(&path)
+            });
+        assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
+        assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
+        assert_eq!(source.relations, usize::from(n == 1));
+        assert_eq!(source.stationary_layers, usize::from(n < 2));
+        assert_eq!(source.stationary_fault_closures, 0);
+        assert_eq!(counts.answers, usize::from(n < 2));
+        assert_eq!(counts.ordered, 0);
+        if n == 2 {
+            assert!(value.is_none());
+            assert_eq!(source.builds, 0);
+        } else {
+            let value = value.expect("endpoint root");
+            assert_eq!(
+                value.numerator().to_u64(),
+                Some(if n == 0 { 1 } else { 9_999_999 })
+            );
+            assert_eq!(
+                value.denominator().to_u64(),
+                Some(if n == 0 { 1 } else { 10_000_000 })
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-741-AC-18")]
+fn exact_probability_stationary_ordered_completion_never_publishes() {
+    let (case, path) = no_fault_probability_case(10);
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let item = &mut request["request"]["items"][0];
+    item["backend"] = json!("en-5");
+    item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
+    let path = case.json("ordered.json", &request);
+    let (outcome, counts, source) = run_stationary_case(&path);
+    assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
+    assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
+    assert_eq!((counts.ordered, counts.answers, counts.admitted), (1, 0, 0));
+    assert_eq!(counts.ordered_reason, Some("ordered-funding"));
+    assert_eq!(
+        (
+            source.stationary_layers,
+            source.stationary_ordered,
+            source.builds
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!((source.bounded_passes, source.prefix_rows), (1, 10));
+}
+
+#[test]
 #[trace("FR-741-AC-14")]
 fn exact_probability_stationary_rejects_a_changed_draw_distribution() {
     let (case, path) = no_fault_probability_case(10);
@@ -787,7 +866,11 @@ fn exact_probability_stationary_rejects_a_changed_draw_distribution() {
     item["backend"] = json!("en-5");
     item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
     let path = case.json("unequal.json", &request);
-    let (outcome, counts, source) = run_stationary_case(&path);
+    let ((outcome, counts, source), observed) =
+        fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
+            run_stationary_case(&path)
+        });
+    assert!(observed.is_none());
     assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
     assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
     assert_eq!(
@@ -839,7 +922,9 @@ fn exact_probability_stationary_uses_one_source_layer() {
         item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
         let path = case.json("stationary.json", &request);
         let ((outcome, counts, source), value) =
-            fsl_analyze::analyze::StationaryCounts::with_answer(|| run_stationary_case(&path));
+            fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
+                run_stationary_case(&path)
+            });
         let value = value.expect("a funded stationary root from the actual source");
         let bounds = fsl_analyze::exact_probabilistic::ItemBounds::new(
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -869,7 +954,8 @@ fn exact_probability_stationary_uses_one_source_layer() {
         assert_eq!(counts.logical_steps, horizon);
         assert_eq!(counts.integer_products, products);
         assert_eq!((source.stationary_layers, source.builds), (1, 0));
-        assert_eq!(source.relations, horizon.min(2) as usize);
+        assert_eq!(source.relations, usize::from(horizon != 0));
+        assert_eq!(source.stationary_fault_closures, usize::from(horizon >= 2));
         assert_eq!(source.stationary_ordered, 0);
         assert_eq!(
             (

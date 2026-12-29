@@ -155,6 +155,25 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     )
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SWEEP_WORKSPACE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Hold caller bytes only during the ordinary decided-state sweep, allowing
+/// adjacent-limit tests of its workspace independent of earlier peaks.
+#[cfg(feature = "test-support")]
+pub fn with_sweep_workspace<T>(bytes: u64, run: impl FnOnce() -> T) -> T {
+    struct Reset(u64);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SWEEP_WORKSPACE.set(self.0);
+        }
+    }
+    let _reset = Reset(SWEEP_WORKSPACE.replace(bytes));
+    run()
+}
+
 /// Actual product-construction events on the current test thread.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -163,10 +182,14 @@ pub struct ProductConstructionCounts {
     pub builds: usize,
     /// Invocations restricted to a stationary source layer.
     pub stationary_layers: usize,
-    /// Storage screens that resumed the same BFS queue, including stopped runs.
+    /// Ordered continuations of the same BFS queue, including stopped runs.
     pub stationary_ordered: usize,
     /// Undefined witnesses retained during that same traversal.
     pub retained_undefined: usize,
+    /// Additional live lease bytes measured while retaining a failed contract.
+    pub retained_contract_bytes: u64,
+    /// Failed continuations justified by the checked guard and terminal rule.
+    pub stationary_fault_closures: usize,
     /// Successor relation construction calls.
     pub relations: usize,
     /// Full targets materialized after state admission (including roots).
@@ -271,11 +294,12 @@ pub use build::BudgetedProductError;
 pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
-    build_stationary_layer, StationaryBuild,
+    build_stationary_layer, stationary_guard_admissible, StationaryBuild,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_region_route, BudgetedProductError,
+    build_product_with_key_budget, build_product_with_region_route, build_stationary_experiment,
+    BudgetedProductError,
 };
 #[doc(hidden)]
 pub use digital::elapsed_region;

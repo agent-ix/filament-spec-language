@@ -3595,6 +3595,7 @@ fn run<'item>(
         }
         if region.is_some()
             || !is_origin_bounded_always_formula(request.claim)
+            || !crate::exact_probabilistic::stationary_guard_admissible(&request)
             || temporal_profile_of(request.claim).ok()
                 != Some(
                     filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,

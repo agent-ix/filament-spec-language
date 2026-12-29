@@ -7447,6 +7447,10 @@ fn the_undefined_path_keeps_swept_steps_under_the_same_owner() {
     );
     let world = World::new_with_mode(&model, filament_semantic_value::checking::CheckMode::Kernel);
     assert_undefined_storage(&world, "P");
+    model.body = model.body.replace("holds(c.v = 0)", "holds(c.v = 2)");
+    let ordinary =
+        World::new_with_mode(&model, filament_semantic_value::checking::CheckMode::Kernel);
+    assert_undefined_storage(&ordinary, "P");
 }
 
 fn assert_undefined_storage(world: &World, claim: &str) {
@@ -7460,6 +7464,10 @@ fn assert_undefined_storage(world: &World, claim: &str) {
         let bounds = ItemBounds::new(&request.limits, &cancel);
         let item = bounds.exec();
         let live = item.storage().live();
+        use fsl_engine_probabilistic::exact_probabilistic::{
+            product_construction_counts, reset_product_construction_counts, UndefinedRead,
+        };
+        reset_product_construction_counts();
         let result = build_product_with_key_budget(
             request,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -7470,6 +7478,21 @@ fn assert_undefined_storage(world: &World, claim: &str) {
         let success = match result {
             Ok(path @ ProbBuild::Undefined(_)) => {
                 assert_eq!(digest(&path), plain);
+                if claim == "P" {
+                    let ProbBuild::Undefined(ref evidence) = path else {
+                        unreachable!()
+                    };
+                    let UndefinedRead::Contract(contract) = &evidence.read else {
+                        panic!("missing guard")
+                    };
+                    let guard = contract.guard_of.as_ref().expect("guard identity");
+                    let minimum = std::mem::size_of_val(contract.as_ref())
+                        + contract.clause.capacity()
+                        + guard.retained_bytes();
+                    let observed = product_construction_counts().retained_contract_bytes;
+                    assert!(observed >= minimum as u64);
+                    assert!(item.storage().live() >= live + observed);
+                }
                 assert!(item.storage().live() > live);
                 Ok(item.storage().peak_live())
             }
@@ -7514,6 +7537,206 @@ fn builder_storage_stop(
     );
     assert_eq!(record.bound, Some(bound));
     record
+}
+
+fn stationary_source() -> World {
+    let mut source = prob_world::link(
+        "probabilistic Survive using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= rational(9999,10000) [ always[0,10] holds(not m.delivered) ] }",
+    );
+    source.body = source
+        .body
+        .replace(
+            "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
+            "self.attempts = pre(self.attempts) and self.delivered = (pre(self.delivered) or lost)",
+        )
+        .replace("false: 9 }", "false: 9999999 }")
+        .replace("false: 4 }", "false: 9999999 }");
+    World::new(&source)
+}
+
+#[test]
+#[trace("FR-741-AC-17", "FR-187-AC-2")]
+fn stationary_failed_letter_has_a_unit_stutter_and_rejects() {
+    let world = stationary_source();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(world.subject().simulation, &mut exec).expect("admitted model");
+    let workload = world
+        .package
+        .checked()
+        .probabilistic_model()
+        .workload("Even")
+        .expect("workload");
+    let initial = system.try_initial(&mut exec).expect("initial");
+    let draws = system
+        .weighted_steps(&initial[0], workload, &mut exec)
+        .unwrap()
+        .unwrap();
+    let fault = &draws
+        .iter()
+        .find(|s| matches!(s.random.as_slice(), [Value::Boolean(true)]))
+        .expect("failed draw")
+        .post;
+    let next = system
+        .weighted_steps(fault, workload, &mut exec)
+        .unwrap()
+        .unwrap();
+    let [stutter] = next.as_slice() else {
+        panic!("one terminal step")
+    };
+    assert!(stutter.identity.is_none() && stutter.random.is_empty());
+    assert_eq!(stutter.probability, ratio(1, 1));
+    assert!(stutter
+        .rewards
+        .iter()
+        .all(|(_, value)| integer_of(value) == 0));
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let key = system.state_key(fault, identity, &exec).unwrap().0;
+    assert_eq!(
+        system.state_key(&stutter.post, identity, &exec).unwrap().0,
+        key
+    );
+    let product = built(&world, "Survive");
+    let failed = product
+        .states
+        .iter()
+        .position(|state| state.model == key)
+        .expect("failed state");
+    assert!(product
+        .decided
+        .iter()
+        .any(|(id, verdict)| id.index() == failed && *verdict == MonitorVerdict::Reject));
+    assert!(product.edges.iter().all(|edge| edge.from.index() != failed));
+}
+
+#[test]
+#[trace("FR-741-AC-18", "FR-203-AC-13", "FR-203-AC-41")]
+fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
+    use filament_checked::model::probabilistic::ProbForm;
+    use fsl_analyze::exact_probabilistic::{
+        build_stationary_layer, decide_bounded_event_observing_sparse_work, FhError, ItemBounds,
+        StationaryBuild,
+    };
+    let world = stationary_source();
+    let explicit = built(&world, "Survive");
+    let cancel = Cancel::new();
+    let bounds = ItemBounds::new(&ExactProbLimits::default(), &cancel);
+    let builder = bounds.exec();
+    let request = world.request("Survive", ModelCheckLimits::default());
+    let ProbForm::Probability { bound, .. } = world.claim("Survive").claim().form() else {
+        panic!("bounded formula")
+    };
+    let StationaryBuild::Ordered(ProbBuild::Built(ordered), _) = build_stationary_layer(
+        request,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &builder,
+        &cancel,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("ordered continuation") else {
+        panic!("unqualified recurrence must retain the full product")
+    };
+    assert_eq!(ordered.states.len(), 12);
+    assert_eq!(ordered.edges.len(), 40);
+    // Hold the actual products outside the solve owner so builder high water
+    // cannot mask an arithmetic scratch denial. Both owners start identical.
+    let run = |product: &ProbProduct, storage, visits, interrupted, bits| {
+        let cancel = Cancel::new();
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = storage;
+        limits.max_state_edge_visits = visits;
+        limits.max_rational_bits = bits;
+        let bounds = ItemBounds::new(&limits, &cancel);
+        let item = bounds.exec();
+        let start = item.storage().live();
+        if interrupted {
+            cancel.cancel(CancelCause::Requested);
+        }
+        let result =
+            decide_bounded_event_observing_sparse_work(product, bound, &limits, &item, None);
+        let held = item.storage().live() - start;
+        let peak = item.storage().peak_live();
+        let answer = match result {
+            Ok(FhResult::Exact { values, .. }) => {
+                assert_eq!(values.len(), 12);
+                assert!(held > 0 && peak > held);
+                Ok(values[0].as_ref().fixture_copy())
+            }
+            Err(FhError::Stopped(record)) => Err(record.0),
+            other => panic!("unexpected solver outcome: {other:?}"),
+        };
+        assert_eq!(item.storage().live(), start);
+        // A denied zero-cap visit observes the next count without taking it.
+        let denied = item
+            .route()
+            .visit("exact_prob.max_state_edge_visits", 0)
+            .unwrap_err();
+        let filament_exact::Needed::Exact(next) = denied.needed.unwrap().amount else {
+            panic!("representable count")
+        };
+        (answer, held, peak, next - 1)
+    };
+    let full = crate::route::STORAGE_BYTES;
+    let generous = ExactProbLimits::default().max_rational_bits;
+    let (answer, held, peak, visits) = run(&explicit, full, u64::MAX, false, generous);
+    let q = ratio(9_999_999, 10_000_000);
+    assert_eq!(
+        answer.as_ref().unwrap(),
+        &q.pow(
+            &filament_exact::Integer::from(10_u64),
+            fixture_bounds(),
+            fixture_storage()
+        )
+        .unwrap()
+    );
+    // Two topology visits per state and edge, one per value, and two per
+    // edge for mass validation and the ordered prefix, including zero terms.
+    assert!(visits >= 3 * 12 + 4 * 40);
+    let mut power_limits = ExactProbLimits::default();
+    power_limits.max_state_edge_visits = 0;
+    let root_bits = answer.as_ref().unwrap().denominator().magnitude_bits();
+    assert_eq!(root_bits, 233);
+    power_limits.max_rational_bits = root_bits;
+    let power_bounds = ItemBounds::new(&power_limits, &cancel);
+    let power_item = power_bounds.exec();
+    let value =
+        fsl_analyze::analyze::StationaryCounts::experimental_power(&q, 10, &power_item).unwrap();
+    assert_eq!(value.as_ref(), answer.as_ref().unwrap());
+    assert!(held > power_item.storage().live());
+    assert!(power_item.visit().is_err());
+    eprintln!(
+        "ordered visits={visits}, held={held}, peak={peak}; single power held={}, peak={}",
+        power_item.storage().live(),
+        power_item.storage().peak_live()
+    );
+    drop(value);
+    assert_eq!(power_item.storage().live(), 0);
+    for (storage, limit, interrupted, bits) in [
+        (peak, visits, false, generous),
+        (peak - 1, visits, false, generous),
+        (full, visits - 1, false, generous),
+        (full, visits, true, generous),
+        (full, visits, false, root_bits),
+        (full, visits, false, root_bits + 1),
+    ] {
+        let expected = run(&explicit, storage, limit, interrupted, bits);
+        let actual = run(&ordered, storage, limit, interrupted, bits);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual.0.is_ok(),
+            storage >= peak && limit == visits && !interrupted && bits > root_bits
+        );
+        if bits == root_bits {
+            let err = actual.0.unwrap_err();
+            assert_eq!(err.bound, Some(root_bits));
+            assert_eq!(
+                err.needed.unwrap().amount,
+                filament_exact::Needed::Exact(root_bits + 1)
+            );
+            assert!(actual.3 < visits, "the half-term denied before completion");
+        }
+    }
 }
 
 #[test]
@@ -7576,7 +7799,23 @@ fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
     };
     let (full, peak, _) = run(crate::route::STORAGE_BYTES, false);
     assert_eq!(full, Ok(102));
-    assert_eq!(run(crate::route::STORAGE_BYTES, true).0, Ok(0));
+    assert_eq!(run(crate::route::STORAGE_BYTES, true).0, full);
+    fsl_analyze::exact_probabilistic::with_sweep_workspace(1 << 20, || {
+        let (reference, fault_peak, _) = run(crate::route::STORAGE_BYTES, false);
+        assert_eq!(reference, full);
+        assert!(fault_peak > peak, "the sweep must own this peak");
+        for cap in [fault_peak - 1, fault_peak] {
+            let (expected, _, ordinary) = run(cap, false);
+            let (actual, _, candidate) = run(cap, true);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.is_ok(), cap == fault_peak);
+            assert_eq!(candidate.stationary_ordered, 1);
+            assert_eq!(
+                (candidate.relations, candidate.edges),
+                (ordinary.relations, ordinary.edges)
+            );
+        }
+    });
     let (denial, _, ordinary) = run(peak - 1, false);
     let denied = denial.expect_err("ordinary first denial");
     for (cap, expected) in [(peak - 1, Err(denied)), (peak, full)] {
