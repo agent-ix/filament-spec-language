@@ -129,6 +129,16 @@ fn orders_package_with_population_bound_and_functions(
         role: Some(role.to_owned()),
         multiplicity: Some(one()),
     };
+    let optional_end = |object: &str, role: &str| RelationshipEnd {
+        type_identity: key(object),
+        role: Some(role.to_owned()),
+        multiplicity: Some(Multiplicity {
+            lower: 0,
+            upper: Some(1),
+            ordered: false,
+            unique: true,
+        }),
+    };
     let records = vec![
         object_type("Pump"),
         object_type("Tank"),
@@ -215,7 +225,7 @@ fn orders_package_with_population_bound_and_functions(
             housing(),
             None,
             end("Pump", "home"),
-            end("Tank", "pump"),
+            optional_end("Tank", "pump"),
             RelationshipDirection::Undirected,
             false,
         )),
@@ -280,7 +290,7 @@ fn orders_package_with_population_bound_and_functions(
 }
 
 fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
-    navigation_observations_with_levels(package, &[0, 1, 2, 3], 0, 10)
+    navigation_observations_with_levels(package, &[0, 1, 2, 3], 0, 10, true)
 }
 
 fn navigation_observations_with_levels(
@@ -288,6 +298,7 @@ fn navigation_observations_with_levels(
     level_values: &[i64],
     receiver_level: i64,
     level: i64,
+    with_home: bool,
 ) -> AdmittedObservations {
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let graph = package.checker_record();
@@ -394,11 +405,15 @@ fn navigation_observations_with_levels(
         [RelationshipExtent {
             relationship: housing(),
             complete: true,
-            instances: vec![RelationshipInstance {
-                source: pump.clone(),
-                target: tank.clone(),
-                positions: Default::default(),
-            }],
+            instances: if with_home {
+                vec![RelationshipInstance {
+                    source: pump.clone(),
+                    target: tank.clone(),
+                    positions: Default::default(),
+                }]
+            } else {
+                Vec::new()
+            },
         }],
         &mut ExtentRows(rows.into_iter()),
         1,
@@ -1370,12 +1385,12 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     let cases = [
         (
             "AllBelow",
-            "forall(n in filter(m in self.home.levels: m > 0): n < 500)",
+            "forall(n in ints(sequence[0, self.home.level, self.home.level]): n < 500)",
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
         ),
         (
             "SomeAtLeast",
-            "exists(n in map(m in self.home.levels: m): n >= 500)",
+            "exists(n in ints(sequence[0, self.home.level, self.home.level]): n >= 500)",
             fsl_replay_base::proof_result::SettlementBasis::DecisiveWitness,
         ),
     ];
@@ -1391,15 +1406,16 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
             )
             .expect("the named settlement fixture prepares");
         assert!(prepared.unsupported().is_empty(), "{name}");
-        for (values, expected_basis, expected_result) in [
-            (&[0, 600][..], decisive_basis, name == "SomeAtLeast"),
+        for (home_level, expected_basis, expected_result) in [
+            (600, decisive_basis, name == "SomeAtLeast"),
             (
-                &[0, 400][..],
+                400,
                 fsl_replay_base::proof_result::SettlementBasis::ClosedScope,
                 name == "AllBelow",
             ),
         ] {
-            let observations = navigation_observations_with_levels(&package, values, 0, 600);
+            let observations =
+                navigation_observations_with_levels(&package, &[0, 1], 0, home_level, true);
             let bounds = crate::common::bounds(crate::common::ROOMY);
             let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
                 package.evaluate_clause(&clause, &observations, ctx)
@@ -1440,7 +1456,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     }
 
     let guarded = orders_package_with_population_bound(
-        "self.level > 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+        "present(self.home) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         &["Pump", "Tank"],
         2,
     )
@@ -1455,18 +1471,18 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         )
         .expect("the guarded settlement fixture prepares");
     assert!(prepared.unsupported().is_empty());
-    for (receiver_level, expected_basis) in [
+    for (with_home, expected_basis) in [
         (
-            600,
+            true,
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
         ),
         (
-            0,
+            false,
             fsl_replay_base::proof_result::SettlementBasis::ClosedScope,
         ),
     ] {
         let observations =
-            navigation_observations_with_levels(&guarded, &[0, 1], receiver_level, 600);
+            navigation_observations_with_levels(&guarded, &[0, 1], 0, 600, with_home);
         let bounds = crate::common::bounds(crate::common::ROOMY);
         let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
             guarded.evaluate_clause(&clause, &observations, ctx)
@@ -1503,7 +1519,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     }
 
     let comparison = orders_package_with_population_bound(
-        "self.home.level > 0 implies self.home.level = self.level",
+        "present(self.home) implies self.home.level = self.level",
         &["Pump", "Tank"],
         2,
     )
@@ -1517,7 +1533,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
             &Cancel::new(),
         )
         .expect("the comparison fixture prepares");
-    let observations = navigation_observations_with_levels(&comparison, &[0, 600], 0, 600);
+    let observations = navigation_observations_with_levels(&comparison, &[0, 600], 0, 600, true);
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
         comparison.evaluate_clause(&clause, &observations, ctx)
