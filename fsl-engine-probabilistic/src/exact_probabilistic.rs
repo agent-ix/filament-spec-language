@@ -159,6 +159,10 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProductConstructionCounts {
+    /// Invocations of the configured product builder.
+    pub builds: usize,
+    /// Undefined witnesses retained during that same traversal.
+    pub retained_undefined: usize,
     /// Successor relation construction calls.
     pub relations: usize,
     /// Full targets materialized after state admission (including roots).
@@ -1006,8 +1010,10 @@ pub struct PathStep {
 
 /// A path to a product state at which the claim reads an undefined value
 /// (ADR-028 XV-8, ADR-018 UE-1): the refutation's evidence.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct UndefinedPath {
+    // Retain the budgeted path allocation through materialization and replay.
+    pub(crate) _path_storage: Option<filament_exact::StorageBox<filament_exact::StorageLease>>,
     /// The index of the initial state in the subject.
     pub initial: u32,
     /// The complete product key at the selected initial state.
@@ -1029,6 +1035,24 @@ pub struct UndefinedPath {
     pub read: UndefinedRead,
     /// Why it has none.
     pub cause: UndefinedCause,
+}
+
+// Keep the path's semantic representation independent of its storage owner.
+impl std::fmt::Debug for UndefinedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UndefinedPath")
+            .field("initial", &self.initial)
+            .field("initial_key", &self.initial_key)
+            .field("binding", &self.binding)
+            .field("steps", &self.steps)
+            .field("probability", &self.probability)
+            .field("position", &self.position)
+            .field("state_key", &self.state_key)
+            .field("key", &self.key)
+            .field("read", &self.read)
+            .field("cause", &self.cause)
+            .finish()
+    }
 }
 
 /// What a completed build found.

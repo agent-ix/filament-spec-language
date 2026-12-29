@@ -85,9 +85,9 @@ pub fn build_product_with_region_route<'i, N: ProbabilityOperations>(
     match build_configured(request, item, cancel, None, Some(true), operations) {
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
-        ),
+        Err(BudgetedProductError::Key(_)) => Err(crate::exact_probabilistic::product_fault(
+            "legacy-builder-does-not-use-key-admission",
+        )),
     }
 }
 
@@ -105,9 +105,9 @@ pub fn build_retaining_monitor_in_scope<'i, N: ProbabilityOperations>(
     match build_configured(request, item, cancel, None, None, operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
-        ),
+        Err(BudgetedProductError::Key(_)) => Err(crate::exact_probabilistic::product_fault(
+            "legacy-builder-does-not-use-key-admission",
+        )),
     }
 }
 
@@ -124,9 +124,9 @@ pub fn build_retaining_monitor_routed<'i, N: ProbabilityOperations>(
     match build_configured(request, item, cancel, None, Some(region), operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
-            crate::exact_probabilistic::product_fault("legacy-builder-does-not-use-key-admission"),
-        ),
+        Err(BudgetedProductError::Key(_)) => Err(crate::exact_probabilistic::product_fault(
+            "legacy-builder-does-not-use-key-admission",
+        )),
     }
 }
 
@@ -142,9 +142,6 @@ test_support_public!(
         /// Raw identity failure, with a denied caller cause held by its budget.
         #[error(transparent)]
         Key(#[from] Box<ModelKeyError>),
-        /// Proof-only admission cannot create a native undefined refutation path.
-        #[error("the checked predicate is undefined: {0:?}")]
-        Undefined(UndefinedCause),
     }
 );
 
@@ -448,7 +445,6 @@ enum Halt {
     /// The plan's fault, read as a refusal once the item is at hand.
     Plan(PlanFault),
     Key(Box<ModelKeyError>),
-    UndefinedReading(UndefinedCause),
     Undefined(Box<UndefinedPath>),
 }
 
@@ -691,14 +687,15 @@ struct Builder<'r, 'i, 'c, 'p> {
     /// The builder storage the keyed product retains, leased from the item
     /// and released when the builder drops.
     key_lease: std::cell::RefCell<Option<filament_exact::StorageLease>>,
+    // Path keys outlive the builder. Transfer this lease to the witness.
+    path_lease: std::cell::RefCell<Option<filament_exact::StorageLease>>,
 }
 
 /// One model state the sweep beyond decided control reached.
 struct Swept {
     model: ModelSimState,
-    /// The product key, built only when the sweep can end the build with a
-    /// path (not under key admission).
-    key: Option<ProbKey>,
+    /// Retain the predecessor's full key for a first-pass refutation.
+    key: ProbKey,
     parent: Option<usize>,
     step: Option<TraceStep>,
     /// The model steps from the decided node.
@@ -843,8 +840,20 @@ impl Builder<'_, '_, '_, '_> {
                 fault, None, None, self.item,
             ))),
             Err(Halt::Key(error)) => Err(BudgetedProductError::Key(error)),
-            Err(Halt::UndefinedReading(cause)) => Err(BudgetedProductError::Undefined(cause)),
-            Err(Halt::Undefined(path)) => {
+            Err(Halt::Undefined(mut path)) => {
+                if let Some(lease) = self.path_lease.take() {
+                    path._path_storage = Some(
+                        self.item
+                            .boxed(lease)
+                            .map_err(|fail| BudgetedProductError::Product(fail.into()))?,
+                    );
+                }
+                #[cfg(feature = "test-support")]
+                super::PRODUCT_CONSTRUCTION.with(|counts| {
+                    let mut next = counts.get();
+                    next.retained_undefined += 1;
+                    counts.set(next);
+                });
                 let monitor = match self.plan {
                     Plan::Formula(monitor) => Some(*monitor),
                     _ => None,
@@ -1060,14 +1069,8 @@ impl Builder<'_, '_, '_, '_> {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
-                    if self.key_policy.is_some() {
-                        return Err(Halt::UndefinedReading(cause));
-                    }
-                    let state_key = state_key.ok_or_else(|| {
-                        crate::exact_probabilistic::product_fault(
-                            "legacy-reading-retains-state-key",
-                        )
-                    })?;
+                    let state_key =
+                        state_key.unwrap_or_else(|| StateKey::from_canonical_bytes(model.clone()));
                     return Ok(Err(Hit {
                         read: read.clone(),
                         cause,
@@ -1248,6 +1251,26 @@ impl Builder<'_, '_, '_, '_> {
         Ok(id)
     }
 
+    fn retain_path_key(&self, key: &ProbKey, extra: usize) -> Result<(), Fail> {
+        if self.key_policy.is_none() {
+            return Ok(());
+        }
+        let bytes = extra
+            .saturating_add(std::mem::size_of::<ProbKey>())
+            .saturating_add(key.model.len());
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let mut held = self.path_lease.borrow_mut();
+        match held.as_mut() {
+            Some(lease) => self
+                .item
+                .kernel(lease.resize(lease.bytes().saturating_add(bytes))),
+            None => {
+                *held = Some(self.item.kernel(self.item.storage().reserve(bytes))?);
+                Ok(())
+            }
+        }
+    }
+
     /// The path to the state `hit` names: the steps to node `parent`, then
     /// `step`. A resolution has no step of its own: `resolved` is the model
     /// state it chose, which the path records on the draw step before it.
@@ -1275,8 +1298,16 @@ impl Builder<'_, '_, '_, '_> {
         key: ProbKey,
         hit: Hit,
     ) -> Result<Halt, Fail> {
+        self.retain_path_key(
+            &key,
+            std::mem::size_of::<UndefinedPath>().saturating_add(hit.model.len()),
+        )?;
         let mut steps: Vec<PathStep> = Vec::new();
         if let Some(step) = step {
+            self.retain_path_key(&key, std::mem::size_of::<PathStep>())?;
+            if let (None, Some(before)) = (self.workload, parent) {
+                self.retain_path_key(&self.nodes[before].key, 0)?;
+            }
             steps.push(PathStep {
                 choice_source: if self.workload.is_none() {
                     parent.map(|before| Box::new(self.nodes[before].key.clone()))
@@ -1299,12 +1330,23 @@ impl Builder<'_, '_, '_, '_> {
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
+                self.retain_path_key(&self.nodes[at].key, 0)?;
                 initial_key = Some(self.nodes[at].key.clone());
                 break;
             };
             match taken {
                 Some(taken) => {
                     let resolution = chosen.take();
+                    self.retain_path_key(
+                        resolution.as_ref().unwrap_or(&self.nodes[at].key),
+                        std::mem::size_of::<PathStep>(),
+                    )?;
+                    if let Some(key) = &resolution {
+                        self.retain_path_key(key, 0)?;
+                    }
+                    if self.workload.is_none() {
+                        self.retain_path_key(&self.nodes[*before].key, 0)?;
+                    }
                     steps.push(PathStep {
                         choice_source: if self.workload.is_none() {
                             Some(Box::new(self.nodes[*before].key.clone()))
@@ -1331,12 +1373,16 @@ impl Builder<'_, '_, '_, '_> {
             cursor = Some(*before);
         }
         steps.reverse();
+        if initial_key.is_none() {
+            self.retain_path_key(&key, 0)?;
+        }
         let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let mut probability = self.item.one()?;
         for step in &steps {
             probability = self.item.mul(&probability, &step.probability)?;
         }
         Ok(Halt::Undefined(Box::new(UndefinedPath {
+            _path_storage: None,
             initial,
             initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
@@ -1409,9 +1455,6 @@ impl Builder<'_, '_, '_, '_> {
             Ok(next) => next,
             Err(PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Undefined(cause))) => {
                 let cause = UndefinedCause::Kernel(*cause);
-                if self.key_policy.is_some() {
-                    return Err(Halt::UndefinedReading(cause));
-                }
                 let key = self.key_of(
                     post,
                     binding,
@@ -1448,9 +1491,6 @@ impl Builder<'_, '_, '_, '_> {
         let Some(contract) = contract else {
             return ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into();
         };
-        if self.key_policy.is_some() {
-            return Halt::UndefinedReading(contract.cause);
-        }
         let node = &self.nodes[at];
         let hit = Hit {
             cause: contract.cause.clone(),
@@ -1479,9 +1519,8 @@ impl Builder<'_, '_, '_, '_> {
     /// every reachable state, and a bounded event reads the states at the
     /// positions below its horizon. A decided node is never expanded, so the
     /// guard of a state beyond it is read here. The sweep adds no node or edge.
-    /// Under admission it returns only that a conjunction has no value, for
-    /// the caller to rebuild without admission; there it ends the build with
-    /// the path to the state, the model steps beyond the decided node carrying
+    /// An undefined conjunction ends the build with the first retained
+    /// path to the state, the model steps beyond the decided node carrying
     /// its decided control. A refused conjunction changes nothing, as the
     /// decided verdict never read it. A bounded measure has no contract replay
     /// yet and stays undecided.
@@ -1518,9 +1557,6 @@ impl Builder<'_, '_, '_, '_> {
                 }
             }
         }
-        // Under admission the sweep only reports that a conjunction has no
-        // value, so no product key is built for a swept state.
-        let keyed = self.key_policy.is_none();
         for root in roots {
             let first = self.position_of(root);
             let binding = self.binding_of(root)?;
@@ -1532,9 +1568,10 @@ impl Builder<'_, '_, '_, '_> {
             if !self.admit_swept(&mut visited, &root_bytes, first)? {
                 continue;
             }
+            self.reserve_key(std::mem::size_of::<Swept>().saturating_add(root_bytes.len()))?;
             let mut swept = vec![Swept {
                 model: self.nodes[root].model.clone(),
-                key: keyed.then(|| self.nodes[root].key.clone()),
+                key: self.nodes[root].key.clone(),
                 parent: None,
                 step: None,
                 depth: 0,
@@ -1555,9 +1592,11 @@ impl Builder<'_, '_, '_, '_> {
                             if !self.admit_swept(&mut visited, &bytes, first + depth)? {
                                 continue;
                             }
-                            let key = keyed.then(|| {
-                                self.key_from(bytes, binding, monitor, accumulator.clone(), None)
-                            });
+                            self.reserve_key(
+                                std::mem::size_of::<Swept>().saturating_add(bytes.len()),
+                            )?;
+                            let key =
+                                self.key_from(bytes, binding, monitor, accumulator.clone(), None);
                             swept.push(Swept {
                                 model: post,
                                 key,
@@ -1568,9 +1607,6 @@ impl Builder<'_, '_, '_, '_> {
                         }
                     }
                     Err(SweptStop::Undefined(contract, state)) => {
-                        if self.key_policy.is_some() {
-                            return Err(Halt::UndefinedReading(contract.cause));
-                        }
                         return Err(self.swept_path(root, &swept, next, *contract, state));
                     }
                     Err(SweptStop::Halt(halt)) => return Err(halt),
@@ -1608,9 +1644,8 @@ impl Builder<'_, '_, '_, '_> {
         state: StateKey,
     ) -> Result<Halt, Fail> {
         let node = &self.nodes[root];
-        let Some(last_key) = swept[last].key.clone() else {
-            return Ok(crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into());
-        };
+        self.retain_path_key(&swept[last].key, 0)?;
+        let last_key = swept[last].key.clone();
         let hit = Hit {
             cause: contract.cause.clone(),
             state_key: state,
@@ -1618,7 +1653,7 @@ impl Builder<'_, '_, '_, '_> {
             read: UndefinedRead::Contract(Box::new(contract)),
         };
         let Halt::Undefined(mut path) =
-            self.undefined(Some(root), None, None, node.initial, node.key.clone(), hit)
+            self.try_undefined(Some(root), None, None, node.initial, node.key.clone(), hit)?
         else {
             return Ok(
                 crate::exact_probabilistic::product_fault("an-undefined-path-is-undefined").into(),
@@ -1627,19 +1662,11 @@ impl Builder<'_, '_, '_, '_> {
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
-            let Some(target) = swept[cursor].key.clone() else {
-                return Ok(
-                    crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into(),
-                );
-            };
+            self.retain_path_key(&swept[cursor].key, std::mem::size_of::<PathStep>())?;
+            let target = swept[cursor].key.clone();
             let choice_source = if self.workload.is_none() {
-                let Some(source) = swept[parent].key.clone() else {
-                    return Ok(crate::exact_probabilistic::product_fault(
-                        "a-swept-choice-has-its-original-source-key",
-                    )
-                    .into());
-                };
-                Some(Box::new(source))
+                self.retain_path_key(&swept[parent].key, 0)?;
+                Some(Box::new(swept[parent].key.clone()))
             } else {
                 None
             };

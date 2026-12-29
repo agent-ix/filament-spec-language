@@ -3,7 +3,7 @@
 //!
 //! One [`ItemExec`] is created per item at its route root. Product
 //! construction, claim evaluation, certificate production and checking,
-//! witness production and replay and undefined-path re-exploration all borrow
+//! witness production and replay and undefined-path retention all borrow
 //! it, so the single `exact_prob.max_state_edge_visits` count is initialized
 //! once and never reset between phases. The same value bounds, builder storage
 //! and cancellation handle serve every value operation. A standalone check

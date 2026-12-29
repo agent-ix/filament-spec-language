@@ -207,14 +207,21 @@ fn witness_replay_settles_refuted_with_its_counterexample() {
     );
 }
 
-/// Undefined-path re-exploration refutes with replayed undefined evidence.
+/// The first product pass retains the path replayed by independent checking.
 #[trace("FR-203-AC-33", "FR-196-AC-5")]
 #[test]
-fn undefined_reexploration_settles_refuted_with_replayed_evidence() {
+fn undefined_first_pass_settles_refuted_with_replayed_evidence() {
+    use fsl_analyze::exact_probabilistic::{
+        product_construction_counts, reset_product_construction_counts,
+    };
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
+    reset_product_construction_counts();
     let complete_record = settle(&world, "Dropped", ModelCheckLimits::default());
+    let counts = product_construction_counts();
+    assert_eq!(counts.builds, 1);
+    assert_eq!(counts.retained_undefined, 1);
     assert!(matches!(
         complete_record.terminal().unwrap().value(),
         TerminalValue::Refuted

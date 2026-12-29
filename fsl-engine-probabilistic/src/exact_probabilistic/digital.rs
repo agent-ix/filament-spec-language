@@ -5655,6 +5655,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         }
         self.admit_source_buffer::<ProbKey>(2)?;
         Ok(UndefinedPath {
+            _path_storage: None,
             initial,
             initial_key: Box::new(initial_key),
             binding: key

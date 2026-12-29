@@ -12,6 +12,12 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     region: Option<bool>,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
+    #[cfg(feature = "test-support")]
+    super::super::PRODUCT_CONSTRUCTION.with(|counts| {
+        let mut next = counts.get();
+        next.builds += 1;
+        counts.set(next);
+    });
     let ProductRequest {
         subject,
         claim,
@@ -172,6 +178,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         partial: false,
         omitted: Vec::new(),
         key_lease: std::cell::RefCell::new(None),
+        path_lease: std::cell::RefCell::new(None),
     };
     builder.run()
 }

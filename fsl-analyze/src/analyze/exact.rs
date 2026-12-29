@@ -4227,8 +4227,7 @@ fn admit_subjects<'a>(
     })
 }
 
-/// The product build of the claim: under the candidate budget where the form
-/// keeps one, with the undefined-read re-exploration of the budgeted builder.
+/// The candidate budget applies to the product and its first undefined path.
 ///
 /// The product the build settled on, its lower completion when the build
 /// stopped partway, and the property monitor it kept.

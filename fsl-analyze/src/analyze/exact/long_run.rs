@@ -39,7 +39,7 @@ type LongRunSolution = (
 #[implements("FR-203-AC-33")]
 #[implements("FR-940-AC-39")]
 pub(super) fn run<'item: 'exec, 'exec>(
-    mut request: ProductRequest<'_>,
+    request: ProductRequest<'_>,
     cancel: &Cancel,
     exec: &'item ItemExec<'exec>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
@@ -151,7 +151,6 @@ pub(super) fn run<'item: 'exec, 'exec>(
         CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let product = {
         let identity = candidate.identity;
-        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
         match build_retaining_monitor_with_budget_in_scope(
             accounting::product(accounting, request),
             identity,
@@ -185,43 +184,6 @@ pub(super) fn run<'item: 'exec, 'exec>(
                     subject,
                     exec,
                 );
-            }
-            Err(BudgetedProductError::Undefined(_)) => {
-                let undefined_request = ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: simulation.clone(),
-                        proof_bounds,
-                    },
-                    claim,
-                    limits,
-                };
-                match build_retaining_monitor_in_scope(
-                    accounting::product(accounting, undefined_request),
-                    exec,
-                    cancel,
-                    candidate::NativeProbabilityOperations,
-                ) {
-                    Ok((ProbBuild::Undefined(path), monitor)) => {
-                        return undefined::run(
-                            simulation.clone(),
-                            claim,
-                            path,
-                            monitor,
-                            &limits,
-                            cancel,
-                            subject,
-                            tamper_witness,
-                            exec,
-                            accounting,
-                        );
-                    }
-                    Ok((ProbBuild::Partial { .. }, _)) => {
-                        return max_states_limit(&limits, subject, exec);
-                    }
-                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(NOT_YET),
-                    Ok((ProbBuild::Built(_), _)) => return broken(),
-                    Err(error) => return build_refusal(error, subject, exec),
-                }
             }
         }
     };
