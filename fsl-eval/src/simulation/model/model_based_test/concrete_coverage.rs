@@ -18,6 +18,7 @@ use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
 
 mod guided;
+mod catalog;
 pub use guided::{
     run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
