@@ -367,6 +367,7 @@ impl ProgressLedger {
             .and_then(LedgerEntry::monitor_boundary)
             .or(authoritative_boundary);
         let mut covered = validated_prefix
+            .as_ref()
             .map(|entry| entry.covered.clone())
             .unwrap_or_else(|| {
                 retained
@@ -378,6 +379,8 @@ impl ProgressLedger {
             .and_then(LedgerEntry::monitor_boundary)
             .or(authoritative_boundary);
         let mut published = published_prefix
+            .as_ref()
+            .or(validated_prefix.as_ref())
             .map(|entry| entry.covered.clone())
             .unwrap_or_else(|| {
                 retained
