@@ -112,20 +112,19 @@ literal strings in the table are valid. Omission denotes an absent member.
 
 | Execution selector | Evidence omitted | `expanded` | `stationary-survival/v1` |
 | --- | --- | --- | --- |
-| Omitted | Product, expanded | Product, expanded | Unsupported |
-| `product/v1` | Product, expanded | Product, expanded | Unsupported |
-| `stationary-survival/v1` | Stationary, expanded | Stationary, expanded | Stationary, compact |
+| Omitted | Product, computed | Product, expanded | Unsupported |
+| `product/v1` | Product, computed | Product, expanded | Unsupported |
+| `stationary-survival/v1` | Stationary, computed | Unsupported | Stationary, compact |
 
 An incompatible pair SHALL settle `unsupported` at the selected form before
 construction. Only the last cell permits FSpec FR-412's
 `filament.probability-objective/stationary-survival/v1` objective profile.
-Omitted or explicit `expanded` always requires the legacy expanded
-certificate, even for stationary execution. Neither selector authorizes
-changing the other. If the required route cannot supply the selected form,
-settle `unsupported` without an alternative proof, numeric entry or product
-retry. Earlier stops and undefined evaluations retain their dispositions.
-The selectors leave the aggregate `required` flag, claim identity and
-independent verification obligation unchanged.
+Omission SHALL produce the computed result without independently checking or
+writing evidence. Neither selector authorizes changing the other. If the
+required route cannot supply the selected form, settle `unsupported` without
+an alternative proof, numeric entry or product retry. Earlier stops and
+undefined evaluations retain their dispositions. The selectors leave the
+aggregate `required` flag and claim identity unchanged.
 
 The `stationary-survival/v1` execution route requires a single initial
 binding, a fixed workload and a bounded event-position false-extension
@@ -136,9 +135,9 @@ healthy state or the same failed endpoint. At n≥2 it SHALL additionally
 establish closure of the failed state. For the admitted two-action source,
 the producer retains the first undefined evaluation. Resource-limit,
 cancellation and deadline stops retain their typed dispositions. An
-unsupported shape settles `unsupported` at the selected form. Independent
-checking and evidence writing remain opt-in under FR-201; an exact result
-without accepted evidence is `uncertified`.
+unsupported shape settles `unsupported` at the selected form. The default
+computed result carries no certificate or independent check. Opted-in evidence
+writing and checking follow FR-201; only accepted evidence is certified.
 
 ## Outputs
 
@@ -147,10 +146,16 @@ without accepted evidence is `uncertified`.
 - `record`: for statistical evidence, FR-192's settlement of the
   `StatisticalOutcome`: `measured` with its verdict, or `incomplete`,
   `unsupported` or `invalid-request` with its cause; for exact evidence,
-  FR-203's settlement: `proved` with `ExactValue` or `ValueBounds`; its
+  `computed` for a direct exact verdict, or FR-203's settlement of an explicit
+  evidence request: `proved` with `ExactValue` or `ValueBounds`; its
   certification is `certified` only after its evidence is accepted by the
   checker, and otherwise `uncertified`. Other exact records
   settle as `refuted`, `incomplete`, `inconclusive` or `unsupported`.
+- `verdict`, for a `computed` record, carries `holds` and the exact aggregate
+  `value`. The category is `success` when `holds` is true and `violation` when
+  false. The truth is settled by `closed-scope`. No proof basis, certification,
+  certificate or independently reproduced witness accompanies a computed
+  result.
 - `verdict`, for a `measured` record (FSpec FR-331's `measured | verdict`): the
   FR-410 `StatisticalVerdict`, holding the method, the seed, the sampler
   identity, and per test its index, initial state, binding, instance,
@@ -246,18 +251,20 @@ bindings, each with its own test row or entry.
 | FR-741-AC-5 | Through `fsl analyze` over the `Link` model under `Even`, with a start snapshot holding `m` undelivered and `n` delivered, the FR-875 claim `E` at `rational(9, 10)` settles `proved` with `ExactValue{391/400}` at `m` initial key, with `n` confirmed vacuous. At `rational(99, 100)` the claim settles `refuted` with a semantic `counterexample` whose `instance` is `m` reference and whose `binding` is null. | Test (TC-3062) |
 | FR-741-AC-6 | `expansion.max_candidates`, model state and transition search bounds, and actual storage limits remain typed controls. Reaching one returns the corresponding incomplete outcome with its configured setting and bound. No evaluator-call ceiling, per-call charge count or fixed cancellation poll position is part of the contract. | Test |
 | FR-741-AC-11 | An explicitly selected EN-5 `product/v1` item has the default exact answer. Unknown `exact_probability_route` versions refuse only that item. Requiring `stationary-survival/v1` for a bounded eventuality refuses the form without a product fallback or proof. | Test |
-| FR-741-AC-12 | For a stationary two-action source with survival probability 9999999/10000000, the required route computes the reduced power at horizons 0, 1, 10 and 1000 without enumerating a time product or retrying at interval precision. Optional evidence settings do not change the numeric answer; unavailable evidence leaves the record uncertified without requiring a certificate. | Test |
+| FR-741-AC-12 | For a stationary two-action source with survival probability 9999999/10000000, the required route publishes the reduced power and computed verdict at horizons 0, 1, 10 and 1000 without enumerating a time product. The default publishes both true and false outcomes without a certificate; the opt-in check settles only after accepting evidence. | Test |
+| FR-741-AC-13 | At a three-transition limit on the four-edge source, the required route settles a search-limit stop without a computed answer. | Test |
 | FR-741-AC-8 | An item whose `probabilistic` member is present is present for item selection whatever its content. FSL never applies the absent-member defaults to it (Inputs, “Absent means ...”). An item selection that carries the member without its admitted typed value settles that item `invalid-request` with `invalid_runtime_input`/`invalid-value`, detail member `probabilistic`, and runs no engine. A `proved` result or accepted FR-1041/1043 certificate for such an item is not evidence of selection. | Test |
 | FR-741-AC-9 | In one request with items 0..3, where item 3 names `P95` with a typed-invalid `probabilistic` value, item 3 settles at `request_index` 3 with claim `P95`, disposition `invalid-request`, `settled_by` `disposition`, `invalid_runtime_input`/`invalid-value` naming member `probabilistic`, and no result, artifact or accounting stream. Items 0..2 settle byte-equal to the same request without item 3, apart from request identity. | Test |
 | FR-741-AC-10 | Request decoding admits a request whose items carry `probabilistic` as a non-object, or as an object with an unknown member or a member of the wrong JSON type (including `limits.max_states` `"bad"`). Each such item settles as AC-9, and the stated limit names survive for conflict checks. `probabilistic: null` and omission are both absent and take the claim defaults. Every other FR-620 closure and wrong-type rule still refuses the whole request. | Test |
 | FR-741-AC-7 | Each object reference an analyze item or plan synthesis run writes, other than the graph-evidence key owned by FR-628-AC-4, is FSpec FR-181's typed reference `{"type": "reference", "universe", "object_type", "identity"}`. The universe is a node id, the object type is its effective declaration identity and the identity is lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21, FR-322), never the engine's text spelling. This applies to `over` bindings and `on each` instances, protocol subjects, scheduled identities, protocol temporal counterexample steps and plan synthesis steps. For `over (b: M::Base)` refuted at key `m` whose admitted record is a `Msg`, the binding validates against FSpec's `TypedValue` and its identity is `"6d"`; a protocol recommendation on `counter` writes receiver identity `"636f756e746572"`. Protocol-analysis counterexample steps use this form under FR-286-AC-41. | Test (TC-2066) |
 | FR-741-AC-14 | Altering only the second action's loss weight to 2/10000000 refuses the required stationary form before any power calculation, without a second traversal or proof. | Test |
-| FR-741-AC-15 | For a stationary four-edge source with a wide immutable key, an uncertain builder storage bound resumes the original queue. At the explicit builder's peak and one byte below, the required route respectively completes that traversal or preserves its first storage stop, then releases all work storage. | Test |
-| FR-741-AC-16 | The NoFault-1000 root fits 23254 bits, but its first survival half-term needs 23255. The bounded prefix and ordered arithmetic must preserve the complete first denial at 23254 bits and produce the same exact root at 23255 bits. | Test |
+| FR-741-AC-15 | A stationary four-edge source respects the storage bound of the collection it actually builds. | Test |
+| FR-741-AC-16 | The stationary solve returns a value-size refusal when its exact result exceeds the configured value bound. | Test |
 | FR-741-AC-17 | At horizon zero unequal unused distributions do not affect the healthy root. At one, an enabled continuation beyond a failed endpoint is irrelevant. At two, that same continuation precludes closure. For the admitted longer source a reached failed state has one unit stutter and the monitor rejects. | Test |
+| FR-741-AC-18 | An unknown guard at horizon two refuses before construction. Cancellation, value refusal and search-limit stops do not publish a computed verdict. | Test |
 | FR-741-AC-19 | The isolated two-action arithmetic control computes the reduced components of (9999999/10000000)^n at 0, 1, 10 and 1000. Its result is experimental and gives no public route or certification credit. | Test |
-| FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. Only two explicit stationary selectors admit the compact FR-412 objective. A compact request without stationary execution refuses before construction. Omitted or explicit expanded evidence never emits compact bytes or changes execution. Unavailable forms yield no numeric entry or substitute proof. | Test |
-| FR-741-AC-21 | For each selector, null or a number refuses the whole request at the request stage with invalid-request, exit 20, naming the member. No sibling runs, even with an earlier item-level defect. With string values, an unknown version, omitted backend or statistical evidence yields item-local invalid-value and the full member path, route first on a double selector error. Preserve FR-967 precedence and an unaffected sibling for item-level defects. | Test |
+| FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. Only the two stationary selectors admit the compact FR-412 objective. Incompatible requests refuse before construction. Omission of the evidence selector yields a computed result without an independent check or evidence. | Test |
+| FR-741-AC-21 | For each selector, null or a number refuses the whole request at the request stage with `invalid-request`, exit 20, naming the member. No sibling runs, even with an earlier item-level defect. With string values, an unknown version, omitted backend or statistical evidence yields item-local invalid-value and the full member path, route first on a double selector error. Preserve FR-967 precedence and an unaffected sibling for item-level defects. | Test |
 
 ## Dependencies
 
