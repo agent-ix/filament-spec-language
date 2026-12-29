@@ -318,6 +318,30 @@ impl TemporalLetters for Letters<'_> {
         false
     }
 
+    fn atom_class(&self, atom: FormulaNodeId) -> usize {
+        let source = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has a source span");
+        let source = &self.fixture.text[source.start..source.end];
+        self.fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| {
+                if !matches!(node, FormulaNode::Holds) {
+                    return None;
+                }
+                let id = self.fixture.source_clause.formula().node_id(index)?;
+                let span = self.fixture.facts.atom_span(id.index())?;
+                (self.fixture.text[span.start..span.end] == *source).then_some(index)
+            })
+            .unwrap_or(atom.index())
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -957,6 +981,25 @@ fn a_prefix_reports_a_bad_prefix_of_a_safety_formula_and_pends_the_rest() {
     assert!(matches!(
         &(prefix("eventually holds(c.level = 9)")),
         TemporalOutcome::Pending
+    ));
+}
+
+/// Trace: FR-328-AC-1.
+/// Provenance: QSL-5065.
+///
+/// The next position is outside the observed prefix, but its one valuation
+/// is shared by both occurrences. Every continuation satisfies `p or not p`.
+#[trace("TC-838", "FR-328-AC-1")]
+#[test]
+fn a_shared_unknown_next_atom_and_its_negation_are_true_on_every_continuation() {
+    let clause = counter(
+        INFINITE,
+        "eventually[1,1] holds(c.level = 1) or not eventually[1,1] holds(c.level = 1)",
+    );
+
+    assert!(matches!(
+        outcome(&clause, finite(1), counters(&[0])),
+        TemporalOutcome::Holds
     ));
 }
 

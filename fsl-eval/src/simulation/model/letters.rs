@@ -193,6 +193,9 @@ pub struct PreparedClauseLetters<'s, 'a> {
     /// The step identities the clause reads, resolved when the letters are
     /// prepared so a stop is reported then, never read as unknown reads.
     step_reads: StepReads,
+    /// Shared read classes for checked formula atoms, prepared under the same
+    /// caller budget as the clause bindings.
+    atom_classes: crate::temporal::AtomClasses,
 }
 
 enum Preparation<'s, 'a> {
@@ -366,7 +369,19 @@ impl<'a> ModelSystem<'a> {
         node: &'s CheckedTemporalClauseNode,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
-        self.prepare_clause_letters_with_context(node, ctx)
+        self.clause_source_letters_with_context(ClauseSource::Source(node), ctx)
+    }
+
+    /// Prepare source or package letters through the caller's execution context.
+    ///
+    /// # Errors
+    /// The original clause admission, bound, cancellation or storage refusal.
+    pub fn clause_source_letters_with_context<'s>(
+        &'s self,
+        source: ClauseSource<'s>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
+        self.prepare_plan_clause_letters(source, ctx)
             .map(|prepared| ClauseLetters::from_preparation(Preparation::Owned(Box::new(prepared))))
     }
 
@@ -505,6 +520,34 @@ impl<'a> ModelSystem<'a> {
         let step_reads = self
             .source_step_reads(source, ctx)
             .map_err(LettersRefusal::from)?;
+        let mut atom_classes = match source {
+            ClauseSource::Source(node) => crate::temporal::checked_atom_classes_from_ids(
+                source.clause().formula().nodes(),
+                node.formula_nodes().iter(),
+                ctx,
+            ),
+            ClauseSource::Package {
+                clause,
+                key,
+                use_claim,
+                ..
+            } => self
+                .evaluator()
+                .temporal_atom_classes(clause, key, use_claim, ctx),
+        };
+        if let Some(stop) = atom_classes.stop.take() {
+            let refusal = match stop {
+                crate::temporal::LetterStop::Incomplete(record) => LettersRefusal::Stopped(*record),
+                crate::temporal::LetterStop::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => LettersRefusal::Allocation {
+                    requested_bytes: requested,
+                },
+                crate::temporal::LetterStop::Fault(_) => LettersRefusal::Fault(BROKEN),
+                _ => LettersRefusal::Fault(BROKEN),
+            };
+            return Err(refusal.into());
+        }
         Ok(PreparedClauseLetters {
             identity: self.identity_limits(),
             system: self,
@@ -516,6 +559,7 @@ impl<'a> ModelSystem<'a> {
             type_key,
             overlapping,
             step_reads,
+            atom_classes,
         })
     }
 
@@ -739,6 +783,11 @@ impl<'a> ModelSystem<'a> {
                 type_key,
                 overlapping,
                 step_reads,
+                atom_classes: crate::temporal::AtomClasses {
+                    values: Vec::new(),
+                    lease: None,
+                    stop: None,
+                },
             }),
         )))
     }
@@ -829,6 +878,15 @@ impl ClauseLetters<'_, '_> {
         &self,
     ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
         self.use_failure.borrow_mut().take()
+    }
+
+    pub(super) fn atom_class(&self, atom: FormulaNodeId) -> usize {
+        self.preparation
+            .atom_classes
+            .values
+            .get(atom.index())
+            .copied()
+            .unwrap_or(atom.index())
     }
 
     fn use_stop(&self, failure: crate::value::TemporalUseFailure) -> AtomStop {
@@ -1183,7 +1241,8 @@ impl ClauseLetters<'_, '_> {
                     key.push(b'c');
                     return Ok(());
                 }
-                let declaration = fsl_foundation::identity_text::node_for_message(record.declaration());
+                let declaration =
+                    fsl_foundation::identity_text::node_for_message(record.declaration());
                 key.push(b'c');
                 key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
                 key.extend_from_slice(declaration.as_bytes());

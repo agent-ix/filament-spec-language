@@ -5,11 +5,7 @@ use std::cell::Cell;
 use std::sync::LazyLock;
 
 use filament_eval::CallFailure;
-use filament_exact::{
-    Bounds, Cancel, CollectionValue, EffectiveId, Integer, ObjectReference, Stop, StorageBudget,
-    Value, ValueLimits, ValueType,
-};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_exact::{Bounds, Cancel, CollectionValue, Integer, ValueLimits, ValueType};
 use fsl_eval::value::{ClauseEvaluation, IntegerColumn, IntegerSubtotal, NamedSumObserver};
 use ix_trace_rs::implements;
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -36,31 +32,6 @@ fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
         return None;
     }
     POOL.as_ref()
-}
-
-/// Select the complete population's members that conform to `target`.
-///
-/// The caller admits closure, coverage and bounds before calling this helper.
-/// Conformance and its cancellation checkpoints run in the admitted row order.
-///
-/// # Errors
-/// Returns the original native conformance or cancellation stop.
-#[implements("FR-1077-AC-1", "FR-1077-AC-3")]
-pub(super) fn select_named_population_members(
-    members: &[ObjectReference],
-    target: &EffectiveId,
-    types: &TypeEnvironment,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Vec<Value>, Stop> {
-    let mut selected = Vec::new();
-    for reference in members {
-        bounds.poll()?;
-        if types.conforms(reference.object_type(), target, bounds, storage)? {
-            selected.push(Value::Reference(reference.clone()));
-        }
-    }
-    Ok(selected)
 }
 
 /// Verify a completed native scalar sum with a bounded parallel column proof.
@@ -170,10 +141,7 @@ fn reduce_range<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{
-        CancelCause, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, StorageClass,
-        UniverseId,
-    };
+    use filament_exact::{Stop, StorageBudget, StorageClass, Value};
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 
@@ -254,112 +222,5 @@ mod tests {
                 needed: Needed::Exact(4),
             }))
         ));
-    }
-
-    #[trace("FR-1077-AC-1", "FR-1077-AC-3")]
-    #[test]
-    fn population_members_keep_canonical_polls_in_each_lane_width() {
-        let bounds = Bounds::new(default_value_limits(), Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
-        let types = TypeEnvironment::default();
-        let node = |name: &str| {
-            NodeKey::construct(
-                "example".into(),
-                vec![PathSegment::Text(name.into())],
-                1,
-                &bounds,
-                &storage,
-            )
-            .unwrap()
-        };
-        let universe = UniverseId::construct(node("root"), &bounds, &storage).unwrap();
-        let effective = |name: &str| {
-            let original =
-                OriginalDeclarationKey::construct("example".into(), name.into(), &bounds, &storage)
-                    .unwrap();
-            EffectiveId::construct(None, original, &bounds, &storage).unwrap()
-        };
-        let target = effective("target");
-        let other = effective("other");
-        let rows: Vec<_> = (0..4096)
-            .map(|position| {
-                let object =
-                    ObjectId::construct(format!("object-{position:04}"), &bounds, &storage)
-                        .unwrap();
-                let object_type = if position % 3 == 0 { &target } else { &other };
-                ObjectReference::construct(
-                    universe.clone(),
-                    object_type.clone(),
-                    object,
-                    &bounds,
-                    &storage,
-                )
-                .unwrap()
-            })
-            .collect();
-        let expected: Vec<_> = rows.iter().step_by(3).collect();
-        let assert_members = |actual: Vec<Value>| {
-            let actual: Vec<_> = actual
-                .iter()
-                .map(|value| match value {
-                    Value::Reference(reference) => reference,
-                    _ => panic!("population contains a non-reference"),
-                })
-                .collect();
-            assert_eq!(actual, expected);
-        };
-        let select =
-            |rows, bounds| select_named_population_members(rows, &target, &types, bounds, &storage);
-        assert_members(select(&rows, &bounds).unwrap());
-        assert!(select(&[], &bounds).unwrap().is_empty());
-
-        let run = |rows: &[ObjectReference], stop_at: Option<usize>| {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-            use std::sync::{Arc, OnceLock};
-
-            let owner = std::thread::current().id();
-            let held = Arc::new(OnceLock::<Cancel>::new());
-            let polls = Arc::new(AtomicUsize::new(0));
-            let counted = Arc::clone(&polls);
-            let observed = Arc::downgrade(&held);
-            let baseline_live = storage.live();
-            let budget = storage.clone();
-            let cancel = Cancel::observing(move || {
-                assert_eq!(std::thread::current().id(), owner);
-                assert_eq!(budget.live(), baseline_live);
-                let poll = counted.fetch_add(1, Ordering::SeqCst) + 1;
-                if stop_at == Some(poll) {
-                    observed
-                        .upgrade()
-                        .unwrap()
-                        .get()
-                        .unwrap()
-                        .cancel(CancelCause::Requested);
-                }
-            });
-            assert!(held.set(cancel.clone()).is_ok());
-            let observed_bounds = Bounds::new(default_value_limits(), cancel);
-            let result =
-                select_named_population_members(rows, &target, &types, &observed_bounds, &storage);
-            (result, polls.load(Ordering::SeqCst))
-        };
-        let (_, first_row_polls) = run(&rows[..1], None);
-        let (_, second_row_polls) = run(&rows[..2], None);
-        let mid_second_row = first_row_polls + 2;
-        assert!(
-            mid_second_row < second_row_polls,
-            "stop falls inside conformance"
-        );
-        for lanes in [2, 4] {
-            let pool = ThreadPoolBuilder::new().num_threads(lanes).build().unwrap();
-            let (stopped, polls) = pool.install(|| run(&rows, Some(mid_second_row)));
-            assert!(matches!(
-                stopped,
-                Err(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                })
-            ));
-            assert_eq!(polls, mid_second_row);
-        }
     }
 }

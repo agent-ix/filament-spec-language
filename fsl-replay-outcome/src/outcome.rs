@@ -10861,7 +10861,7 @@ mod tests {
     #[trace("FSpec-FR-478-AC-13")]
     #[test]
     fn analyze_counterexample_requires_the_typed_malformed_number_detail() {
-        let mut terminal = TerminalRecord::decoded_observation(
+        let mut terminal = fsl_replay_base::proof_result::TerminalStorage::decoded_observation(
             RequestIndex::new(0),
             fsl_foundation::BackendId::new("value-check"),
             TerminalValue::Refuted,

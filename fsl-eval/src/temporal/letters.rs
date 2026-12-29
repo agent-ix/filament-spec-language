@@ -198,10 +198,10 @@ pub trait TemporalLetters {
         None
     }
 
-    /// The atom `atom` stands for under the finite-window profile: nodes that
-    /// are the same atom (the same `holds` condition) return one value, a node
-    /// index, and share one valuation at a position (FSpec FR-160). The
-    /// default makes every node its own atom.
+    /// The checked atom `atom` stands for: nodes for the same `holds`
+    /// condition return the same class index and share one valuation at a
+    /// position when an evaluator reasons about common completions (FSpec
+    /// FR-160). The default makes every node its own atom.
     fn atom_class(&self, atom: FormulaNodeId) -> usize {
         atom.index()
     }

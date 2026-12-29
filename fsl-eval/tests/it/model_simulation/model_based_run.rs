@@ -2609,6 +2609,60 @@ fn counter_temporal_run(
     .expect("the run settles")
 }
 
+fn counter_temporal_prefix_reading(
+    formula: &str,
+    max_candidates: u64,
+) -> fsl_eval::simulation::model::ClauseReading {
+    let mut world = counter_temporal_world(formula);
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = ModelSystem::new(
+        request(
+            &world,
+            vec![initial.clone()],
+            universe(&["c1"]),
+            max_candidates,
+        ),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the system admits");
+    let [node] = world.package.checked().temporal_clauses() else {
+        panic!("one counter temporal clause")
+    };
+    let states = system
+        .initial_states(&route::root(&route::bounds()))
+        .expect("the initial state is admitted");
+    fsl_eval::simulation::model::read_clause(
+        &system,
+        node,
+        states,
+        false,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the open prefix is read")
+}
+
+/// FR-328-AC-1: repeated holds occurrences share one completion in the
+/// evaluator's open model-prefix route, including the owned prepared-letter
+/// path.
+#[trace("TC-838", "FR-328-AC-1")]
+#[test]
+fn a_truncated_model_prefix_correlates_repeated_unknown_holds() {
+    let correlated = counter_temporal_prefix_reading(
+        "not eventually[1,1] holds(c.value = 1) or not not eventually[1,1] holds(c.value = 1)",
+        1,
+    );
+    assert_eq!(
+        correlated,
+        fsl_eval::simulation::model::ClauseReading::Holds
+    );
+
+    let unresolved = counter_temporal_prefix_reading("eventually[1,1] holds(c.value = 1)", 1);
+    assert_eq!(
+        unresolved,
+        fsl_eval::simulation::model::ClauseReading::Undecided
+    );
+}
+
 /// FR-752-AC-18: the candidate bound stops the initial state's expansion, so
 /// every trace is a zero-step prefix. A false-extension clause that holds of
 /// the counter is not read as if the trace ended there.
