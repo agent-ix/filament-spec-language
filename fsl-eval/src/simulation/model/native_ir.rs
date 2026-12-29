@@ -3473,7 +3473,7 @@ mod packed_view_tests {
         owner.word_count = 1;
         assert_eq!(
             NativePackedLayoutView::from_packed_owner(&owner, &layout).err(),
-            Some(NativePackedLayoutViewError::InvalidDimensions)
+            Some(NativePackedLayoutViewError::OwnerMismatch)
         );
 
         let mut descriptor = NativeStateLayout {
