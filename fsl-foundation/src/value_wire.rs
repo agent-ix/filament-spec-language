@@ -29,7 +29,7 @@ use alloc::{
 };
 use core::cell::Cell;
 
-use filament_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
+use filament_canonical::{Encode, FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::{
     admit_text, form, from_admitted_slots_vec, CardinalityBound, CollectionKind, CollectionType,
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
@@ -1184,6 +1184,23 @@ pub fn encode_element(value: &Value, w: &WireLimits<'_>) -> Result<Box<RawValue>
     }
 }
 
+/// Write one admitted value into an existing canonical result writer.
+pub fn write_element<S: Sink + ?Sized>(
+    value: &Value,
+    w: &WireLimits<'_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), ValueWireError> {
+    let encode = ElementEncode {
+        root: ElementRoot::Value(value),
+        limits: *w,
+        unsupported: Cell::new(false),
+        stopped: core::cell::RefCell::new(None),
+    };
+    encode
+        .encode_into(writer)
+        .map_err(|error| encode.failure(error))
+}
+
 /// Encode one admitted type with the same iterative forms used by values.
 pub fn encode_type_element(
     value_type: &ValueType,
@@ -1203,6 +1220,23 @@ pub fn encode_type_element(
         }
         Err(error) => Err(encode.failure(error)),
     }
+}
+
+/// Write one admitted value type into an existing canonical result writer.
+pub fn write_type_element<S: Sink + ?Sized>(
+    value_type: &ValueType,
+    w: &WireLimits<'_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), ValueWireError> {
+    let encode = ElementEncode {
+        root: ElementRoot::Type(value_type),
+        limits: *w,
+        unsupported: Cell::new(false),
+        stopped: core::cell::RefCell::new(None),
+    };
+    encode
+        .encode_into(writer)
+        .map_err(|error| encode.failure(error))
 }
 
 /// Count a value's canonical wire bytes without allocating the encoded text.

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared semantic expression location, independent of a diagnostic source point.
 use alloc::{string::String, vec::Vec};
+use filament_canonical::FixedShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 /// An expression location: its declaration and child-index path.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(deny_unknown_fields)]
 pub struct ExpressionLocationWire {
     declaration: DeclarationWire,
@@ -15,7 +16,7 @@ pub struct ExpressionLocationWire {
     path: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum DeclarationWire {
     Body {
@@ -53,7 +54,7 @@ enum DeclarationWire {
 
 /// Which list of a model operation a clause belongs to, as it is spelled on
 /// the wire.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(rename_all = "kebab-case")]
 enum OperationClauseWire {
     Requires,
@@ -117,6 +118,24 @@ impl ExpressionLocationWire {
             },
             path: location.path(),
         }
+    }
+
+    /// Conservative retained metadata for reconstructing this location.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        use core::mem::size_of;
+        let owner_text = match &self.declaration {
+            DeclarationWire::Body { function, .. }
+            | DeclarationWire::Measure { function, .. } => function.len(),
+            DeclarationWire::Expression => 0,
+            DeclarationWire::TypeDeclaration { name } => name.len(),
+            DeclarationWire::StateClause { clause, .. } => clause.len(),
+            DeclarationWire::ProtocolAttempt { .. } => 0,
+            DeclarationWire::ModelOperationClause { operation, .. } => operation.len(),
+        };
+        owner_text
+            .saturating_add(size_of::<usize>().saturating_mul(self.path.len()))
+            .saturating_add(size_of::<Self>())
     }
 
     /// Reconstruct the original semantic expression location.
