@@ -59,9 +59,9 @@ mod native_expansion;
 mod native_export;
 pub mod native_ir;
 pub use native_expansion::{
-    NativeExpansionCandidate, NativeExpansionError, NativeExpansionOrdinal, NativeExpansionParent,
-    NativeExpansionProviderStop, NativeExpansionStop, NativeExpansionVisitor,
-    NativeKernelProviderFailure, NativeParentFindings,
+    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
+    NativeExpansionStop, NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
 };
 mod nested_shape;
 mod plan_native;

@@ -53,11 +53,12 @@ pub use model::native_ir::{
     NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
 };
 pub use model::{
-    NativeCandidateMeter, NativeExpansionCandidate, NativeExpansionError, NativeExpansionOrdinal,
-    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
-    NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeKernelProviderFailure,
-    NativeModelPreparationError, NativeParentFindings, NativeSuccessorKernel,
+    NativeCandidateMeter, NativeExpansionCandidate, NativeExpansionCandidateDisposition,
+    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionParent,
+    NativeExpansionProviderStop, NativeExpansionStop, NativeExpansionVisitor,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+    NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeModelPreparationError,
+    NativeParentFindings, NativeSuccessorKernel,
 };
 mod not_simulated;
 mod order;

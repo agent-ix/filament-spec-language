@@ -12,10 +12,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::automaton::{AutomatonError, KeyRefusal};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelKeyError};
 use fsl_eval::simulation::protocol::{ProtocolFairnessError, ProtocolRefusal, UnboundCapacity};
-use fsl_eval::simulation::{
-    ExpansionFailure, NativeExpansionProviderStop, NativeIrUnsupported, NativeSourceLocus,
-    RequiresBound,
-};
+use fsl_eval::simulation::{ExpansionFailure, NativeExpansionProviderStop, RequiresBound};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -244,15 +241,6 @@ pub enum ModelCheckRefusal {
     /// to the caller for diagnosis and the result is never settled as semantic.
     #[error("compiled native provider failed at candidate {0:?}")]
     NativeProvider(NativeExpansionProviderStop),
-    /// A checked model construct is outside the admitted native profile. The
-    /// source location and refusal family are retained before search starts.
-    #[error("native model profile refuses {kind:?} at {locus:?}")]
-    NativeUnsupported {
-        /// Typed source-profile refusal.
-        kind: NativeIrUnsupported,
-        /// Authenticated checked source occurrence.
-        locus: NativeSourceLocus,
-    },
 }
 
 impl From<ProtocolFairnessError> for ModelCheckRefusal {

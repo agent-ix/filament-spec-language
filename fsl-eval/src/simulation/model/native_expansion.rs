@@ -24,9 +24,24 @@ use ix_trace_rs::implements;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct NativeExpansionOrdinal(pub u128);
 
+/// Outcome of one charged operation or frame candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeExpansionCandidateDisposition {
+    /// The operation's precondition admitted this receiver/argument tuple.
+    PreconditionAccepted,
+    /// The operation's precondition rejected this receiver/argument tuple.
+    PreconditionRejected,
+    /// The selected frame candidate did not produce a valid post-state.
+    FrameRejected,
+    /// A valid post-state failed one or more postconditions.
+    PostconditionRejected,
+    /// A valid post-state passed all postconditions and is a successor.
+    Successor,
+}
+
 /// One ordered candidate event before any accepted state and transition are
-/// materialized. Events with a failed postcondition are still delivered so
-/// consumers preserve the complete charged candidate stream.
+/// materialized. Rejected candidates remain in the event stream for exact
+/// accounting and stable range/continuation identities.
 pub struct NativeExpansionCandidate<'a> {
     /// Position in the parent's canonical stream.
     pub ordinal: NativeExpansionOrdinal,
@@ -40,13 +55,12 @@ pub struct NativeExpansionCandidate<'a> {
     pub argument_ranks: &'a [u128],
     /// Packed predecessor bytes.
     pub predecessor: &'a [u8],
-    /// Packed successor bytes.
-    pub post_state: Vec<u8>,
+    /// Candidate disposition, including rejected candidates with no post-state.
+    pub disposition: NativeExpansionCandidateDisposition,
+    /// Packed successor bytes when frame evaluation produced a state.
+    pub post_state: Option<Vec<u8>>,
     /// Explicit writes in frame order, including equal writes.
     pub writes: Vec<NativeCandidateWrite>,
-    /// Whether all postconditions accepted this candidate. Candidates whose
-    /// postconditions fail remain in the event stream for exact accounting.
-    pub postconditions_hold: bool,
     /// Invariant outcomes in checked clause and receiver order.
     pub invariants: Vec<NativeInvariantOutcome>,
 }
@@ -202,7 +216,7 @@ impl ModelSystem<'_> {
                     return Err(ExpansionFailure::fault(BROKEN));
                 }
                 last_ordinal = Some(ordinal);
-                if !candidate.postconditions_hold {
+                if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
                     return Ok(());
                 }
                 let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
@@ -246,11 +260,15 @@ impl ModelSystem<'_> {
         let layout = &candidate.model.layout;
         let tail = layout.bit_len % 8;
         if !candidate.invariants.is_empty()
-            || candidate.post_state.len() != layout.bit_len.div_ceil(8)
+            || candidate
+                .post_state
+                .as_ref()
+                .is_none_or(|state| state.len() != layout.bit_len.div_ceil(8))
             || (tail != 0
                 && candidate
                     .post_state
-                    .last()
+                    .as_ref()
+                    .and_then(|state| state.last())
                     .is_some_and(|last| last >> tail != 0))
         {
             return Err(malformed());
@@ -313,7 +331,8 @@ impl ModelSystem<'_> {
         .map_err(|_| malformed())?;
 
         let packed_layout = self.packed_layout(ctx)?.ok_or_else(malformed)?;
-        let packed = PackedModelState::from_native_bytes(candidate.post_state);
+        let packed =
+            PackedModelState::from_native_bytes(candidate.post_state.ok_or_else(malformed)?);
         let post = packed_layout
             .unpack(&packed, ctx.bounds(), ctx.builder())
             .map_err(ExpansionFailure::from_stop)?

@@ -2691,25 +2691,6 @@ fn model_refusal_borrowed(
                 Refusal::Failed(BROKEN)
             }
         },
-        ModelCheckRefusal::NativeUnsupported { kind, locus } => Refusal::unsupported_with_detail(
-            NOT_YET,
-            [
-                (
-                    "construct".to_owned(),
-                    serde_json::json!(format!("{kind:?}")),
-                ),
-                (
-                    "declaration".to_owned(),
-                    serde_json::json!(format!("{:?}", locus.declaration)),
-                ),
-                (
-                    "node".to_owned(),
-                    serde_json::json!(format!("{:?}", locus.node)),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        ),
         ModelCheckRefusal::Protocol(ProtocolRefusal::Unsupported(construct)) => {
             Refusal::unsupported_with_detail(
                 NOT_YET,

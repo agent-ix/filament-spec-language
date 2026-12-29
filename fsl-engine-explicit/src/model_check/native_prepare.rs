@@ -27,8 +27,12 @@ pub struct NativePreparationLimits {
 impl Default for NativePreparationLimits {
     fn default() -> Self {
         Self {
-            compile_work_units: 16_777_216,
-            code_bytes: 67_108_864,
+            compile_work_units: Setting::ModelCheckNativePrepareWorkUnits
+                .default_bound()
+                .unwrap_or(16_777_216),
+            code_bytes: Setting::ModelCheckNativePrepareCodeBytes
+                .default_bound()
+                .unwrap_or(67_108_864),
         }
     }
 }
@@ -186,14 +190,14 @@ impl<'a> PreparationMeter<'a> {
                 self.limits.compile_work_units,
                 StopCause::SearchLimit,
                 StopUnit::Count,
-                Setting::ModelCheckMaxTransitions,
+                Setting::ModelCheckNativePrepareWorkUnits,
             ),
             PreparationCharge::Code => (
                 &mut self.bytes,
                 self.limits.code_bytes,
                 StopCause::StorageLimit,
                 StopUnit::Bytes,
-                Setting::AnalysisRetainedBytes,
+                Setting::ModelCheckNativePrepareCodeBytes,
             ),
         };
         let needed = match used.checked_add(amount) {

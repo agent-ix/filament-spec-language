@@ -9,6 +9,7 @@ use fsl_eval::simulation::{model::ModelSimState, ExplorationLimits};
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
+use ix_trace_rs::trace;
 
 use crate::graph_world::{Field, Model, Object, Operation, World};
 use crate::route::TestRoot;
@@ -77,6 +78,7 @@ fn outcome(
 }
 
 #[test]
+#[trace("FR-1070-AC-1")]
 fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop() {
     let model = Model {
         package: "test/native-compiled-toggle",
@@ -94,7 +96,7 @@ fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop(
         }],
     };
     let body = concat!(
-        "pre CanStep using v on M::Cell::step { true }\n",
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
         "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
         "temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.f0 = 0) }\n",
     );
@@ -122,4 +124,39 @@ fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop(
             );
         }
     }
+}
+
+#[trace("FR-1070-AC-4")]
+#[test]
+fn liveness_request_outside_native_capability_routes_to_the_reference_explorer() {
+    let model = Model {
+        package: "test/native-liveness-fallback",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { true }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "temporal NativeOracle using t over (c: M::Cell) on origin { eventually holds(c.f0 = 1) }\n",
+    );
+    let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::with_profiles(model, profile, body, &[&cell]);
+    let reference = outcome(&world, false, 1, ModelCheckLimits::default());
+    let compiled = outcome(&world, true, 1, ModelCheckLimits::default());
+    assert_eq!(
+        format!("{compiled:?}"),
+        format!("{reference:?}"),
+        "a liveness request outside the native capability uses exact EN-1 reference behavior"
+    );
 }

@@ -10,9 +10,9 @@ use super::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeClause, NativeExpansionCandidate,
-    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionParent,
-    NativeExpansionProviderStop, NativeExpansionStop, NativeExpansionVisitor,
-    NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
+    NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
+    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
+    NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
     NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
     NativeStateLayout, NativeSuccessorKernel, NativeValueDomain,
 };
@@ -157,36 +157,60 @@ impl PreparedNativeModel {
         let packed = packed_parent(system, parent, ctx)?;
         let predecessor = packed.as_ref();
         self.validate_parent(predecessor)?;
-        self.visit_trials(system, predecessor, ctx, ordinal, |binding, trial, ctx| {
-            let postconditions_hold = self.postconditions_hold(
-                binding.operation_index,
-                binding.operation,
-                predecessor,
-                &trial.post,
-                trial.locals,
-                binding.receiver,
-            )?;
-            let writes = trial.writes();
-            visit(
-                NativeExpansionCandidate {
-                    ordinal: NativeExpansionOrdinal(u128::from(
-                        trial.charge.checked_sub(1).ok_or_else(broken)?,
-                    )),
-                    model: &self.ir,
-                    operation: u32::try_from(binding.operation_index).map_err(|_| broken())?,
-                    receiver: u32::try_from(binding.receiver).map_err(|_| broken())?,
-                    argument_ranks: binding.arguments,
-                    predecessor,
-                    post_state: trial.post,
-                    writes,
-                    postconditions_hold,
-                    invariants: Vec::new(),
-                },
-                ctx,
-            )
-            .map_err(RunError::Semantic)?;
-            Ok(())
-        })
+        self.visit_trials(
+            system,
+            predecessor,
+            ctx,
+            ordinal,
+            |binding, ordinal, disposition, trial, ctx| {
+                let (disposition, post_state, writes) = match (disposition, trial) {
+                    (NativeExpansionCandidateDisposition::FrameRejected, None) => (
+                        NativeExpansionCandidateDisposition::FrameRejected,
+                        None,
+                        Vec::new(),
+                    ),
+                    (NativeExpansionCandidateDisposition::PreconditionAccepted, None)
+                    | (NativeExpansionCandidateDisposition::PreconditionRejected, None) => {
+                        (disposition, None, Vec::new())
+                    }
+                    (_, Some(trial)) => {
+                        let postconditions_hold = self.postconditions_hold(
+                            binding.operation_index,
+                            binding.operation,
+                            predecessor,
+                            &trial.post,
+                            trial.locals,
+                            binding.receiver,
+                        )?;
+                        let disposition = if postconditions_hold {
+                            NativeExpansionCandidateDisposition::Successor
+                        } else {
+                            NativeExpansionCandidateDisposition::PostconditionRejected
+                        };
+                        let writes = trial.writes();
+                        (disposition, Some(trial.post), writes)
+                    }
+                    _ => return Err(broken()),
+                };
+                visit(
+                    NativeExpansionCandidate {
+                        ordinal,
+                        model: &self.ir,
+                        operation: u32::try_from(binding.operation_index).map_err(|_| broken())?,
+                        receiver: u32::try_from(binding.receiver).map_err(|_| broken())?,
+                        argument_ranks: binding.arguments,
+                        predecessor,
+                        disposition,
+                        post_state,
+                        writes,
+                        invariants: Vec::new(),
+                    },
+                    ctx,
+                )
+                .map_err(RunError::Semantic)?;
+                Ok(())
+            },
+        )
     }
 
     fn visit_trials(
@@ -197,7 +221,9 @@ impl PreparedNativeModel {
         ordinal: &mut NativeExpansionOrdinal,
         mut visit: impl FnMut(
             TrialBinding<'_>,
-            FrameTrial<'_>,
+            NativeExpansionOrdinal,
+            NativeExpansionCandidateDisposition,
+            Option<FrameTrial<'_>>,
             &mut EvalContext<'_>,
         ) -> Result<(), RunError>,
     ) -> Result<u64, RunError> {
@@ -232,6 +258,9 @@ impl PreparedNativeModel {
                     .collect::<Result<Vec<_>, _>>()?;
                 let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
                 meter.charge(ctx)?;
+                *ordinal = NativeExpansionOrdinal(u128::from(
+                    meter.used().checked_sub(1).ok_or_else(broken)?,
+                ));
                 let enabled = self.preconditions_hold(
                     operation_index,
                     operation,
@@ -239,7 +268,23 @@ impl PreparedNativeModel {
                     &arguments,
                     receiver,
                 )?;
-                *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
+                let trial_binding = TrialBinding {
+                    operation_index,
+                    operation,
+                    receiver,
+                    arguments: &arguments,
+                };
+                visit(
+                    trial_binding,
+                    *ordinal,
+                    if enabled {
+                        NativeExpansionCandidateDisposition::PreconditionAccepted
+                    } else {
+                        NativeExpansionCandidateDisposition::PreconditionRejected
+                    },
+                    None,
+                    ctx,
+                )?;
                 if enabled {
                     for_each_candidate(
                         FrameInputs {
@@ -255,14 +300,25 @@ impl PreparedNativeModel {
                         &mut meter,
                         ordinal,
                         ctx,
-                        |mut trial, ctx| {
-                            canonicalize_inactive_bits(&self.ir.layout, &mut trial.post)?;
+                        |trial, candidate_ordinal, ctx| {
+                            let trial = if let Some(mut trial) = trial {
+                                canonicalize_inactive_bits(&self.ir.layout, &mut trial.post)?;
+                                Some(trial)
+                            } else {
+                                None
+                            };
                             visit(
                                 TrialBinding {
                                     operation_index,
                                     operation,
                                     receiver,
                                     arguments: &arguments,
+                                },
+                                candidate_ordinal,
+                                if trial.is_some() {
+                                    NativeExpansionCandidateDisposition::Successor
+                                } else {
+                                    NativeExpansionCandidateDisposition::FrameRejected
                                 },
                                 trial,
                                 ctx,

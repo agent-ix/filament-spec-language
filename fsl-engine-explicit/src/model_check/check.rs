@@ -133,8 +133,7 @@ use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
-    Permutation, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem,
+    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
@@ -178,7 +177,9 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
-use super::native_prepare::{self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter};
+use super::native_prepare::{
+    self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
+};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
@@ -1569,10 +1570,11 @@ fn check_safety<'a>(
             NativePreparationRoute::Native => {
                 run.native_expander = Some(ModelSystem::materialize_native_expansion);
             }
-            NativePreparationRoute::Unsupported { kind, locus } => {
-                return Err(ModelCheckRefusal::NativeUnsupported { kind, locus });
+            NativePreparationRoute::Unsupported { .. } | NativePreparationRoute::Reference => {
+                // Direct native preparation exposes the typed refusal. The
+                // EN-1 router instead selects the exact reference explorer for
+                // any model outside the admitted native profile.
             }
-            NativePreparationRoute::Reference => {}
         }
         run.decide(&instances, ctx)
     })();
@@ -2838,9 +2840,9 @@ fn native_preparation_refusal(error: NativePreparationError) -> ModelCheckRefusa
             return ModelCheckRefusal::Admission(Box::new(failure));
         }
         NativePreparationError::UnrepresentableLayout
-        | NativePreparationError::Compiler(fsl_eval::simulation::NativeKernelCompileError::MalformedIr) => {
-            NativeKernelProviderFailure::MalformedOutput
-        }
+        | NativePreparationError::Compiler(
+            fsl_eval::simulation::NativeKernelCompileError::MalformedIr,
+        ) => NativeKernelProviderFailure::MalformedOutput,
         NativePreparationError::AlreadyPrepared | NativePreparationError::Compiler(_) => {
             NativeKernelProviderFailure::Backend
         }
@@ -4311,11 +4313,8 @@ impl<S, T: Clone> FrontierPacking<S, T> {
     }
 }
 
-type NativeExpansion<S> = Expansion<
-    <S as TransitionSystem>::TransitionId,
-    <S as TransitionSystem>::State,
-    ModelFinding,
->;
+type NativeExpansion<S> =
+    Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
 
 type NativeExpander<S> = fn(
     &S,
@@ -5512,20 +5511,19 @@ where
                 return Ok(false);
             }
             let (one, many);
-            let batch_positions: &[usize] = if self.native_expander.is_some()
-                || self.spill_memory_ceiling_bytes.is_some()
-            {
-                one = [Frontier::peek_at(&self.queue, 0)
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                    .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
-                &one
-            } else {
-                many = self
-                    .queue
-                    .peek_front(self.workers.max(1))
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
-                &many
-            };
+            let batch_positions: &[usize] =
+                if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
+                    one = [Frontier::peek_at(&self.queue, 0)
+                        .map_err(ModelCheckRefusal::SpillStorage)?
+                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                    &one
+                } else {
+                    many = self
+                        .queue
+                        .peek_front(self.workers.max(1))
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    &many
+                };
             let mut expanded_batch = if self.native_expander.is_some() {
                 None
             } else {
@@ -5627,10 +5625,15 @@ where
                     continue;
                 }
                 let (expansion, cut) = if let Some(expand) = self.native_expander {
-                    let expansion = expand(self.system, &state, ctx).map_err(|error| match error {
-                        NativeExpansionError::Semantic(stop) => self.expansion_stop(stop.failure, ctx),
-                        NativeExpansionError::Provider(stop) => ModelCheckRefusal::NativeProvider(stop).into(),
-                    })?;
+                    let expansion =
+                        expand(self.system, &state, ctx).map_err(|error| match error {
+                            NativeExpansionError::Semantic(stop) => {
+                                self.expansion_stop(stop.failure, ctx)
+                            }
+                            NativeExpansionError::Provider(stop) => {
+                                ModelCheckRefusal::NativeProvider(stop).into()
+                            }
+                        })?;
                     (expansion, Cut::default())
                 } else {
                     match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {

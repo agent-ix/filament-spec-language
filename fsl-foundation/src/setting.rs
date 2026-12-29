@@ -198,6 +198,8 @@ settings! {
     ExploreTransitions => "explore.transitions", "exploration", EdgeCount, Some(100_000_000);
     ModelCheckMaxStates => "model_check.max_states", "EN-1 model checker", NodeCount, Some(10_000_000);
     ModelCheckMaxTransitions => "model_check.max_transitions", "EN-1 model checker", EdgeCount, Some(100_000_000);
+    ModelCheckNativePrepareWorkUnits => "model_check.native_prepare_work_units", "EN-1 native model preparation", StepBudget, Some(16_777_216);
+    ModelCheckNativePrepareCodeBytes => "model_check.native_prepare_code_bytes", "EN-1 native model preparation", LogicalStorage, Some(67_108_864);
     ModelCheckMaxAutomatonStates => "model_check.max_automaton_states", "EN-1 model checker", NodeCount, Some(1_048_576);
     ModelCheckWitnessSamples => "model_check.witness_samples", "EN-1 phase 0", NodeCount, Some(64);
     ModelCheckMaxWalkSteps => "model_check.max_walk_steps", "EN-1 phase 0", EdgeCount, Some(4096);
@@ -376,6 +378,8 @@ impl Setting {
                 | Self::TaskProductMaxWork
                 | Self::AnalysisRetainedBytes
                 | Self::AnalysisPackingWorkspaceBytes
+                | Self::ModelCheckNativePrepareWorkUnits
+                | Self::ModelCheckNativePrepareCodeBytes
                 | Self::CertificateCheckMaxCertificateEdges
                 | Self::CertificateCheckMaxCertificateBytes
                 | Self::CertificateCheckMaxWorkingBytes
@@ -726,6 +730,8 @@ mod tests {
             ("explore.transitions", Some(100000000)),
             ("model_check.max_states", Some(10000000)),
             ("model_check.max_transitions", Some(100000000)),
+            ("model_check.native_prepare_work_units", Some(16777216)),
+            ("model_check.native_prepare_code_bytes", Some(67108864)),
             ("model_check.max_automaton_states", Some(1048576)),
             ("model_check.witness_samples", Some(64)),
             ("model_check.max_walk_steps", Some(4096)),

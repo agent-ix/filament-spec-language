@@ -26,7 +26,6 @@ struct FieldDimension {
 pub(super) struct FrameTrial<'a> {
     pub(super) locals: &'a [u128],
     pub(super) post: Vec<u8>,
-    pub(super) charge: u64,
     fields: &'a [FieldDimension],
 }
 
@@ -161,11 +160,7 @@ impl FrameCursor {
         }
     }
 
-    fn apply(
-        &self,
-        input: &FrameInputs<'_>,
-        charge: u64,
-    ) -> Result<Option<FrameTrial<'_>>, RunError> {
+    fn apply(&self, input: &FrameInputs<'_>) -> Result<Option<FrameTrial<'_>>, RunError> {
         let post = input
             .frames
             .apply(
@@ -178,7 +173,6 @@ impl FrameCursor {
         Ok(post.map(|post| FrameTrial {
             locals: &self.locals,
             post,
-            charge,
             fields: &self.fields,
         }))
     }
@@ -191,15 +185,19 @@ pub(super) fn for_each_candidate(
     meter: &mut NativeCandidateMeter,
     next_charge: &mut NativeExpansionOrdinal,
     ctx: &mut EvalContext<'_>,
-    mut visit: impl FnMut(FrameTrial<'_>, &mut EvalContext<'_>) -> Result<(), RunError>,
+    mut visit: impl FnMut(
+        Option<FrameTrial<'_>>,
+        NativeExpansionOrdinal,
+        &mut EvalContext<'_>,
+    ) -> Result<(), RunError>,
 ) -> Result<(), RunError> {
     let mut frame = FrameCursor::new(&input, arguments, ctx)?;
     while frame.advance(&input)? {
         meter.charge(ctx)?;
-        if let Some(trial) = frame.apply(&input, meter.used())? {
-            visit(trial, ctx)?;
-        }
-        *next_charge = NativeExpansionOrdinal(u128::from(meter.used()));
+        *next_charge = NativeExpansionOrdinal(u128::from(
+            meter.used().checked_sub(1).ok_or_else(broken)?,
+        ));
+        visit(frame.apply(&input)?, *next_charge, ctx)?;
     }
     Ok(())
 }
