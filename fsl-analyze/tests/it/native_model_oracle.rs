@@ -10,8 +10,8 @@ use fsl_eval::simulation::{
     model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
     ExplorationLimits, NativeCandidatePhase, NativeCandidatePhaseObserver,
     NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeExpansionPageEvent,
-    NativeKernelProviderFailure, NativeParentOrdinal, NativeRowOrdinal, NativeStoredParentRange,
-    NativeStoredParentRow,
+    NativeKernelPreparationCapability, NativeKernelProviderFailure, NativeParentOrdinal,
+    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -167,6 +167,7 @@ impl NativeKernelPreparationMeter for PreparationMeter {
 struct RecordingPreparationMeter {
     visits: u64,
     retained_bytes: u64,
+    reuse_capability: Option<NativeKernelPreparationCapability>,
 }
 
 impl NativeKernelPreparationMeter for RecordingPreparationMeter {
@@ -178,6 +179,10 @@ impl NativeKernelPreparationMeter for RecordingPreparationMeter {
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
         self.retained_bytes = self.retained_bytes.saturating_add(bytes);
         Ok(())
+    }
+
+    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+        self.reuse_capability.clone()
     }
 }
 
@@ -1772,7 +1777,10 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         measured_compiler_budget.visits,
         measured_compiler_budget.retained_bytes,
     );
-    let mut verifier_meter = RecordingPreparationMeter::default();
+    let mut verifier_meter = RecordingPreparationMeter {
+        reuse_capability: Some(NativeKernelPreparationCapability::new()),
+        ..RecordingPreparationMeter::default()
+    };
     let prepared_verifier = fsl_jit::NativeModelCompiler
         .prepare(ir, &mut exact_cpu_budget)
         .expect("CPU-only preparation succeeds at exactly its measured work/code budget");

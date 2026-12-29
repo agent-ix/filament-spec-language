@@ -64,12 +64,13 @@ pub use model::{
     NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,
     NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
     NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeKernelProviderFailure,
-    NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
-    NativeParentPreflightResult, NativeStoredParentRange, NativeStoredParentRangeBuildError,
-    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
-    NativeStoredParentSessionStart, NativeStoredParentStartError, NativeSuccessorKernel,
-    NativeTransitionDescriptor, NativeTransitionKeyError, NativeTransitionKeyOutcome,
+    NativeKernelPreparationCapability, NativeKernelPreparationMeter,
+    NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeModelPreparationError,
+    NativeParentFindings, NativeParentPreflight, NativeParentPreflightResult,
+    NativeStoredParentRange, NativeStoredParentRangeBuildError, NativeStoredParentRow,
+    NativeStoredParentSession, NativeStoredParentSessionPage, NativeStoredParentSessionStart,
+    NativeStoredParentStartError, NativeSuccessorKernel, NativeTransitionDescriptor,
+    NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 mod not_simulated;
 mod order;

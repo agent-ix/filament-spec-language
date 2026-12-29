@@ -117,13 +117,20 @@ impl PreparedNativeModel {
                 NativeCandidateBindingError::UnknownOperation,
             ));
         }
+        let request_owner = meter.reuse_capability();
         let cached = {
             let mut state = self
                 .verifier_binding
                 .lock()
                 .map_err(|_| NativeModelProviderError::EntryUnavailable)?;
             match &*state {
-                super::provider::VerifierBindingCache::Ready(binding) => Some(binding.clone()),
+                super::provider::VerifierBindingCache::Ready { binding, owner } => {
+                    let same_owner = owner
+                        .as_ref()
+                        .zip(request_owner.as_ref())
+                        .is_some_and(|(cached, requested)| cached.same_owner(requested));
+                    Some((binding.clone(), same_owner))
+                }
                 super::provider::VerifierBindingCache::Building => {
                     return Err(NativeModelProviderError::VerifierBindingBusy);
                 }
@@ -133,7 +140,18 @@ impl PreparedNativeModel {
                 }
             }
         };
-        let binding = if let Some(binding) = cached {
+        let binding = if let Some((binding, same_owner)) = cached {
+            if !same_owner {
+                // A different caller must fit the full current work/byte
+                // limits even though the immutable projection is already
+                // cached. Admission walks metadata only and allocates nothing.
+                let meter = std::cell::RefCell::new(meter);
+                binding
+                    .admit_reuse_metered(&mut || meter.borrow_mut().visit(), &mut |bytes| {
+                        meter.borrow_mut().retain_code(bytes)
+                    })
+                    .map_err(verifier_projection_failure)?;
+            }
             binding
         } else {
             let mut build_guard = VerifierBindingBuildGuard::new(&self.verifier_binding);
@@ -153,7 +171,10 @@ impl PreparedNativeModel {
                 .map_err(|_| NativeModelProviderError::EntryUnavailable)?;
             match projected {
                 Ok(binding) => {
-                    *state = super::provider::VerifierBindingCache::Ready(binding.clone());
+                    *state = super::provider::VerifierBindingCache::Ready {
+                        binding: binding.clone(),
+                        owner: request_owner,
+                    };
                     build_guard.disarm();
                     binding
                 }

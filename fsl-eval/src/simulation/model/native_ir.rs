@@ -929,6 +929,24 @@ impl NativeStateLayout {
         visit: &mut impl FnMut() -> Result<(), E>,
         retain: &mut impl FnMut(u64) -> Result<(), E>,
     ) -> Result<NativePackedLayoutView, NativePackedLayoutProjectionError<E>> {
+        self.admit_packed_view_metered(visit, retain)?;
+        self.packed_view().map_err(|error| match error {
+            NativePackedLayoutViewError::OwnerAllocation => {
+                NativePackedLayoutProjectionError::Allocation
+            }
+            error => NativePackedLayoutProjectionError::Layout(error),
+        })
+    }
+
+    /// Charge the complete packed-view projection against a caller without
+    /// allocating or copying the descriptor. Cached consumers use this to
+    /// revalidate a retained view under a distinct caller's current limits.
+    #[implements("FR-1070-AC-16")]
+    pub fn admit_packed_view_metered<E>(
+        &self,
+        visit: &mut impl FnMut() -> Result<(), E>,
+        retain: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<(), NativePackedLayoutProjectionError<E>> {
         visit().map_err(NativePackedLayoutProjectionError::Meter)?;
         for object in &self.objects {
             visit().map_err(NativePackedLayoutProjectionError::Meter)?;
@@ -956,12 +974,7 @@ impl NativeStateLayout {
         )
         .map_err(|_| NativePackedLayoutProjectionError::SizeOverflow)?;
         retain(bytes).map_err(NativePackedLayoutProjectionError::Meter)?;
-        self.packed_view().map_err(|error| match error {
-            NativePackedLayoutViewError::OwnerAllocation => {
-                NativePackedLayoutProjectionError::Allocation
-            }
-            error => NativePackedLayoutProjectionError::Layout(error),
-        })
+        Ok(())
     }
 }
 
@@ -2852,6 +2865,20 @@ impl NativeCandidateVerifierBinding {
             layout,
             operation,
         })
+    }
+
+    /// Admit the cost of reusing this binding's retained projection under a
+    /// new caller without allocating or cloning the immutable descriptor.
+    #[implements("FR-1070-AC-16")]
+    pub fn admit_reuse_metered<E>(
+        &self,
+        visit: &mut impl FnMut() -> Result<(), E>,
+        retain: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<(), NativeCandidateBindingProjectionError<E>> {
+        self.model
+            .layout
+            .admit_packed_view_metered(visit, retain)
+            .map_err(binding_projection_error)
     }
 
     /// Derive an operation-specific binding from this already-metered shared

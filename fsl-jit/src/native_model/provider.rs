@@ -16,11 +16,11 @@ use fsl_eval::simulation::{
     NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
     NativeExpansionVisitor, NativeFrameAction, NativeFrameObject, NativeInvariantOutcome,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
-    NativeKernelProviderFailure, NativeModelIr, NativeOperation, NativeParentOrdinal,
-    NativePostconditionIdentity, NativePreconditionIdentity, NativePreparedCandidateBatch,
-    NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel,
-    NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationCapability,
+    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
+    NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
+    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
+    NativeSuccessorKernel, NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,10 @@ use std::sync::Arc;
 pub(super) enum VerifierBindingCache {
     Empty,
     Building,
-    Ready(NativeCandidateVerifierBinding),
+    Ready {
+        binding: NativeCandidateVerifierBinding,
+        owner: Option<NativeKernelPreparationCapability>,
+    },
 }
 
 /// Compiled entries and immutable layout for one admitted finite model.
@@ -1994,9 +1997,10 @@ mod tests {
         PreparedNativeModel, ReceiverParameterOrder,
     };
     use fsl_eval::simulation::{
-        NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationMeter,
-        NativeKernelPreparationStopped, NativeModelIr, NativeObjectIdentity, NativeObjectLayout,
-        NativeOperation, NativeSourceLocus, NativeStateLayout, NativeVariantLayout,
+        NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationCapability,
+        NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr,
+        NativeObjectIdentity, NativeObjectLayout, NativeOperation, NativeSourceLocus,
+        NativeStateLayout, NativeVariantLayout,
     };
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -2045,6 +2049,43 @@ mod tests {
             }
             self.usage.retained_bytes = retained_bytes;
             Ok(())
+        }
+    }
+
+    struct OwnerMeter {
+        owner: NativeKernelPreparationCapability,
+        visits: u64,
+        retained_bytes: u64,
+    }
+
+    impl NativeKernelPreparationMeter for OwnerMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            self.visits += 1;
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.retained_bytes = self
+                .retained_bytes
+                .checked_add(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            Ok(())
+        }
+
+        fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+            Some(self.owner.clone())
+        }
+    }
+
+    struct DenyingPreparationMeter;
+
+    impl NativeKernelPreparationMeter for DenyingPreparationMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
+        }
+
+        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
         }
     }
 
@@ -2140,7 +2181,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-6", "FR-1070-AC-7")]
+    #[trace("FR-1070-AC-6", "FR-1070-AC-7", "FR-1070-AC-16")]
     fn cpu_prepare_uses_only_compiler_budget_and_leaves_verifier_projection_lazy() {
         let receiver_variant = declaration("Cell");
         let operation_key = declaration("Cell/step");
@@ -2238,6 +2279,65 @@ mod tests {
         assert!(reentrant.entered);
         assert!(reentrant.busy);
 
+        let mut reuse_prepare_meter = PreparationUsage::default();
+        let reuse_prepared = PreparedNativeModel::prepare(make_ir(), &mut reuse_prepare_meter)
+            .expect("another CPU-only model is prepared for caller-admission controls");
+        let owner = NativeKernelPreparationCapability::new();
+        let mut original_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+        };
+        let first = reuse_prepared
+            .candidate_phase_verifier(0, &mut original_owner)
+            .expect("the original owner admits the first projection");
+        drop(first);
+        assert!(original_owner.visits > 0);
+        assert!(original_owner.retained_bytes > 0);
+
+        let mut same_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+        };
+        let reused = reuse_prepared
+            .candidate_phase_verifier(0, &mut same_owner)
+            .expect("the explicit original-owner capability reuses its charged projection");
+        drop(reused);
+        assert_eq!(same_owner.visits, 0);
+        assert_eq!(same_owner.retained_bytes, 0);
+
+        let mut distinct_owner = PreparationUsage::default();
+        let revalidated = reuse_prepared
+            .candidate_phase_verifier(0, &mut distinct_owner)
+            .expect("a distinct caller revalidates the retained projection");
+        drop(revalidated);
+        assert!(distinct_owner.visits > 0);
+        assert!(distinct_owner.retained_bytes > 0);
+
+        assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut DenyingPreparationMeter),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert!(matches!(
+            &*reuse_prepared
+                .verifier_binding
+                .lock()
+                .expect("denial keeps the cache readable"),
+            super::VerifierBindingCache::Ready { .. }
+        ));
+        let mut owner_after_denial = OwnerMeter {
+            owner,
+            visits: 0,
+            retained_bytes: 0,
+        };
+        let still_cached = reuse_prepared
+            .candidate_phase_verifier(0, &mut owner_after_denial)
+            .expect("a denied distinct caller does not poison the original owner's cache");
+        drop(still_cached);
+        assert_eq!(owner_after_denial.visits, 0);
+        assert_eq!(owner_after_denial.retained_bytes, 0);
+
         struct PanicOnVisit;
         impl NativeKernelPreparationMeter for PanicOnVisit {
             fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
@@ -2266,7 +2366,7 @@ mod tests {
                 .verifier_binding
                 .lock()
                 .expect("retry leaves a readable cache"),
-            super::VerifierBindingCache::Ready(_)
+            super::VerifierBindingCache::Ready { .. }
         ));
     }
 }
