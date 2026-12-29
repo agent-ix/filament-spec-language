@@ -12,7 +12,7 @@ temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
 "#;
 
 #[test]
-#[ignore = "release measurement; set FSL_MONITOR_SCENARIO and FSL_MONITOR_RECORDS"]
+#[ignore = "release profile measurement; set FSL_MONITOR_SCENARIO, FSL_MONITOR_RECORDS, and FSL_MONITOR_PROFILE=1"]
 #[trace("FR-643-AC-24")]
 fn release_monitor_session_capacity_profile() {
     assert!(
@@ -69,6 +69,10 @@ fn release_monitor_session_capacity_profile() {
         _ => panic!("unknown monitor scenario {scenario}"),
     };
     let profile_enabled = std::env::var("FSL_MONITOR_PROFILE").as_deref() == Ok("1");
+    assert!(
+        profile_enabled,
+        "set FSL_MONITOR_PROFILE=1 to run the capacity profile control"
+    );
     if profile_enabled {
         fsl_replay_base::transactions::reset_capacity_profile();
         fsl_eval::temporal::test_support::reset_capacity_profile();
