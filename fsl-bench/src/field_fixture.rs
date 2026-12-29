@@ -6,6 +6,55 @@ use crate::world::{Model, Operation};
 #[cfg(test)]
 mod finite_induction_tests;
 
+/// Write the ordinary public source request for the split-action commit model.
+/// The caller supplies a new directory so earlier measurement inputs are retained.
+pub fn write_commit_safety_request(
+    directory: &std::path::Path,
+    participants: usize,
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir(directory)?;
+    let model = fixture(Family::TwoPhaseCommit, participants, Variant::Split);
+    write_safety_request(
+        directory,
+        &model,
+        serde_json::json!({"engine_set": "linked", "items": [{"claim": "TypeSafety"}]}),
+        [("initial.json".to_owned(), model.snapshot())],
+    )
+}
+
+fn write_safety_request(
+    directory: &std::path::Path,
+    model: &Model,
+    mut request: serde_json::Value,
+    documents: impl IntoIterator<Item = (String, Vec<u8>)>,
+) -> std::io::Result<std::path::PathBuf> {
+    use serde_json::json;
+    use std::fs;
+
+    fs::write(directory.join("commit.fsl"), model.unit())?;
+    fs::write(directory.join("commit-model.json"), model.document())?;
+    let mut selections = Vec::new();
+    for (file, document) in documents {
+        fs::write(directory.join(&file), document)?;
+        selections.push(json!({"file": file}));
+    }
+    request["documents"] = json!(selections);
+    request["program"] = json!({"source": {
+        "file": "commit.fsl", "authority": "bench", "identity": "commit-safety",
+        "document": "Commit", "formal_revision": 1
+    }});
+    request["models"] = json!([{"format": "semantic-ir/2.0.0", "source": {
+        "file": "commit-model.json", "authority": "bench", "identity": "commit-domain",
+        "document": "CommitDomain", "formal_revision": 1
+    }}]);
+    let path = directory.join("analyze.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": request}))?,
+    )?;
+    Ok(path)
+}
+
 mod commit;
 pub use commit::commit_possible;
 

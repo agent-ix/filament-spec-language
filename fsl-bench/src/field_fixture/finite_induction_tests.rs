@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::{fixture, Family, Variant};
+use super::{fixture, write_safety_request, Family, Variant};
 use crate::{external_examples::Supported, world::Model};
 use filament_exact::Cancel;
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use std::fs;
 
-fn analyze(model: &Model, initial: &[Option<i64>], mut request: Value) -> Value {
+fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("commit.fsl"), model.unit()).unwrap();
-    fs::write(dir.path().join("commit-model.json"), model.document()).unwrap();
     let mut documents = Vec::new();
     for (index, participant) in initial.iter().enumerate() {
         let mut snapshot: Value = serde_json::from_slice(&model.snapshot()).unwrap();
@@ -20,28 +18,9 @@ fn analyze(model: &Model, initial: &[Option<i64>], mut request: Value) -> Value 
         let name = format!("initial-{index}");
         snapshot["identity"]["identity"] = json!(name);
         let file = format!("{name}.json");
-        fs::write(
-            dir.path().join(&file),
-            serde_json::to_vec(&snapshot).unwrap(),
-        )
-        .unwrap();
-        documents.push(json!({"file": file}));
+        documents.push((file, serde_json::to_vec(&snapshot).unwrap()));
     }
-    request["documents"] = json!(documents);
-    request["program"] = json!({"source": {
-        "file": "commit.fsl", "authority": "bench", "identity": "commit-control",
-        "document": "Commit", "formal_revision": 1
-    }});
-    request["models"] = json!([{"format": "semantic-ir/2.0.0", "source": {
-        "file": "commit-model.json", "authority": "bench", "identity": "commit-domain",
-        "document": "CommitDomain", "formal_revision": 1
-    }}]);
-    let path = dir.path().join("analyze.json");
-    fs::write(
-        &path,
-        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": request})).unwrap(),
-    )
-    .unwrap();
+    let path = write_safety_request(dir.path(), model, request, documents).unwrap();
     let result = fsl_command::command::analyze(&path, &mut Supported, &Cancel::new()).unwrap();
     result.value.as_value()["items"][0].clone()
 }
@@ -73,10 +52,22 @@ fn assert_explored(item: &Value) {
 }
 
 #[test]
+#[trace("FR-951-AC-5", "FSpec-FR-520-AC-28")]
 fn public_commit_finite_induction_and_fallback_controls() {
     let split_commit = || fixture(Family::TwoPhaseCommit, 3, Variant::Split);
     let model = split_commit();
     assert_induction(&analyze(&model, &[None], request("TypeSafety")));
+    let mut certified = request("TypeSafety");
+    certified["require_certified"] = json!(true);
+    let withheld = analyze(&model, &[None], certified);
+    assert_eq!(withheld["record"]["result"], "inconclusive", "{withheld}");
+    assert_eq!(withheld["record"]["cause"]["kind"], "proof-not-certified", "{withheld}");
+    assert_eq!(
+        withheld["record"]["cause"]["basis"]["type"],
+        "finite-induction",
+        "{withheld}"
+    );
+    assert_eq!(withheld["checking"], "not-checked", "{withheld}");
 
     // TypeSafety permits a zero participant in coordinator phase 2. The
     // strengthened claim exposes the dependency on the complete guard.

@@ -409,7 +409,8 @@ fn usage() -> ExitCode {
          small safety controls: fsl-bench-tlc-compare safety-controls\n\
          safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>\n\
          isolated QSL safety: fsl-bench-tlc-compare safety-qsl two-phase-commit <12|14>\n\
-         isolated TLC safety: fsl-bench-tlc-compare tlc-safety two-phase-commit <12|14>"
+         isolated TLC safety: fsl-bench-tlc-compare tlc-safety two-phase-commit <12|14>\n\
+         ordinary product inputs: fsl-bench-tlc-compare write-commit-safety <3|12|14> <new-directory>"
     );
     ExitCode::from(2)
 }
@@ -428,7 +429,34 @@ fn main() -> ExitCode {
         Some("safety-qsl") => run_safety_qsl_case(&mut arguments),
         Some("--qsl-safety-child") => safety::qsl_child_entry(&mut arguments),
         Some("tlc-safety") => run_tlc_safety_case(&mut arguments),
+        Some("write-commit-safety") => write_commit_safety(&mut arguments),
         _ => usage(),
+    }
+}
+
+fn write_commit_safety(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(participants @ (3 | 12 | 14)) = arguments.next().and_then(|value| value.parse().ok())
+    else {
+        return usage();
+    };
+    let Some(directory) = arguments.next() else {
+        return usage();
+    };
+    if arguments.next().is_some() {
+        return usage();
+    }
+    match fsl_bench::field_fixture::write_commit_safety_request(
+        Path::new(&directory),
+        participants,
+    ) {
+        Ok(path) => {
+            println!("{}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("write ordinary commit safety request: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 

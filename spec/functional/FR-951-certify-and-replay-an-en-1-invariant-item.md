@@ -56,9 +56,11 @@ family's kind").
 
 - `proved` with basis `exhaustive` (or `reduced`, FR-623), certification
   `certified` once FR-338 accepts the certificate, and `backend` `en-1`.
-- `proved` with basis `finite-induction`, certification `uncertified`,
-  `checking: not-checked` and `backend` `en-1` when ordinary finite
-  induction establishes the invariant. The result omits exploration
+- An ordinary finite induction proof reports basis `finite-induction`,
+  `checking: not-checked` and `backend` `en-1`. It settles `proved`
+  with `uncertified` when the effective policy allows it. If the policy
+  requires certification, it settles `inconclusive` with
+  `proof-not-certified` under FR-1052. The result omits exploration
   statistics, certificates and replay data.
 - `refuted` with the finite-prefix counterexample, and with the FR-128
   replay result when independent replay reproduced it, with `backend` `en-1`.
