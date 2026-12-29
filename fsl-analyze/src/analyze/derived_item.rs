@@ -361,13 +361,12 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
     pub fn model_item(self) -> ModelItem<'a> {
         let request_simulation = self.simulation();
         let certificate = self.certificate_proof_bounds.map(|proof_bounds| {
-            let certificate_simulation = self.simulation();
             CertificateRequest {
                 temporal_clock_selections: &[],
                 subject: fsl_replay::CheckedSubject {
                     package: fsl_replay::SubjectPackage::Package(self.owner),
                     binding: self.binding.clone(),
-                    limits: certificate_simulation.limits,
+                    limits: request_simulation.limits,
                     proof_bounds,
                     reference_budget: None,
                     expansions: Default::default(),

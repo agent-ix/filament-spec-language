@@ -8648,6 +8648,7 @@ fn replay_target(found: &super::ItemCounterexample, name: &str) -> Option<Value>
         super::Counterexample::FiniteHyper(_) => json!({"hyperproperty": qualified}),
         super::Counterexample::ScheduleMiss(_)
         | super::Counterexample::InterfaceMismatch(_)
+        | super::Counterexample::ProbabilisticUnchecked(_)
         | super::Counterexample::ProtocolAnalysis(_) => return None,
     })
 }
@@ -8883,7 +8884,7 @@ fn item_document(
         disposed,
         smt_cross_check_disagreement,
     } = members;
-    let checking = detail.map_or("not-checked", |detail| detail.checking);
+    let checking = detail.as_ref().map_or("not-checked", |detail| detail.checking);
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
     };

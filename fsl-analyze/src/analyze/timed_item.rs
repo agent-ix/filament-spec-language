@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item_with_claim, TimedEvidence, TimedItem, BROKEN,
+    admission, settle_zone_item_with_claim, TimedEvidence, TimedItem, BROKEN,
     CLAUSE_FAMILY, INVALID_VALUE,
 };
 use super::{
@@ -592,7 +592,7 @@ fn zone_derived<'a>(
                     occurrence: claim.clone(),
                     transcript: CLAUSE_TRANSCRIPT,
                 };
-                let replay = match &read.replay {
+                let mut replay = match &read.replay {
                     DerivedZoneReplay::Source { package, provision } => {
                         let inputs = ReplayInputs {
                             cancel,
@@ -630,6 +630,9 @@ fn zone_derived<'a>(
                         )
                     }
                 };
+                if let Ok(data) = &mut replay {
+                    data.terminals = Some(read.input.terminal_keys());
+                }
                 Some(TimedEvidence {
                     certificate: ZoneCertificateRequest {
                         identity,
@@ -640,7 +643,7 @@ fn zone_derived<'a>(
                         item: certified,
                     },
                     certificate_limits: certificate_limits(&bounds),
-                    replay: joined_replay(replay, read.input.terminal_keys()),
+                    replay,
                 })
             } else {
                 None

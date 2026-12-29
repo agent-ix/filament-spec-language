@@ -3038,7 +3038,7 @@ pub enum Counterexample {
     /// EN-5's original producer witness when the caller did not request an
     /// independent replay.
     ProbabilisticUnchecked(
-        Box<fsl_replay::ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>>,
+        Box<fsl_replay::ProbabilisticCounterexample>,
     ),
     /// The value-validity arm's, or an external provider's, violating
     /// assignment.
@@ -5311,9 +5311,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub probabilistic_counterexample: Option<Spelled<fsl_replay::ReproducedProbabilityWitness>>,
     /// EN-5's concrete native finding when independent replay was disabled.
     pub(crate) unchecked_probabilistic_counterexample:
-        Option<Spelled<
-            fsl_replay::ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>,
-        >>,
+        Option<Spelled<fsl_replay::ProbabilisticCounterexample>>,
     /// Why an `incomplete` EN-5 item left digital clocks: the region process
     /// it needs is not built (ADR-038 RL-3).
     pub region_cause: Option<fsl_eval::simulation::model::RegionCause>,

@@ -79,7 +79,7 @@ fn refute_symbolic(
         Ok(Some(produced)) => {
             return replay_timed_paths(
                 request.system,
-                request.checker,
+                Some(request.checker),
                 request.claim,
                 request.product,
                 produced,
