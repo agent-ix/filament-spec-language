@@ -284,7 +284,7 @@ fn aot_malformed_text_conversion_keeps_catalog_identity_in_stop() {
         panic!("the text spelling is a valid Text value");
     };
     let arguments = [Value::Text(text)];
-    let expected = interpreted_over(&package, "parse", &arguments, ROOMY, None)
+    let expected = interpreted_over(&package, "parse", &arguments, &value_bounds, None)
         .expect("interpreter evaluation");
     let actual = run_projected_result(&projection, &runtime, "parse", &arguments, &value_bounds)
         .expect("AOT evaluation");
