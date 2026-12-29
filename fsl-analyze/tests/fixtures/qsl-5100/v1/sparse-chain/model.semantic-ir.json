@@ -1,0 +1,217 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://test/qsl-5100-sparse-chain/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "test/qsl-5100-sparse-chain",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "value_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.value-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/qsl-5100-sparse-chain/At",
+      "displayName": "ix://test/qsl-5100-sparse-chain/At",
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-sparse-chain/At",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-sparse-chain/At"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-sparse-chain/At/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-sparse-chain/At/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-sparse-chain/At/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-sparse-chain/At/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "10000"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-sparse-chain/At/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-sparse-chain/At/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-sparse-chain/Node",
+      "displayName": "ix://test/qsl-5100-sparse-chain/Node",
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-sparse-chain/Node",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-sparse-chain/Node"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/qsl-5100-sparse-chain/Node/at",
+          "name": "at",
+          "typeRef": "ix://test/qsl-5100-sparse-chain/At",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-sparse-chain/Node/at",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-sparse-chain/Node/at"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/qsl-5100-sparse-chain/Node/advance",
+          "name": "advance",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-sparse-chain/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-sparse-chain/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/qsl-5100-sparse-chain/nodes",
+      "displayName": "ix://test/qsl-5100-sparse-chain/nodes",
+      "kind": {
+        "module": "test/qsl-5100-sparse-chain",
+        "name": "population"
+      },
+      "members": [
+        "ix://test/qsl-5100-sparse-chain/Node"
+      ],
+      "extent": "closed",
+      "symmetric": false,
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-sparse-chain/nodes",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-sparse-chain/nodes"
+          ]
+        }
+      }
+    }
+  ]
+}

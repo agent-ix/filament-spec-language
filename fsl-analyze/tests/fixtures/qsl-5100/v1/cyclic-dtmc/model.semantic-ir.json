@@ -1,0 +1,287 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://test/qsl-5100-cyclic-dtmc/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "test/qsl-5100-cyclic-dtmc",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "value_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.value-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/qsl-5100-cyclic-dtmc/At",
+      "displayName": "ix://test/qsl-5100-cyclic-dtmc/At",
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/At",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-cyclic-dtmc/At"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-cyclic-dtmc/At/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/At/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-cyclic-dtmc/At/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-cyclic-dtmc/At/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "3"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/At/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-cyclic-dtmc/At/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-cyclic-dtmc/Node",
+      "displayName": "ix://test/qsl-5100-cyclic-dtmc/Node",
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/Node",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-cyclic-dtmc/Node"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/qsl-5100-cyclic-dtmc/Node/at",
+          "name": "at",
+          "typeRef": "ix://test/qsl-5100-cyclic-dtmc/At",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/Node/at",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-cyclic-dtmc/Node/at"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/qsl-5100-cyclic-dtmc/Node/first",
+          "name": "first",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-cyclic-dtmc/Node/first/dest",
+              "name": "dest",
+              "typeRef": "ix://test/qsl-5100-cyclic-dtmc/At",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/Node/first/dest",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-cyclic-dtmc/Node/first/dest"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-cyclic-dtmc/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-cyclic-dtmc/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-cyclic-dtmc/Node/second",
+          "name": "second",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-cyclic-dtmc/Node/second/dest",
+              "name": "dest",
+              "typeRef": "ix://test/qsl-5100-cyclic-dtmc/At",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/Node/second/dest",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-cyclic-dtmc/Node/second/dest"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-cyclic-dtmc/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-cyclic-dtmc/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/qsl-5100-cyclic-dtmc/nodes",
+      "displayName": "ix://test/qsl-5100-cyclic-dtmc/nodes",
+      "kind": {
+        "module": "test/qsl-5100-cyclic-dtmc",
+        "name": "population"
+      },
+      "members": [
+        "ix://test/qsl-5100-cyclic-dtmc/Node"
+      ],
+      "extent": "closed",
+      "symmetric": false,
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-cyclic-dtmc/nodes",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-cyclic-dtmc/nodes"
+          ]
+        }
+      }
+    }
+  ]
+}

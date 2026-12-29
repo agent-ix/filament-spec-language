@@ -1,0 +1,32 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {
+    "authority": "test",
+    "identity": "qsl-5100/scheduler-mdp/start"
+  },
+  "model": {
+    "identity": "test/qsl-5100-scheduler-mdp"
+  },
+  "observation": "current",
+  "anchor": {
+    "kind": "initialization",
+    "name": "start"
+  },
+  "populations": [
+    {
+      "population": "ix://test/qsl-5100-scheduler-mdp/nodes",
+      "complete": true,
+      "objects": [
+        {
+          "key": "n",
+          "type": "ix://test/qsl-5100-scheduler-mdp/Node",
+          "fields": {
+            "at": {
+              "integer": "0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
