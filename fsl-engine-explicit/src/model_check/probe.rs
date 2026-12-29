@@ -71,13 +71,15 @@ pub struct ModelCheckProbeSnapshot {
     pub stored_identity_bytes: u64,
     /// Product-state occurrences that carry an automaton key into a liveness certificate.
     pub liveness_automaton_key_occurrences: u64,
-    /// Distinct canonical automaton keys across all liveness bindings.
+    /// Distinct complete canonical automaton keys across all liveness bindings.
     pub liveness_distinct_automaton_keys: u64,
-    /// Distinct keys appearing in more than one binding.
+    /// Complete canonical keys repeated across bindings. FR-338 context makes
+    /// different bindings' keys distinct; this is not model-graph overlap.
     pub liveness_automaton_keys_shared_between_bindings: u64,
-    /// Capacity slots in the per-binding StateId-to-key memo tables.
-    pub liveness_automaton_cache_capacity_slots: u64,
-    /// Canonical key bytes retained by the per-binding memo tables while built.
+    /// Sum of per-binding StateId-to-key memo capacities. Tables are built
+    /// sequentially and dropped before the next binding.
+    pub liveness_automaton_cache_cumulative_capacity_slots: u64,
+    /// Sum of canonical key bytes in those sequential per-binding memo tables.
     pub liveness_automaton_cache_key_bytes: u64,
     /// Capacity slots of the ProductStateRef vectors handed to certificate assembly.
     pub liveness_product_ref_capacity_slots: u64,
@@ -129,7 +131,7 @@ impl ModelCheckProbe {
                     .count(),
             )
             .unwrap_or(u64::MAX),
-            liveness_automaton_cache_capacity_slots: self
+            liveness_automaton_cache_cumulative_capacity_slots: self
                 .liveness_automaton_cache_slots
                 .load(Ordering::Relaxed),
             liveness_automaton_cache_key_bytes: self
