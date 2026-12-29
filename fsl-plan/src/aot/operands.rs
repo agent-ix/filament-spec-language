@@ -138,8 +138,9 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 right_boolean,
                 right_integer,
             };
+            let location = location.clone();
             Ok(Box::new(move |state, repr, a, b| {
-                state.run_equality(&data, repr, a, b)
+                state.run_equality(&data, repr, a, b, &location)
             }))
         }
         Kind::Reaches => {
@@ -410,8 +411,9 @@ fn numeric<'g, Child: 'g>(
                 OrderingOperator::Greater => ComparisonOperator::Greater,
                 OrderingOperator::GreaterOrEqual => ComparisonOperator::GreaterOrEqual,
             };
+            let location = location.clone();
             Ok(Box::new(move |state, repr, a, b| {
-                state.run_order(operator, text, kind, repr, a, b)
+                state.run_order(operator, text, kind, repr, a, b, &location)
             }))
         }
         _ => Err(unavailable("numeric operation authority", location)),
@@ -512,7 +514,10 @@ fn projection<'g, Child: 'g>(
                 optional: *optional,
                 value_type: node.value_type,
             };
-            Ok(Box::new(move |state, _, a, _| state.run_field(&data, a)))
+            let location = location.clone();
+            Ok(Box::new(move |state, _, a, _| {
+                state.run_field(&data, a, &location)
+            }))
         }
         (
             Kind::TupleProject,
