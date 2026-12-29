@@ -733,7 +733,9 @@ impl ClauseMark {
     pub fn fail_tape_append_reservation(&mut self) {
         self.fail_tape_append_reservation = true;
     }
+}
 
+impl ClauseMark {
     /// Take the failure row prepared for one stable snapshot slot.
     #[doc(hidden)]
     #[implements("FR-350-AC-35", "FR-643-AC-29")]
