@@ -21,8 +21,8 @@ use fsl_foundation::progress::{
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, DependencyInput, PackageAuthentication, ParseRequest,
-    ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
+    self, DependencyInput, PackageAuthentication, ParseRequest, ProgressLowerBoundary, SpineLimits,
+    StateClauseExecutionPoints, TimestampedObservation,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
@@ -105,7 +105,8 @@ impl<'a> MonitorSession<'a> {
         checkpoint: &dyn Fn(),
     ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-            self.0.step_with_checkpoint(observation, cancel, context, checkpoint)
+            self.0
+                .step_with_checkpoint(observation, cancel, context, checkpoint)
         })
     }
 
@@ -117,12 +118,8 @@ impl<'a> MonitorSession<'a> {
         failed_slot: usize,
     ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-            self.0.step_with_test_slot_allocation_failure(
-                observation,
-                cancel,
-                context,
-                failed_slot,
-            )
+            self.0
+                .step_with_test_slot_allocation_failure(observation, cancel, context, failed_slot)
         })
     }
 
@@ -198,8 +195,11 @@ impl<'a> MonitorSession<'a> {
         self,
         cancel: &Cancel,
     ) -> Result<
-        (fsl_analyze::monitor::MonitorOutcome, Option<filament_exact::CancelCause>,
-            fsl_analyze::monitor_session::MonitorStep),
+        (
+            fsl_analyze::monitor::MonitorOutcome,
+            Option<filament_exact::CancelCause>,
+            fsl_analyze::monitor_session::MonitorStep,
+        ),
         StageFailure<MonitorRefusal>,
     > {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
@@ -212,10 +212,14 @@ impl<'a> MonitorSession<'a> {
         cancel: &Cancel,
         checkpoint: &dyn Fn(),
     ) -> Result<
-        (fsl_analyze::monitor::MonitorOutcome, Option<filament_exact::CancelCause>),
+        (
+            fsl_analyze::monitor::MonitorOutcome,
+            Option<filament_exact::CancelCause>,
+        ),
         StageFailure<MonitorRefusal>,
     > {
-        self.0.finish_or_cancelled_with_checkpoint(cancel, checkpoint)
+        self.0
+            .finish_or_cancelled_with_checkpoint(cancel, checkpoint)
     }
 
     pub(crate) fn cancelled(
@@ -232,10 +236,16 @@ use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod long_session;
+mod long_session_profile;
 mod timed;
 
 #[test]
-#[trace("FR-643-AC-21", "FR-820-AC-10", "FSpec-FR-114-AC-8", "FSpec-FR-364-AC-30")]
+#[trace(
+    "FR-643-AC-21",
+    "FR-820-AC-10",
+    "FSpec-FR-114-AC-8",
+    "FSpec-FR-364-AC-30"
+)]
 fn finite_captured_activations_resume_and_publish_only_their_own_breaches() {
     let world = world_source(&format!(
         "{UNIT}\n\
@@ -261,11 +271,13 @@ fn finite_captured_activations_resume_and_publish_only_their_own_breaches() {
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
     let mut breaches = Vec::new();
     let mut first = None;
     for (at, level) in [0, 0, 0, 5, 3, 4, 0, 0, 3, 0, 0, 7].into_iter().enumerate() {
-        let step = session.step(sample(&text(level)), &cancel)
+        let step = session
+            .step(sample(&text(level)), &cancel)
             .unwrap_or_else(|failure| panic!("observation {at}: {failure:?}"));
         for (name, status) in &step.statuses {
             if !step.changed.contains(name) || !status.is_settled() {
@@ -282,23 +294,36 @@ fn finite_captured_activations_resume_and_publish_only_their_own_breaches() {
             if first.is_none() {
                 first = Some(disposition.clone());
             }
-            breaches.push((at, position, evidence["omitted_prefix"].as_str().unwrap().to_owned()));
+            breaches.push((
+                at,
+                position,
+                evidence["omitted_prefix"].as_str().unwrap().to_owned(),
+            ));
         }
         if at == 6 {
             let saved = session.checkpoint().unwrap();
-            session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+            session =
+                MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
+                    .unwrap();
             assert!(session.checkpoint().unwrap().as_bytes() == saved.as_bytes());
         }
     }
-    assert_eq!(breaches, [(5, 3, "4".into()), (7, 5, "1".into()), (10, 8, "1".into())]);
-    let (outcome, stopped, finish) = crate::with_eval_context(
-        fsl_foundation::default_value_limits(), &cancel,
-        |context| session.0.finish_with_breaches(&cancel, context, &|| {}),
-    ).unwrap();
+    assert_eq!(
+        breaches,
+        [(5, 3, "4".into()), (7, 5, "1".into()), (10, 8, "1".into())]
+    );
+    let (outcome, stopped, finish) =
+        crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+            session.0.finish_with_breaches(&cancel, context, &|| {})
+        })
+        .unwrap();
     assert!(stopped.is_none());
     assert_eq!(finish.statuses.len(), 1);
     let (_, status) = &finish.statuses[0];
-    assert_eq!(status.settlement().unwrap().trigger, fsl_analyze::monitor::SettleTrigger::Finish);
+    assert_eq!(
+        status.settlement().unwrap().trigger,
+        fsl_analyze::monitor::SettleTrigger::Finish
+    );
     assert!(matches!(
         status.record().report().disposition,
         spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 11 })
@@ -320,14 +345,28 @@ fn captured_origin_reuses_its_original_binding_for_later_operands() {
     ));
     let cancel = Cancel::new();
     let mut session = world
-        .open(&["CapturedOrigin"], MonitorTraceKind::Finite, None, DEFAULT_RETAINED_POSITIONS)
+        .open(
+            &["CapturedOrigin"],
+            MonitorTraceKind::Finite,
+            None,
+            DEFAULT_RETAINED_POSITIONS,
+        )
         .unwrap();
     let mut found = Vec::new();
     for level in [3, 3, 3, 2, 4, 1, 5] {
         let step = session.step(sample(&text(level)), &cancel).unwrap();
         for (name, status) in step.statuses {
             if step.changed.contains(&name) && status.record().category.exit_code() == 10 {
-                found.push(status.settlement().unwrap().reading.as_ref().unwrap().position.unwrap());
+                found.push(
+                    status
+                        .settlement()
+                        .unwrap()
+                        .reading
+                        .as_ref()
+                        .unwrap()
+                        .position
+                        .unwrap(),
+                );
             }
         }
     }
@@ -361,7 +400,8 @@ fn bounded_future_captures_release_completed_activations_before_the_value_limit(
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
     for _ in 0..80 {
         for level in [3, 4, 0] {
             let step = session.step(sample(&text(level)), &cancel).unwrap();
@@ -374,21 +414,34 @@ fn bounded_future_captures_release_completed_activations_before_the_value_limit(
         serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(carried["positions"].as_array().unwrap().len(), 4);
     assert!(carried["texts"].as_array().unwrap().is_empty());
-    session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    session =
+        MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
     assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
 
     for (at, level) in [(240, 3), (241, 0), (242, 0), (243, 3), (244, 0), (245, 0)] {
-        let step = session.step(sample(&text(level)), &cancel)
+        let step = session
+            .step(sample(&text(level)), &cancel)
             .unwrap_or_else(|failure| panic!("observation {at}: {failure:?}"));
         if [242, 245].contains(&at) {
             let (_, status) = &step.statuses[0];
-            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(at - 2));
+            assert_eq!(
+                status
+                    .settlement()
+                    .unwrap()
+                    .reading
+                    .as_ref()
+                    .unwrap()
+                    .position,
+                Some(at - 2)
+            );
             assert_eq!(status.record().category.exit_code(), 10);
         }
     }
     let result = session.finish(&cancel).unwrap();
-    assert!(matches!(result.records[0].report().disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 240 })));
+    assert!(matches!(
+        result.records[0].report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 240 })
+    ));
 }
 
 #[test]
@@ -411,7 +464,8 @@ fn a_future_captured_activation_can_need_an_older_observation_for_its_past_windo
     }
     let result = bounded.finish(&cancel).unwrap();
     assert_eq!(result.records[0].category.exit_code(), 22);
-    assert!(format!("{:?}", result.records[0].report().disposition).contains("monitor.retained_positions"));
+    assert!(format!("{:?}", result.records[0].report().disposition)
+        .contains("monitor.retained_positions"));
 
     let mut roomy = world
         .open(&["CapturedPast"], MonitorTraceKind::Finite, None, 8)
@@ -440,10 +494,21 @@ fn progress_captures_keep_the_active_suffix_across_checkpoint() {
          }}"
     ));
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 4, ..limits(8) };
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(8)
+    };
     for (clause, kind, binding) in [
-        ("CapturedEvent", MonitorTraceKind::Progressed, events_binding()),
-        ("CapturedTime", MonitorTraceKind::Timestamped, stamped_binding()),
+        (
+            "CapturedEvent",
+            MonitorTraceKind::Progressed,
+            events_binding(),
+        ),
+        (
+            "CapturedTime",
+            MonitorTraceKind::Timestamped,
+            stamped_binding(),
+        ),
     ] {
         let request = || MonitorOpen {
             clauses: clauses(&[clause]),
@@ -456,7 +521,8 @@ fn progress_captures_keep_the_active_suffix_across_checkpoint() {
             sources: &world.sources,
             temporal_selections: &world.selections,
         };
-        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
         let observe = |session: &mut MonitorSession<'_>, at, level| {
             let text = text(level);
             let observation = if kind == MonitorTraceKind::Timestamped {
@@ -464,32 +530,52 @@ fn progress_captures_keep_the_active_suffix_across_checkpoint() {
             } else {
                 sample(&text)
             };
-            let step = session.step(observation, &cancel)
+            let step = session
+                .step(observation, &cancel)
                 .unwrap_or_else(|failure| panic!("{clause} observation {at}: {failure:?}"));
-            let progress = session.assert_progress(progress(at), &cancel)
+            let progress = session
+                .assert_progress(progress(at), &cancel)
                 .unwrap_or_else(|failure| panic!("{clause} assertion {at}: {failure:?}"));
             [step, progress]
         };
         for at in 0..60 {
             let level = [3, 4, 0][usize::try_from(at % 3).unwrap()];
             for step in observe(&mut session, at, level) {
-                assert!(step.statuses.iter().all(|(_, status)| !status.is_settled()), "{clause} at {at}");
+                assert!(
+                    step.statuses.iter().all(|(_, status)| !status.is_settled()),
+                    "{clause} at {at}"
+                );
             }
         }
         let state = session.checkpoint().unwrap();
         let wire: serde_json::Value = serde_json::from_slice(state.as_bytes()).unwrap();
         let active: serde_json::Value =
             serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
-        assert!(active["positions"].as_array().unwrap().len() <= 6, "{clause}");
-        assert!(active["identity_window"]["base"].as_u64().unwrap() >= 54, "{clause}");
-        session = MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel).unwrap();
+        assert!(
+            active["positions"].as_array().unwrap().len() <= 6,
+            "{clause}"
+        );
+        assert!(
+            active["identity_window"]["base"].as_u64().unwrap() >= 54,
+            "{clause}"
+        );
+        session = MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel)
+            .unwrap();
         assert_eq!(session.checkpoint().unwrap().as_bytes(), state.as_bytes());
         let mut breaches = Vec::new();
         for (at, level) in [(60, 3), (61, 0), (62, 0), (63, 0)] {
             for step in observe(&mut session, at, level) {
                 for (name, status) in step.statuses {
                     if step.changed.contains(&name) && status.record().category.exit_code() == 10 {
-                        breaches.push(status.settlement().unwrap().reading.as_ref().unwrap().position);
+                        breaches.push(
+                            status
+                                .settlement()
+                                .unwrap()
+                                .reading
+                                .as_ref()
+                                .unwrap()
+                                .position,
+                        );
                     }
                 }
             }
@@ -509,10 +595,21 @@ fn progressed_aggregate_keeps_only_the_window_members_after_many_anchors() {
          on each (q: Reading) {{ count where holds(r.level = 2) over past[0 ms,2 ms] min_count 0 <= 1 }}"
     ));
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 4, ..limits(8) };
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(8)
+    };
     for (name, kind, binding) in [
-        ("EventAggregate", MonitorTraceKind::Progressed, events_binding()),
-        ("TimeAggregate", MonitorTraceKind::Timestamped, stamped_binding()),
+        (
+            "EventAggregate",
+            MonitorTraceKind::Progressed,
+            events_binding(),
+        ),
+        (
+            "TimeAggregate",
+            MonitorTraceKind::Timestamped,
+            stamped_binding(),
+        ),
     ] {
         let request = || MonitorOpen {
             clauses: clauses(&[name]),
@@ -525,7 +622,8 @@ fn progressed_aggregate_keeps_only_the_window_members_after_many_anchors() {
             sources: &world.sources,
             temporal_selections: &world.selections,
         };
-        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
         let step = |session: &mut MonitorSession<'_>, at, level| {
             let record = text(level);
             let observation = if kind == MonitorTraceKind::Timestamped {
@@ -533,15 +631,23 @@ fn progressed_aggregate_keeps_only_the_window_members_after_many_anchors() {
             } else {
                 sample(&record)
             };
-            let observed = session.step(observation, &cancel)
+            let observed = session
+                .step(observation, &cancel)
                 .unwrap_or_else(|failure| panic!("{name} observation {at}: {failure:?}"));
-            let covered = session.assert_progress(progress(at), &cancel)
+            let covered = session
+                .assert_progress(progress(at), &cancel)
                 .unwrap_or_else(|failure| panic!("{name} assertion {at}: {failure:?}"));
             [observed, covered]
         };
         for at in 0..60 {
             for result in step(&mut session, at, 0) {
-                assert!(result.statuses.iter().all(|(_, status)| !status.is_settled()), "{name} at {at}");
+                assert!(
+                    result
+                        .statuses
+                        .iter()
+                        .all(|(_, status)| !status.is_settled()),
+                    "{name} at {at}"
+                );
             }
         }
         let saved = session.checkpoint().unwrap();
@@ -550,13 +656,26 @@ fn progressed_aggregate_keeps_only_the_window_members_after_many_anchors() {
             serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
         assert!(active["positions"].as_array().unwrap().len() <= 6, "{name}");
         assert!(active["texts"].as_array().unwrap().len() <= 4, "{name}");
-        session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+        session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
+            .unwrap();
         assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
         step(&mut session, 60, 2);
-        assert!(step(&mut session, 61, 2).iter().any(|result| result.statuses.iter().any(|(_, status)| {
-            status.record().category.exit_code() == 10
-                && status.settlement().unwrap().reading.as_ref().unwrap().position == Some(61)
-        })), "{name}");
+        assert!(
+            step(&mut session, 61, 2)
+                .iter()
+                .any(|result| result.statuses.iter().any(|(_, status)| {
+                    status.record().category.exit_code() == 10
+                        && status
+                            .settlement()
+                            .unwrap()
+                            .reading
+                            .as_ref()
+                            .unwrap()
+                            .position
+                            == Some(61)
+                })),
+            "{name}"
+        );
     }
 }
 
@@ -586,11 +705,13 @@ fn finite_event_and_fixed_samples_keep_breaches_after_quiet_eviction_and_resume(
         temporal_selections: &world.selections,
     };
     for name in ["FiniteEvent", "FiniteFixed"] {
-        let mut session = MonitorSession::open(world.unit.package(), request(name), &limits, &cancel).unwrap();
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(name), &limits, &cancel).unwrap();
         let mut breaches = Vec::new();
         for at in 0..12 {
             let reading = text(if [8, 10].contains(&at) { 2 } else { 0 });
-            let step = session.step(sample(&reading), &cancel)
+            let step = session
+                .step(sample(&reading), &cancel)
                 .unwrap_or_else(|failure| panic!("{name} step {at}: {failure:?}"));
             for (_, status) in &step.statuses {
                 assert_ne!(status.record().category.exit_code(), 22, "{name} at {at}");
@@ -607,10 +728,22 @@ fn finite_event_and_fixed_samples_keep_breaches_after_quiet_eviction_and_resume(
                 let state: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
                 let live: serde_json::Value =
                     serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
-                assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{name}: {live}");
-                session = MonitorSession::resume(world.unit.package(), &saved, request(name), &limits, &cancel)
-                    .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
-                assert!(session.checkpoint().unwrap().as_bytes() == saved.as_bytes(), "{name} at {at}");
+                assert!(
+                    live["identity_window"]["base"].as_u64().unwrap() > 0,
+                    "{name}: {live}"
+                );
+                session = MonitorSession::resume(
+                    world.unit.package(),
+                    &saved,
+                    request(name),
+                    &limits,
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
+                assert!(
+                    session.checkpoint().unwrap().as_bytes() == saved.as_bytes(),
+                    "{name} at {at}"
+                );
             }
         }
         assert_eq!(breaches, [8, 10], "{name}");
@@ -635,8 +768,16 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
     };
     for (name, kind, binding) in [
         ("QuietEvent", MonitorTraceKind::Progressed, events_binding()),
-        ("QuietFixed", MonitorTraceKind::Progressed, samples_binding()),
-        ("QuietTime", MonitorTraceKind::Timestamped, stamped_binding()),
+        (
+            "QuietFixed",
+            MonitorTraceKind::Progressed,
+            samples_binding(),
+        ),
+        (
+            "QuietTime",
+            MonitorTraceKind::Timestamped,
+            stamped_binding(),
+        ),
     ] {
         let request = || MonitorOpen {
             clauses: clauses(&[name]),
@@ -654,12 +795,22 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
         let mut breaches = Vec::new();
         for at in 0..12 {
             let value = text(if [8, 10].contains(&at) { 2 } else { 0 });
-            let input = if kind == MonitorTraceKind::Timestamped { stamped(&value, at) } else { sample(&value) };
-            let observed = session.step(input, &cancel).unwrap_or_else(|failure| panic!("{name} observation {at}: {failure:?}"));
-            let asserted = session.assert_progress(progress(at), &cancel).unwrap_or_else(|failure| panic!("{name} progress {at}: {failure:?}"));
+            let input = if kind == MonitorTraceKind::Timestamped {
+                stamped(&value, at)
+            } else {
+                sample(&value)
+            };
+            let observed = session
+                .step(input, &cancel)
+                .unwrap_or_else(|failure| panic!("{name} observation {at}: {failure:?}"));
+            let asserted = session
+                .assert_progress(progress(at), &cancel)
+                .unwrap_or_else(|failure| panic!("{name} progress {at}: {failure:?}"));
             for step in [observed, asserted] {
                 for (clause, status) in step.statuses {
-                    if step.changed.contains(&clause) && status.record().category == Category::Violation {
+                    if step.changed.contains(&clause)
+                        && status.record().category == Category::Violation
+                    {
                         let reading = status.settlement().unwrap().reading.as_ref().unwrap();
                         breaches.push(reading.position.unwrap());
                     }
@@ -670,12 +821,19 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
                 let state: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
                 let live: serde_json::Value =
                     serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
-                assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{name}: {live}");
+                assert!(
+                    live["identity_window"]["base"].as_u64().unwrap() > 0,
+                    "{name}: {live}"
+                );
                 if at == 7 {
                     assert!(live["progress_checkpoint"].is_array(), "{name}: {live}");
                     assert!(breaches.is_empty());
                     let mut reader = MonitorSession::resume(
-                        world.unit.package(), &saved, request(), &limits, &cancel,
+                        world.unit.package(),
+                        &saved,
+                        request(),
+                        &limits,
+                        &cancel,
                     )
                     .unwrap();
                     let wide_limits = MonitorLimits {
@@ -683,7 +841,10 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
                         ..limits.clone()
                     };
                     let mut full = MonitorSession::open(
-                        world.unit.package(), request(), &wide_limits, &cancel,
+                        world.unit.package(),
+                        request(),
+                        &wide_limits,
+                        &cancel,
                     )
                     .unwrap();
                     let healthy = text(0);
@@ -722,9 +883,19 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
                     assert_eq!(observed.support.len(), 8, "{name}");
                     assert_eq!(observed.support, uninterrupted.support, "{name}");
                 }
-                session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
-                    .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
-                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{name} at {at}");
+                session = MonitorSession::resume(
+                    world.unit.package(),
+                    &saved,
+                    request(),
+                    &limits,
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
+                assert_eq!(
+                    session.checkpoint().unwrap().as_bytes(),
+                    saved.as_bytes(),
+                    "{name} at {at}"
+                );
             }
         }
         assert_eq!(breaches, [8, 10], "{name}");
@@ -740,28 +911,59 @@ fn window_monitor_retention_continues_past_a_quiet_prefix() {
          temporal EvictedTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}");
     let world = world_source(&source);
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 4, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
     for (name, kind, binding) in [
-        ("EvictedEvent", MonitorTraceKind::Progressed, events_binding()),
-        ("EvictedSample", MonitorTraceKind::Progressed, samples_binding()),
-        ("EvictedTime", MonitorTraceKind::Timestamped, stamped_binding()),
+        (
+            "EvictedEvent",
+            MonitorTraceKind::Progressed,
+            events_binding(),
+        ),
+        (
+            "EvictedSample",
+            MonitorTraceKind::Progressed,
+            samples_binding(),
+        ),
+        (
+            "EvictedTime",
+            MonitorTraceKind::Timestamped,
+            stamped_binding(),
+        ),
     ] {
         let request = || MonitorOpen {
-            clauses: clauses(&[name]), kind, lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: Some(binding.clone()), cover: None, ledger: None, packages: &world.packages,
-            sources: &world.sources, temporal_selections: &world.selections,
+            clauses: clauses(&[name]),
+            kind,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: Some(binding.clone()),
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
         };
-        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
         let mut found = Vec::new();
         for position in 0..14 {
             let level = if [6, 9, 13].contains(&position) { 2 } else { 0 };
             let value = text(level);
-            let observation = if kind == MonitorTraceKind::Timestamped { stamped(&value, position) } else { sample(&value) };
-            let step = session.step(observation, &cancel).unwrap_or_else(|failure| panic!("{name} step {position}: {failure:?}"));
-            let progress = session.assert_progress(progress(position), &cancel).unwrap_or_else(|failure| panic!("{name} progress {position}: {failure:?}"));
+            let observation = if kind == MonitorTraceKind::Timestamped {
+                stamped(&value, position)
+            } else {
+                sample(&value)
+            };
+            let step = session
+                .step(observation, &cancel)
+                .unwrap_or_else(|failure| panic!("{name} step {position}: {failure:?}"));
+            let progress = session
+                .assert_progress(progress(position), &cancel)
+                .unwrap_or_else(|failure| panic!("{name} progress {position}: {failure:?}"));
             for step in [step, progress] {
                 for (clause, status) in step.statuses {
-                    if step.changed.contains(&clause) && status.record().category.exit_code() == 10 {
+                    if step.changed.contains(&clause) && status.record().category.exit_code() == 10
+                    {
                         if let Some(settlement) = status.settlement() {
                             found.push(settlement.reading.as_ref().unwrap().position.unwrap());
                         }
@@ -771,16 +973,34 @@ fn window_monitor_retention_continues_past_a_quiet_prefix() {
             if position == 11 {
                 let saved = session.checkpoint().unwrap();
                 let document: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
-                let live: serde_json::Value = serde_json::from_str(document["clauses"][0]["state"].as_str().unwrap()).unwrap();
+                let live: serde_json::Value =
+                    serde_json::from_str(document["clauses"][0]["state"].as_str().unwrap())
+                        .unwrap();
                 let first = live["identity_window"]["base"].as_u64().unwrap();
                 assert!((7..=8).contains(&first), "{name}: {live}");
-                session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
-                    .unwrap_or_else(|failure| panic!("{name} resume: {failure:?}"));
-                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{name}");
+                session = MonitorSession::resume(
+                    world.unit.package(),
+                    &saved,
+                    request(),
+                    &limits,
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{name} resume: {failure:?}"));
+                assert_eq!(
+                    session.checkpoint().unwrap().as_bytes(),
+                    saved.as_bytes(),
+                    "{name}"
+                );
             }
         }
         assert_eq!(found, [6, 9, 13], "{name}");
-        assert_eq!(session.finish(&cancel).unwrap().records[0].category.exit_code(), 10, "{name}");
+        assert_eq!(
+            session.finish(&cancel).unwrap().records[0]
+                .category
+                .exit_code(),
+            10,
+            "{name}"
+        );
     }
 }
 
@@ -815,7 +1035,9 @@ fn timestamped_missing_valuation_uses_the_absolute_position_after_eviction() {
     for position in 0..8 {
         for session in [&mut short, &mut full] {
             session.step(stamped(&text, position), &cancel).unwrap();
-            session.assert_progress(progress(position), &cancel).unwrap();
+            session
+                .assert_progress(progress(position), &cancel)
+                .unwrap();
         }
     }
     let saved = short.checkpoint().unwrap();
@@ -880,10 +1102,7 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     let saved = session.checkpoint().unwrap();
     let held: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
     assert_eq!(
-        held["ledger_window"][0]["order"]
-            .as_array()
-            .unwrap()
-            .len(),
+        held["ledger_window"][0]["order"].as_array().unwrap().len(),
         4
     );
     assert_eq!(held["ledger_window"][0]["boundary"]["first_position"], 1);
@@ -951,9 +1170,14 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     let clause: serde_json::Value =
         serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(state["ledger_window"][0]["boundary"]["first_position"], 1);
-    assert_eq!(state["ledger_window"][0]["order"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        state["ledger_window"][0]["order"].as_array().unwrap().len(),
+        4
+    );
     assert!(
-        clause["positions"].as_array().is_some_and(|positions| !positions.is_empty()),
+        clause["positions"]
+            .as_array()
+            .is_some_and(|positions| !positions.is_empty()),
         "the pending clause keeps later timestamped positions after ledger eviction"
     );
 
@@ -1019,7 +1243,10 @@ fn timestamped_adjacent_inversions_keep_carried_work_flat() {
 fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie() {
     let world = world();
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 1, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    let limits = MonitorLimits {
+        retained_identities: 1,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
     let request = || MonitorOpen {
         clauses: clauses(&["T"]),
         kind: MonitorTraceKind::Timestamped,
@@ -1031,17 +1258,22 @@ fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie()
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
     let sample = text(0);
     let tied = |value, key| MonitorObservation {
-        order_key: Some(spine::TimestampedOrderKey { authority: "fixture".into(), key }),
+        order_key: Some(spine::TimestampedOrderKey {
+            authority: "fixture".into(),
+            key,
+        }),
         ..stamped(value, 0)
     };
     session.step(tied(&sample, 0), &cancel).unwrap();
     session.step(tied(&sample, 1), &cancel).unwrap();
     session.assert_progress(progress(0), &cancel).unwrap();
     let saved = session.checkpoint().unwrap();
-    let mut resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    let mut resumed =
+        MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
     for monitor in [&mut session, &mut resumed] {
         let conflict = |monitor: &mut MonitorSession<'_>, observation| {
             let Err(StageFailure::Refused(MonitorRefusal::Contradiction(refusal))) =
@@ -1054,8 +1286,12 @@ fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie()
         };
         let expired = conflict(monitor, tied(&sample, 0));
         assert_eq!(expired.dimension, ContradictedDimension::Completeness);
-        assert!(matches!(expired.retained,
-            fsl_foundation::progress::ProgressValue::MonitorBoundary { first_position: 1, .. }
+        assert!(matches!(
+            expired.retained,
+            fsl_foundation::progress::ProgressValue::MonitorBoundary {
+                first_position: 1,
+                ..
+            }
         ));
         let held = conflict(monitor, tied(&sample, 1));
         assert_eq!(held.dimension, ContradictedDimension::Watermark);
@@ -1717,7 +1953,10 @@ fn observed_event_position_compact_carry_preserves_origin_support() {
 
     let world = observed_root_world();
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 1, ..limits(1) };
+    let limits = MonitorLimits {
+        retained_identities: 1,
+        ..limits(1)
+    };
     let request = || MonitorOpen {
         clauses: clauses(&["RecordLimit"]),
         kind: MonitorTraceKind::Progressed,
@@ -1729,26 +1968,38 @@ fn observed_event_position_compact_carry_preserves_origin_support() {
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel)
-        .unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
     for level in [0, 1, 2, 1, 0] {
-        assert!(session.step(sample(&text(level)), &cancel).unwrap().statuses.iter()
+        assert!(session
+            .step(sample(&text(level)), &cancel)
+            .unwrap()
+            .statuses
+            .iter()
             .all(|(_, status)| status.settlement().is_none()));
     }
     let saved = session.checkpoint().unwrap();
     let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
-    let carried: serde_json::Value = serde_json::from_str(
-        wire["clauses"][0]["state"].as_str().unwrap(),
-    ).unwrap();
+    let carried: serde_json::Value =
+        serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(carried["identity_window"]["base"], 4);
     assert_eq!(carried["positions"].as_array().unwrap().len(), 1);
-    assert!(wire["ledger"].is_null(), "observing a record does not assert progress");
-    let resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
-        .unwrap();
+    assert!(
+        wire["ledger"].is_null(),
+        "observing a record does not assert progress"
+    );
+    let resumed =
+        MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
     assert_eq!(saved.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
-    let assertion = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(4) };
+    let assertion = ProgressAssertion {
+        scope: ProgressClosure::Closed,
+        ..progress(4)
+    };
     let trace = TraceInput::Progressed {
-        trace: [0, 1, 2, 1, 0].iter().map(|level| spine::sample_position(&text(*level))).collect(),
+        trace: [0, 1, 2, 1, 0]
+            .iter()
+            .map(|level| spine::sample_position(&text(*level)))
+            .collect(),
         progress: assertion,
         lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
         binding: events_binding(),
@@ -1763,7 +2014,10 @@ fn observed_event_position_compact_carry_preserves_origin_support() {
         let (outcome, stopped, finish) = monitor.finish_with_breaches(&cancel).unwrap();
         assert!(stopped.is_none() && finish.statuses.is_empty());
         let result = outcome.records[0].report();
-        assert_eq!(result.category(), filament_semantic_value::catalog::Category::Success);
+        assert_eq!(
+            result.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
         let Some(Owned(actual)) = &result.finite_window else {
             panic!("complete carried root carries its decision support");
         };
@@ -1799,37 +2053,49 @@ fn observed_event_position_resume_enforces_the_requested_progress_capacity() {
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let mut session = MonitorSession::open(
-        world.unit.package(), request(), &limits_at(3), &cancel,
-    ).unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits_at(3), &cancel).unwrap();
     for level in [0, 1, 2] {
         session.step(sample(&text(level)), &cancel).unwrap();
     }
     let saved = session.checkpoint().unwrap();
     let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
-    let tracker: serde_json::Value = serde_json::from_str(
-        wire["clauses"][0]["progress_state"].as_str().unwrap(),
-    ).unwrap();
+    let tracker: serde_json::Value =
+        serde_json::from_str(wire["clauses"][0]["progress_state"].as_str().unwrap()).unwrap();
     assert_eq!(tracker["positions"].as_array().unwrap().len(), 3);
-    let carried: serde_json::Value = serde_json::from_str(
-        wire["clauses"][0]["state"].as_str().unwrap(),
-    ).unwrap();
+    let carried: serde_json::Value =
+        serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
     assert_eq!(carried["positions"].as_array().unwrap().len(), 1);
     let resumed = MonitorSession::resume(
-        world.unit.package(), &saved, request(), &limits_at(3), &cancel,
-    ).unwrap();
+        world.unit.package(),
+        &saved,
+        request(),
+        &limits_at(3),
+        &cancel,
+    )
+    .unwrap();
     assert_eq!(resumed.checkpoint().unwrap().as_bytes(), saved.as_bytes());
     assert!(matches!(
-        MonitorSession::resume(world.unit.package(), &saved, request(), &limits_at(2), &cancel),
+        MonitorSession::resume(
+            world.unit.package(),
+            &saved,
+            request(),
+            &limits_at(2),
+            &cancel
+        ),
         Err(StageFailure::Refused(MonitorRefusal::State { .. }))
     ));
 }
 
 fn observed_root_authentication(world: &World) -> PackageAuthentication {
     spine::authenticate_emission(
-        world.unit.package(), &world.selections, &world.packages,
-        &SpineLimits::default(), &Cancel::new(),
-    ).expect("the observed root emits and the strict package reader admits it")
+        world.unit.package(),
+        &world.selections,
+        &world.packages,
+        &SpineLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the observed root emits and the strict package reader admits it")
 }
 
 fn observed_root_report(
@@ -1860,20 +2126,41 @@ fn observed_event_position_root_and_explicit_window_close_differently() {
 
     let world = observed_root_world();
     let authentication = observed_root_authentication(&world);
-    let finite = |levels: &[i64]| TraceInput::Finite(
-        levels.iter().map(|level| spine::sample_position(&text(*level))).collect(),
-    );
+    let finite = |levels: &[i64]| {
+        TraceInput::Finite(
+            levels
+                .iter()
+                .map(|level| spine::sample_position(&text(*level)))
+                .collect(),
+        )
+    };
     let root = observed_root_report(&world, Some(&authentication), &finite(&[0, 1, 2]));
-    assert!(matches!(root.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
+    assert!(matches!(
+        root.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Holds)
+    ));
     let window = world.batch_report("WindowLimit", &[0, 1, 2]);
-    assert!(matches!(window.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
+    assert!(matches!(
+        window.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
+    ));
     let violated = observed_root_report(&world, Some(&authentication), &finite(&[0, 3, 4]));
-    assert!(matches!(violated.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
-    assert_eq!(violated.decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
+    assert!(matches!(
+        violated.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
+    ));
+    assert_eq!(
+        violated
+            .decisive
+            .as_ref()
+            .and_then(|decisive| decisive.position),
+        Some(1)
+    );
     let missing = observed_root_report(&world, None, &finite(&[0, 1, 2]));
-    assert_eq!(missing.category(), filament_semantic_value::catalog::Category::Refusal);
+    assert_eq!(
+        missing.category(),
+        filament_semantic_value::catalog::Category::Refusal
+    );
 }
 
 #[test]
@@ -1883,52 +2170,113 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
 
     let world = observed_root_world();
     let authentication = observed_root_authentication(&world);
-    let progressed = |levels: &[i64], assertion, lower_boundary, binding| {
-        TraceInput::Progressed {
-            trace: levels.iter().map(|level| spine::sample_position(&text(*level))).collect(),
-            progress: assertion,
-            lower_boundary,
-            binding,
-        }
+    let progressed = |levels: &[i64], assertion, lower_boundary, binding| TraceInput::Progressed {
+        trace: levels
+            .iter()
+            .map(|level| spine::sample_position(&text(*level)))
+            .collect(),
+        progress: assertion,
+        lower_boundary,
+        binding,
     };
     let report = |levels: &[i64], assertion| {
-        let trace = progressed(levels, assertion,
-            ProgressLowerBoundary::AuthoritativeOrigin, events_binding());
+        let trace = progressed(
+            levels,
+            assertion,
+            ProgressLowerBoundary::AuthoritativeOrigin,
+            events_binding(),
+        );
         observed_root_report(&world, Some(&authentication), &trace)
     };
     let opened = report(&[0, 1], progress(9));
-    assert!(matches!(opened.disposition, ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })));
-    let closed = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(9) };
+    assert!(matches!(
+        opened.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })
+    ));
+    let closed = ProgressAssertion {
+        scope: ProgressClosure::Closed,
+        ..progress(9)
+    };
     let empty_open = report(&[], progress(0));
-    assert!(matches!(empty_open.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })));
+    assert!(matches!(
+        empty_open.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })
+    ));
     assert!(empty_open.finite_window.is_some());
     let empty_closed = report(&[], closed);
-    assert_eq!(empty_closed.category(), filament_semantic_value::catalog::Category::Refusal);
+    assert_eq!(
+        empty_closed.category(),
+        filament_semantic_value::catalog::Category::Refusal
+    );
     let completed = report(&[0, 1], closed);
-    assert!(matches!(completed.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
+    assert!(matches!(
+        completed.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Holds)
+    ));
     let window = completed.finite_window.unwrap();
     let fsl_replay::spine::FiniteWindowReportView::Owned(window) = window else {
         panic!("batch progress uses an owned report");
     };
-    assert_eq!(window.support.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
-    let incomplete = report(&[0, 1], ProgressAssertion {
-        completeness: ProgressCompleteness::Incomplete, ..closed
-    });
-    assert!(matches!(incomplete.disposition, ClauseDisposition::Temporal(TemporalVerdict::Indeterminate { .. })));
+    assert_eq!(
+        window
+            .support
+            .iter()
+            .map(|entry| entry.position)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let incomplete = report(
+        &[0, 1],
+        ProgressAssertion {
+            completeness: ProgressCompleteness::Incomplete,
+            ..closed
+        },
+    );
+    assert!(matches!(
+        incomplete.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Indeterminate { .. })
+    ));
     let violated = report(&[0, 3], progress(9));
-    assert!(matches!(violated.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
-    assert_eq!(violated.decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
-    let cutoff = progressed(&[0, 1], closed, ProgressLowerBoundary::HistoryCutoff, events_binding());
+    assert!(matches!(
+        violated.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
+    ));
+    assert_eq!(
+        violated
+            .decisive
+            .as_ref()
+            .and_then(|decisive| decisive.position),
+        Some(1)
+    );
+    let cutoff = progressed(
+        &[0, 1],
+        closed,
+        ProgressLowerBoundary::HistoryCutoff,
+        events_binding(),
+    );
     let cutoff = observed_root_report(&world, Some(&authentication), &cutoff);
-    assert!(matches!(cutoff.disposition, ClauseDisposition::Temporal(
-        TemporalVerdict::Indeterminate { reason: fsl_replay::spine::TemporalIndeterminateReason::MissingHistory, .. }
-    )));
-    let wrong_kind = TraceBinding { parameters: samples_binding().parameters, ..events_binding() };
-    let wrong_kind = progressed(&[0, 1], closed, ProgressLowerBoundary::AuthoritativeOrigin, wrong_kind);
+    assert!(matches!(
+        cutoff.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Indeterminate {
+            reason: fsl_replay::spine::TemporalIndeterminateReason::MissingHistory,
+            ..
+        })
+    ));
+    let wrong_kind = TraceBinding {
+        parameters: samples_binding().parameters,
+        ..events_binding()
+    };
+    let wrong_kind = progressed(
+        &[0, 1],
+        closed,
+        ProgressLowerBoundary::AuthoritativeOrigin,
+        wrong_kind,
+    );
     let wrong_kind = observed_root_report(&world, Some(&authentication), &wrong_kind);
-    assert_eq!(wrong_kind.category(), filament_semantic_value::catalog::Category::Refusal);
+    assert_eq!(
+        wrong_kind.category(),
+        filament_semantic_value::catalog::Category::Refusal
+    );
 }
 
 #[test]
@@ -1936,7 +2284,10 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
 fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
     let world = observed_root_world();
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 1, ..limits(1) };
+    let limits = MonitorLimits {
+        retained_identities: 1,
+        ..limits(1)
+    };
     for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Progressed] {
         let progressed = kind == MonitorTraceKind::Progressed;
         let request = || MonitorOpen {
@@ -1952,41 +2303,62 @@ fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
         };
         let positions = |step: fsl_analyze::monitor_session::MonitorStep| {
             let changed = step.changed;
-            step.statuses.into_iter().filter_map(|(name, status)| {
-                (changed.contains(&name) && status.record().category.exit_code() == 10)
-                    .then(|| status.settlement()?.reading.as_ref()?.position)
-                    .flatten()
-            }).collect::<Vec<_>>()
+            step.statuses
+                .into_iter()
+                .filter_map(|(name, status)| {
+                    (changed.contains(&name) && status.record().category.exit_code() == 10)
+                        .then(|| status.settlement()?.reading.as_ref()?.position)
+                        .flatten()
+                })
+                .collect::<Vec<_>>()
         };
         let mut session =
             MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
         assert!(positions(session.step(sample(&text(1)), &cancel).unwrap()).is_empty());
-        assert_eq!(positions(session.step(sample(&text(3)), &cancel).unwrap()), [1]);
-        assert_eq!(positions(session.step(sample(&text(4)), &cancel).unwrap()), [2]);
+        assert_eq!(
+            positions(session.step(sample(&text(3)), &cancel).unwrap()),
+            [1]
+        );
+        assert_eq!(
+            positions(session.step(sample(&text(4)), &cancel).unwrap()),
+            [2]
+        );
         assert!(positions(session.step(sample(&text(0)), &cancel).unwrap()).is_empty());
         let saved = session.checkpoint().unwrap();
         let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
-        let live: serde_json::Value = serde_json::from_str(
-            wire["clauses"][0]["state"].as_str().unwrap(),
-        ).unwrap();
+        let live: serde_json::Value =
+            serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
         assert_eq!(live["identity_window"]["base"], 3);
         assert_eq!(live["positions"].as_array().unwrap().len(), 1);
         let mut resumed =
             MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
                 .unwrap_or_else(|failure| panic!("{kind:?} resume after breach: {failure:?}"));
         for monitor in [&mut session, &mut resumed] {
-            assert_eq!(positions(monitor.step(sample(&text(4)), &cancel).unwrap()), [4]);
+            assert_eq!(
+                positions(monitor.step(sample(&text(4)), &cancel).unwrap()),
+                [4]
+            );
             let before = monitor.checkpoint().unwrap();
             assert!(monitor.step(sample(&text(10)), &cancel).is_err());
             assert_eq!(monitor.checkpoint().unwrap().as_bytes(), before.as_bytes());
-            assert_eq!(positions(monitor.step(sample(&text(5)), &cancel).unwrap()), [5]);
+            assert_eq!(
+                positions(monitor.step(sample(&text(5)), &cancel).unwrap()),
+                [5]
+            );
             if progressed {
-                assert!(positions(monitor.assert_progress(progress(5), &cancel).unwrap()).is_empty());
+                assert!(
+                    positions(monitor.assert_progress(progress(5), &cancel).unwrap()).is_empty()
+                );
                 let before = monitor.checkpoint().unwrap();
-                assert!(matches!(monitor.assert_progress(progress(4), &cancel),
-                    Err(StageFailure::Refused(MonitorRefusal::Contradiction(_)))));
+                assert!(matches!(
+                    monitor.assert_progress(progress(4), &cancel),
+                    Err(StageFailure::Refused(MonitorRefusal::Contradiction(_)))
+                ));
                 assert_eq!(monitor.checkpoint().unwrap().as_bytes(), before.as_bytes());
-                let closed = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(5) };
+                let closed = ProgressAssertion {
+                    scope: ProgressClosure::Closed,
+                    ..progress(5)
+                };
                 assert!(positions(monitor.assert_progress(closed, &cancel).unwrap()).is_empty());
             }
         }
@@ -1999,12 +2371,30 @@ fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
             assert!(stopped.is_none());
             assert!(positions(finish).is_empty());
             assert_eq!(outcome.records[0].category.exit_code(), 10);
-            assert_eq!(outcome.settlements[0].reading.as_ref().and_then(|reading| reading.position), Some(1));
-            assert_eq!(outcome.records[0].report().decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
+            assert_eq!(
+                outcome.settlements[0]
+                    .reading
+                    .as_ref()
+                    .and_then(|reading| reading.position),
+                Some(1)
+            );
+            assert_eq!(
+                outcome.records[0]
+                    .report()
+                    .decisive
+                    .as_ref()
+                    .and_then(|decisive| decisive.position),
+                Some(1)
+            );
         }
     }
     let mut all_true = world
-        .open(&["RecordLimit"], MonitorTraceKind::Finite, None, DEFAULT_RETAINED_POSITIONS)
+        .open(
+            &["RecordLimit"],
+            MonitorTraceKind::Finite,
+            None,
+            DEFAULT_RETAINED_POSITIONS,
+        )
         .unwrap();
     all_true.step(sample(&text(2)), &cancel).unwrap();
     let (outcome, stopped, finish) = all_true.finish_with_breaches(&cancel).unwrap();
@@ -2050,7 +2440,7 @@ fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
     use filament_exact::CancelCause::Deadline;
     let world = world();
     let open = || MonitorOpen {
-            clauses: clauses(&["T", "Counted"]),
+        clauses: clauses(&["T", "Counted"]),
         kind: MonitorTraceKind::Timestamped,
         lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
         binding: Some(stamped_binding()),
@@ -2159,12 +2549,18 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
         assert!(step.statuses[1].1.is_settled());
     }
     let before = failed.checkpoint().unwrap();
-    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    assert_eq!(
+        before.as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
 
     let Err(StageFailure::Limit(limit)) = failed.step(sample(&text(2)), &cancel) else {
         panic!("the later settled clause reaches its progress-retention cap");
     };
-    assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
+    assert_eq!(
+        limit.setting(),
+        fsl_foundation::Setting::ProgressCoveredPositions
+    );
     assert_eq!(limit.configured_bound(), 2);
     assert_eq!(limit.actual(), 3);
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
@@ -2240,9 +2636,8 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         sources: &world.sources,
         temporal_selections: &world.selections,
     };
-    let open = || {
-        MonitorSession::open(world.unit.package(), request(), &base, &cancel).expect("opens")
-    };
+    let open =
+        || MonitorSession::open(world.unit.package(), request(), &base, &cancel).expect("opens");
     let zero = text(0);
     let two = text(2);
     let three = text(3);
@@ -2252,7 +2647,10 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     let mut uninterrupted = open();
     for session in [&mut failed, &mut uninterrupted] {
         let first = session.step(at(&zero, 0, 0), &cancel).unwrap();
-        assert!(first.statuses.iter().all(|(_, status)| !status.is_settled()));
+        assert!(first
+            .statuses
+            .iter()
+            .all(|(_, status)| !status.is_settled()));
         let breach = session.step(at(&two, 2, 0), &cancel).unwrap();
         assert!(!breach.statuses[1].1.is_settled());
         session.step(at(&three, 3, 0), &cancel).unwrap();
@@ -2266,7 +2664,10 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         session.step(at(&five, 5, 0), &cancel).unwrap();
     }
     let before = failed.checkpoint().unwrap();
-    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    assert_eq!(
+        before.as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
     let before_state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
     let progress_before: serde_json::Value = serde_json::from_str(
         before_state["clauses"][0]["progress_state"]
@@ -2294,9 +2695,8 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     );
 
     assert!(matches!(
-        failed.assert_progress_with_checkpoint(progress(3), &cancel, &|| {
-            cancel.cancel(Deadline)
-        }),
+        failed
+            .assert_progress_with_checkpoint(progress(3), &cancel, &|| { cancel.cancel(Deadline) }),
         Err(StageFailure::Cancelled(Deadline))
     ));
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
@@ -2312,10 +2712,15 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     .unwrap_or_else(|failure| panic!("resume after cancelled sorted drain: {failure:?}"));
     assert_eq!(resumed.checkpoint().unwrap().as_bytes(), before.as_bytes());
     let recovered = resumed.assert_progress(progress(3), &retry_cancel).unwrap();
-    let control = uninterrupted.assert_progress(progress(3), &retry_cancel).unwrap();
+    let control = uninterrupted
+        .assert_progress(progress(3), &retry_cancel)
+        .unwrap();
     assert_same_step(recovered, control);
     let checkpoint = resumed.checkpoint().unwrap();
-    assert_eq!(checkpoint.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    assert_eq!(
+        checkpoint.as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
     let state: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
     let progress_state: serde_json::Value = serde_json::from_str(
         state["clauses"][0]["progress_state"]
@@ -2773,25 +3178,49 @@ fn fixed_sample_reads_observations_after_incomplete_progress() {
         temporal_selections: &world.selections,
     };
     let batch = |assertion| {
-        batch_over(&world, "Sampled", &TraceInput::Progressed {
-            trace: [0, 9].map(|level| spine::sample_position(&text(level))).to_vec(),
-            progress: assertion,
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: samples_binding(),
-        })
+        batch_over(
+            &world,
+            "Sampled",
+            &TraceInput::Progressed {
+                trace: [0, 9]
+                    .map(|level| spine::sample_position(&text(level)))
+                    .to_vec(),
+                progress: assertion,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: samples_binding(),
+            },
+        )
     };
     let limits = limits(DEFAULT_RETAINED_POSITIONS);
-    for completeness in [ProgressCompleteness::Incomplete, ProgressCompleteness::Complete { through: 0 }] {
-        let mut session = MonitorSession::open(world.unit.package(), open(), &limits, &cancel)
-            .expect("opens");
-        session.step(sample(&text(0)), &cancel).expect("first sample");
-        let retained = ProgressAssertion { completeness, ..progress(0) };
-        session.assert_progress(retained, &cancel).expect("progress");
+    for completeness in [
+        ProgressCompleteness::Incomplete,
+        ProgressCompleteness::Complete { through: 0 },
+    ] {
+        let mut session =
+            MonitorSession::open(world.unit.package(), open(), &limits, &cancel).expect("opens");
+        session
+            .step(sample(&text(0)), &cancel)
+            .expect("first sample");
+        let retained = ProgressAssertion {
+            completeness,
+            ..progress(0)
+        };
+        session
+            .assert_progress(retained, &cancel)
+            .expect("progress");
         let before = session.checkpoint().expect("checkpoints progress");
-        let latest = session.step(sample(&text(9)), &cancel).expect("later sample");
+        let latest = session
+            .step(sample(&text(9)), &cancel)
+            .expect("later sample");
         let status = &latest.statuses[0].1;
-        assert!(status.is_settled(), "{:?}", status.record().report().disposition);
-        let reading = status.settlement().and_then(|settlement| settlement.reading.as_ref())
+        assert!(
+            status.is_settled(),
+            "{:?}",
+            status.record().report().disposition
+        );
+        let reading = status
+            .settlement()
+            .and_then(|settlement| settlement.reading.as_ref())
             .expect("the sample establishes a reading");
         assert_eq!(reading.horizon, MonitorStamp::Tick(1));
         let after = session.checkpoint().expect("checkpoints the verdict");
@@ -2801,20 +3230,33 @@ fn fixed_sample_reads_observations_after_incomplete_progress() {
         for member in ["assertion", "ledger"] {
             assert_eq!(decode(&before)[member], decode(&after)[member]);
         }
-        let resumed = MonitorSession::resume(world.unit.package(), &after, open(), &limits, &cancel)
-            .expect("resumes");
+        let resumed =
+            MonitorSession::resume(world.unit.package(), &after, open(), &limits, &cancel)
+                .expect("resumes");
         let finished = session.finish(&cancel).expect("finishes");
         let again = resumed.finish(&cancel).expect("finishes after resume");
         assert_eq!(finished.settlements, again.settlements);
-        assert_eq!(published_members(finished.records[0].report()), published_members(again.records[0].report()));
-        assert!(matches!(batch(retained).disposition, spine::ClauseDisposition::Admit(_)));
+        assert_eq!(
+            published_members(finished.records[0].report()),
+            published_members(again.records[0].report())
+        );
+        assert!(matches!(
+            batch(retained).disposition,
+            spine::ClauseDisposition::Admit(_)
+        ));
         let expected = batch(ProgressAssertion {
             watermark: 1,
             completeness: ProgressCompleteness::Incomplete,
             ..retained
         });
-        assert!(matches!(expected.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)));
-        assert!(matches!(finished.records[0].report().disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)));
+        assert!(matches!(
+            expected.disposition,
+            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)
+        ));
+        assert!(matches!(
+            finished.records[0].report().disposition,
+            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)
+        ));
     }
 }
 
@@ -3024,10 +3466,8 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 report.disposition
             );
             let fixture = FixtureContext::new();
-            let wire = fsl_foundation::identity_text::WireLimits::new(
-                fixture.bounds(),
-                fixture.storage(),
-            );
+            let wire =
+                fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
             let mut output = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
                     projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -3247,11 +3687,15 @@ fn checkpoint_refuses_inconsistent_counts_and_unknown_clause_member() {
     let good: serde_json::Value = serde_json::from_slice(state.as_bytes()).unwrap();
     let refuses = |document: serde_json::Value| {
         let state = MonitorState::from_bytes(serde_json::to_vec(&document).unwrap());
-        assert!(matches!(
-            MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel)
-                .err().map(refusal),
-            Some(MonitorRefusal::State { .. })
-        ), "{document}");
+        assert!(
+            matches!(
+                MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel)
+                    .err()
+                    .map(refusal),
+                Some(MonitorRefusal::State { .. })
+            ),
+            "{document}"
+        );
     };
     let mut calls = good.clone();
     calls["calls"] = serde_json::json!(u64::MAX);
@@ -3815,7 +4259,9 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     assert_eq!(counts.checked, 3);
     assert_eq!(counts.violations(), 0);
     assert!(!counts.clauses[0].breaches_complete);
-    assert!(counts.clauses[1..].iter().all(|counts| counts.breaches_complete));
+    assert!(counts.clauses[1..]
+        .iter()
+        .all(|counts| counts.breaches_complete));
 }
 
 #[test]
@@ -4508,8 +4954,12 @@ impl<'a> ClauseState<'a> {
         })
     }
 
-    fn report(&self) -> std::sync::Arc<ClauseRunReport> { self.0.report() }
-    fn retained(&self) -> u64 { self.0.retained() }
+    fn report(&self) -> std::sync::Arc<ClauseRunReport> {
+        self.0.report()
+    }
+    fn retained(&self) -> u64 {
+        self.0.retained()
+    }
 }
 
 fn clause_node<'a>(
@@ -4592,10 +5042,7 @@ fn progress_state(
     state.assert_progress(progress, cancel)
 }
 
-fn state_bytes(
-    state: &ClauseState<'_>,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, spine::ClauseRefusal> {
+fn state_bytes(state: &ClauseState<'_>, cancel: &Cancel) -> Result<Vec<u8>, spine::ClauseRefusal> {
     state.to_bytes()
 }
 
@@ -5137,10 +5584,7 @@ fn a_long_stream_keeps_only_the_values_its_clauses_read() {
 
 /// Leave two aggregate samples held until the progress-only call reads and
 /// summarizes them. Both profiles use the real carried-state entry point.
-fn aggregate_cache_state<'a>(
-    world: &'a World,
-    name: &str,
-) -> ClauseState<'a> {
+fn aggregate_cache_state<'a>(world: &'a World, name: &str) -> ClauseState<'a> {
     let stamped = name == "Counted";
     let mut open = clause_open(
         world,
@@ -5186,7 +5630,11 @@ fn pre_cancelled_aggregate_progress_preserves_the_checkpoint() {
         let request = clause_open(
             &world,
             kind,
-            Some(if name == "Counted" { stamped_binding() } else { events_binding() }),
+            Some(if name == "Counted" {
+                stamped_binding()
+            } else {
+                events_binding()
+            }),
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
         let mut probe = read_clause_state(
@@ -5397,19 +5845,26 @@ fn a_value_limited_state_propagates_its_stop() {
             },
         );
         let node = clause_node(&world, name);
-        let mut state = ClauseStateApi::open(world.unit.package(), node, &open, &mut context)
-            .expect("opens");
+        let mut state =
+            ClauseStateApi::open(world.unit.package(), node, &open, &mut context).expect("opens");
         let observed = text(0);
         let before = members(&state.report());
         let refusal = state
             .advance(admitted(&world, name, &observed, 0), &mut context)
             .expect_err("the integer-bit stop propagates from the call");
-        assert!(matches!(
-            &refusal,
-            fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
-                if record.setting == Some("value.integer_bits")
-        ), "{name}: {refusal:?}");
-        assert_eq!(members(&state.report()), before, "{name}: stop leaves state unchanged");
+        assert!(
+            matches!(
+                &refusal,
+                fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
+                    if record.setting == Some("value.integer_bits")
+            ),
+            "{name}: {refusal:?}"
+        );
+        assert_eq!(
+            members(&state.report()),
+            before,
+            "{name}: stop leaves state unchanged"
+        );
     }
 }
 
@@ -7409,13 +7864,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut observed = Vec::new();
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
-    for (index, (stamp, value)) in [
-        (0_u64, 1),
-        (2, 4),
-        (2, 7),
-        (400_000, 1),
-        (300_000, 4),
-    ]
+    for (index, (stamp, value)) in [(0_u64, 1), (2, 4), (2, 7), (400_000, 1), (300_000, 4)]
         .into_iter()
         .enumerate()
     {
@@ -7513,12 +7962,14 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .counterexample
         .as_ref()
         .expect("the breach retains an observed temporal counterexample");
-    let fsl_replay::ClauseRunCounterexample::Observed(counterexample) = counterexample
-    else {
+    let fsl_replay::ClauseRunCounterexample::Observed(counterexample) = counterexample else {
         panic!("the record-sample breach has an observed counterexample");
     };
     let first_breach = usize::try_from(counterexample.trace_position.index()).unwrap();
-    assert_eq!(first_breach, 0, "the cited position is the on-origin activation");
+    assert_eq!(
+        first_breach, 0,
+        "the cited position is the on-origin activation"
+    );
     assert_eq!(
         counterexample.prefix[first_breach].document.authority,
         spine::SAMPLE_AUTHORITY
@@ -7529,13 +7980,11 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .as_ref()
         .expect("the closed finite window retains its support");
     let support_positions = match finite_window {
-        fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
-            window
-                .support
-                .iter()
-                .map(|support| support.position)
-                .collect::<Vec<_>>()
-        }
+        fsl_replay::spine::FiniteWindowReportView::Owned(window) => window
+            .support
+            .iter()
+            .map(|support| support.position)
+            .collect::<Vec<_>>(),
         fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
             .evaluation
             .support_positions()
@@ -7546,7 +7995,11 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         support_positions == [3],
         "the closed-window aggregate is supported at canonical final position 3: {support_positions:?}"
     );
-    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    assert_eq!(
+        step.statuses.len(),
+        1,
+        "terminal assertion reports every clause"
+    );
     for (name, status) in &step.statuses {
         assert_eq!(name, "MissingQuantile");
         assert_eq!(
@@ -7681,7 +8134,11 @@ fn qsl_2750_correction_chain(
         filament_semantic_value::catalog::Category::Success,
         "the correction removes the tied breach"
     );
-    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    assert_eq!(
+        step.statuses.len(),
+        1,
+        "terminal assertion reports every clause"
+    );
     for (name, status) in &step.statuses {
         assert_eq!(name, "MissingQuantile");
         assert_eq!(
@@ -7807,7 +8264,10 @@ fn qsl_2750_assert_status(
             report.disposition,
             settlement.reading
         );
-        assert!(report.ledger.is_none(), "a later event is not the frozen primary ledger");
+        assert!(
+            report.ledger.is_none(),
+            "a later event is not the frozen primary ledger"
+        );
         return;
     }
     let expected = if status.is_settled() {
