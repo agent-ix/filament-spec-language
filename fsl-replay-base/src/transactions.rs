@@ -575,6 +575,32 @@ impl<T> VecJournal<T> {
         range: Range<usize>,
         order: &[usize],
     ) -> Result<PreparedVecPermutation, JournalError> {
+        self.prepare_permutation_with_scratch(values, range, order, 0)
+    }
+
+    /// Prepare a permutation while accounting for other explicitly owned
+    /// scratch buffers that remain live across this call.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn prepare_permutation_with_external_scratch(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        order: &[usize],
+        external_scratch_bytes: usize,
+    ) -> Result<PreparedVecPermutation, JournalError> {
+        self.prepare_permutation_with_scratch(values, range, order, external_scratch_bytes)
+    }
+
+    fn prepare_permutation_with_scratch(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        order: &[usize],
+        external_scratch_bytes: usize,
+    ) -> Result<PreparedVecPermutation, JournalError> {
+        #[cfg(not(feature = "test-support"))]
+        let _ = external_scratch_bytes;
         if range.start > range.end || range.end > values.len() || order.len() != range.len() {
             return Err(JournalError::InvalidRange);
         }
@@ -588,10 +614,11 @@ impl<T> VecJournal<T> {
         let mut swaps = Vec::new();
         reserve(&mut swaps, length)?;
         #[cfg(feature = "test-support")]
-        record_scratch_vectors(&[
-            vector_capacity_bytes(&inverse),
-            vector_capacity_bytes(&swaps),
-        ]);
+        record_scratch_capacity(
+            external_scratch_bytes
+                .saturating_add(vector_capacity_bytes(&inverse))
+                .saturating_add(vector_capacity_bytes(&swaps)),
+        );
         for (new, old) in order.iter().copied().enumerate() {
             let Some(old) = old.checked_sub(range.start) else {
                 return Err(JournalError::InvalidRange);

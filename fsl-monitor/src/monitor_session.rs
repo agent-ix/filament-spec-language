@@ -79,8 +79,9 @@ const NODE_COUNT_LIMIT: &str = "node count";
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MarkPriorAllocationProfile {
-    /// Positive net allocator bytes observed across construction scopes.
-    pub net_construction_bytes: u64,
+    /// Largest positive net allocation sum across isolated mark/Prior
+    /// construction scopes for one monitor advance.
+    pub peak_mark_prior_net_construction_bytes: u64,
     /// Largest `bytes_max` observed inside one construction scope.
     pub peak_construction_scope_bytes: u64,
 }
@@ -89,6 +90,7 @@ pub struct MarkPriorAllocationProfile {
 #[derive(Clone, Copy, Debug, Default)]
 struct MarkPriorProfileState {
     profile: MarkPriorAllocationProfile,
+    operation_net_bytes: i64,
     enabled: bool,
 }
 
@@ -97,9 +99,10 @@ thread_local! {
     static MARK_PRIOR_PROFILE: Cell<MarkPriorProfileState> = const {
         Cell::new(MarkPriorProfileState {
             profile: MarkPriorAllocationProfile {
-                net_construction_bytes: 0,
+                peak_mark_prior_net_construction_bytes: 0,
                 peak_construction_scope_bytes: 0,
             },
+            operation_net_bytes: 0,
             enabled: false,
         })
     };
@@ -136,6 +139,30 @@ pub fn mark_prior_allocation_profile() -> MarkPriorAllocationProfile {
 }
 
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn begin_mark_prior_construction_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.operation_net_bytes = 0;
+        state.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn finish_mark_prior_construction_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.profile.peak_mark_prior_net_construction_bytes = current
+            .profile
+            .peak_mark_prior_net_construction_bytes
+            .max(u64::try_from(current.operation_net_bytes.max(0)).unwrap_or(u64::MAX));
+        current.operation_net_bytes = 0;
+        state.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
 fn with_mark_prior_allocations(operation: impl FnOnce()) {
     if MARK_PRIOR_PROFILE.with(|state| !state.get().enabled) {
         operation();
@@ -144,10 +171,9 @@ fn with_mark_prior_allocations(operation: impl FnOnce()) {
     let info = allocation_counter::measure(operation);
     MARK_PRIOR_PROFILE.with(|state| {
         let mut current = state.get();
-        current.profile.net_construction_bytes = current
-            .profile
-            .net_construction_bytes
-            .saturating_add(u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX));
+        current.operation_net_bytes = current
+            .operation_net_bytes
+            .saturating_add(info.bytes_current);
         current.profile.peak_construction_scope_bytes = current
             .profile
             .peak_construction_scope_bytes
@@ -1731,6 +1757,8 @@ impl<'a> MonitorSession<'a> {
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
         R: FnMut(usize, &mut ClauseMark),
     {
+        #[cfg(feature = "test-support")]
+        begin_mark_prior_construction_profile();
         let mut priors = Vec::new();
         #[cfg(feature = "test-support")]
         with_mark_prior_allocations(|| priors.reserve_exact(self.slots.len()));
@@ -1752,6 +1780,8 @@ impl<'a> MonitorSession<'a> {
                 checkpoint();
                 cancelled(cancel)
             });
+        #[cfg(feature = "test-support")]
+        finish_mark_prior_construction_profile();
         match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {

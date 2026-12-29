@@ -4406,10 +4406,56 @@ impl<'a> ClauseState<'a> {
                 mark.pending_order_journal
                     .reserve_edits(tail_len)
                     .map_err(journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                let replacement_bytes = replacements
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
+                    .saturating_add(
+                        replacements
+                            .iter()
+                            .map(|(_, seen, text)| {
+                                seen.fingerprint
+                                    .as_ref()
+                                    .map_or(0, |value| value.capacity())
+                                    .saturating_add(seen.reference.identity.capacity())
+                                    .saturating_add(
+                                        seen.absent
+                                            .capacity()
+                                            .saturating_mul(std::mem::size_of::<u64>()),
+                                    )
+                                    .saturating_add(
+                                        text.as_ref().map_or(0, |value| value.capacity()),
+                                    )
+                            })
+                            .fold(0_usize, usize::saturating_add),
+                    );
+                #[cfg(feature = "test-support")]
+                let seen_permutation = mark
+                    .seen_journal
+                    .prepare_permutation_with_external_scratch(
+                        &self.seen,
+                        from..self.seen.len(),
+                        &self.pending_order,
+                        replacement_bytes,
+                    )
+                    .map_err(journal_refusal)?;
+                #[cfg(not(feature = "test-support"))]
                 let seen_permutation = mark
                     .seen_journal
                     .prepare_permutation(&self.seen, from..self.seen.len(), &self.pending_order)
                     .map_err(journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                let tape_permutation = mark
+                    .tape_journal
+                    .prepare_swaps_with_external_scratch(
+                        &self.tape,
+                        usize::try_from(first).unwrap_or(usize::MAX),
+                        tail_len,
+                        seen_permutation.swaps(),
+                        replacement_bytes.saturating_add(seen_permutation.scratch_capacity_bytes()),
+                    )
+                    .map_err(tape_journal_refusal)?;
+                #[cfg(not(feature = "test-support"))]
                 let tape_permutation = mark
                     .tape_journal
                     .prepare_swaps(
@@ -4421,28 +4467,6 @@ impl<'a> ClauseState<'a> {
                     .map_err(tape_journal_refusal)?;
                 #[cfg(feature = "test-support")]
                 {
-                    let replacement_bytes = replacements
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
-                        .saturating_add(
-                            replacements
-                                .iter()
-                                .map(|(_, seen, text)| {
-                                    seen.fingerprint
-                                        .as_ref()
-                                        .map_or(0, |value| value.capacity())
-                                        .saturating_add(seen.reference.identity.capacity())
-                                        .saturating_add(
-                                            seen.absent
-                                                .capacity()
-                                                .saturating_mul(std::mem::size_of::<u64>()),
-                                        )
-                                        .saturating_add(
-                                            text.as_ref().map_or(0, |value| value.capacity()),
-                                        )
-                                })
-                                .fold(0_usize, usize::saturating_add),
-                        );
                     fsl_replay_base::transactions::record_scratch_capacity(
                         replacement_bytes
                             .saturating_add(seen_permutation.scratch_capacity_bytes())

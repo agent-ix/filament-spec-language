@@ -467,6 +467,32 @@ impl TapeJournal {
         length: usize,
         swaps: &[(usize, usize)],
     ) -> Result<PreparedTapePermutation, TapeJournalError> {
+        self.prepare_swaps_with_scratch(tape, from, length, swaps, 0)
+    }
+
+    /// Prepare a tape permutation while accounting for other explicitly owned
+    /// scratch buffers that remain live across this call.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn prepare_swaps_with_external_scratch(
+        &mut self,
+        tape: &LetterTape,
+        from: usize,
+        length: usize,
+        swaps: &[(usize, usize)],
+        external_scratch_bytes: usize,
+    ) -> Result<PreparedTapePermutation, TapeJournalError> {
+        self.prepare_swaps_with_scratch(tape, from, length, swaps, external_scratch_bytes)
+    }
+
+    fn prepare_swaps_with_scratch(
+        &mut self,
+        tape: &LetterTape,
+        from: usize,
+        length: usize,
+        swaps: &[(usize, usize)],
+        external_scratch_bytes: usize,
+    ) -> Result<PreparedTapePermutation, TapeJournalError> {
         let Some(offset) = from.checked_sub(tape.base) else {
             return Err(TapeJournalError::InvalidRange);
         };
@@ -498,10 +524,14 @@ impl TapeJournal {
             .map_err(|_| TapeJournalError::Allocation { requested_bytes })?;
         #[cfg(feature = "test-support")]
         super::test_support::record_scratch_capacity(
-            copied
-                .capacity()
-                .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+            external_scratch_bytes.saturating_add(
+                copied
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+            ),
         );
+        #[cfg(not(feature = "test-support"))]
+        let _ = external_scratch_bytes;
         copied.extend_from_slice(swaps);
         Ok(PreparedTapePermutation {
             from: offset,
