@@ -366,7 +366,7 @@ impl ClauseDispositionWire for Disposition {
                                 )
                                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(
                                     admission,
-                                ) => admission.fields.clone(),
+                                ) => admission.fields.clone().into_iter().collect(),
                                 fsl_semantics::model::observation::AdmissionFailure::Fault(_)
                                 | fsl_semantics::model::observation::AdmissionFailure::Stopped(_)
                                 | fsl_semantics::model::observation::AdmissionFailure::Recorded(_) => {
