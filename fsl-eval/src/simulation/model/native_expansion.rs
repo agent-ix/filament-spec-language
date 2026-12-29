@@ -2284,6 +2284,11 @@ mod range_tests {
         output_bytes.saturating_add(row.predecessor.len() as u64)
     }
 
+    fn session_scratch_bound(candidate_scratch_bytes: u64, max_rows: usize) -> u64 {
+        candidate_scratch_bytes
+            .saturating_add((max_rows * std::mem::size_of::<NativeExpansionPageEvent>()) as u64)
+    }
+
     fn candidate(
         ordinal: u128,
         disposition: NativeExpansionCandidateDisposition,
@@ -2389,7 +2394,7 @@ mod range_tests {
     fn bounded_session_pauses_without_advancing_then_resumes_once() {
         let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
-        let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let scratch_bound = session_scratch_bound(candidate_scratch_bound(&row, output_bound), 1);
         let page_scratch_bound =
             scratch_bound.saturating_add(std::mem::size_of::<NativeExpansionPageEvent>() as u64);
         let cursor = NativeExpansionCursor::new(
@@ -2486,7 +2491,7 @@ mod range_tests {
     fn budget_pause_keeps_a_charged_candidate_pending_without_recharge() {
         let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
-        let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let scratch_bound = session_scratch_bound(candidate_scratch_bound(&row, output_bound), 1);
         let page_scratch_bound =
             scratch_bound.saturating_add(std::mem::size_of::<NativeExpansionPageEvent>() as u64);
         let charges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2530,7 +2535,7 @@ mod range_tests {
     fn bounded_page_split_before_stop_preserves_partial_rows_and_stop_identity() {
         let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
-        let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let scratch_bound = session_scratch_bound(candidate_scratch_bound(&row, output_bound), 1);
         let cursor = NativeExpansionCursor::new(
             Box::new(CandidateThenStop { row: Some(row) }),
             NativeParentOrdinal(7),
@@ -2578,7 +2583,7 @@ mod range_tests {
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("oversized fixture".into()),
         ));
         let output_bound = candidate_output_bound(&row);
-        let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let scratch_bound = session_scratch_bound(candidate_scratch_bound(&row, output_bound), 1);
         let cursor = NativeExpansionCursor::new(
             Box::new(CandidateThenStop { row: Some(row) }),
             NativeParentOrdinal(8),
@@ -2622,7 +2627,7 @@ mod range_tests {
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("oversized fixture".into()),
         ));
         let output_bound = candidate_output_bound(&row);
-        let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let scratch_bound = session_scratch_bound(candidate_scratch_bound(&row, output_bound), 2);
         let cursor = NativeExpansionCursor::new(
             Box::new(CandidateThenLimit { row: Some(row) }),
             NativeParentOrdinal(10),
