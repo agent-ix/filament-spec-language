@@ -64,6 +64,8 @@ pub struct ResolvedCase {
     pub command: CommandKind,
     /// Absolute request path; its parent is the request's dependency base.
     pub request: PathBuf,
+    /// Absolute input-record path for a manifest-selected monitor, if any.
+    pub input: Option<PathBuf>,
     /// Expected FSL command exit code in the manifest.
     pub expected_exit: i32,
 }
@@ -71,17 +73,23 @@ pub struct ResolvedCase {
 /// Supported FSL request-file command families in the campaign.
 #[derive(Clone, Copy, Debug)]
 pub enum CommandKind {
+    /// Native source-only compile request.
+    Compile,
     /// Native analyze request, including its analysis and witness settlement.
     Analyze,
     /// Native run request for the rover tutorial case.
     Run,
+    /// Native monitor request with a manifest-selected record stream.
+    Monitor,
 }
 
 impl CommandKind {
     fn as_str(self) -> &'static str {
         match self {
+            Self::Compile => "compile",
             Self::Analyze => "analyze",
             Self::Run => "run",
+            Self::Monitor => "monitor",
         }
     }
 }
@@ -216,9 +224,13 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         .map_err(|_| format!("case {system}/{id} expect_exit does not fit i32"))?;
     let command = current_command(system, id, command);
     let parts = command.split_whitespace().collect::<Vec<_>>();
-    let (command, request) = match parts.as_slice() {
-        ["analyze", request] => (CommandKind::Analyze, *request),
-        ["run", request] => (CommandKind::Run, *request),
+    let (command, request, input) = match parts.as_slice() {
+        ["compile", request] => (CommandKind::Compile, *request, None),
+        ["analyze", request] => (CommandKind::Analyze, *request, None),
+        ["run", request] => (CommandKind::Run, *request, None),
+        ["monitor", request, "--input", input] => {
+            (CommandKind::Monitor, *request, Some(*input))
+        }
         _ => {
             return Err(format!(
                 "case {system}/{id} has an unsupported command: {command}"
@@ -238,9 +250,30 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
             "case {system}/{id} request escapes its system directory"
         ));
     }
+    let input = input
+        .map(|input| {
+            let input = Path::new(input);
+            if input.is_absolute() {
+                return Err(format!(
+                    "case {system}/{id} input path must be relative"
+                ));
+            }
+            let input = directory
+                .join(input)
+                .canonicalize()
+                .map_err(|error| format!("resolve input for {system}/{id}: {error}"))?;
+            if !input.starts_with(&directory) {
+                return Err(format!(
+                    "case {system}/{id} input escapes its system directory"
+                ));
+            }
+            Ok(input)
+        })
+        .transpose()?;
     Ok(ResolvedCase {
         command,
         request,
+        input,
         expected_exit,
     })
 }
@@ -255,9 +288,64 @@ pub fn run(root: &Path, system: &str, id: &str) -> Result<Duration, String> {
 /// stays outside benchmark iterations.
 pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Duration, String> {
     let start = Instant::now();
-    let outcome = invoke(case).map_err(|error| format!("{system}/{id} request failed: {error}"))?;
+    let actual = match case.command {
+        CommandKind::Compile => match fsl_command::command::compile(
+            &fsl_command::command::CompileRequest::new(&case.request),
+        ) {
+            Ok(_) => 0,
+            Err(error) => i32::from(error.category().exit_code()),
+        },
+        CommandKind::Analyze => i32::from(
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
+                .map_err(|error| format!("{system}/{id} request failed: {error}"))?
+                .exit_code,
+        ),
+        CommandKind::Run => i32::from(
+            fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+                &case.request,
+                &mut Supported,
+            ))
+            .map_err(|error| format!("{system}/{id} request failed: {error}"))?
+            .exit_code,
+        ),
+        CommandKind::Monitor => {
+            use std::io::BufRead;
+
+            let input = case
+                .input
+                .as_ref()
+                .ok_or_else(|| format!("{system}/{id} monitor case has no input records"))?;
+            let file = std::fs::File::open(input)
+                .map_err(|error| format!("{system}/{id} open {}: {error}", input.display()))?;
+            let records = std::io::BufReader::new(file).split(b'\n');
+            let caller = fsl_command::command::CommandLimits::monitor(
+                fsl_command::command::MonitorPreparationLimits {
+                    work: u64::MAX,
+                    storage: 268_435_456,
+                },
+            );
+            let options = fsl_analyze::provider::ProviderOptions::default();
+            let mut negotiate = Supported;
+            let mut sink = |_: &fsl_command::command::MonitorEvent| {};
+            match fsl_command::command::monitor(
+                &case.request,
+                records,
+                &mut sink,
+                fsl_command::command::MonitorProviders {
+                    negotiate: &mut negotiate,
+                    providers: Vec::new(),
+                    options: &options,
+                },
+                fsl_command::command::RunLimits::default(),
+                &caller,
+                &Cancel::new(),
+            ) {
+                Ok(summary) => i32::from(summary.exit_code),
+                Err(error) => i32::from(error.category().exit_code()),
+            }
+        }
+    };
     let elapsed = start.elapsed();
-    let actual = i32::from(outcome.exit_code);
     if actual != case.expected_exit {
         return Err(format!(
             "{system}/{id}: expected exit {}, got {actual}",
@@ -277,7 +365,9 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Observation, Strin
 
 fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Observation, String> {
     let start = Instant::now();
-    let result = invoke(case);
+    let result = invoke(case).ok_or_else(|| {
+        format!("{system}/{id}: observation currently supports analyze and run requests")
+    })?;
     let (returned_exit, encoded, request_wall_ns) = match &result {
         Ok(outcome) => {
             let returned_exit = i32::from(outcome.exit_code);
@@ -341,8 +431,8 @@ fn native_result_category(value: &serde_json::Value) -> Option<String> {
 
 fn invoke(
     case: &ResolvedCase,
-) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
-    match case.command {
+) -> Option<Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>> {
+    Some(match case.command {
         CommandKind::Analyze => {
             fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
@@ -350,7 +440,8 @@ fn invoke(
             &case.request,
             &mut Supported,
         )),
-    }
+        CommandKind::Compile | CommandKind::Monitor => return None,
+    })
 }
 
 // CommandLimits no longer admits the removed I2 work counter. Run just

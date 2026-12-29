@@ -885,6 +885,8 @@ fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserConte
 /// `case-heap <system> <case> <examples-root>` (requires `heap-probe`):
 /// measure request-thread allocations after resolving the manifest. The
 /// counter excludes pre-existing live allocations and allocations on workers.
+/// Monitor cases read records inline and discard events, so they exclude the
+/// installed CLI's input worker, event rendering, and process-shell overhead.
 #[cfg(feature = "heap-probe")]
 #[string_edge]
 fn probe_case_heap(system: &str, case: &str, examples_root: &std::path::Path) -> ExitCode {
