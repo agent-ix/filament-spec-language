@@ -494,6 +494,17 @@ pub(crate) fn lowering_record(
     }
     let root = lowered.lower(nodes, subject.root, &labels)?;
     let tl = lowered.document(classified, root)?;
+    let formula_nodes = u64::try_from(lowered.nodes.len()).unwrap_or(u64::MAX);
+    let source_node_limit = u64::try_from(source_limits.nodes).unwrap_or(u64::MAX);
+    if formula_nodes > source_node_limit {
+        return Err(TlLoweringError::StageLimit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::S1Nodes,
+                source_node_limit,
+                u128::from(formula_nodes),
+            ),
+        ));
+    }
     let formula = display(&lowered.nodes, root);
     let atoms = lowered
         .atoms
@@ -539,7 +550,6 @@ pub(crate) fn lowering_record(
                 mapping,
                 classified,
                 context,
-                source_limits,
             )?;
             if !cross.agree {
                 exit_code = 30;
@@ -1352,6 +1362,20 @@ fn native_verdict(outcome: &fsl_replay::spine::TemporalOutcome) -> NativeVerdict
     }
 }
 
+fn reserve_adapter_vec<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+) -> std::result::Result<(), TlLoweringError> {
+    let requested_bytes = additional
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(TlLoweringError::TraceTooLong)?;
+    values.try_reserve_exact(additional).map_err(|_| {
+        TlLoweringError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation { requested_bytes },
+        ))
+    })
+}
+
 /// FR-757 "Cross-evaluation": `tl-mltl`'s verdict of `formula` at every
 /// activation position of the valuation, against the native one.
 #[implements("FR-757-AC-2")]
@@ -1363,24 +1387,15 @@ fn cross_evaluate(
     mapping: &AtomMapping,
     target: TlTarget,
     context: &mut fsl_eval::context::EvalContext<'_>,
-    source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<CrossEvaluation, TlLoweringError> {
     let mut faults = Vec::new();
     let mut compared = 0_usize;
     for (index, positions) in traces.iter().enumerate() {
+        #[cfg(feature = "test-support")]
+        let staging_started = std::time::Instant::now();
+        context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
         // Resolve the producer's atom order once. Repeated linear lookup here
         // made the 512-position route quadratic in the number of atoms.
-        let columns = lowered
-            .atoms
-            .iter()
-            .map(|(atom, _)| {
-                positions
-                    .atoms
-                    .iter()
-                    .position(|native| native == atom)
-                    .ok_or(TlLoweringError::AtomNotNative)
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         let staged_rows = positions
             .activations
             .iter()
@@ -1389,12 +1404,20 @@ fn cross_evaluate(
             .and_then(|last| last.checked_add(1))
             .unwrap_or(positions.readings.len())
             .max(positions.readings.len());
+        let atom_count = lowered.atoms.len();
         let staged_bytes = staged_rows
-            .checked_mul(columns.len())
+            .checked_mul(atom_count)
             .and_then(|cells| {
-                staged_rows
-                    .checked_mul(std::mem::size_of::<Vec<bool>>())
-                    .and_then(|rows| cells.checked_add(rows))
+                let row_headers = staged_rows.checked_mul(std::mem::size_of::<Vec<bool>>())?;
+                let column_storage = atom_count.checked_mul(std::mem::size_of::<usize>())?;
+                let anchor_storage = positions
+                    .activations
+                    .len()
+                    .checked_mul(std::mem::size_of::<u64>())?;
+                cells
+                    .checked_add(row_headers)?
+                    .checked_add(column_storage)?
+                    .checked_add(anchor_storage)
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or(TlLoweringError::TraceTooLong)?;
@@ -1402,18 +1425,25 @@ fn cross_evaluate(
             .builder()
             .reserve(staged_bytes)
             .map_err(TlLoweringError::Stopped)?;
+        let mut columns = Vec::new();
+        reserve_adapter_vec(&mut columns, atom_count)?;
+        for (atom, _) in &lowered.atoms {
+            let column = positions
+                .atoms
+                .iter()
+                .position(|native| native == atom)
+                .ok_or(TlLoweringError::AtomNotNative)?;
+            columns.push(column);
+        }
         // Build the evaluator's dense atom row directly. Going through a
         // sparse PropositionId row and expanding it later did two allocations
         // and rescanned each row once per atom.
         let mut trace: Vec<Vec<bool>> = Vec::new();
-        trace
-            .try_reserve(positions.readings.len())
-            .map_err(|_| TlLoweringError::TraceTooLong)?;
+        reserve_adapter_vec(&mut trace, positions.readings.len())?;
         for row in &positions.readings {
+            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
             let mut values = Vec::new();
-            values
-                .try_reserve_exact(columns.len())
-                .map_err(|_| TlLoweringError::TraceTooLong)?;
+            reserve_adapter_vec(&mut values, columns.len())?;
             values.resize(columns.len(), false);
             for (proposition, column) in columns.iter().copied().enumerate() {
                 let native = matches!(row.get(column), Some(fsl_replay::spine::AtomReading::True));
@@ -1425,11 +1455,25 @@ fn cross_evaluate(
             }
             trace.push(values);
         }
-        let anchors = positions
-            .activations
-            .iter()
-            .map(|(position, _)| position.index())
-            .collect::<Vec<_>>();
+        let mut anchors = Vec::new();
+        reserve_adapter_vec(&mut anchors, positions.activations.len())?;
+        anchors.extend(
+            positions
+                .activations
+                .iter()
+                .map(|(position, _)| position.index()),
+        );
+        #[cfg(feature = "test-support")]
+        if std::env::var_os("FSL_TL_PROFILE").is_some() {
+            eprintln!(
+                "tl-profile staging_us={} rows={} atoms={} anchors={} staging_cancel_polls={}",
+                staging_started.elapsed().as_micros(),
+                positions.readings.len(),
+                columns.len(),
+                anchors.len(),
+                positions.readings.len().saturating_add(1),
+            );
+        }
         let verdicts = shared_verdicts(
             formula,
             trace,
@@ -1438,7 +1482,6 @@ fn cross_evaluate(
             lowered.atoms.len(),
             &anchors,
             context,
-            source_limits,
         )?;
         drop(staging_lease);
         for ((position, outcome), tl) in positions.activations.iter().zip(verdicts) {
@@ -1706,28 +1749,19 @@ fn shared_verdicts(
     atoms: usize,
     anchors: &[u64],
     context: &mut fsl_eval::context::EvalContext<'_>,
-    source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<Vec<bool>, TlLoweringError> {
     use tl_mltl::discrete::{
         AdvanceInput, DiscreteEvaluationLimits, DiscreteEvaluationPossibilities as P,
         ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
         PreparationLimits, PreparedPlan,
     };
-    let max_nodes = u64::try_from(source_limits.nodes).unwrap_or(u64::MAX);
     let formula_nodes = match formula {
         LoweredFormula::Bounded(formula) => formula.nodes().len(),
         LoweredFormula::Unbounded(formula) => formula.nodes().len(),
     };
     let formula_nodes_u64 = u64::try_from(formula_nodes).unwrap_or(u64::MAX);
-    if formula_nodes_u64 > max_nodes {
-        return Err(TlLoweringError::StageLimit(
-            fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S1Nodes,
-                max_nodes,
-                u128::from(formula_nodes_u64),
-            ),
-        ));
-    }
+    let max_nodes = formula_nodes_u64;
+    let max_atom_slots = u64::try_from(atoms).unwrap_or(u64::MAX);
     let max_work = u64::MAX;
     let mut owned_values = values;
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
@@ -1745,18 +1779,18 @@ fn shared_verdicts(
             None => owned_values.len(),
         };
         if required > owned_values.len() {
-            owned_values
-                .try_reserve(required - owned_values.len())
-                .map_err(|_| TlLoweringError::TraceTooLong)?;
+            reserve_adapter_vec(&mut owned_values, required - owned_values.len())?;
             for cursor in owned_values.len()..required {
                 let source = prefix
                     .checked_add((cursor - prefix) % loop_len)
                     .ok_or(TlLoweringError::TraceTooLong)?;
                 let source_values = owned_values
                     .get(source)
-                    .ok_or(TlLoweringError::TraceTooLong)?
-                    .clone();
-                owned_values.push(source_values);
+                    .ok_or(TlLoweringError::TraceTooLong)?;
+                let mut extended = Vec::new();
+                reserve_adapter_vec(&mut extended, source_values.len())?;
+                extended.extend_from_slice(source_values);
+                owned_values.push(extended);
             }
         }
     }
@@ -1771,6 +1805,8 @@ fn shared_verdicts(
         #[cfg(feature = "test-support")]
         polls_by_phase: [0; 3],
     };
+    #[cfg(feature = "test-support")]
+    let mut phase_started = std::time::Instant::now();
     // The values live through preparation and all execution below.
     let graph_nodes = match formula {
         LoweredFormula::Bounded(formula) => formula
@@ -1922,7 +1958,7 @@ fn shared_verdicts(
         PreparationLimits {
             graph: DiscreteGraphLimits {
                 max_nodes,
-                max_atom_slots: max_nodes,
+                max_atom_slots,
                 max_work,
             },
             max_work,
@@ -1932,8 +1968,11 @@ fn shared_verdicts(
     )
     .map_err(|error| host.failure("discrete plan", error))?;
     #[cfg(feature = "test-support")]
+    let prepare_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
     {
         host.phase = 1;
+        phase_started = std::time::Instant::now();
     }
     let minimum_past_carry = match plan.summary().past_reach {
         tl_mltl::discrete::TemporalReach::Finite(reach) => {
@@ -2001,8 +2040,11 @@ fn shared_verdicts(
             .map_err(|error| host.failure("discrete loop close", error))?;
     }
     #[cfg(feature = "test-support")]
+    let state_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
     {
         host.phase = 2;
+        phase_started = std::time::Instant::now();
     }
     let batch = tl_mltl::discrete::evaluate_all(
         property,
@@ -2019,9 +2061,14 @@ fn shared_verdicts(
     )
     .map_err(|error| host.failure("discrete evaluation", error))?;
     #[cfg(feature = "test-support")]
+    let evaluation_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
     if std::env::var_os("FSL_TL_PROFILE").is_some() {
         eprintln!(
-            "tl-profile prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            "tl-profile prepare_us={} state_us={} evaluation_us={} prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            prepare_elapsed_us,
+            state_elapsed_us,
+            evaluation_elapsed_us,
             host.work_by_phase[0],
             host.work_by_phase[1],
             host.work_by_phase[2],
