@@ -1010,18 +1010,6 @@ pub(crate) fn with_reservation<'k, T>(
         &mut dyn filament_canonical::Reservation,
     ) -> Result<T, filament_canonical::ReadError>,
 ) -> Result<Result<T, filament_canonical::ReadError>, ModelKeyError> {
-    with_reservation_then(identity, ctx, action, std::convert::identity)
-}
-
-/// Run the consumer while the read reservation is still live.
-pub(crate) fn with_reservation_then<'k, T, R>(
-    identity: IdentityLimits,
-    ctx: &impl KeyRoute<'k>,
-    action: impl FnOnce(
-        &mut dyn filament_canonical::Reservation,
-    ) -> Result<T, filament_canonical::ReadError>,
-    finish: impl FnOnce(Result<T, filament_canonical::ReadError>) -> R,
-) -> Result<R, ModelKeyError> {
     let scope = Scope::admitted(identity, ctx);
     scope.poll()?;
     let result = action(&mut Provision(&scope));
@@ -1036,7 +1024,7 @@ pub(crate) fn with_reservation_then<'k, T, R>(
     if let Some(error) = scope.refused.borrow_mut().take() {
         return Err(error);
     }
-    Ok(finish(result))
+    Ok(result)
 }
 
 pub(crate) fn node_bytes<'k>(

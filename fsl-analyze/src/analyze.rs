@@ -74,7 +74,7 @@ pub use fsl_replay_base::source_provision::SourceProvision;
 pub use request::{
     analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
     ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
-    SuppliedModelClosureLimits, SuppliedModelClosureSelection, TemporalItem,
+    SuppliedModelClosureSelection, TemporalItem,
 };
 
 use filament_checked::model::capability::Capability;

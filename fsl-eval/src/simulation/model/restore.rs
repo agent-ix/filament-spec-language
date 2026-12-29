@@ -1353,34 +1353,12 @@ impl ModelSystem<'_> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelRestoreError> {
-        self.restore_state_key_with_admission(bytes, identity, ctx, false)
-    }
-
-    /// Admit an untrusted state key against the original model without using it
-    /// as a reached state. The parse lease stays live through typed decoding.
-    ///
-    /// # Errors
-    /// Preserves the typed malformed key, resource stop or cancellation.
-    #[implements("FR-621-AC-54")]
-    pub fn admit_supplied_state_key(
-        &self,
-        bytes: &[u8],
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-    ) -> Result<(), ModelRestoreError> {
-        self.restore_state_key_with_admission(bytes, identity, ctx, true)
-            .map(drop)
-    }
-
-    fn restore_state_key_with_admission(
-        &self,
-        bytes: &[u8],
-        identity: IdentityLimits,
-        ctx: &EvalContext<'_>,
-        retain_parse: bool,
-    ) -> Result<ModelSimState, ModelRestoreError> {
         let admission = KeyAdmission::new(ctx);
         admission.poll()?;
+        let document = super::encode::bounded::with_reservation(identity, ctx, |reservation| {
+            filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
+        })?
+        .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
             system: self,
             identity,
@@ -1389,20 +1367,7 @@ impl ModelSystem<'_> {
             source_bytes: bytes.len(),
             value_nodes: 0,
         };
-        let read = |reservation: &mut dyn filament_canonical::Reservation| {
-            filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
-        };
-        let mut decode = |document: Result<filament_canonical::Document, _>| {
-            let document = document.map_err(|error| read_error(error, identity))?;
-            restore.state(document.root())
-        };
-        let state = if retain_parse {
-            super::encode::bounded::with_reservation_then(identity, ctx, read, decode)??
-        } else {
-            decode(super::encode::bounded::with_reservation(
-                identity, ctx, read,
-            )?)?
-        };
+        let state = restore.state(document.root())?;
         let state = ModelSimState::restored(state);
         let actual = self.state_key_bytes_with_budget(&state, identity, ctx)?;
         restore.tick()?;

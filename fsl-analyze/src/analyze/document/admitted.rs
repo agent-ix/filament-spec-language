@@ -486,7 +486,6 @@ pub type SuppliedObserveAnalyze<'a, E> = Box<
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
             &'closure fsl_replay::ClosureCertificate,
-            super::super::request::SuppliedModelClosureLimits,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
@@ -497,7 +496,6 @@ pub type EmittingObserveAnalyze<'a, E> = Box<
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
             &'closure std::cell::Cell<Option<fsl_replay::ClosureCertificate>>,
-            super::super::request::SuppliedModelClosureLimits,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
@@ -1035,7 +1033,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let execute = self.execute;
         Ok((
             self.selection,
-            Box::new(move |observer, phases, certificate, limits| {
+            Box::new(move |observer, phases, certificate| {
                 execute(
                     None,
                     observer,
@@ -1045,7 +1043,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                         operation: super::super::request::NativeClosureOperation::Check(
                             certificate,
                         ),
-                        limits,
                     }),
                 )
             }),
@@ -1070,7 +1067,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let execute = self.execute;
         Ok((
             self.selection,
-            Box::new(move |observer, phases, output, limits| {
+            Box::new(move |observer, phases, output| {
                 execute(
                     None,
                     observer,
@@ -1078,7 +1075,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     Some(super::super::request::NativeModelClosure {
                         selection,
                         operation: super::super::request::NativeClosureOperation::Emit(output),
-                        limits,
                     }),
                 )
             }),

@@ -643,45 +643,11 @@ pub struct SuppliedModelClosureSelection {
     pub check_limits: fsl_replay::ModelCheckLimits,
 }
 
-/// Optional checker-only ceilings from the supplied closure sidecar.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct SuppliedModelClosureLimits {
-    /// A tighter state-row and checker-state ceiling.
-    pub check_states: Option<u64>,
-    /// A tighter transition-row and checker-transition ceiling.
-    pub check_transitions: Option<u64>,
-}
-
-impl SuppliedModelClosureSelection {
-    /// Intersect sidecar ceilings with the original resolved item limits.
-    #[must_use]
-    pub fn effective_limits(
-        self,
-        supplied: SuppliedModelClosureLimits,
-    ) -> fsl_replay::ModelCheckLimits {
-        let mut limits = self.check_limits;
-        if let Some(check_states) = supplied.check_states {
-            limits.limits.max_states = limits
-                .limits
-                .max_states
-                .min(usize::try_from(check_states).unwrap_or(usize::MAX));
-        }
-        if let Some(check_transitions) = supplied.check_transitions {
-            limits.limits.max_transitions = limits
-                .limits
-                .max_transitions
-                .min(usize::try_from(check_transitions).unwrap_or(usize::MAX));
-        }
-        limits
-    }
-}
-
 /// An explicit native closure operation paired with the original analyzer selection.
 #[derive(Clone, Copy)]
 pub(crate) struct NativeModelClosure<'a> {
     pub(crate) selection: SuppliedModelClosureSelection,
     pub(crate) operation: NativeClosureOperation<'a>,
-    pub(crate) limits: SuppliedModelClosureLimits,
 }
 
 #[derive(Clone, Copy)]

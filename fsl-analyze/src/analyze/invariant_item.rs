@@ -157,7 +157,7 @@ pub(super) fn invariant_item<'source: 'item, 'item, 'closure: 'item>(
         .map(|supplied| {
             (
                 supplied.operation,
-                supplied.selection.effective_limits(supplied.limits),
+                supplied.selection.check_limits,
             )
         });
     let item =

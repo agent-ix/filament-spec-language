@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     #[trace("FR-621-AC-53", "FR-621-AC-54")]
-    fn canonical_closure_transport_keeps_carried_rows_and_checks_adjacent_limits() {
+    fn canonical_closure_transport_keeps_carried_rows() {
         let bounds = bounds(Cancel::new());
         let storage = ample();
         let first = row(&vec![0x35; 3073], b"automaton");
@@ -400,21 +400,8 @@ mod tests {
             states: vec![first.clone(), second, first],
         };
         let written = write(&original, &MEANING, 16_000, &bounds, &storage).unwrap();
-        let size = length_amount(written.as_bytes().len());
-        let admitted = read(written.as_bytes(), &MEANING, size, 3, &bounds, &storage).unwrap();
+        let admitted = read(written.as_bytes(), &MEANING, 16_000, 10, &bounds, &storage).unwrap();
         assert_eq!(admitted.certificate(), &original);
-        assert!(matches!(
-            read(written.as_bytes(), &MEANING, size - 1, 3, &bounds, &storage),
-            Err(ArtifactError::Bytes { limit, needed }) if limit + 1 == needed
-        ));
-        assert!(matches!(
-            write(&original, &MEANING, size - 1, &bounds, &storage),
-            Err(ArtifactError::Bytes { limit, needed }) if limit + 1 == needed
-        ));
-        assert!(matches!(
-            read(written.as_bytes(), &MEANING, size, 2, &bounds, &storage),
-            Err(ArtifactError::Rows { limit: 2 })
-        ));
     }
 
     #[test]

@@ -447,17 +447,10 @@ const ANALYZE: &[Entry] = &[
 
 const CLOSURE_ARTIFACT: &[Entry] = &[required("file", Shape::Leaf("\"closure.json\""))];
 
-const CLOSURE_LIMITS: &[Entry] = &[
-    Entry::Optional(field("input_bytes", Shape::Leaf("8388608"))),
-    Entry::Optional(field("check_states", Shape::Leaf("100000"))),
-    Entry::Optional(field("check_transitions", Shape::Leaf("1000000"))),
-];
-
 const CLOSURE: &[Entry] = &[
     required("mode", Shape::Leaf("\"emit\"")),
     required("artifact", Shape::Object(CLOSURE_ARTIFACT)),
     required("checker", Shape::Leaf("\"ordinary\"")),
-    Entry::Optional(field("check_limits", Shape::Object(CLOSURE_LIMITS))),
 ];
 
 const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];

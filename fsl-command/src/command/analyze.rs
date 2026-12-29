@@ -2544,7 +2544,6 @@ impl<'a> AnalyzeExecution<'a> {
 
     #[implements("FR-620-AC-24", "FR-621-AC-53", "FR-621-AC-54")]
     fn run_closure_inner(self, source: ClosureInput<'_, '_>) -> Result<RunResult> {
-        use fsl_analyze::analyze::SuppliedModelClosureLimits;
         use fsl_foundation::Setting;
 
         let selection = self
@@ -2557,7 +2556,6 @@ impl<'a> AnalyzeExecution<'a> {
             poll_deadline,
             ..
         } = source;
-        let limits = request.check_limits;
         let setting = |name: Setting| {
             self.inputs
                 .limits
@@ -2568,10 +2566,6 @@ impl<'a> AnalyzeExecution<'a> {
         };
         let input_bytes = setting(Setting::CertificateCheckMaxCertificateBytes)?;
         let workspace_bytes = setting(Setting::CertificateCheckMaxWorkingBytes)?;
-        let file_bytes = limits
-            .as_ref()
-            .and_then(|limits| limits.input_bytes)
-            .map_or(input_bytes, |given| input_bytes.min(given.get()));
         let root = self.inputs.limits.route_root(self.cancel);
         let exec = root.exec();
         let meaning = self
@@ -2585,16 +2579,7 @@ impl<'a> AnalyzeExecution<'a> {
                 other => invalid("closure.meaning", other.to_string()),
             })?;
 
-        let overrides =
-            limits
-                .as_ref()
-                .map_or_else(SuppliedModelClosureLimits::default, |limits| {
-                    SuppliedModelClosureLimits {
-                        check_states: limits.check_states.map(std::num::NonZeroU64::get),
-                        check_transitions: limits.check_transitions.map(std::num::NonZeroU64::get),
-                    }
-                });
-        let rows = selection.effective_limits(overrides).limits.max_states;
+        let rows = selection.check_limits.limits.max_states;
         let path = intake.directory.join(&request.artifact.file);
         let storage = filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
@@ -2606,7 +2591,7 @@ impl<'a> AnalyzeExecution<'a> {
                 .admitted
                 .into_emitting_observable_parts()
                 .map_err(|(_, cause)| closure_unsupported(format!(": {cause}")))?;
-            let settled = execute(None, None, &accepted, overrides)?;
+            let settled = execute(None, None, &accepted)?;
             if let Some(closure) = accepted.into_inner() {
                 let certified = settled.records.iter().any(|record| {
                     record.request_index() == selection.request_index
@@ -2638,7 +2623,7 @@ impl<'a> AnalyzeExecution<'a> {
             }
             return Ok(analyze_run_result(settled, self.sources));
         }
-        let file_ceiling = usize::try_from(file_bytes).unwrap_or(usize::MAX);
+        let file_ceiling = usize::try_from(input_bytes).unwrap_or(usize::MAX);
         let read_ceiling = file_ceiling.min(intake.remaining);
         let bytes =
             super::read_file_with_cancel(&path, read_ceiling, self.cancel).map_err(|cause| {
@@ -2648,7 +2633,7 @@ impl<'a> AnalyzeExecution<'a> {
                     {
                         closure_artifact_limit(
                             Setting::CertificateCheckMaxCertificateBytes,
-                            file_bytes,
+                            input_bytes,
                         )
                     }
                     RunCause::Limit(IntakeLimitKind::FileBytes) => intake.dependent_bytes_refusal(),
@@ -2659,7 +2644,7 @@ impl<'a> AnalyzeExecution<'a> {
         let certificate = closure_artifact::read(
             &bytes,
             &meaning,
-            file_bytes,
+            input_bytes,
             filament_exact::length_amount(rows),
             exec.bounds(),
             &storage,
@@ -2669,7 +2654,7 @@ impl<'a> AnalyzeExecution<'a> {
             .admitted
             .into_supplied_observable_parts()
             .map_err(|(_, cause)| closure_unsupported(format!(": {cause}")))?;
-        let settled = execute(None, None, certificate.certificate(), overrides)?;
+        let settled = execute(None, None, certificate.certificate())?;
         Ok(analyze_run_result(settled, self.sources))
     }
 

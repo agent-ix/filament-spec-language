@@ -1165,8 +1165,8 @@ fn admit_supplied_model_state(
     exec: &EvalContext<'_>,
 ) -> Step<bool> {
     use fsl_eval::simulation::model::ModelRestoreError;
-    match model.admit_supplied_state_key(bytes, limits.identity, exec) {
-        Ok(()) => Ok(true),
+    match model.restore_state_key(bytes, limits.identity, exec) {
+        Ok(_) => Ok(true),
         Err(ModelRestoreError::Malformed(_)) => Ok(false),
         Err(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
             Err(record_halt(Box::new(stop)))
