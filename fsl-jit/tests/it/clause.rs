@@ -2576,8 +2576,11 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, estimated_4k_code_pages={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
         prepared.generated_code_bytes(),
+        prepared.generated_code_bytes().div_ceil(4096) * 4096,
+        prepared.retained_operand_records(),
+        prepared.retained_operand_shallow_bytes(),
         prepared.unsupported()
     );
 }

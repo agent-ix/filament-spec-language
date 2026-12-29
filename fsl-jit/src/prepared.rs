@@ -1448,6 +1448,17 @@ impl<'p> PreparedJit<'p> {
         self.generated_code_bytes
     }
 
+    /// Number of immutable operand records retained with this prepared value.
+    pub fn retained_operand_records(&self) -> usize {
+        self.pool.record_count()
+    }
+
+    /// Shallow sizes of retained operand records, excluding dynamic payloads
+    /// and allocator metadata.
+    pub const fn retained_operand_shallow_bytes(&self) -> u64 {
+        self.pool.shallow_record_bytes()
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]
