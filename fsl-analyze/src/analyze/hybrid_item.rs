@@ -593,6 +593,9 @@ fn emitted_graph(
 ) -> Result<(Vec<u8>, WireGraph), Option<fsl_replay::IncompleteCause>> {
     let bytes = emitted_bytes(package, spelling, cancel).map_err(|refusal| match refusal {
         crate::provider::NotAdmitted::Stopped(stop) => Some(stop.into_incomplete()),
+        crate::provider::NotAdmitted::EmitterCancelled(cause) => Some(
+            crate::provider::incomplete_stop(filament_exact::Stop::Cancelled { cause }),
+        ),
         _ => None,
     })?;
     let graph = WireGraph::read_package_bytes_bounded(&bytes, exec.bounds(), exec.builder())

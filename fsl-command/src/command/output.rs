@@ -375,12 +375,15 @@ fn spelled_message(error: &RunError) -> String {
 #[implements("FR-255-AC-1", "FR-255-AC-50")]
 #[implements("FR-259-AC-7")]
 #[implements("FR-1012-AC-19")]
+#[implements("FR-283-AC-20")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {
         RunCause::PlanOutputAdmission(_)
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
+        | RunCause::MonitorEmissionLimit { .. }
+        | RunCause::MonitorEmissionStop { .. }
         | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
@@ -401,6 +404,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let (stage, details) = match &error.cause {
         RunCause::NativeStop(stop) => (
             types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(stop)),
+        ),
+        RunCause::MonitorEmissionStop { stop } => (
+            types::Stage::SpineRun("emit"),
             types::Details::Object(super::kernel_stop_details(stop)),
         ),
         RunCause::ModelBasedPlan(error) => {
@@ -767,6 +774,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 ("identity".to_owned(), serde_json::json!(refusal.identity)),
             ])),
         ),
+        RunCause::AnalyzeEmission(
+            fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+        ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => (
+            types::Stage::SpineRun("emit"),
+            types::Details::Object(super::kernel_stop_details(
+                &filament_exact::Stop::Cancelled { cause: *cause },
+            )),
+        ),
         RunCause::CallSite(_) | RunCause::ModelPackageInput(_) => (
             types::Stage::Spine(fsl_replay::spine::SpineStage::Intake),
             types::Details::Empty {},
@@ -859,6 +874,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
+        RunCause::MonitorEmissionLimit { limit, locus } => (
+            types::Stage::SpineRun("emit"),
+            types::Details::Object(super::monitor_emission_limit_details(limit, *locus)),
+        ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::AnalyzeFault | RunCause::MonitorFault => {
             (types::Stage::Output, types::Details::Empty {})
@@ -943,6 +962,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             RunCause::PackageReadStopped { record, .. } => Some(record.cause.as_str()),
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            RunCause::MonitorEmissionLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            RunCause::MonitorEmissionStop { stop } => {
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
+            }
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
                 failure.refusal.cause()
@@ -2003,6 +2026,48 @@ mod tests {
             assert_eq!(diagnostic["code"], code, "{outcome}");
             assert_eq!(diagnostic["cause"], cause, "{outcome}");
         }
+    }
+
+    #[test]
+    #[trace("FR-531-AC-68", "FR-621-AC-12")]
+    fn analyze_emitter_cancellation_uses_emit_stage_and_keeps_null_outcome_stage() {
+        use fsl_analyze::analyze::GraphUnavailable;
+        use filament_exact::{CancelCause, Stop};
+        use fsl_package::EmitRefusal;
+
+        let cancelled = RunError::new(
+            fsl_replay::Operation::Analyze,
+            RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(
+                EmitRefusal::Cancelled {
+                    cause: CancelCause::Deadline,
+                },
+            ))),
+            crate::Sources::default(),
+        );
+        let rendered = error(&cancelled, false).expect("the native envelope serializes");
+        assert_eq!(rendered["stage"], "emit");
+        assert_eq!(rendered["code"], "cancelled");
+        assert!(rendered["cause"].is_null());
+        assert_eq!(rendered["details"]["source"], "deadline");
+        let outcome = crate::outcome_format::outcome_document_value(
+            &cancelled.outcome_document(),
+        )
+        .expect("the outcome serializes");
+        assert!(outcome["last_stage"].is_null());
+        assert_eq!(outcome["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "deadline");
+
+        let ordinary_stop = RunError::new(
+            fsl_replay::Operation::Analyze,
+            RunCause::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            }),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            error(&ordinary_stop, false).expect("the native stop serializes")["stage"],
+            "evaluate"
+        );
     }
 
     /// Assert `spine_run_result`'s whole stdout document and exit code for

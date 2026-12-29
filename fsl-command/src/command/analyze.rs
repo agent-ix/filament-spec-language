@@ -3723,13 +3723,81 @@ fn source_has_loop_proofs(
 }
 
 #[implements("FR-620-AC-21")]
+#[implements("FR-531-AC-68")]
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::RecordingPreparation(failure) => {
             RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
         }
+        AnalyzeDocumentError::Refused(refusal) if is_emitter_cancellation_refusal(&refusal) => {
+            analyze_document_cause(AnalyzeDocumentError::Refused(refusal))
+        }
         AnalyzeDocumentError::Refused(refusal) => admission_cause(*refusal),
         other => analyze_document_cause(other),
+    }
+}
+
+#[implements("FR-531-AC-68")]
+fn is_emitter_cancellation_refusal(refusal: &fsl_analyze::analyze::AnalyzeRefusal) -> bool {
+    matches!(
+        refusal,
+        fsl_analyze::analyze::AnalyzeRefusal::Emission(
+            fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal)
+        ) if is_emitter_stop_cancellation(refusal)
+    )
+}
+
+#[implements("FR-531-AC-68")]
+fn is_emitter_stop_cancellation(refusal: &fsl_package::EmitRefusal) -> bool {
+    match refusal {
+        fsl_package::EmitRefusal::Cancelled { .. } => true,
+        fsl_package::EmitRefusal::Stopped(stop) => {
+            matches!(stop.as_ref(), filament_exact::Stop::Cancelled { .. })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod source_emitter_document_cause_tests {
+    use super::document_cause;
+    use super::super::RunCause;
+    use filament_exact::{CancelCause, Stop};
+    use fsl_analyze::analyze::{AnalyzeRefusal, GraphUnavailable};
+    use fsl_analyze::analyze::document::AnalyzeDocumentError;
+    use fsl_package::EmitRefusal;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-68")]
+    fn document_cause_keeps_both_emitter_cancel_encodings_out_of_admission() {
+        for refusal in [
+            EmitRefusal::Cancelled {
+                cause: CancelCause::Requested,
+            },
+            EmitRefusal::Stopped(Box::new(Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })),
+        ] {
+            let cause = document_cause(AnalyzeDocumentError::from(AnalyzeRefusal::Emission(
+                GraphUnavailable::EmitRefused(Box::new(refusal)),
+            )));
+            assert!(matches!(
+                cause,
+                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(refusal))
+                    if matches!(
+                        refusal.as_ref(),
+                        EmitRefusal::Cancelled { cause: CancelCause::Requested }
+                    ) || matches!(
+                        refusal.as_ref(),
+                        EmitRefusal::Stopped(stop)
+                            if matches!(
+                                stop.as_ref(),
+                                Stop::Cancelled { cause: CancelCause::Requested }
+                            )
+                    )
+            ));
+        }
     }
 }
 
@@ -4561,11 +4629,19 @@ mod diagnostic_grant_intake_tests;
 
 /// Preserve the native error from the same semantic projection boundary.
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-531-AC-68")]
 pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     use fsl_replay::spine::NativeRunResultError;
     use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
     match error {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
+        AnalyzeDocumentError::Refused(refusal) => match *refusal {
+            fsl_analyze::analyze::AnalyzeRefusal::Emission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ) if is_emitter_stop_cancellation(refusal.as_ref()) => RunCause::AnalyzeEmission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ),
+            refusal => RunCause::AnalyzeRefused(Box::new(refusal)),
+        },
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::OutcomeRead(error) => {
             RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Outcome(error))

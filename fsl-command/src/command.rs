@@ -1635,6 +1635,28 @@ pub enum RunCause {
         /// The table-read context of the refusal.
         message: String,
     },
+    /// The package emission required by a routed monitor item reached its
+    /// caller's emission ceiling before the monitor stream opened.
+    #[error("stage_limit_exceeded: {limit}")]
+    MonitorEmissionLimit {
+        /// The emitter's original setting, bound and attempted count.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The first unpaid source-use producer position, when charged.
+        locus: Option<fsl_semantics::check::SourceUseLocus>,
+    },
+    /// A kernel stop while emitting a provider-routed monitor package.
+    #[error(
+        "monitor package emission {}",
+        if matches!(.stop, filament_exact::Stop::Cancelled { .. }) {
+            "cancelled"
+        } else {
+            "stopped"
+        }
+    )]
+    MonitorEmissionStop {
+        /// The emitter's stop, including requested cancellation.
+        stop: filament_exact::Stop,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -1769,6 +1791,32 @@ pub(super) fn package_read_limit_details(
         details.insert(
             "path".to_owned(),
             serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
+}
+
+#[implements("FR-286-AC-20")]
+pub(super) fn monitor_emission_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+    locus: Option<fsl_semantics::check::SourceUseLocus>,
+) -> serde_json::Map<String, serde_json::Value> {
+    use fsl_semantics::check::SourceUseLocus;
+
+    let mut details = package_read_limit_details(limit, None);
+    if let Some(locus) = locus {
+        let (kind, index) = match locus {
+            SourceUseLocus::Root(index) => ("root", index),
+            SourceUseLocus::Edge(index) => ("edge", index),
+            SourceUseLocus::Record(index) => ("record", index),
+            SourceUseLocus::SourceMap(index) => ("source-map", index),
+            SourceUseLocus::OutputRow(index) => ("output-row", index),
+            SourceUseLocus::ModelAlias(index) => ("model-alias", index),
+            SourceUseLocus::CanonicalNode(index) => ("canonical-node", index),
+        };
+        details.insert(
+            "locus".to_owned(),
+            serde_json::json!({"kind": kind, "index": index}),
         );
     }
     details
@@ -2323,7 +2371,12 @@ impl RunError {
     }
     /// The cause's ADR-013 O-16 category (FR-285).
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        if matches!(self.cause, RunCause::NativeStop(_)) {
+        if matches!(
+            self.cause,
+            RunCause::NativeStop(_)
+                | RunCause::MonitorEmissionLimit { .. }
+                | RunCause::MonitorEmissionStop { .. }
+        ) {
             filament_semantic_value::catalog::Category::Incomplete
         } else {
             self.cause.category()
@@ -2597,6 +2650,37 @@ impl RunError {
                     .with_details(Some(package_read_limit_details(limit, None))),
                 ])
             }
+            RunCause::MonitorEmissionLimit { limit, locus } => {
+                OutcomeDocument::new(
+                    operation,
+                    Some(fsl_replay::OutcomeStage::S4),
+                    self.category(),
+                )
+                .with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(monitor_emission_limit_details(limit, *locus))),
+                ])
+            }
+            RunCause::MonitorEmissionStop { stop } => {
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
+                let last_stage = (!matches!(stop, filament_exact::Stop::Cancelled { .. }))
+                    .then_some(fsl_replay::OutcomeStage::S4);
+                let message = if matches!(stop, filament_exact::Stop::Cancelled { .. }) {
+                    "monitor package emission cancelled"
+                } else {
+                    "monitor package emission stopped"
+                };
+                OutcomeDocument::new(operation, last_stage, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
+                        .with_details(Some(kernel_stop_details(stop))),
+                ])
+            }
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     plan_synthesis::snapshot_diagnostic(file, record, || self.to_string()),
@@ -2819,6 +2903,21 @@ impl RunError {
                     .with_details(details),
                 ])
             }
+            RunCause::AnalyzeEmission(
+                fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+            ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => {
+                let stop = filament_exact::Stop::Cancelled { cause: *cause };
+                let (code, _) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(cancel_cause_name(*cause)),
+                        code.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(kernel_stop_details(&stop))),
+                ])
+            }
             RunCause::Io { .. }
             | RunCause::Json(_)
             | RunCause::ClauseRequest { .. }
@@ -2847,9 +2946,9 @@ impl RunError {
             | RunCause::UnknownExtensionCapability(_)
             | RunCause::CompleteRunSelection(_)
             | RunCause::AnalyzeRequest { .. }
+            | RunCause::AnalyzeEmission(_)
             | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
-            | RunCause::AnalyzeEmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
             | RunCause::ReplayRequest(_)

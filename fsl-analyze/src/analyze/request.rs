@@ -851,6 +851,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
         Err(crate::provider::NotAdmitted::Stopped(stop)) => {
             return Err(stop.into_stage());
         }
+        Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => {
+            return Err(fsl_foundation::diagnostic::StageFailure::Refused(
+                super::AnalyzeRefusal::Emission(super::GraphUnavailable::EmitRefused(Box::new(
+                    fsl_package::EmitRefusal::Cancelled { cause },
+                ))),
+            ));
+        }
         Err(crate::provider::NotAdmitted::Other(refusal)) => {
             own_refusal = refusal;
             None
@@ -960,6 +967,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
                 return Err(stop.into_stage());
+            }
+            Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => {
+                return Err(fsl_foundation::diagnostic::StageFailure::Refused(
+                    super::AnalyzeRefusal::Emission(super::GraphUnavailable::EmitRefused(
+                        Box::new(fsl_package::EmitRefusal::Cancelled { cause }),
+                    )),
+                ));
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => {

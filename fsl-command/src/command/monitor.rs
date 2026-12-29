@@ -770,6 +770,43 @@ fn read_routed(
     }))
 }
 
+/// Keep the emitter's original limit fields or stop at the monitor boundary.
+#[implements("FR-283-AC-20")]
+#[implements("FR-286-AC-20", "FR-644-AC-8")]
+fn monitor_emission_cause(refusal: fsl_package::EmitRefusal) -> RunCause {
+    use fsl_package::EmitRefusal;
+
+    match refusal {
+        EmitRefusal::OutputLimit(limit) => RunCause::MonitorEmissionLimit {
+            limit: Box::new(limit),
+            locus: None,
+        },
+        EmitRefusal::UseLocationLimit { limit, locus } => RunCause::MonitorEmissionLimit {
+            limit: Box::new(limit),
+            locus: Some(locus),
+        },
+        EmitRefusal::Stopped(stop) => RunCause::MonitorEmissionStop { stop: *stop },
+        EmitRefusal::Cancelled { cause } => RunCause::MonitorEmissionStop {
+            stop: filament_exact::Stop::Cancelled { cause },
+        },
+        refusal => RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::EmitRefused(
+            Box::new(refusal),
+        )),
+    }
+}
+
+/// Give monitor emission refusals their emission-stage projection while
+/// retaining every non-emission failure from item settlement unchanged.
+#[implements("FR-286-AC-20", "FR-644-AC-8")]
+fn monitor_settlement_cause(cause: RunCause) -> RunCause {
+    match cause {
+        RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal)) => {
+            monitor_emission_cause(*refusal)
+        }
+        cause => cause,
+    }
+}
+
 /// What a monitor run needs besides the compiled unit.
 struct Inputs {
     clauses: Vec<MonitorClause>,
@@ -950,6 +987,7 @@ struct DriveRequest<'a> {
 }
 
 /// Drive one stream. `lines` yields the records; `sink` gets each event.
+#[implements("FR-644-AC-8", "FSpec-FR-322-AC-666")]
 fn drive(
     request_input: DriveRequest<'_>,
     source: Records<'_>,
@@ -1103,16 +1141,9 @@ fn drive(
                 .routed
                 .as_ref()
                 .map(|routed| {
-                    // Provider-routed items belong to the stream's open window.
-                    // The same cancellation handle reaches emission and settlement.
-                    let _ = fsl_package::emit(
-                        checked.package(),
-                        &fsl_package::EmitRequest::new(routed.limits.subject.emit)
-                            .selections(selections)
-                            .cancel(settle.cancel)
-                            .dependency(),
-                    );
-                    super::poll_cancel(settle.cancel)?;
+                    // Settlement owns the source-aware package emission and
+                    // its single caller allowance; translate its emitter
+                    // refusal at this monitor boundary.
                     super::analyze::settle_items(
                         checked.package(),
                         &packages,
@@ -1121,6 +1152,7 @@ fn drive(
                         routed,
                         settle,
                     )
+                    .map_err(monitor_settlement_cause)
                 })
                 .transpose()?;
             let mut sources: Vec<Source> = vec![program_source];
@@ -1953,6 +1985,39 @@ mod tests {
                 Some(super::cancel_cause(cause))
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-286-AC-20", "FR-644-AC-8")]
+    fn source_emitter_cancellation_maps_to_emit_without_remapping_analysis_stops() {
+        use filament_exact::{CancelCause, Stop};
+        use fsl_analyze::analyze::GraphUnavailable;
+        use fsl_package::EmitRefusal;
+        use super::{monitor_settlement_cause, RunCause};
+
+        let emitter = RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(
+            EmitRefusal::Cancelled {
+                cause: CancelCause::Requested,
+            },
+        )));
+        assert!(matches!(
+            monitor_settlement_cause(emitter),
+            RunCause::MonitorEmissionStop {
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                }
+            }
+        ));
+
+        let analysis = RunCause::NativeStop(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        });
+        assert!(matches!(
+            monitor_settlement_cause(analysis),
+            RunCause::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })
+        ));
     }
 
     #[trace("TC-769", "FR-285-AC-2")]
