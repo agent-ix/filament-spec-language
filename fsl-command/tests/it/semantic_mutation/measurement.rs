@@ -4,8 +4,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use fsl_analyze::semantic_mutation::{
-    DomainColumnDecline, DomainColumnRoute, run_bounded_with_domain_column,
-    run_bounded_with_windows,
+    run_bounded_with_domain_column, run_bounded_with_windows, DomainColumnDecline,
+    DomainColumnRoute,
 };
 use fsl_command::semantic_mutation::CudaMutationWindows;
 use fsl_eval::execution::Interpreter;
@@ -231,7 +231,10 @@ fn run_domain_column_with_backend<'p, B: ExecutionBackend>(
     limits: CampaignLimits,
     workspace_bytes: Option<u64>,
     bounds: &Bounds,
-) -> fsl_analyze::semantic_mutation::DomainColumnCampaign<'p> {
+) -> fsl_analyze::semantic_mutation::DomainColumnCampaign<'p>
+where
+    B::Prepared<'p>: Sync,
+{
     let storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
     run_bounded_with_domain_column(
         request,
@@ -402,7 +405,10 @@ fn observe_backend<'p, B: ExecutionBackend>(
     limits: CampaignLimits,
     backend: &B,
     workers: usize,
-) -> TimedCampaign<'p> {
+) -> TimedCampaign<'p>
+where
+    B::Prepared<'p>: Sync,
+{
     let started = Instant::now();
     let report = run(scenario.request(mutants, fixed), backend, workers, limits)
         .expect("the checked campaign admits");
@@ -433,7 +439,10 @@ fn observe_domain_column_with_backend<'p, B: ExecutionBackend>(
     backend: &B,
     workers: usize,
     workspace_bytes: u64,
-) -> TimedDomainColumn<'p> {
+) -> TimedDomainColumn<'p>
+where
+    B::Prepared<'p>: Sync,
+{
     let started = Instant::now();
     let bounds = Bounds::new(default_value_limits(), Cancel::new());
     let candidate = run_domain_column_with_backend(
@@ -547,7 +556,9 @@ fn measure_native_first_domain_column<B: ExecutionBackend>(
     backend: &B,
     workers: usize,
     baseline_arm: &str,
-) {
+) where
+    for<'p> B::Prepared<'p>: Sync,
+{
     let setup_started = Instant::now();
     let midpoint = rows / 2;
     let last = rows - 1;
