@@ -1380,7 +1380,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     let cases = [
         (
             "AllBelow",
-            "forall(n in ints(sequence[0, self.home.level, self.home.level]): n < 500)",
+            "let xs = sequence[0, self.home.level, self.home.level] in forall(n in ints(xs): n < 500)",
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
         ),
         (
@@ -1456,12 +1456,9 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         }
     }
 
-    let comparison = orders_package_with_population_bound(
-        "self.home.level = self.level",
-        &["Pump", "Tank"],
-        2,
-    )
-    .0;
+    let comparison =
+        orders_package_with_population_bound("self.home.level = self.level", &["Pump", "Tank"], 2)
+            .0;
     let clause = crate::common::name("TankLevel");
     let prepared = Jit
         .prepare(
