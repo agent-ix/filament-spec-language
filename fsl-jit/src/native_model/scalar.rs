@@ -115,6 +115,17 @@ fn operand(clause: &NativeClause, mut index: usize) -> Option<(usize, bool)> {
     for _ in 0..clause.nodes.len() {
         match clause.nodes.get(index)?.expression {
             Expr::IntegerIdentity(child) => index = child,
+            // Checked equality widens a singleton literal to the field's
+            // interval. Its numeric value is unchanged, but its rank can
+            // change. Recover the value from the original literal domain.
+            Expr::Coerce { value, .. } => {
+                let (lo, hi) = interval(&clause.nodes.get(value)?.domain)?;
+                let (target_lo, target_hi) = interval(&clause.nodes[index].domain)?;
+                if lo < target_lo || hi > target_hi {
+                    return None;
+                }
+                index = value;
+            }
             Expr::Pre(child) => {
                 pre = true;
                 index = child;

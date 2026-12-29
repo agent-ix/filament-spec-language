@@ -2713,7 +2713,20 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .is_none());
     let plan = system
         .native_scalar_plan(&initial, "Safe", &mut ctx)
-        .expect("guarded assignment specializes");
+        .unwrap_or_else(|| {
+            let ir = system
+                .native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+                .unwrap()
+                .unwrap();
+            panic!(
+                "guarded assignment failed to specialize: {:?}",
+                ir.operations[0].postconditions[0]
+                    .nodes
+                    .iter()
+                    .map(|node| &node.expression)
+                    .collect::<Vec<_>>()
+            )
+        });
     assert_eq!(plan.holds(plan.root()), Some(true));
     assert_eq!(
         system
