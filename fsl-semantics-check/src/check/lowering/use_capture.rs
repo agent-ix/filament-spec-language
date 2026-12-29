@@ -24,6 +24,8 @@ pub enum SourceUseLocus {
     OutputRow(usize),
     /// A root model alias at its original declaration position.
     ModelAlias(usize),
+    /// An authenticated source declaration fact in its source-graph order.
+    SourceDeclaration(usize),
     /// A node at its original complete canonical graph position.
     CanonicalNode(usize),
 }

@@ -8243,13 +8243,6 @@ fn unavailable_graph_record(
     // A resource stop of the emitter is that item's incomplete result, not a
     // missing graph. A semantic stop is a fault like any other below.
     if let super::GraphUnavailable::EmitRefused(refusal) = cause {
-        if let fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus } = refusal.as_ref() {
-            return Ok(TerminalRecord::open_item_stopped_at_producer(
-                index,
-                crate::provider::source_use_limit_stop(limit.clone()),
-                locus.clone(),
-            ));
-        }
         if let fsl_package_base::EmitRefusal::Stopped(stop) = refusal.as_ref() {
             if let Ok(record) = fsl_foundation::stop_record::StopRecord::from_kernel(
                 (**stop).clone(),
@@ -8284,31 +8277,40 @@ pub(super) fn unavailable_graph_terminal(
         }
         super::GraphUnavailable::Unreadable(reason) => reason.clone(),
     };
-    TerminalRecord::disposition_unavailable_graph(
-        index,
-        cause.code(),
+    let diagnostic = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => {
+            refusal.limit().map(|limit| limit.catalog_code())
+        }
+        _ => None,
+    }
+    .unwrap_or_else(|| {
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        )
+    });
+    let detail = limit_detail(
+        reason,
         match cause {
             super::GraphUnavailable::EmitRefused(refusal) => {
-                refusal.limit().map(|limit| limit.catalog_code())
+                refusal.limit().and_then(|limit| limit.catalog_fields())
             }
             _ => None,
+        },
+    );
+    if let super::GraphUnavailable::EmitRefused(refusal) = cause {
+        if let fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus } = refusal.as_ref() {
+            return TerminalRecord::disposition_unavailable_graph_stopped_at_producer(
+                index,
+                cause.code(),
+                diagnostic,
+                detail,
+                crate::provider::source_use_limit_stop(limit.clone()),
+                locus.clone(),
+            );
         }
-        .unwrap_or_else(|| {
-            CatalogCode::new(
-                cause.code().as_str(),
-                cause.cause().unwrap_or("invalid-value"),
-            )
-        }),
-        limit_detail(
-            reason,
-            match cause {
-                super::GraphUnavailable::EmitRefused(refusal) => {
-                    refusal.limit().and_then(|limit| limit.catalog_fields())
-                }
-                _ => None,
-            },
-        ),
-    )
+    }
+    TerminalRecord::disposition_unavailable_graph(index, cause.code(), diagnostic, detail)
 }
 
 /// The detail of an unavailable-graph disposition: its reason and, for a

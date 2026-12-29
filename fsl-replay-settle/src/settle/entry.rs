@@ -1091,7 +1091,14 @@ fn typed_object<'a>(
     member_name: &str,
     table: Table,
 ) -> Result<(&'a Map<String, Value>, &'static str), Defect> {
-    let base = child("", member_name);
+    typed_object_at(value, &child("", member_name), table)
+}
+
+fn typed_object_at<'a>(
+    value: &'a Value,
+    base: &str,
+    table: Table,
+) -> Result<(&'a Map<String, Value>, &'static str), Defect> {
     let Value::Object(members) = value else {
         return Err(Defect::wrong_kind(base));
     };
@@ -1372,9 +1379,10 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         ("source_map", &["index"], &[]),
         ("output_row", &["index"], &[]),
         ("model_alias", &["index"], &[]),
+        ("source_declaration", &["index"], &[]),
         ("canonical_node", &["index"], &[]),
     ];
-    let (members, kind) = typed_object(value, "cause/producer_locus", PRODUCER_LOCUS)?;
+    let (members, kind) = typed_object_at(value, "/cause/producer_locus", PRODUCER_LOCUS)?;
     let index = read_text(
         member_of(members, "index", "/cause/producer_locus")?,
         "/cause/producer_locus/index",
@@ -1392,6 +1400,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         "source_map" => ProducerLocusWire::SourceMap { index },
         "output_row" => ProducerLocusWire::OutputRow { index },
         "model_alias" => ProducerLocusWire::ModelAlias { index },
+        "source_declaration" => ProducerLocusWire::SourceDeclaration { index },
         "canonical_node" => ProducerLocusWire::CanonicalNode { index },
         _ => return Err(Defect::invalid("/cause/producer_locus/type".to_owned())),
     };

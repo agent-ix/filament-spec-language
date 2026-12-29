@@ -269,8 +269,22 @@ impl SourceDeclarations {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Result<Self, InternalFault>, Stop> {
+        Self::from_facts_located(facts, bounds, storage).map_err(|failure| failure.stop)
+    }
+
+    /// As [`Self::from_facts`], retaining the index of the fact whose node
+    /// spelling encountered the first stop.
+    ///
+    /// # Errors
+    /// The kernel stop and the zero-based source declaration fact index whose
+    /// spelling was being retained when it occurred.
+    pub fn from_facts_located(
+        facts: impl IntoIterator<Item = SourceDeclarationFact>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<Self, InternalFault>, SourceDeclarationStop> {
         let mut result = Self::default();
-        for fact in facts {
+        for (index, fact) in facts.into_iter().enumerate() {
             let origin = OriginalClockMemberOrigin::Source {
                 owner: fact.owner.clone(),
                 qualified_name: fact.name.clone(),
@@ -311,7 +325,12 @@ impl SourceDeclarations {
             }
             result
                 .checked_nodes
-                .insert(node_text(&fact.node, bounds, storage)?, declaration);
+                .insert(
+                    node_text(&fact.node, bounds, storage).map_err(|stop| {
+                        SourceDeclarationStop { stop, index }
+                    })?,
+                    declaration,
+                );
             result.node_scopes.insert(fact.node, scope);
         }
         Ok(Ok(result))
@@ -775,6 +794,15 @@ impl SourceDeclarations {
             .ok_or_else(|| fault("clock-member-belongs-to-its-declaring-type"))?;
         Ok(format!("{declaring}/{suffix}"))
     }
+}
+
+/// A stop while retaining one ordered source declaration fact.
+#[derive(Debug)]
+pub struct SourceDeclarationStop {
+    /// The original kernel stop.
+    pub stop: Stop,
+    /// The zero-based source declaration fact being retained.
+    pub index: usize,
 }
 
 fn retain_original(

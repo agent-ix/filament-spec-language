@@ -4205,12 +4205,22 @@ fn source_declaration_key_rewrites(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<SourceDeclarationKeys, EmitRefusal> {
-    fsl_semantics::check::source_declarations_from_graph_with_composites(
+    fsl_semantics::check::source_declarations_from_graph_with_composites_located(
         graph,
         emission_composites(graph),
         bounds,
         storage,
-    )?
+    )
+    .map_err(|(stop, locus)| {
+        fsl_foundation::diagnostic::LimitExceeded::of_storage_stop(
+            fsl_foundation::Setting::EmitUseLocationStorage,
+            &stop,
+        )
+        .map_or_else(
+            || stop.into(),
+            |limit| fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus },
+        )
+    })?
     .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)
 }
 

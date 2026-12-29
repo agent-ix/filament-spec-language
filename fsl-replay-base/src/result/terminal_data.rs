@@ -266,7 +266,15 @@ pub enum IncompleteCause {
 /// `SourceUseLocus` is an arena position used by the package producer. This
 /// tagged form preserves the position across the settled-item result codec
 /// without conflating it with a checked source `Location`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    serde::Deserialize,
+    serde::Serialize,
+    filament_canonical::FixedShape,
+)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProducerLocusWire {
     /// Original consuming declaration order.
@@ -297,6 +305,11 @@ pub enum ProducerLocusWire {
     /// Root model-alias declaration order.
     ModelAlias {
         /// Canonical decimal arena index.
+        index: String,
+    },
+    /// Source declaration fact order before complete graph canonicalization.
+    SourceDeclaration {
+        /// Canonical decimal fact index.
         index: String,
     },
     /// Canonical graph-node order.
@@ -331,6 +344,9 @@ impl ProducerLocusWire {
             SourceUseLocus::ModelAlias(index) => Self::ModelAlias {
                 index: index.to_string(),
             },
+            SourceUseLocus::SourceDeclaration(index) => Self::SourceDeclaration {
+                index: index.to_string(),
+            },
             SourceUseLocus::CanonicalNode(index) => Self::CanonicalNode {
                 index: index.to_string(),
             },
@@ -356,6 +372,9 @@ impl ProducerLocusWire {
             Self::SourceMap { index: at } => SourceUseLocus::SourceMap(index(at)?),
             Self::OutputRow { index: at } => SourceUseLocus::OutputRow(index(at)?),
             Self::ModelAlias { index: at } => SourceUseLocus::ModelAlias(index(at)?),
+            Self::SourceDeclaration { index: at } => {
+                SourceUseLocus::SourceDeclaration(index(at)?)
+            }
             Self::CanonicalNode { index: at } => SourceUseLocus::CanonicalNode(index(at)?),
         })
     }
