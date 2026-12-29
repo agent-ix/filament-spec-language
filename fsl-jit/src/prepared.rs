@@ -166,7 +166,7 @@ impl JitClauseObserver<'_> {
     }
 
     fn copy_path(
-        &mut self,
+        storage: &mut Vec<filament_exact::StorageLease>,
         path: &RuntimeValuePath,
         exec: &EvalContext<'_>,
     ) -> Result<RuntimeValuePath, filament_exact::Stop> {
@@ -180,10 +180,9 @@ impl JitClauseObserver<'_> {
         for step in &path.steps {
             bytes = bytes.saturating_add(match step {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
-                ValuePathStep::Reference(reference) => reference
-                    .universe()
-                    .as_str()
-                    .len()
+                ValuePathStep::Reference(reference) => std::mem::size_of::<
+                    filament_exact::ObjectReference,
+                >()
                     .saturating_add(reference.object().as_str().len())
                     .saturating_add(reference.object_type().owner_chain().iter().fold(
                         0usize,
@@ -203,18 +202,16 @@ impl JitClauseObserver<'_> {
             })
         })?;
         let lease = exec.builder().reserve(bytes)?;
-        self.report.storage.try_reserve(1).map_err(|_| {
+        storage.try_reserve(1).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                requested_bytes: self
-                    .report
-                    .storage
+                requested_bytes: storage
                     .len()
                     .saturating_add(1)
                     .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
             })
         })?;
         let copied = copy_runtime_path(path, exec)?;
-        self.report.storage.push(lease);
+        storage.push(lease);
         Ok(copied)
     }
 
@@ -226,8 +223,7 @@ impl JitClauseObserver<'_> {
         let mut location = operand;
         loop {
             if let Some(path) = self.source_paths.get(location) {
-                let path = path.clone();
-                return self.copy_path(&path, exec).map(Some);
+                return Self::copy_path(&mut self.report.storage, path, exec).map(Some);
             }
             let Some(source) = self.local_sources.get(location) else {
                 return Ok(None);
@@ -436,7 +432,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         });
         let read_path = path
             .as_ref()
-            .map(|path| self.copy_path(path, exec))
+            .map(|path| Self::copy_path(&mut self.report.storage, path, exec))
             .transpose()?;
         Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
@@ -445,8 +441,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         });
         if let Some(path) = &path {
             self.reserve_path_mapping(location, exec)?;
-            self.source_paths
-                .insert(location.clone(), self.copy_path(path, exec)?);
+            let source_copy = Self::copy_path(&mut self.report.storage, path, exec)?;
+            self.source_paths.insert(location.clone(), source_copy);
         }
         Ok(())
     }
@@ -505,15 +501,15 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 steps: vec![ValuePathStep::Member(field.name.to_owned())],
             },
         };
-        let read_path = self.copy_path(&path, exec)?;
+        let read_path = Self::copy_path(&mut self.report.storage, &path, exec)?;
         Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
             path: Some(read_path),
         });
         self.reserve_path_mapping(location, exec)?;
-        self.source_paths
-            .insert(location.clone(), self.copy_path(&path, exec)?);
+        let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
+        self.source_paths.insert(location.clone(), source_copy);
         Ok(())
     }
 
@@ -577,10 +573,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let source_path = self
             .source_paths
             .get(source)
-            .or_else(|| self.source_paths.get(source_origin))
-            .cloned();
+            .or_else(|| self.source_paths.get(source_origin));
         let mut value_path = match (source_path, source_occurrence) {
-            (Some(path), _) => self.copy_path(&path, exec)?,
+            (Some(path), _) => Self::copy_path(&mut self.report.storage, path, exec)?,
             (None, Some(source_occurrence)) => RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Built(source_occurrence),
