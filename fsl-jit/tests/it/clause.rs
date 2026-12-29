@@ -2218,6 +2218,54 @@ fn jit_reference_binder_paths_match_the_interpreter() {
 
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
+fn jit_stored_collection_binder_paths_match_the_interpreter() {
+    let package = orders_package_with_population_bound(
+        "forall(x in self.home.levels: x < 1000)",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let observations = navigation_observations_with_levels(&package, &[2, 4], 10, 10, true);
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the report clause prepares");
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&clause, &observations, ctx)
+    })
+    .expect("the interpreter returns its clause report");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &clause,
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT returns its clause report");
+    assert_eq!(actual.completed_boolean(), expected.completed_boolean());
+    assert_eq!(actual.reads().len(), expected.reads().len());
+    for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+        assert_eq!(actual.location, expected.location, "read location");
+        match (&actual.path, &expected.path) {
+            (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+            (None, None) => {}
+            _ => panic!("stored collection binder read path presence differs"),
+        }
+    }
+}
+
+#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[test]
 fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_paths() {
     for (name, body) in [
         (

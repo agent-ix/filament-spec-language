@@ -52,6 +52,7 @@ struct JitClauseObserver<'p> {
     local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     context_receiver_without_invocation: bool,
@@ -74,6 +75,7 @@ struct ClauseLocations {
     local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
 }
 
 impl ClauseLocations {
@@ -97,6 +99,7 @@ impl ClauseLocations {
         let mut local_nodes = Vec::new();
         let mut bindings = std::collections::BTreeMap::new();
         let mut call_sources = std::collections::BTreeMap::new();
+        let mut navigated_sources = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             calls.insert(node.location().clone());
@@ -125,6 +128,24 @@ impl ClauseLocations {
                                     node.at(*argument).location().clone(),
                                 );
                             }
+                        }
+                    }
+                }
+                filament_checked::node::NodeKind::Query { source, .. } => {
+                    let source_node = node.at(*source);
+                    let mut source_kind = source_node;
+                    loop {
+                        match source_kind.kind() {
+                            filament_checked::node::NodeKind::Navigate { .. } => {
+                                navigated_sources.insert(source_node.location().clone());
+                                break;
+                            }
+                            filament_checked::node::NodeKind::Value(operand)
+                            | filament_checked::node::NodeKind::Pre(operand)
+                            | filament_checked::node::NodeKind::Coerce(operand, _) => {
+                                source_kind = source_kind.at(*operand);
+                            }
+                            _ => break,
                         }
                     }
                 }
@@ -166,6 +187,7 @@ impl ClauseLocations {
             local_slots: Arc::new(local_slots),
             local_sources: Arc::new(local_sources),
             call_sources: Arc::new(call_sources),
+            navigated_sources: Arc::new(navigated_sources),
         }
     }
 }
@@ -188,6 +210,7 @@ impl JitClauseObserver<'_> {
             local_slots: locations.local_slots.clone(),
             local_sources: locations.local_sources.clone(),
             call_sources: locations.call_sources.clone(),
+            navigated_sources: locations.navigated_sources.clone(),
             receiver,
             context_invocation,
             context_receiver_without_invocation,
@@ -499,7 +522,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 }
             }
         };
-        let navigated = matches!(&path.subject, ValuePathSubject::Object(_));
+        let navigated = self.navigated_sources.contains(source);
         if navigated {
             if let Value::Reference(reference) = element {
                 path = RuntimeValuePath {
@@ -508,7 +531,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                     steps: Vec::new(),
                 };
             }
-        } else {
+        } else if matches!(&path.subject, ValuePathSubject::Built(_)) {
             let index = u64::try_from(index).map_err(|_| {
                 filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                     requested: filament_exact::Needed::Unrepresentable,
@@ -518,6 +541,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             if let Value::Reference(reference) = element {
                 path.steps.push(ValuePathStep::Reference(reference.clone()));
             }
+        } else if let Value::Reference(reference) = element {
+            path.steps.push(ValuePathStep::Reference(reference.clone()));
         }
         let (owned, lease) = Self::copy_path_with_lease(&path, exec)?;
         self.active_binders.insert(binder, (owned, lease));
