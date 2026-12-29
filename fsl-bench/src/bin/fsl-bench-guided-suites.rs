@@ -43,6 +43,7 @@ fn main() -> ExitCode {
 
 #[implements("FR-1074-AC-4")]
 fn measure() -> Result<(), String> {
+    let (nfr150_cpu_arms, artifact_override) = benchmark_options()?;
     let graph = mutex_graph();
     if graph.states.len() != 20 || graph.edges.len() != 67 {
         return Err(format!(
@@ -56,12 +57,14 @@ fn measure() -> Result<(), String> {
     let world = mutex_world(&parser).map_err(|error| format!("build FSL world: {error}"))?;
     let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
     let mut setup = fsl_bench::route::root(&bounds);
-    let system = ModelSystem::new(world.simulation(), &mut setup)
+    let model_request = world.simulation();
+    let max_candidates = model_request.limits.expansion.max_candidates;
+    let system = ModelSystem::new(model_request, &mut setup)
         .map_err(|error| format!("prepare FSL model: {error:?}"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|error| format!("sampler identity: {error:?}"))?;
-    let artifact_dir = std::env::var_os("QSL5090_ARTIFACT_DIR")
-        .map(PathBuf::from)
+    let artifact_dir = artifact_override
+        .or_else(|| std::env::var_os("QSL5090_ARTIFACT_DIR").map(PathBuf::from))
         .unwrap_or_else(|| {
             std::env::current_dir()
                 .unwrap_or_else(|_| PathBuf::from("."))
@@ -75,7 +78,10 @@ fn measure() -> Result<(), String> {
     })?;
     let temp = tempdir().map_err(|error| format!("create benchmark tempdir: {error}"))?;
     let graph_path = temp.path().join("Mutex.graphwalker.json");
-    let graph_json = graphwalker_model(&graph, 17);
+    let graph_json = graphwalker_model(&graph, 17)?;
+    let graphwalker_generator = graph_json["models"][0]["generator"]
+        .as_str()
+        .ok_or_else(|| "generated GraphWalker model has no generator string".to_owned())?;
     std::fs::write(
         &graph_path,
         serde_json::to_vec(&graph_json)
@@ -177,7 +183,7 @@ fn measure() -> Result<(), String> {
         )
     })?;
     println!(
-        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_root=QSL5090_ARTIFACT_DIR,manifest=manifest.json,fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator=random-length-17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=checked(base*path_count+zero_based_path_index)",
+        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_root=QSL5090_ARTIFACT_DIR,manifest=manifest.json,fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator={graphwalker_generator},graphwalker_configured_visits=35,graphwalker_verified_transitions=17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=checked(base*path_count+zero_based_path_index)",
         "qsl-5090-mutex3-reset-v1",
         graph.states.len(),
         graph.edges.len(),
@@ -347,8 +353,14 @@ fn measure() -> Result<(), String> {
         return Ok(());
     }
 
-    if std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
-        return measure_nfr150_cpu_arms(&system, &sampler, &artifact_dir, qsl1907_edges);
+    if nfr150_cpu_arms || std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
+        return measure_nfr150_cpu_arms(
+            &system,
+            &sampler,
+            &artifact_dir,
+            qsl1907_edges,
+            max_candidates,
+        );
     }
 
     let mut main_ratios = Vec::with_capacity(SEEDS.len());
@@ -489,11 +501,33 @@ fn measure() -> Result<(), String> {
     Ok(())
 }
 
+fn benchmark_options() -> Result<(bool, Option<PathBuf>), String> {
+    let mut nfr150_cpu_arms = false;
+    let mut artifact_dir = None;
+    let mut arguments = std::env::args_os().skip(1);
+    while let Some(argument) = arguments.next() {
+        match argument.to_str() {
+            Some("--nfr150-cpu-arms") => nfr150_cpu_arms = true,
+            Some("--artifact-dir") => {
+                let path = arguments
+                    .next()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "--artifact-dir requires a path".to_owned())?;
+                artifact_dir = Some(path);
+            }
+            Some(other) => return Err(format!("unknown benchmark argument {other:?}")),
+            None => return Err("benchmark arguments must be valid UTF-8".to_owned()),
+        }
+    }
+    Ok((nfr150_cpu_arms, artifact_dir))
+}
+
 fn measure_nfr150_cpu_arms(
     system: &ModelSystem<'_>,
     sampler: &DefinitionRef,
     artifact_dir: &Path,
     reachable_edges: usize,
+    max_candidates: u64,
 ) -> Result<(), String> {
     const PAIR_SEEDS: [u64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     const CANDIDATES: usize = 129;
@@ -507,12 +541,23 @@ fn measure_nfr150_cpu_arms(
         ));
     }
     let workers = available.min(NonZeroUsize::new(4).expect("four is nonzero"));
+    let walk_steps = u64::try_from(WALK_HORIZON)
+        .map_err(|error| format!("convert NFR-150 walk horizon to u64: {error}"))?;
+    let window_cases = u64::try_from(WINDOW)
+        .map_err(|error| format!("convert NFR-150 window size to u64: {error}"))?;
+    let candidate_visits = walk_steps
+        .checked_add(1)
+        .and_then(|draws_per_case| draws_per_case.checked_mul(window_cases))
+        .and_then(|visits| visits.checked_mul(max_candidates))
+        .ok_or_else(|| "NFR-150 proposal candidate-visit reservation overflow".to_owned())?;
     let proposals = SeededProposalLimits {
         workers,
         window_cases: NonZeroUsize::new(WINDOW).expect("window is nonzero"),
         scratch_bytes: 256 * 1024 * 1024,
         return_bytes: 16 * 1024 * 1024,
-        candidate_visits: 40_000_000,
+        // Match ProposalCursor's preflight reservation so the host scratch
+        // and return-byte limits, not an unrelated lower cap, govern work.
+        candidate_visits,
     };
 
     println!(

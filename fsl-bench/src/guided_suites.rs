@@ -544,7 +544,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Generate the exact finite GraphWalker model consumed by the CLI.
 #[implements("FR-1074-AC-4")]
-pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
+pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Result<Value, String> {
     let state_ids: BTreeMap<_, _> = graph
         .states
         .iter()
@@ -554,8 +554,13 @@ pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
         .collect();
     // GraphWalker counts both vertex and edge visits in `length(n)`. A
     // transition consumes two visits, followed by the destination vertex.
-    let visit_horizon = walk_horizon.saturating_mul(2).saturating_add(1);
-    json!({"models": [{
+    let visit_horizon = walk_horizon
+        .checked_mul(2)
+        .and_then(|visits| visits.checked_add(1))
+        .ok_or_else(|| {
+            format!("GraphWalker visit horizon overflow for {walk_horizon} transitions")
+        })?;
+    Ok(json!({"models": [{
         "name": MODEL_VERSION,
         "generator": format!("random(length({visit_horizon}))"),
         // Every independently generated competitor trace starts at n0, the
@@ -571,7 +576,7 @@ pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
             "sourceVertexId": state_ids.get(&edge.source),
             "targetVertexId": state_ids.get(&edge.target),
         })).collect::<Vec<_>>(),
-    }]})
+    }]}))
 }
 
 /// Run one GraphWalker trace per QSL candidate, restarting each trace at the
@@ -1010,9 +1015,18 @@ mod qsl_5090_tests {
     #[trace("FR-1074-AC-4")]
     fn graphwalker_length_counts_vertices_and_edges_for_requested_transitions() {
         let graph = mutex_graph();
-        let model = graphwalker_model(&graph, 17);
+        let model = graphwalker_model(&graph, 17).expect("fixed GraphWalker horizon fits usize");
 
         assert_eq!(model["models"][0]["generator"], "random(length(35))");
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn graphwalker_model_refuses_visit_horizon_overflow() {
+        let graph = mutex_graph();
+        let error = graphwalker_model(&graph, usize::MAX)
+            .expect_err("an overflowing configured horizon cannot be represented");
+        assert!(error.contains("visit horizon overflow"));
     }
 
     #[test]
