@@ -2285,22 +2285,19 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
 
     let retry_cancel = Cancel::new();
-    let recovered = failed.assert_progress(progress(3), &retry_cancel).unwrap();
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &before,
+        open(),
+        &base,
+        &retry_cancel,
+    )
+    .unwrap_or_else(|failure| panic!("resume after cancelled sorted drain: {failure:?}"));
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+    let recovered = resumed.assert_progress(progress(3), &retry_cancel).unwrap();
     let control = uninterrupted.assert_progress(progress(3), &retry_cancel).unwrap();
-    assert_eq!(recovered.changed, control.changed);
-    assert_eq!(
-        recovered
-            .statuses
-            .iter()
-            .map(|(name, status)| (name, status.record().verdict))
-            .collect::<Vec<_>>(),
-        control
-            .statuses
-            .iter()
-            .map(|(name, status)| (name, status.record().verdict))
-            .collect::<Vec<_>>()
-    );
-    let checkpoint = failed.checkpoint().unwrap();
+    assert_eq!(format!("{recovered:?}"), format!("{control:?}"));
+    let checkpoint = resumed.checkpoint().unwrap();
     assert_eq!(checkpoint.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
     let state: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
     let progress_state: serde_json::Value = serde_json::from_str(
@@ -2317,22 +2314,16 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(retained[1]["order"]["key"], 9);
     assert_eq!(retained[2]["stamp"], 5);
 
-    let next_failed = failed.step(at(&zero, 6, 0), &retry_cancel).unwrap();
+    let next_failed = resumed.step(at(&zero, 6, 0), &retry_cancel).unwrap();
     let next_control = uninterrupted.step(at(&zero, 6, 0), &retry_cancel).unwrap();
+    assert_eq!(format!("{next_failed:?}"), format!("{next_control:?}"));
     assert_eq!(
-        next_failed
-            .statuses
-            .iter()
-            .map(|(name, status)| (name, status.record().verdict))
-            .collect::<Vec<_>>(),
-        next_control
-            .statuses
-            .iter()
-            .map(|(name, status)| (name, status.record().verdict))
-            .collect::<Vec<_>>()
+        resumed.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
     );
-    let failed_outcome = failed.finish(&retry_cancel).unwrap();
+    let failed_outcome = resumed.finish(&retry_cancel).unwrap();
     let control_outcome = uninterrupted.finish(&retry_cancel).unwrap();
+    assert_eq!(format!("{failed_outcome:?}"), format!("{control_outcome:?}"));
     assert_eq!(
         failed_outcome
             .records

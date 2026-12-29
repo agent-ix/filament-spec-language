@@ -74,12 +74,17 @@ fn release_monitor_session_retention() {
     let violating = text(2);
     let timed_healthy = r#"{"req":{"boolean":false},"ack":{"boolean":false}}"#;
     let timed_request = r#"{"req":{"boolean":true},"ack":{"boolean":false}}"#;
-    let mut actual = vec![Vec::new(); names.len()];
+    let mut actual = vec![Vec::with_capacity(3); names.len()];
     let mut session = world
         .open(names, kind, binding, DEFAULT_RETAINED_POSITIONS)
         .unwrap();
     let mut early = Duration::ZERO;
     let mut late = Duration::ZERO;
+    let wall_start = Instant::now();
+    let mut allocation_requests = 0_u64;
+    let mut allocation_bytes = 0_u64;
+    let mut scratch_peak_bytes = 0_u64;
+    let mut residual_peak_bytes = 0_u64;
     for position in 0..length {
         let violates = expected.contains(&position);
         let letters = if violates { &violating } else { &healthy };
@@ -111,8 +116,6 @@ fn release_monitor_session_retention() {
             MonitorTraceKind::Timestamped => stamped(letters, position),
             _ => sample(letters),
         };
-        let start = Instant::now();
-        let first = session.step(observation, &cancel).unwrap();
         let should_assert = match scenario.as_str() {
             "progressed" => true,
             "timestamp-increasing-128" | "timestamp-tied-128" => {
@@ -126,10 +129,33 @@ fn release_monitor_session_retention() {
         } else {
             position
         };
-        let asserted = should_assert.then(|| {
-            session
-                .assert_progress(progress(progress_through), &cancel)
-                .unwrap()
+        let start = Instant::now();
+        let allocation = allocation_counter::measure(|| {
+            let first = session.step(observation, &cancel).unwrap();
+            let asserted = should_assert.then(|| {
+                session
+                    .assert_progress(progress(progress_through), &cancel)
+                    .unwrap()
+            });
+            for step in std::iter::once(first).chain(asserted) {
+                for (name, status) in step.statuses {
+                    let category = status.record().category.exit_code();
+                    assert_ne!(category, 22, "{scenario} at {position}");
+                    if category == 10 && step.changed.contains(&name) {
+                        let clause = names.iter().position(|name_at| *name_at == name).unwrap();
+                        actual[clause].push(
+                            status
+                                .settlement()
+                                .unwrap()
+                                .reading
+                                .as_ref()
+                                .unwrap()
+                                .position
+                                .unwrap(),
+                        );
+                    }
+                }
+            }
         });
         let elapsed = start.elapsed();
         if (early_start..early_start + measured).contains(&position) {
@@ -138,10 +164,29 @@ fn release_monitor_session_retention() {
         if position >= length - measured {
             late += elapsed;
         }
-        for step in std::iter::once(first).chain(asserted) {
+        record_allocation_marks(
+            allocation,
+            &mut allocation_requests,
+            &mut allocation_bytes,
+            &mut scratch_peak_bytes,
+            &mut residual_peak_bytes,
+        );
+    }
+    if scenario == "progress-end"
+        || scenario == "timestamp-increasing-end"
+        || scenario == "timestamp-tied-end"
+    {
+        let started = Instant::now();
+        let through = if scenario == "timestamp-tied-end" {
+            (length - 1) / 2
+        } else {
+            length - 1
+        };
+        let allocation = allocation_counter::measure(|| {
+            let step = session.assert_progress(progress(through), &cancel).unwrap();
             for (name, status) in step.statuses {
                 let category = status.record().category.exit_code();
-                assert_ne!(category, 22, "{scenario} at {position}");
+                assert_ne!(category, 22, "{scenario} at end");
                 if category == 10 && step.changed.contains(&name) {
                     let clause = names.iter().position(|name_at| *name_at == name).unwrap();
                     actual[clause].push(
@@ -156,39 +201,28 @@ fn release_monitor_session_retention() {
                     );
                 }
             }
-        }
-    }
-    if scenario == "progress-end"
-        || scenario == "timestamp-increasing-end"
-        || scenario == "timestamp-tied-end"
-    {
-        let started = Instant::now();
-        let through = if scenario == "timestamp-tied-end" {
-            (length - 1) / 2
-        } else {
-            length - 1
-        };
-        let step = session.assert_progress(progress(through), &cancel).unwrap();
+        });
+        record_allocation_marks(
+            allocation,
+            &mut allocation_requests,
+            &mut allocation_bytes,
+            &mut scratch_peak_bytes,
+            &mut residual_peak_bytes,
+        );
         late += started.elapsed();
-        for (name, status) in step.statuses {
-            let category = status.record().category.exit_code();
-            assert_ne!(category, 22, "{scenario} at end");
-            if category == 10 && step.changed.contains(&name) {
-                let clause = names.iter().position(|name_at| *name_at == name).unwrap();
-                actual[clause].push(
-                    status
-                        .settlement()
-                        .unwrap()
-                        .reading
-                        .as_ref()
-                        .unwrap()
-                        .position
-                        .unwrap(),
-                );
-            }
-        }
     }
-    let outcome = session.finish(&cancel).unwrap();
+    let mut outcome = None;
+    let allocation = allocation_counter::measure(|| {
+        outcome = Some(session.finish(&cancel).unwrap());
+    });
+    record_allocation_marks(
+        allocation,
+        &mut allocation_requests,
+        &mut allocation_bytes,
+        &mut scratch_peak_bytes,
+        &mut residual_peak_bytes,
+    );
+    let outcome = outcome.expect("session finishes");
     assert!(outcome
         .records
         .iter()
@@ -197,8 +231,33 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession early_mean_ns={} late_mean_ns={} breaches={actual:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocation_scratch_peak_bytes={scratch_peak_bytes} allocation_residual_delta_peak_bytes={residual_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
+        peak_rss_kib(),
+        outcome.records.iter().map(|record| record.category).collect::<Vec<_>>(),
     );
+}
+
+fn record_allocation_marks(
+    info: allocation_counter::AllocationInfo,
+    requests: &mut u64,
+    bytes: &mut u64,
+    scratch_peak_bytes: &mut u64,
+    residual_peak_bytes: &mut u64,
+) {
+    *requests = requests.saturating_add(info.count_total);
+    *bytes = bytes.saturating_add(info.bytes_total);
+    let residual = u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX);
+    *residual_peak_bytes = (*residual_peak_bytes).max(residual);
+    *scratch_peak_bytes = (*scratch_peak_bytes).max(info.bytes_max.saturating_sub(residual));
+}
+
+fn peak_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let value = line.strip_prefix("VmHWM:")?.split_whitespace().next()?;
+        value.parse().ok()
+    })
 }
