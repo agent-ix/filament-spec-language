@@ -197,7 +197,7 @@ impl Model {
     /// the model-layer axes, then compile a source unit that selects these
     /// package identities. Keeping this encoding here makes fixture shape
     /// changes visible to both workloads.
-    pub(crate) fn document(&self) -> Vec<u8> {
+    pub fn document(&self) -> Vec<u8> {
         let mut kinds = vec![
             ("object_type", meaning::OBJECT_TYPE),
             ("population", meaning::POPULATION),
@@ -294,7 +294,8 @@ impl Model {
         )
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    /// The initial snapshot supplied to the checked benchmark model.
+    pub fn snapshot(&self) -> Vec<u8> {
         let objects: Vec<Json> = self
             .objects
             .iter()

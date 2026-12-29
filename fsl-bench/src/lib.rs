@@ -56,6 +56,7 @@ pub mod example_inventory;
 pub mod example_edit_replay;
 pub mod example_phases;
 pub mod external_examples;
+pub mod field_fixture;
 pub mod format_idempotent;
 pub mod guided_suites;
 // Fuzz-only parity oracle for QSL-1958; never a production execution route.
