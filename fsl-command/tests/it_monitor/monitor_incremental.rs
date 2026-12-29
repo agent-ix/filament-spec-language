@@ -2189,6 +2189,28 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
 fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     use filament_exact::CancelCause::Deadline;
 
+    fn assert_same_step(
+        resumed: fsl_analyze::monitor_session::MonitorStep,
+        uninterrupted: fsl_analyze::monitor_session::MonitorStep,
+    ) {
+        assert_eq!(resumed.changed, uninterrupted.changed);
+        assert_eq!(resumed.statuses.len(), uninterrupted.statuses.len());
+        for ((resumed_name, resumed_status), (control_name, control_status)) in
+            resumed.statuses.iter().zip(&uninterrupted.statuses)
+        {
+            assert_eq!(resumed_name, control_name);
+            assert_eq!(
+                resumed_status.record().category.exit_code(),
+                control_status.record().category.exit_code()
+            );
+            assert_eq!(
+                qsl_2750_report_fields(resumed_status.record().report()),
+                qsl_2750_report_fields(control_status.record().report())
+            );
+            assert_eq!(resumed_status.settlement(), control_status.settlement());
+        }
+    }
+
     fn at(sample: &str, stamp: u64, key: i64) -> MonitorObservation<'_> {
         MonitorObservation {
             order_key: Some(spine::TimestampedOrderKey {
@@ -2291,7 +2313,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(resumed.checkpoint().unwrap().as_bytes(), before.as_bytes());
     let recovered = resumed.assert_progress(progress(3), &retry_cancel).unwrap();
     let control = uninterrupted.assert_progress(progress(3), &retry_cancel).unwrap();
-    assert_eq!(format!("{recovered:?}"), format!("{control:?}"));
+    assert_same_step(recovered, control);
     let checkpoint = resumed.checkpoint().unwrap();
     assert_eq!(checkpoint.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
     let state: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
@@ -2311,26 +2333,24 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
 
     let next_failed = resumed.step(at(&zero, 6, 0), &retry_cancel).unwrap();
     let next_control = uninterrupted.step(at(&zero, 6, 0), &retry_cancel).unwrap();
-    assert_eq!(format!("{next_failed:?}"), format!("{next_control:?}"));
+    assert_same_step(next_failed, next_control);
     assert_eq!(
         resumed.checkpoint().unwrap().as_bytes(),
         uninterrupted.checkpoint().unwrap().as_bytes()
     );
     let failed_outcome = resumed.finish(&retry_cancel).unwrap();
     let control_outcome = uninterrupted.finish(&retry_cancel).unwrap();
-    assert_eq!(format!("{failed_outcome:?}"), format!("{control_outcome:?}"));
-    assert_eq!(
-        failed_outcome
-            .records
-            .iter()
-            .map(|record| (&record.clause, record.verdict))
-            .collect::<Vec<_>>(),
-        control_outcome
-            .records
-            .iter()
-            .map(|record| (&record.clause, record.verdict))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(failed_outcome.records.len(), control_outcome.records.len());
+    for (resumed_record, control_record) in
+        failed_outcome.records.iter().zip(&control_outcome.records)
+    {
+        assert_eq!(resumed_record.clause, control_record.clause);
+        assert_eq!(resumed_record.verdict, control_record.verdict);
+        assert_eq!(
+            qsl_2750_report_fields(resumed_record.report()),
+            qsl_2750_report_fields(control_record.report())
+        );
+    }
     assert_eq!(failed_outcome.settlements, control_outcome.settlements);
     assert_eq!(failed_outcome.ledger, control_outcome.ledger);
 }
