@@ -57,7 +57,9 @@ fn measure() -> Result<(), String> {
     let world = mutex_world(&parser).map_err(|error| format!("build FSL world: {error}"))?;
     let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
     let mut setup = fsl_bench::route::root(&bounds);
-    let system = ModelSystem::new(world.simulation(), &mut setup)
+    let model_request = world.simulation();
+    let max_candidates = model_request.limits.expansion.max_candidates;
+    let system = ModelSystem::new(model_request, &mut setup)
         .map_err(|error| format!("prepare FSL model: {error:?}"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|error| format!("sampler identity: {error:?}"))?;
@@ -352,7 +354,13 @@ fn measure() -> Result<(), String> {
     }
 
     if nfr150_cpu_arms || std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
-        return measure_nfr150_cpu_arms(&system, &sampler, &artifact_dir, qsl1907_edges);
+        return measure_nfr150_cpu_arms(
+            &system,
+            &sampler,
+            &artifact_dir,
+            qsl1907_edges,
+            max_candidates,
+        );
     }
 
     let mut main_ratios = Vec::with_capacity(SEEDS.len());
@@ -519,6 +527,7 @@ fn measure_nfr150_cpu_arms(
     sampler: &DefinitionRef,
     artifact_dir: &Path,
     reachable_edges: usize,
+    max_candidates: u64,
 ) -> Result<(), String> {
     const PAIR_SEEDS: [u64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     const CANDIDATES: usize = 129;
@@ -539,7 +548,7 @@ fn measure_nfr150_cpu_arms(
     let candidate_visits = walk_steps
         .checked_add(1)
         .and_then(|draws_per_case| draws_per_case.checked_mul(window_cases))
-        .and_then(|visits| visits.checked_mul(system.limits.max_candidates))
+        .and_then(|visits| visits.checked_mul(max_candidates))
         .ok_or_else(|| "NFR-150 proposal candidate-visit reservation overflow".to_owned())?;
     let proposals = SeededProposalLimits {
         workers,
