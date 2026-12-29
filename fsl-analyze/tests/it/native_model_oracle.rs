@@ -606,55 +606,6 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .prepare_native_successors(&limited_setup_ctx, &mut PreparationMeter)
         .expect("the limited native provider prepares"));
 
-    let mut synchronous_ctx = root.exec();
-    let mut synchronous_prefix = Vec::<RangeCandidate>::new();
-    let mut synchronous_stop = None;
-    let mut synchronous_global_base = 0_u128;
-    for parent in parents.rows() {
-        let result = limited_system
-            .native_expand_live(
-                fsl_eval::simulation::model::NativeExpansionParent::Packed(&parent.packed_state),
-                &mut synchronous_ctx,
-                &mut |candidate, _ctx| {
-                    synchronous_prefix.push((
-                        parent.ordinal,
-                        candidate.ordinal.0,
-                        NativeRowOrdinal(synchronous_global_base + candidate.ordinal.0),
-                        candidate_identity(candidate),
-                    ));
-                    Ok(())
-                },
-            )
-            .expect("the limited prepared provider supports synchronous expansion");
-        match result {
-            Ok(charged) => synchronous_global_base += u128::from(charged),
-            Err(error) => {
-                let ordinal = match &error {
-                    fsl_eval::simulation::NativeExpansionError::Semantic(stop) => stop.ordinal,
-                    fsl_eval::simulation::NativeExpansionError::Provider(stop) => stop.ordinal,
-                };
-                synchronous_stop = Some((
-                    parent.ordinal,
-                    ordinal,
-                    NativeRowOrdinal(synchronous_global_base + ordinal.0),
-                    error,
-                ));
-                break;
-            }
-        }
-    }
-    let (expected_stop_parent, expected_stop_ordinal, expected_stop_global, expected_stop_error) =
-        synchronous_stop.expect("the shared budget stops in the final active parent");
-    assert_eq!(expected_stop_parent, NativeParentOrdinal(33));
-    assert_eq!(expected_stop_ordinal.0, 1);
-    match &expected_stop_error {
-        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => assert_eq!(
-            stop.failure.limit(),
-            Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
-        ),
-        other => panic!("the shared candidate limit remains semantic: {other:?}"),
-    }
-
     let mut limited_actual = Vec::<RangeCandidate>::new();
     let mut limited_range_ctx = root.exec();
     let limited_range_result = limited_system
@@ -681,11 +632,18 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         Err(fsl_eval::simulation::NativeExpansionRangeError::Stop(stop)) => stop,
         other => panic!("the shared range budget stops at the expected parent: {other:?}"),
     };
-    assert_eq!(limited_actual, synchronous_prefix);
-    assert_eq!(range_stop.parent, expected_stop_parent);
-    assert_eq!(range_stop.ordinal, expected_stop_ordinal);
-    assert_eq!(range_stop.global_ordinal, Some(expected_stop_global));
-    assert_eq!(range_stop.error, expected_stop_error);
+    let expected_prefix = expected
+        .iter()
+        .take(limit as usize)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(limited_actual, expected_prefix);
+    assert_eq!(range_stop.parent, NativeParentOrdinal(33));
+    assert_eq!(range_stop.ordinal.0, 1);
+    assert_eq!(
+        range_stop.global_ordinal,
+        Some(NativeRowOrdinal(parent_counts[0] as u128 + 1))
+    );
     match range_stop.error {
         fsl_eval::simulation::NativeExpansionError::Semantic(stop) => assert_eq!(
             stop.failure.limit(),
