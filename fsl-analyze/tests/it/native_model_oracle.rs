@@ -6,11 +6,8 @@ use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
-    model::{
-        ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-        NativeParentOrdinal, NativeRowOrdinal,
-    },
-    ExplorationLimits,
+    model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
+    ExplorationLimits, NativeParentOrdinal, NativeRowOrdinal,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -300,6 +297,87 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         }
         assert_eq!(actual, expected, "cursor split after candidate {split}");
     }
+
+    let mut limited_subject = world.subject(&["x", "y"]);
+    limited_subject.simulation.input = limited_subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    limited_subject.simulation.limits.expansion.max_candidates = 1;
+    let mut limited_ctx = root.exec();
+    let limited_system =
+        fsl_eval::simulation::model::ModelSystem::new(limited_subject.simulation, &mut limited_ctx)
+            .expect("the limited checked model admits");
+    assert!(limited_system
+        .prepare_native_successors(&limited_ctx, &mut PreparationMeter)
+        .expect("the limited native provider prepares"));
+
+    let mut sync_budget_ctx = root.exec();
+    let mut sync_emitted = Vec::new();
+    let synchronous_budget_stop = match limited_system
+        .native_expand_live(
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut sync_budget_ctx,
+            &mut |candidate, _ctx| {
+                sync_emitted.push(candidate_identity(candidate));
+                Ok(())
+            },
+        )
+        .expect("the limited prepared provider supports the synchronous path")
+    {
+        Err(fsl_eval::simulation::NativeExpansionError::Semantic(stop)) => stop,
+        other => panic!("the second charged candidate is budget-stopped: {other:?}"),
+    };
+    assert_eq!(sync_emitted.len(), 1, "one invocation was emitted first");
+    assert_eq!(
+        sync_emitted[0].4,
+        fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+    );
+    assert_eq!(synchronous_budget_stop.ordinal.0, 1);
+    assert_eq!(
+        synchronous_budget_stop.failure.limit(),
+        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
+    );
+
+    let mut cursor_budget_ctx = root.exec();
+    let mut limited_cursor = limited_system
+        .native_expansion_cursor(
+            NativeParentOrdinal(23),
+            NativeRowOrdinal(100),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut cursor_budget_ctx,
+        )
+        .expect("the limited prepared provider supports the cursor")
+        .expect("the limited cursor starts");
+    let first = limited_cursor
+        .next_candidate()
+        .expect("first invocation charges within budget")
+        .expect("first invocation row is emitted");
+    assert_eq!(first.ordinal.0, 0);
+    assert_eq!(first.disposition, sync_emitted[0].4);
+    let cursor_budget_stop = match limited_cursor.next_candidate() {
+        Err(stop) => stop,
+        Ok(_) => panic!("the next frame candidate exceeds the one-row budget"),
+    };
+    let cursor_semantic_stop = match cursor_budget_stop.error {
+        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => stop,
+        other => panic!("the candidate budget remains a semantic stop: {other:?}"),
+    };
+    assert_eq!(cursor_budget_stop.parent, NativeParentOrdinal(23));
+    assert_eq!(cursor_budget_stop.ordinal, synchronous_budget_stop.ordinal);
+    assert_eq!(
+        cursor_budget_stop.global_ordinal,
+        Some(NativeRowOrdinal(101))
+    );
+    assert_eq!(
+        cursor_semantic_stop.failure,
+        synchronous_budget_stop.failure
+    );
+    assert_eq!(
+        cursor_semantic_stop.failure.limit(),
+        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
+    );
 
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);

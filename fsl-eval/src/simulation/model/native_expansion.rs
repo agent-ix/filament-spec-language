@@ -315,6 +315,14 @@ impl ModelSystem<'_> {
         visitor: &mut NativeExpansionPageVisitor<'a, E>,
     ) -> Option<Result<NativeExpansionRangeSummary, NativeExpansionRangeError<E>>> {
         let kernel = self.native_successors.get()?;
+        if parents.rows().is_empty() {
+            return Some(Ok(NativeExpansionRangeSummary {
+                parents: 0,
+                candidates: 0,
+                pages: 0,
+                charged: 0,
+            }));
+        }
         if !kernel.supports_candidate_cursor() {
             return None;
         }
