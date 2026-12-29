@@ -190,7 +190,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
             ref source,
         } => {
             let data = SequencePushData {
-                source: source.read(),
+                source: source.clone().read(),
                 boolean,
                 integer,
             };
@@ -225,7 +225,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
             let data = IterationNextData {
                 element_boolean: boolean,
                 element_integer: integer,
-                source: source.read(),
+                source: source.clone().read(),
                 binder,
                 query_binder,
             };
