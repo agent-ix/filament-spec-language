@@ -9482,6 +9482,17 @@ mod producer_use_readback_tests {
     }
 
     fn read_emitter_refusal(refusal: fsl_package::EmitRefusal) {
+        let expected_locus = match &refusal {
+            fsl_package::EmitRefusal::UseLocationLimit { locus, .. } => {
+                serde_json::to_value(
+                    fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
+                        *locus,
+                    ),
+                )
+                .expect("producer locus has a portable wire form")
+            }
+            other => panic!("expected a source-use refusal, got {other:?}"),
+        };
         let cause = super::super::GraphUnavailable::EmitRefused(Box::new(refusal));
         let mut terminal = unavailable_graph_terminal(RequestIndex::new(0), &cause);
         let root = crate::test_context::TestRoot::new();
@@ -9492,6 +9503,10 @@ mod producer_use_readback_tests {
         let item = unavailable_graph_item(&mut terminal, Value::Null, &exec, &mut output)
             .expect("the analyzer writes the producer stop to its item");
         assert_eq!(item["record"]["producer_stop"], "source-use");
+        assert_eq!(
+            item["record"]["cause"]["producer_locus"], expected_locus,
+            "analyze preserves the exact producer locus kind and index"
+        );
         let document = json!({
             "format": fsl_replay::OUTCOME_FORMAT,
             "operation": "analyze",
