@@ -286,6 +286,7 @@ fn row_inputs() -> Vec<Vec<u8>> {
 fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
     let mut dictionary = HashMap::<Vec<u8>, usize>::new();
     let mut bitmap = Vec::<u64>::new();
+    let mut occurrence_handles = Vec::<usize>::with_capacity(rows.len());
     for row in rows {
         let next = dictionary.len();
         let id = *dictionary.entry(row.clone()).or_insert(next);
@@ -293,6 +294,7 @@ fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
             bitmap.resize(id / 64 + 1, 0);
         }
         bitmap[id / 64] |= 1_u64 << (id % 64);
+        occurrence_handles.push(id);
     }
     let hits = rows
         .iter()
@@ -300,9 +302,16 @@ fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
         .filter(|id| bitmap[**id / 64] & (1_u64 << (**id % 64)) != 0)
         .count();
     assert_eq!(hits, rows.len());
-    let row_bytes = rows.first().map_or(0, Vec::len);
-    let estimate = dictionary.capacity() * (row_bytes + std::mem::size_of::<usize>())
-        + bitmap.capacity() * std::mem::size_of::<u64>();
+    let table_bytes = dictionary.capacity()
+        * (std::mem::size_of::<(Vec<u8>, usize)>() + std::mem::size_of::<u8>());
+    let key_bytes = dictionary.keys().map(Vec::capacity).sum::<usize>();
+    let estimate = std::mem::size_of_val(&dictionary)
+        + table_bytes
+        + key_bytes
+        + std::mem::size_of_val(&bitmap)
+        + bitmap.capacity() * std::mem::size_of::<u64>()
+        + std::mem::size_of_val(&occurrence_handles)
+        + occurrence_handles.capacity() * std::mem::size_of::<usize>();
     (hits, estimate)
 }
 
@@ -328,6 +337,7 @@ fn shared_chunk_tree(rows: &[Vec<u8>]) -> (usize, usize) {
     let mut chunks = HashMap::<Vec<u8>, usize>::new();
     let mut edges = HashMap::<(usize, usize), usize>::new();
     let mut terminal = HashSet::<usize>::new();
+    let mut occurrence_handles = Vec::<usize>::with_capacity(rows.len());
     let mut next_node = 1_usize;
     for row in rows {
         let mut node = 0_usize;
@@ -341,6 +351,7 @@ fn shared_chunk_tree(rows: &[Vec<u8>]) -> (usize, usize) {
             });
         }
         terminal.insert(node);
+        occurrence_handles.push(node);
     }
     // Exact membership follows the entire fixed-length chunk path and checks
     // the terminal node. Chunk hash equality only selects an exact Vec key.
@@ -361,13 +372,19 @@ fn shared_chunk_tree(rows: &[Vec<u8>]) -> (usize, usize) {
         })
         .count();
     assert_eq!(hits, rows.len());
-    let estimate = chunks
-        .iter()
-        .map(|(bytes, _)| bytes.capacity() + std::mem::size_of::<usize>() * 3)
-        .sum::<usize>()
+    let estimate = std::mem::size_of_val(&chunks)
+        + chunks.capacity() * (std::mem::size_of::<(Vec<u8>, usize)>() + std::mem::size_of::<u8>())
+        + chunks
+            .iter()
+            .map(|(bytes, _)| bytes.capacity())
+            .sum::<usize>()
+        + std::mem::size_of_val(&edges)
         + edges.capacity()
-            * (std::mem::size_of::<(usize, usize)>() + std::mem::size_of::<usize>() + 16)
-        + terminal.capacity() * std::mem::size_of::<usize>();
+            * (std::mem::size_of::<((usize, usize), usize)>() + std::mem::size_of::<u8>())
+        + std::mem::size_of_val(&terminal)
+        + terminal.capacity() * (std::mem::size_of::<usize>() + std::mem::size_of::<u8>())
+        + std::mem::size_of_val(&occurrence_handles)
+        + occurrence_handles.capacity() * std::mem::size_of::<usize>();
     (hits, estimate)
 }
 
