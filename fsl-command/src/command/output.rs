@@ -2055,7 +2055,7 @@ mod tests {
         .expect("the outcome serializes");
         assert!(outcome["last_stage"].is_null());
         assert_eq!(outcome["diagnostics"][0]["code"], "cancelled");
-        assert_eq!(outcome["diagnostics"][0]["cause"], "cancelled");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "deadline");
 
         let ordinary_stop = RunError::new(
             fsl_replay::Operation::Analyze,

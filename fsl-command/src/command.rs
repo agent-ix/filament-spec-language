@@ -2907,11 +2907,10 @@ impl RunError {
                 fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
             ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => {
                 let stop = filament_exact::Stop::Cancelled { cause: *cause };
-                let (code, catalog_cause) =
-                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
+                let (code, _) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
-                        Some(catalog_cause),
+                        Some(cancel_cause_name(*cause)),
                         code.as_str(),
                         None,
                         self.outcome_message(),
