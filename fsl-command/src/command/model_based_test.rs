@@ -1070,6 +1070,7 @@ pub(super) fn result_record(
         partition_coverage: result.partition_coverage.clone(),
         operations: state_model.then(|| result.operations.clone()),
         coverage: state_model.then(|| result.coverage.clone()),
+        guided: None,
     })
 }
 
@@ -1517,6 +1518,22 @@ mod tests {
             "seed": 5
         }));
         assert!(decode_guided(&unknown, seed).is_err());
+    }
+
+    #[trace("FR-1074-AC-5")]
+    #[test]
+    fn unavailable_guided_result_has_no_coverage_credit() {
+        let result = wire::model_based_test_result::GuidedSuiteResult::sampler_hook_unavailable();
+        let encoded = serde_json::to_value(result).expect("guided refusal serializes");
+        assert_eq!(
+            encoded,
+            json!({
+                "status": "refused",
+                "cause": "sampler-hook-unavailable"
+            })
+        );
+        assert!(encoded.get("coverage").is_none());
+        assert!(encoded.get("selected").is_none());
     }
 
     fn fixture_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {

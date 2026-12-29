@@ -1109,6 +1109,48 @@ pub struct ModelBasedTestResultRecord {
         deserialize_with = "operations_member::deserialize"
     )]
     pub coverage: Option<Option<ModelBasedCoverage>>,
+    /// Interim typed disposition for a requested guided suite when its shared
+    /// sampler source is not available in this build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided: Option<GuidedSuiteResult>,
+}
+
+/// Typed status of an optional guided suite request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteStatus {
+    /// The request was valid but no shared sampler source was available.
+    Refused,
+}
+
+/// A guided result with no credited cases or coverage.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedSuiteResult {
+    /// The typed execution disposition.
+    pub status: GuidedSuiteStatus,
+    /// Stable machine-readable cause.
+    pub cause: GuidedSuiteCause,
+}
+
+/// Stable causes for an interim guided-suite refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GuidedSuiteCause {
+    /// The one shared sampler hook is not yet available to this product route.
+    SamplerHookUnavailable,
+}
+
+impl GuidedSuiteResult {
+    /// Return the explicit no-credit disposition while the shared sampler hook
+    /// is unavailable.
+    #[implements("FR-1074-AC-5")]
+    pub fn sampler_hook_unavailable() -> Self {
+        Self {
+            status: GuidedSuiteStatus::Refused,
+            cause: GuidedSuiteCause::SamplerHookUnavailable,
+        }
+    }
 }
 
 impl Serialize for ModelBasedTestResultRecord {

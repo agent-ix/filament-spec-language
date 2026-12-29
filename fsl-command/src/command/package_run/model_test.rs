@@ -108,7 +108,7 @@ pub(super) fn prepare(
     })
 }
 
-#[implements("FR-1039-AC-20", "FR-752-AC-25", "FR-752-AC-26")]
+#[implements("FR-1039-AC-20", "FR-752-AC-25", "FR-752-AC-26", "FR-1074-AC-5")]
 pub(super) fn execute(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -334,8 +334,12 @@ pub(super) fn execute(
     );
     let ctx =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
-    let result =
+    let mut result =
         super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
+    if work.selection.guided.is_some() {
+        result.guided =
+            Some(wire::model_based_test_result::GuidedSuiteResult::sampler_hook_unavailable());
+    }
     let mut projected = super::output_owner();
     Ok(RunResult {
         exit_code: record.exit_code(),
