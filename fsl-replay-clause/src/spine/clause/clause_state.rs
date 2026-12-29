@@ -3269,7 +3269,7 @@ impl<'a> ClauseState<'a> {
         assertion: Option<ProgressAssertion>,
         asserting_progress: bool,
         ctx: &mut EvalContext<'_>,
-        transaction: &mut ClauseMark,
+        _transaction: &mut ClauseMark,
     ) -> Result<Advance, ClauseRefusal> {
         let sample_prefix = self.live_sample_prefix(assertion);
         let reading = sample_prefix.or(assertion);
@@ -3333,107 +3333,12 @@ impl<'a> ClauseState<'a> {
         // Keep the derived canonical listing across the semantic rollback;
         // pending-order edits invalidate only their changed output suffix.
         let advance = evaluated?;
-        self.commit_pending_order(transaction)?;
         if let Some(root) = root {
             self.window.replace(root);
         }
         self.monitor_window.replace(monitor_window);
         self.report = Arc::clone(&advance.report);
         Ok(advance)
-    }
-
-    /// Commit a provisional canonical permutation into the enclosing
-    /// observation transaction. A late insertion pays for its affected span
-    /// once; the next monotone append then extends an already canonical tail.
-    #[implements("FR-643-AC-29")]
-    fn commit_pending_order(&mut self, mark: &mut ClauseMark) -> Result<(), ClauseRefusal> {
-        if self.pending_identity || self.pending_order.is_empty() {
-            return Ok(());
-        }
-        let from = self
-            .evaluated
-            .map_or(0, |(seen, _)| seen)
-            .min(self.seen.len());
-        let first = self
-            .identity_base
-            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
-        let tail_len = self.seen.len().saturating_sub(from);
-        if self.pending_requires_full_normalization {
-            mark.pending_order_journal
-                .reserve_edits(tail_len)
-                .map_err(journal_refusal)?;
-            let seen_permutation = mark
-                .seen_journal
-                .prepare_permutation(&self.seen, from..self.seen.len(), &self.pending_order)
-                .map_err(journal_refusal)?;
-            let tape_permutation = mark
-                .tape_journal
-                .prepare_swaps(
-                    &self.tape,
-                    usize::try_from(first).unwrap_or(usize::MAX),
-                    tail_len,
-                    seen_permutation.swaps(),
-                )
-                .map_err(tape_journal_refusal)?;
-            mark.seen_journal
-                .apply_permutation(&mut self.seen, seen_permutation);
-            mark.tape_journal
-                .apply_permutation(&mut self.tape, tape_permutation);
-            for offset in 0..tail_len {
-                let canonical = from.saturating_add(offset);
-                mark.pending_order_journal
-                    .replace(&mut self.pending_order, offset, canonical)
-                    .map_err(journal_refusal)?;
-            }
-            self.pending_identity = true;
-            self.pending_requires_full_normalization = false;
-            self.pending_dirty_from = None;
-            self.pending_swaps.clear();
-            self.pending_swaps_dirty = false;
-            return Ok(());
-        }
-        let destination = self
-            .pending_dirty_from
-            .map(|dirty| dirty.saturating_sub(from))
-            .filter(|destination| *destination < tail_len)
-            .ok_or_else(|| refusal::fault("pending-insertion-rank-is-recorded"))?;
-        let source = tail_len.saturating_sub(1);
-        if destination > source {
-            return Err(refusal::fault("new-row-moves-only-toward-canonical-prefix"));
-        }
-        let moved = source.saturating_sub(destination);
-        mark.pending_order_journal
-            .reserve_edits(moved.saturating_add(1))
-            .map_err(journal_refusal)?;
-        let seen_permutation = mark
-            .seen_journal
-            .prepare_move_to(&self.seen, from..self.seen.len(), source, destination)
-            .map_err(journal_refusal)?;
-        let tape_permutation = mark
-            .tape_journal
-            .prepare_swaps(
-                &self.tape,
-                usize::try_from(first).unwrap_or(usize::MAX),
-                tail_len,
-                seen_permutation.swaps(),
-            )
-            .map_err(tape_journal_refusal)?;
-        mark.seen_journal
-            .apply_permutation(&mut self.seen, seen_permutation);
-        mark.tape_journal
-            .apply_permutation(&mut self.tape, tape_permutation);
-        for offset in destination..tail_len {
-            let canonical = from.saturating_add(offset);
-            mark.pending_order_journal
-                .replace(&mut self.pending_order, offset, canonical)
-                .map_err(journal_refusal)?;
-        }
-        self.pending_identity = true;
-        self.pending_requires_full_normalization = false;
-        self.pending_dirty_from = None;
-        self.pending_swaps.clear();
-        self.pending_swaps_dirty = false;
-        Ok(())
     }
 
     /// Evaluate the clause over every position seen under `assertion`, and

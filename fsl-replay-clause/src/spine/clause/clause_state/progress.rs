@@ -338,7 +338,10 @@ impl ClauseProgress {
                 .map(|entry| entry.covered().collect::<Vec<_>>())
                 .unwrap_or_default();
             for position in &decided.positions {
-                if let Some(index) = pending.iter().position(|held| held == position) {
+                if let Some(index) = pending
+                    .iter()
+                    .position(|held| same_wire_position(held, position))
+                {
                     pending.remove(index);
                     continue;
                 }

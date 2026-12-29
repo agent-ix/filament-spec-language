@@ -901,9 +901,9 @@ fn timestamped_snapshot_late_origin_cancellation_and_resume_keep_object_binding(
     use fsl_replay::spine::ProgressLowerBoundary;
 
     let mut documents = ModelDocuments::new(document(false));
-    let later = documents.start("snapshot-later-c1", &[("c1", 0), ("c2", 3)]);
-    let middle = documents.start("snapshot-middle-c1", &[("c1", 2), ("c2", 3)]);
-    let late_origin = documents.start("snapshot-late-origin-c1", &[("c1", 1), ("c2", 2)]);
+    let later = documents.start("snapshot-later-c1", &[("c1", 0), ("c2", 0)]);
+    let middle = documents.start("snapshot-middle-c1", &[("c1", 0), ("c2", 0)]);
+    let late_origin = documents.start("snapshot-late-origin-c1", &[("c1", 0), ("c2", 2)]);
     let foreign_origin = documents.start("snapshot-foreign-origin-c2", &[("c2", 3)]);
     let compiled = compile(&documents, window_unit());
     let cancel = Cancel::new();

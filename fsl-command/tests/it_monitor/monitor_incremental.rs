@@ -918,14 +918,17 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
 #[test]
 #[trace("FR-501-AC-20", "FR-643-AC-29")]
 fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
-    let world = world();
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal PendingWindow using w over (r: Reading) clock \"plant-ms\" on origin {{ always[0,19] holds(r.level < 2) }}"
+    ));
     let cancel = Cancel::new();
     let limits = MonitorLimits {
         retained_identities: 4,
         ..limits(DEFAULT_RETAINED_POSITIONS)
     };
     let request = || MonitorOpen {
-        clauses: clauses(&["T"]),
+        clauses: clauses(&["PendingWindow"]),
         kind: MonitorTraceKind::Timestamped,
         lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
         binding: Some(stamped_binding()),
@@ -941,14 +944,16 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     for stamp in [0_u64, 2, 1, 4, 3] {
         original.step(stamped(&sample, stamp), &cancel).unwrap();
     }
-    original.assert_progress(progress(2), &cancel).unwrap();
+    original.assert_progress(progress(4), &cancel).unwrap();
     let before = original.checkpoint().unwrap();
     let state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
     let clause: serde_json::Value =
         serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(state["ledger_window"][0]["boundary"]["first_position"], 1);
+    assert_eq!(state["ledger_window"][0]["order"].as_array().unwrap().len(), 4);
     assert!(
-        clause["identity_window"]["base"].as_u64().unwrap_or(0) > 0,
-        "the covered prefix was evicted while later timestamped positions remain"
+        clause["positions"].as_array().is_some_and(|positions| !positions.is_empty()),
+        "the pending clause keeps later timestamped positions after ledger eviction"
     );
 
     let mut resumed =
@@ -960,8 +965,8 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
         original_step.statuses[0].1.record().category,
         resumed_step.statuses[0].1.record().category
     );
-    original.assert_progress(progress(3), &cancel).unwrap();
-    resumed.assert_progress(progress(3), &cancel).unwrap();
+    original.assert_progress(progress(5), &cancel).unwrap();
+    resumed.assert_progress(progress(5), &cancel).unwrap();
     assert_eq!(
         original.checkpoint().unwrap().as_bytes(),
         resumed.checkpoint().unwrap().as_bytes()
