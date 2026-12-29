@@ -613,7 +613,17 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
         self.source_paths.insert(location.clone(), source_copy);
         if matches!(value, Value::Collection(_)) {
-            let stored = if invocation_receiver {
+            let context_field = matches!(
+                (&path.subject, path.steps.as_slice()),
+                (
+                    ValuePathSubject::Invocation {
+                        binding: InvocationBinding::Receiver,
+                        ..
+                    },
+                    [ValuePathStep::Field(name)] if name == &field.name,
+                )
+            );
+            let stored = if context_field {
                 path
             } else {
                 RuntimeValuePath {
