@@ -16,8 +16,23 @@ use ix_trace_rs::implements;
 /// supplied execution context's bounds and storage budget. Returning a stop
 /// ends the same execution with that stop.
 pub trait ExecutorObserver {
+    /// Original positions retained by a checked sequence expression.
+    #[implements("FR-560-AC-7")]
+    fn sequence_origins(
+        &mut self,
+        _location: &ExpressionLocation,
+        _indices: &[usize],
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        Ok(())
+    }
+
     /// A checked call entered from the current expression.
-    fn call_enter(&mut self, _location: &ExpressionLocation) -> Result<(), Stop> {
+    fn call_enter(
+        &mut self,
+        _location: &ExpressionLocation,
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
         Ok(())
     }
 

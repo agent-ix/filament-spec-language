@@ -55,6 +55,7 @@ struct JitClauseObserver<'p> {
     call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
+    sequence_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
 }
 
 struct ClauseLocations {
@@ -143,6 +144,7 @@ impl JitClauseObserver<'_> {
             call_stack: Vec::new(),
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
+            sequence_origins: std::collections::BTreeMap::new(),
         }
     }
 
@@ -163,21 +165,83 @@ impl JitClauseObserver<'_> {
         }
     }
 
+    fn copy_path(
+        &mut self,
+        path: &RuntimeValuePath,
+        exec: &EvalContext<'_>,
+    ) -> Result<RuntimeValuePath, filament_exact::Stop> {
+        let mut bytes = std::mem::size_of::<RuntimeValuePath>()
+            .saturating_add(
+                path.steps
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ValuePathStep>()),
+            )
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        for step in &path.steps {
+            bytes = bytes.saturating_add(match step {
+                ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
+                ValuePathStep::Reference(reference) => reference
+                    .universe()
+                    .as_str()
+                    .len()
+                    .saturating_add(reference.object().as_str().len())
+                    .saturating_add(reference.object_type().owner_chain().iter().fold(
+                        0usize,
+                        |total, part| {
+                            total
+                                .saturating_add(part.package().len())
+                                .saturating_add(part.node().len())
+                        },
+                    )),
+                ValuePathStep::OptionValue | ValuePathStep::Index(_) => 0,
+                ValuePathStep::MapKey(_) => std::mem::size_of::<Value>(),
+            });
+        }
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        self.report.storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .report
+                    .storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        let copied = copy_runtime_path(path, exec)?;
+        self.report.storage.push(lease);
+        Ok(copied)
+    }
+
     fn operand_path(
-        &self,
+        &mut self,
         operand: &ExpressionLocation,
         exec: &EvalContext<'_>,
     ) -> Result<Option<RuntimeValuePath>, filament_exact::Stop> {
         let mut location = operand;
         loop {
             if let Some(path) = self.source_paths.get(location) {
-                return copy_runtime_path(path, exec).map(Some);
+                let path = path.clone();
+                return self.copy_path(&path, exec).map(Some);
             }
             let Some(source) = self.local_sources.get(location) else {
                 return Ok(None);
             };
             location = source;
         }
+    }
+
+    fn source_origin<'a>(&'a self, location: &'a ExpressionLocation) -> &'a ExpressionLocation {
+        let mut origin = location;
+        while let Some(source) = self.local_sources.get(origin) {
+            origin = source;
+        }
+        origin
     }
 
     fn occurrence(
@@ -287,8 +351,50 @@ fn copy_runtime_path(
 }
 
 impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
-    fn call_enter(&mut self, location: &ExpressionLocation) -> Result<(), filament_exact::Stop> {
+    fn sequence_origins(
+        &mut self,
+        location: &ExpressionLocation,
+        indices: &[usize],
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<(ExpressionLocation, Vec<usize>)>()
+            .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()))
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        let mut saved = Vec::new();
+        saved.try_reserve_exact(indices.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: indices.len().saturating_mul(std::mem::size_of::<usize>()),
+            })
+        })?;
+        saved.extend_from_slice(indices);
+        self.report.storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .report
+                    .storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        self.report.storage.push(lease);
+        self.sequence_origins.insert(location.clone(), saved);
+        Ok(())
+    }
+
+    fn call_enter(
+        &mut self,
+        location: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
         if self.call_locations.contains(location) {
+            Self::reserve_event(&mut self.call_stack, &mut self.report.storage, exec)?;
             self.call_stack.push(location.clone());
         }
         Ok(())
@@ -328,18 +434,19 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 .push(ValuePathStep::Field(field.name().to_owned()));
             path
         });
+        let read_path = path
+            .as_ref()
+            .map(|path| self.copy_path(path, exec))
+            .transpose()?;
         Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
-            path: path
-                .as_ref()
-                .map(|path| copy_runtime_path(path, exec))
-                .transpose()?,
+            path: read_path,
         });
         if let Some(path) = &path {
             self.reserve_path_mapping(location, exec)?;
             self.source_paths
-                .insert(location.clone(), copy_runtime_path(path, exec)?);
+                .insert(location.clone(), self.copy_path(path, exec)?);
         }
         Ok(())
     }
@@ -355,12 +462,28 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     ) -> Result<(), filament_exact::Stop> {
         let path = match self.operand_path(operand, exec)? {
             Some(mut path) => {
-                let step = if matches!(path.subject, ValuePathSubject::Invocation { .. }) {
-                    ValuePathStep::Field(field.name.to_owned())
+                let invocation_receiver = path.steps.is_empty()
+                    && matches!(
+                        &path.subject,
+                        ValuePathSubject::Invocation {
+                            binding: InvocationBinding::Receiver,
+                            ..
+                        }
+                    );
+                if invocation_receiver {
+                    path.steps.push(ValuePathStep::Field(field.name.to_owned()));
                 } else {
-                    ValuePathStep::Member(field.name.to_owned())
-                };
-                path.steps.push(step);
+                    let direct_object = path.steps.is_empty()
+                        && matches!(
+                            &path.subject,
+                            ValuePathSubject::Object(object) if object == receiver
+                        );
+                    if !direct_object {
+                        path.steps.push(ValuePathStep::Reference(receiver.clone()));
+                    }
+                    path.steps
+                        .push(ValuePathStep::Member(field.name.to_owned()));
+                }
                 path
             }
             None if self.context_invocation.is_some()
@@ -382,7 +505,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 steps: vec![ValuePathStep::Member(field.name.to_owned())],
             },
         };
-        let read_path = copy_runtime_path(&path, exec)?;
+        let read_path = self.copy_path(&path, exec)?;
         Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
@@ -390,7 +513,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         });
         self.reserve_path_mapping(location, exec)?;
         self.source_paths
-            .insert(location.clone(), copy_runtime_path(&path, exec)?);
+            .insert(location.clone(), self.copy_path(&path, exec)?);
         Ok(())
     }
 
@@ -438,14 +561,26 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let Some(quantifier) = self.occurrence(location) else {
             return Ok(());
         };
-        let source_occurrence = self.occurrence(source);
+        let source_origin = self.source_origin(source);
+        let source_occurrence = self.occurrence(source_origin);
+        let index = self
+            .sequence_origins
+            .get(source_origin)
+            .and_then(|indices| indices.get(index))
+            .copied()
+            .unwrap_or(index);
         let index = u64::try_from(index).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,
             })
         })?;
-        let mut value_path = match (self.source_paths.get(source), source_occurrence) {
-            (Some(path), _) => copy_runtime_path(path, exec)?,
+        let source_path = self
+            .source_paths
+            .get(source)
+            .or_else(|| self.source_paths.get(source_origin))
+            .cloned();
+        let mut value_path = match (source_path, source_occurrence) {
+            (Some(path), _) => self.copy_path(&path, exec)?,
             (None, Some(source_occurrence)) => RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Built(source_occurrence),
@@ -528,6 +663,7 @@ struct Compiled {
 /// ```
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
+    generated_code_bytes: u64,
     #[cfg(feature = "test-support")]
     call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
@@ -608,6 +744,7 @@ fn refused_prepared<'p>(
 ) -> PreparedJit<'p> {
     PreparedJit {
         package,
+        generated_code_bytes: 0,
         #[cfg(feature = "test-support")]
         call_checkpoint: None,
         compiled: BTreeMap::new(),
@@ -812,6 +949,7 @@ impl Jit {
         }
         Ok(PreparedJit {
             package,
+            generated_code_bytes: meter.code_bytes(),
             #[cfg(feature = "test-support")]
             call_checkpoint: None,
             compiled,
@@ -1144,6 +1282,13 @@ impl PreparedEntries for PreparedJit<'_> {
 }
 
 impl<'p> PreparedJit<'p> {
+    /// Generated code bytes admitted by the preparation limits.
+    #[implements("FR-294-AC-6")]
+    #[must_use]
+    pub const fn generated_code_bytes(&self) -> u64 {
+        self.generated_code_bytes
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]

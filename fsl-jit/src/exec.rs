@@ -392,8 +392,8 @@ typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
                                    _| {
-    state.observe_call_enter(&record.meta.location)?;
     state.enter_frame(a)?;
+    state.observe_call_enter(&record.meta.location)?;
     Ok(0)
 });
 typed_shim!(
@@ -791,7 +791,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<&'static filament_exact::CollectionType>,
      a,
-     _| { state.run_sequence_finish(record.data, a) }
+     _| { state.run_sequence_finish(record.data, a, &record.meta.location) }
 );
 typed_shim!(build_start_shim, (), |state: &mut KernelState<'_, '_>,
                                    _,

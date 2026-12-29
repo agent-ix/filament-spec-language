@@ -146,7 +146,8 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
         };
         let total_calls_to_payback = payback_calls.map(|additional| additional.saturating_add(1));
         eprintln!(
-            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total_calls_to_payback:?}"
+            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, generated_code_bytes={}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total_calls_to_payback:?}",
+            prepared.generated_code_bytes()
         );
     }
 }

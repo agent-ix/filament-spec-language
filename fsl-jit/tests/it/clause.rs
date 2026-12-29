@@ -1405,7 +1405,7 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
 #[test]
 fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_interpreter() {
     let package = orders_package_with_population_bound(
-        "if self.home.level < 50 then self.home.level < 60 else self.home.level > 60",
+        "if self.home.pump.home.level < 50 then self.home.pump.home.level < 60 else self.home.pump.home.level > 60",
         &["Pump", "Tank"],
         2,
     )
@@ -1516,7 +1516,7 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
 #[test]
 fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     let package = orders_package_with_population_bound(
-        "forall(x in seq(i in 0 .. 3: i): x < 1 and self.home.level > 0)",
+        "let values = seq(i in 0 .. 3: i) in forall(x in values: x < 1 and self.home.level > 0)",
         &["Pump", "Tank"],
         2,
     )
@@ -1719,6 +1719,24 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
         })
         .expect("JIT clause call succeeds")
     };
+    let jit_with_storage = || {
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        crate::common::with_ctx(&bounds, None, |ctx| {
+            let before = ctx.builder().live();
+            let report = prepared.evaluate_clause(
+                &clause,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )?;
+            let retained = ctx.builder().live().saturating_sub(before);
+            Ok::<_, filament_eval::CallFailure>((report, retained))
+        })
+        .expect("JIT clause report call succeeds")
+    };
     let assert_same_report =
         |actual: &fsl_eval::value::ClauseEvaluation,
          expected: &fsl_eval::value::ClauseEvaluation| {
@@ -1768,7 +1786,7 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     let interpreter_first = interpret();
     let interpreter_first_time = started.elapsed();
     let started = Instant::now();
-    let jit_first = jit();
+    let (jit_first, jit_call_storage_delta) = jit_with_storage();
     let jit_first_time = started.elapsed();
     assert_same_report(&jit_first, &interpreter_first);
 
@@ -1810,7 +1828,8 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        prepared.generated_code_bytes(),
         prepared.unsupported()
     );
 }

@@ -603,6 +603,10 @@ struct SequenceState {
     next: Integer,
     high: Integer,
     results: Vec<Value>,
+    origins: Vec<usize>,
+    origin_storage: Vec<StorageLease>,
+    next_index: usize,
+    last_index: Option<usize>,
 }
 
 fn continuation_capacity() -> Stop {
@@ -1373,7 +1377,9 @@ impl Executor<'_, '_> {
     /// Notify the per-call observer that an expression call was entered.
     pub fn observe_call_enter(&mut self, location: &ExpressionLocation) -> Result<(), Halt> {
         if let Some(observer) = self.observer.as_deref_mut() {
-            observer.call_enter(location).map_err(Halt::Stop)?;
+            observer
+                .call_enter(location, self.exec)
+                .map_err(Halt::Stop)?;
         }
         Ok(())
     }
@@ -1529,6 +1535,10 @@ impl Executor<'_, '_> {
             next: low,
             high,
             results: Vec::new(),
+            origins: Vec::new(),
+            origin_storage: Vec::new(),
+            next_index: 0,
+            last_index: None,
         });
         Ok(index)
     }
@@ -1558,6 +1568,12 @@ impl Executor<'_, '_> {
         let current = state
             .next
             .checked_copy(self.exec.bounds(), self.exec.builder())?;
+        let current_index = state.next_index;
+        state.next_index = state
+            .next_index
+            .checked_add(1)
+            .ok_or_else(continuation_capacity)?;
+        state.last_index = Some(current_index);
         state.next = completed(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&state.next, &Integer::one()),
             None,
@@ -1586,6 +1602,24 @@ impl Executor<'_, '_> {
         )?
         .into_owned(self.exec)?;
         self.sequences[index].results.push(value);
+        let source_index = self.sequences[index]
+            .last_index
+            .ok_or(Halt::Fault("executor-sequence-push-follows-advance"))?;
+        let bytes = u64::try_from(
+            std::mem::size_of::<usize>().saturating_add(std::mem::size_of::<StorageLease>()),
+        )
+        .map_err(|_| continuation_capacity())?;
+        let lease = self.exec.builder().reserve(bytes).map_err(Halt::Stop)?;
+        self.sequences[index]
+            .origins
+            .try_reserve(1)
+            .map_err(|_| continuation_allocation(std::mem::size_of::<usize>()))?;
+        self.sequences[index]
+            .origin_storage
+            .try_reserve(1)
+            .map_err(|_| continuation_allocation(std::mem::size_of::<StorageLease>()))?;
+        self.sequences[index].origins.push(source_index);
+        self.sequences[index].origin_storage.push(lease);
         Ok(handle)
     }
 
@@ -1593,12 +1627,18 @@ impl Executor<'_, '_> {
         &mut self,
         target: &CollectionType,
         handle: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
             .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = self.sequences.swap_remove(index);
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .sequence_origins(location, &state.origins, self.exec)
+                .map_err(Halt::Stop)?;
+        }
         let formed = completed(form(
             target,
             state.results,
