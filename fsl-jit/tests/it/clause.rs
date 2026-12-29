@@ -1380,7 +1380,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     let cases = [
         (
             "AllBelow",
-            "let xs = sequence[0, self.home.level, self.home.level] in forall(n in ints(xs): n < 500)",
+            "let ys = ints(sequence[0, self.home.level, self.home.level]) in forall(n in ints(ys): n < 500)",
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
         ),
         (
@@ -2154,7 +2154,7 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
         ),
     ] {
         let functions = if name.starts_with("GuardedAll") {
-            "function flag using v(value: Integer): Boolean pure { value > 0 }\n"
+            "function flag using v(value: Int[0, 1000]): Boolean pure { value > 0 }\n"
         } else {
             ""
         };
