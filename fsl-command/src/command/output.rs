@@ -383,6 +383,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
         | RunCause::MonitorEmissionLimit { .. }
+        | RunCause::MonitorEmissionStop { .. }
         | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
@@ -403,6 +404,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let (stage, details) = match &error.cause {
         RunCause::NativeStop(stop) => (
             types::Stage::SpineRun("evaluate"),
+            types::Details::Object(super::kernel_stop_details(stop)),
+        ),
+        RunCause::MonitorEmissionStop { stop } => (
+            types::Stage::SpineRun("emit"),
             types::Details::Object(super::kernel_stop_details(stop)),
         ),
         RunCause::ModelBasedPlan(error) => {
@@ -861,9 +866,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
-        RunCause::MonitorEmissionLimit { limit } => (
+        RunCause::MonitorEmissionLimit { limit, locus } => (
             types::Stage::SpineRun("emit"),
-            types::Details::Object(super::package_read_limit_details(limit, None)),
+            types::Details::Object(super::monitor_emission_limit_details(limit, *locus)),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::AnalyzeFault | RunCause::MonitorFault => {
@@ -949,7 +954,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             RunCause::PackageReadStopped { record, .. } => Some(record.cause.as_str()),
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
-            RunCause::MonitorEmissionLimit { limit } => Some(limit.kind().catalog_cause()),
+            RunCause::MonitorEmissionLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            RunCause::MonitorEmissionStop { stop } => {
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
+            }
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
                 failure.refusal.cause()

@@ -2536,11 +2536,11 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
     assert_eq!(summary.exit_code, 10);
 }
 
-/// FR-283-AC-20, FR-644-AC-8: the provider-routed path preserves an emitter
-/// limit and stops before settling the item's provider request.
-#[test]
-#[trace("FR-283-AC-20", "FR-644-AC-8")]
-fn command_monitor_provider_item_emission_limit_is_preserved() {
+/// A routed provider-item request under one emitter ceiling.
+fn routed_monitor_item_limit(
+    setting: fsl_foundation::Setting,
+    bound: u64,
+) -> (fsl_command::command::MonitorSummary, Recorded) {
     use fsl_command::command::{monitor, CommandLimits, MonitorEvent, MonitorProviders, RunLimits};
 
     let directory = tempfile::tempdir().unwrap();
@@ -2552,17 +2552,13 @@ fn command_monitor_provider_item_emission_limit_is_preserved() {
         json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
     let path = write_trace(directory.path(), "limited-items.json", &request);
     std::fs::write(directory.path().join("unit.native"), even_unit()).unwrap();
-    let mut caller = CommandLimits::monitor(
-        fsl_command::command::MonitorPreparationLimits {
-            work: 16_777_216,
-            storage: 268_435_456,
-        },
-    );
-    caller
-        .set(fsl_foundation::Setting::EmitOutputBytes, 1)
-        .unwrap();
+    let mut caller = CommandLimits::monitor(fsl_command::command::MonitorPreparationLimits {
+        work: 16_777_216,
+        storage: 268_435_456,
+    });
+    caller.set(setting, bound).unwrap();
     let recorded = Recorded::new();
-    let error = monitor(
+    let summary = monitor(
         &path,
         ac1_lines().iter().map(|line| Ok(line.clone().into_bytes())),
         &mut |_: &MonitorEvent| {},
@@ -2575,30 +2571,128 @@ fn command_monitor_provider_item_emission_limit_is_preserved() {
         &caller,
         &filament_exact::Cancel::new(),
     )
-    .expect_err("item-package emission stops before provider settlement");
+    .expect("item emission limit is recorded in the monitor summary");
+    (summary, recorded)
+}
 
-    assert_eq!(recorded.calls(), 0, "emission stops before settlement");
-    let envelope = error.value().expect("the native refusal envelope");
-    assert_eq!(envelope["stage"], "emit", "{envelope}; typed error: {error:?}");
-    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
-    assert_eq!(envelope["cause"], "input-bytes-exceeded", "{envelope}");
-    assert_eq!(envelope["details"]["setting"], "emit.output_bytes", "{envelope}");
-    assert_eq!(envelope["details"]["bound"], "1", "{envelope}");
-    assert_eq!(envelope["details"]["actual"], "2", "{envelope}");
-    let document = error.outcome_document();
-    assert_eq!(document.operation(), fsl_replay::Operation::Monitor);
+/// FR-283-AC-20, FR-644-AC-8, FR-286-AC-20: item limits retain their details,
+/// and whole-request projection preserves its emission locus and S4 stage.
+#[test]
+#[trace("FR-283-AC-20", "FR-644-AC-8", "FR-286-AC-20")]
+fn command_monitor_provider_item_emission_limit_is_preserved() {
+    use fsl_foundation::Setting;
+
+    let (summary, recorded) = routed_monitor_item_limit(Setting::EmitOutputBytes, 1);
     assert_eq!(
-        document.category(),
-        filament_semantic_value::catalog::Category::Incomplete
+        recorded.calls(),
+        0,
+        "the incomplete item never reaches its provider"
     );
-    let diagnostic = &document.diagnostics()[0];
-    assert_eq!(diagnostic.code(), "stage_limit_exceeded");
-    assert_eq!(diagnostic.cause(), Some("input-bytes-exceeded"));
-    let details: Value = serde_json::to_value(diagnostic.details().expect("limit details"))
-        .expect("details serialize");
-    assert_eq!(details["setting"], "emit.output_bytes");
-    assert_eq!(details["bound"], "1");
-    assert_eq!(details["actual"], "2");
+    let diagnostic = &summary.as_value()["items"][0]["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{diagnostic}");
+    assert_eq!(diagnostic["cause"], "input-bytes-exceeded", "{diagnostic}");
+    assert_eq!(
+        diagnostic["detail"]["setting"],
+        "emit.output_bytes",
+        "{diagnostic}"
+    );
+    assert_eq!(diagnostic["detail"]["bound"], "1", "{diagnostic}");
+    assert_eq!(diagnostic["detail"]["actual"], "2", "{diagnostic}");
+    assert_eq!(summary.outcome().operation(), fsl_replay::Operation::Monitor);
+    assert_eq!(
+        summary.outcome().last_stage(),
+        Some(fsl_replay::OutcomeStage::S6a)
+    );
+
+    let projected = fsl_command::command::RunError::new(
+        fsl_replay::Operation::Monitor,
+        fsl_command::command::RunCause::MonitorEmissionLimit {
+            limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+                Setting::EmitUseLocationStorage,
+                0,
+                64,
+            )),
+            locus: Some(fsl_semantics::check::SourceUseLocus::Root(0)),
+        },
+        fsl_command::Sources::default(),
+    );
+    let envelope = projected.value().expect("emission limit envelope");
+    assert_eq!(envelope["stage"], "emit");
+    assert_eq!(envelope["cause"], "logical-storage-exceeded");
+    assert_eq!(envelope["details"]["setting"], "emit.use_location_storage");
+    assert_eq!(envelope["details"]["bound"], "0");
+    assert_eq!(envelope["details"]["actual"], "64");
+    let projected_outcome = projected.outcome_document();
+    assert_eq!(
+        projected_outcome.last_stage(),
+        Some(fsl_replay::OutcomeStage::S4)
+    );
+    let projected_details: Value = serde_json::to_value(
+        projected_outcome.diagnostics()[0]
+            .details()
+            .expect("projected use-location details"),
+    )
+    .expect("details serialize");
+    assert_eq!(projected_details["locus"], envelope["details"]["locus"]);
+
+    let (summary, recorded) = routed_monitor_item_limit(Setting::EmitUseLocationStorage, 0);
+    assert_eq!(
+        recorded.calls(),
+        0,
+        "the incomplete item never reaches its provider"
+    );
+    let item = &summary.as_value()["items"][0];
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{item}");
+    assert_eq!(cause["field"], "use_location_storage", "{item}");
+    assert_eq!(
+        cause["setting"], "emit.use_location_storage",
+        "{item}"
+    );
+    assert_eq!(cause["bound"], "0", "{item}");
+    assert_eq!(cause["counter"], "64", "{item}");
+    assert_eq!(
+        summary.outcome().last_stage(),
+        Some(fsl_replay::OutcomeStage::S6a)
+    );
+}
+
+/// Emitter stops use the emit stage; cancellation leaves the outcome stage
+/// unset while preserving the native emission stage.
+#[test]
+#[trace("FR-286-AC-20")]
+fn command_monitor_provider_item_emission_stop_stages() {
+    use filament_exact::{CancelCause, LimitKind, Needed, Stop};
+    use fsl_command::command::{RunCause, RunError};
+
+    let stop = RunError::new(
+        fsl_replay::Operation::Monitor,
+        RunCause::MonitorEmissionStop {
+            stop: Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: 0,
+                needed: Needed::Exact(1),
+            },
+        },
+        fsl_command::Sources::default(),
+    );
+    assert_eq!(stop.value().unwrap()["stage"], "emit");
+    assert_eq!(
+        stop.outcome_document().last_stage(),
+        Some(fsl_replay::OutcomeStage::S4)
+    );
+
+    let cancelled = RunError::new(
+        fsl_replay::Operation::Monitor,
+        RunCause::MonitorEmissionStop {
+            stop: Stop::Cancelled {
+                cause: CancelCause::Requested,
+            },
+        },
+        fsl_command::Sources::default(),
+    );
+    assert_eq!(cancelled.value().unwrap()["stage"], "emit");
+    assert_eq!(cancelled.outcome_document().last_stage(), None);
 }
 
 /// FR-1052 (TC-3240): under `require_certified` a monitor request's routed

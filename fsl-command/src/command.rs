@@ -1641,6 +1641,14 @@ pub enum RunCause {
     MonitorEmissionLimit {
         /// The emitter's original setting, bound and attempted count.
         limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The first unpaid source-use producer position, when charged.
+        locus: Option<fsl_semantics::check::SourceUseLocus>,
+    },
+    /// A kernel stop while emitting a provider-routed monitor package.
+    #[error("monitor emission stopped: {stop:?}")]
+    MonitorEmissionStop {
+        /// The emitter's stop, including requested cancellation.
+        stop: filament_exact::Stop,
     },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
@@ -1776,6 +1784,32 @@ pub(super) fn package_read_limit_details(
         details.insert(
             "path".to_owned(),
             serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
+}
+
+#[implements("FR-286-AC-20")]
+pub(super) fn monitor_emission_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+    locus: Option<fsl_semantics::check::SourceUseLocus>,
+) -> serde_json::Map<String, serde_json::Value> {
+    use fsl_semantics::check::SourceUseLocus;
+
+    let mut details = package_read_limit_details(limit, None);
+    if let Some(locus) = locus {
+        let (kind, index) = match locus {
+            SourceUseLocus::Root(index) => ("root", index),
+            SourceUseLocus::Edge(index) => ("edge", index),
+            SourceUseLocus::Record(index) => ("record", index),
+            SourceUseLocus::SourceMap(index) => ("source-map", index),
+            SourceUseLocus::OutputRow(index) => ("output-row", index),
+            SourceUseLocus::ModelAlias(index) => ("model-alias", index),
+            SourceUseLocus::CanonicalNode(index) => ("canonical-node", index),
+        };
+        details.insert(
+            "locus".to_owned(),
+            serde_json::json!({"kind": kind, "index": index}),
         );
     }
     details
@@ -2332,7 +2366,9 @@ impl RunError {
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         if matches!(
             self.cause,
-            RunCause::NativeStop(_) | RunCause::MonitorEmissionLimit { .. }
+            RunCause::NativeStop(_)
+                | RunCause::MonitorEmissionLimit { .. }
+                | RunCause::MonitorEmissionStop { .. }
         ) {
             filament_semantic_value::catalog::Category::Incomplete
         } else {
@@ -2607,15 +2643,34 @@ impl RunError {
                     .with_details(Some(package_read_limit_details(limit, None))),
                 ])
             }
-            RunCause::MonitorEmissionLimit { limit } => {
-                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+            RunCause::MonitorEmissionLimit { limit, locus } => {
+                OutcomeDocument::new(
+                    operation,
+                    Some(fsl_replay::OutcomeStage::S4),
+                    self.category(),
+                )
+                .with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
                         None,
                         self.outcome_message(),
                     )
-                    .with_details(Some(package_read_limit_details(limit, None))),
+                    .with_details(Some(monitor_emission_limit_details(limit, *locus))),
+                ])
+            }
+            RunCause::MonitorEmissionStop { stop } => {
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
+                let last_stage = (!matches!(stop, filament_exact::Stop::Cancelled { .. }))
+                    .then_some(fsl_replay::OutcomeStage::S4);
+                OutcomeDocument::new(operation, last_stage, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.outcome_message(),
+                    ),
                 ])
             }
             RunCause::SynthesisSnapshot { file, record } => {
