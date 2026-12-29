@@ -238,4 +238,18 @@ impl NativeKernelPreparationMeter for PreparationMeter<'_> {
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
         self.charge(bytes, PreparationCharge::Code)
     }
+
+    #[implements("FR-1070-AC-16")]
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        if self.failure.is_some() {
+            return Err(NativeKernelPreparationStopped);
+        }
+        if let Err(stop) = self.bounds.poll() {
+            self.failure = Some(NativePreparationError::Model(ExpansionFailure::from_stop(
+                stop,
+            )));
+            return Err(NativeKernelPreparationStopped);
+        }
+        Ok(())
+    }
 }

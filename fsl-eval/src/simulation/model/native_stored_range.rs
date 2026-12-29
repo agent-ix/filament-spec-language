@@ -10,7 +10,7 @@ use super::native_expansion::{
     NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
 };
 use super::native_ir::{
-    NativeIrExportError, NativePackedLayoutView, NativePackedLayoutViewError, NativePackedRowError,
+    NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
     NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
@@ -217,8 +217,8 @@ pub enum NativeStoredParentRangeBuildError<E> {
     ParentOrder(NativeParentRangeError),
     /// The checked model's native layout export stopped or refused.
     Layout(NativeIrExportError<E>),
-    /// The exported owner layout could not form the stable packed descriptor.
-    PackedView(NativePackedLayoutViewError),
+    /// The checked layout's row dimensions could not be represented.
+    PackedShape(NativePackedLayoutViewError),
 }
 
 /// Result of starting the next stored parent.
@@ -244,7 +244,7 @@ pub enum NativeStoredParentSessionStart<'session, 'range, 'model> {
 pub struct NativeStoredParentRange<'rows, 'model> {
     system: &'rows ModelSystem<'model>,
     arena: &'rows ModelRowArena,
-    layout: NativePackedLayoutView,
+    layout: NativePackedRowShape,
     rows: &'rows [NativeStoredParentRow],
     parent_index: usize,
     global_base: NativeRowOrdinal,
@@ -255,9 +255,9 @@ pub struct NativeStoredParentRange<'rows, 'model> {
 impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
     /// Bind an ordered stored-parent range to one exact prepared model.
     ///
-    /// The authoritative packed view is derived once from `system`, then
-    /// retained by the range. Row ownership and padded-row shape are checked
-    /// as each parent starts.
+    /// Only allocation-free packed row dimensions are retained. The full
+    /// shared identity descriptor is built lazily by an explicitly requested
+    /// verifier under its own caller-owned meter.
     pub fn new<E>(
         system: &'rows ModelSystem<'model>,
         arena: &'rows ModelRowArena,
@@ -277,8 +277,8 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         let layout = system
             .native_state_layout(ctx, meter)
             .map_err(NativeStoredParentRangeBuildError::Layout)?
-            .packed_view()
-            .map_err(NativeStoredParentRangeBuildError::PackedView)?;
+            .packed_row_shape()
+            .map_err(NativeStoredParentRangeBuildError::PackedShape)?;
         Ok(Self {
             system,
             arena,
@@ -298,6 +298,36 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
     pub fn start_next_parent<'session>(
         &'session mut self,
         ctx: &'session mut EvalContext<'_>,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+    ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
+    {
+        self.start_next_parent_inner(ctx, None, invariant_output_bytes, invariant_scratch_bytes)
+    }
+
+    /// Start the next parent with one bounded observer callback for selected
+    /// checked precondition/postcondition clauses. The stored row arena and
+    /// provider cursor remain the sole owners of packed bytes and ordinals.
+    pub fn start_next_parent_with_observer<'session>(
+        &'session mut self,
+        ctx: &'session mut EvalContext<'_>,
+        observer: &'session mut dyn crate::simulation::NativeCandidatePhaseObserver,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+    ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
+    {
+        self.start_next_parent_inner(
+            ctx,
+            Some(observer),
+            invariant_output_bytes,
+            invariant_scratch_bytes,
+        )
+    }
+
+    fn start_next_parent_inner<'session>(
+        &'session mut self,
+        ctx: &'session mut EvalContext<'_>,
+        observer: Option<&'session mut dyn crate::simulation::NativeCandidatePhaseObserver>,
         invariant_output_bytes: u64,
         invariant_scratch_bytes: u64,
     ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
@@ -333,7 +363,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
                 Ok::<_, NativePackedRowError>(system.native_parent_preflight(
                     parent_ordinal,
                     global_base,
-                    NativeExpansionParent::Packed(&packed_state[..layout.logical_byte_len]),
+                    NativeExpansionParent::Packed(&packed_state[..layout.logical_byte_len()]),
                     ctx,
                     invariant_output_bytes,
                     invariant_scratch_bytes,
@@ -377,8 +407,16 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             }
             Some(Ok(NativeParentPreflightResult::Ready(preflight))) => preflight,
         };
-        let cursor_result =
-            system.native_expansion_cursor(parent_ordinal, global_base, &preflight, ctx);
+        let cursor_result = match observer {
+            Some(observer) => system.native_expansion_cursor_with_observer(
+                parent_ordinal,
+                global_base,
+                &preflight,
+                ctx,
+                observer,
+            ),
+            None => system.native_expansion_cursor(parent_ordinal, global_base, &preflight, ctx),
+        };
         let cursor = match cursor_result {
             None => {
                 let error = NativeStoredParentStartError::Expansion(range_stop(

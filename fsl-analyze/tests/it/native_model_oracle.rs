@@ -2,14 +2,16 @@
 //! A checked finite model must give the same EN-1 result through the JIT route.
 
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
     ExplorationLimits, NativeCandidatePhase, NativeCandidatePhaseObserver,
-    NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeKernelProviderFailure,
-    NativeParentOrdinal, NativeRowOrdinal,
+    NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeExpansionPageEvent,
+    NativeKernelPreparationCapability, NativeKernelProviderFailure, NativeParentOrdinal,
+    NativeRowOrdinal, NativeStoredParentRange, NativeStoredParentRow,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -18,6 +20,24 @@ use ix_trace_rs::trace;
 
 use crate::graph_world::{Field, Model, Object, Operation, World};
 use crate::route::TestRoot;
+
+fn new_stored_parent_range<'rows, 'model>(
+    system: &'rows fsl_eval::simulation::model::ModelSystem<'model>,
+    arena: &'rows fsl_eval::simulation::ModelRowArena,
+    rows: &'rows [NativeStoredParentRow<'rows>],
+    ctx: &EvalContext<'_>,
+    global_base: NativeRowOrdinal,
+) -> NativeStoredParentRange<'rows, 'model> {
+    NativeStoredParentRange::new(
+        system,
+        arena,
+        rows,
+        ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        global_base,
+    )
+    .expect("stored parent rows retain their ordered packed-layout contract")
+}
 
 struct CounterZeroLetters<'a> {
     world: &'a crate::graph_world::World,
@@ -139,6 +159,72 @@ impl NativeKernelPreparationMeter for PreparationMeter {
     }
 
     fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct RecordingPreparationMeter {
+    visits: u64,
+    retained_bytes: u64,
+    reuse_capability: Option<NativeKernelPreparationCapability>,
+}
+
+impl NativeKernelPreparationMeter for RecordingPreparationMeter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.visits = self.visits.saturating_add(1);
+        Ok(())
+    }
+
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+        Ok(())
+    }
+
+    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+        self.reuse_capability.clone()
+    }
+
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+}
+
+struct BudgetPreparationMeter {
+    visit_limit: u64,
+    byte_limit: u64,
+    visits: u64,
+    retained_bytes: u64,
+}
+
+impl BudgetPreparationMeter {
+    fn new(visit_limit: u64, byte_limit: u64) -> Self {
+        Self {
+            visit_limit,
+            byte_limit,
+            visits: 0,
+            retained_bytes: 0,
+        }
+    }
+}
+
+impl NativeKernelPreparationMeter for BudgetPreparationMeter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        if self.visits >= self.visit_limit {
+            return Err(NativeKernelPreparationStopped);
+        }
+        self.visits += 1;
+        Ok(())
+    }
+
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        let Some(retained_bytes) = self.retained_bytes.checked_add(bytes) else {
+            return Err(NativeKernelPreparationStopped);
+        };
+        if retained_bytes > self.byte_limit {
+            return Err(NativeKernelPreparationStopped);
+        }
+        self.retained_bytes = retained_bytes;
         Ok(())
     }
 }
@@ -730,8 +816,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
     let packed_view = layout
-        .packed_view()
-        .expect("the shared packed-layout view exports");
+        .packed_view_metered(&mut || Ok::<(), std::convert::Infallible>(()), &mut |_| {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .expect("the shared packed-layout view is metered before projection");
     assert!(
         packed_view.row_stride_bytes > packed_view.logical_byte_len,
         "the fixture layout has padded bytes after its non-byte-aligned logical row"
@@ -1160,8 +1248,10 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
     let packed_view = layout
-        .packed_view()
-        .expect("the shared packed-layout view exports");
+        .packed_view_metered(&mut || Ok::<(), std::convert::Infallible>(()), &mut |_| {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .expect("the shared packed-layout view is metered before projection");
     let mut parent = vec![0; layout.bit_len.div_ceil(8)];
     let object = layout
         .objects
@@ -1683,13 +1773,39 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the same admitted model exports")
         .expect("the model has a finite native layout");
-    let mut verifier_meter = PreparationMeter;
+    let mut measured_compiler_budget = RecordingPreparationMeter::default();
+    fsl_jit::NativeModelCompiler
+        .prepare(ir.clone(), &mut measured_compiler_budget)
+        .expect("the baseline compiler preparation succeeds");
+    let mut exact_cpu_budget = BudgetPreparationMeter::new(
+        measured_compiler_budget.visits,
+        measured_compiler_budget.retained_bytes,
+    );
+    let mut verifier_meter = RecordingPreparationMeter {
+        reuse_capability: Some(NativeKernelPreparationCapability::new()),
+        ..RecordingPreparationMeter::default()
+    };
     let prepared_verifier = fsl_jit::NativeModelCompiler
-        .prepare(ir, &mut verifier_meter)
-        .expect("the same checked model compiles for phase comparison");
+        .prepare(ir, &mut exact_cpu_budget)
+        .expect("CPU-only preparation succeeds at exactly its measured work/code budget");
+    assert_eq!(exact_cpu_budget.visits, measured_compiler_budget.visits);
+    assert_eq!(
+        exact_cpu_budget.retained_bytes,
+        measured_compiler_budget.retained_bytes
+    );
     let verifier = prepared_verifier
-        .candidate_phase_verifier(0)
+        .candidate_phase_verifier(0, &mut verifier_meter)
         .expect("the operation phase verifier binds");
+    assert!(verifier_meter.visits > 0);
+    assert!(verifier_meter.retained_bytes > 0);
+    let requested_work = verifier_meter.visits;
+    let requested_bytes = verifier_meter.retained_bytes;
+    let verifier_again = prepared_verifier
+        .candidate_phase_verifier(0, &mut verifier_meter)
+        .expect("the cached operation verifier reuses the admitted binding");
+    assert_eq!(verifier_meter.visits, requested_work);
+    assert_eq!(verifier_meter.retained_bytes, requested_bytes);
+    drop(verifier_again);
     let mut observer = RecordingPhaseObserver {
         verifier,
         seen: Vec::new(),
@@ -1829,4 +1945,625 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
                         if provider_stop.failure == NativeKernelProviderFailure::Backend
                 )
     ));
+}
+
+#[test]
+#[ignore = "requires a qualified CUDA device"]
+#[trace("FR-1070-AC-16")]
+fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
+    let mut source = fsl_bench::mc::ring(1, 1, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.integers[0] = ("Level".to_owned(), 0, 1);
+    source.objects[0].1[0].1 = 0;
+    source.operations[0]
+        .parameters
+        .push(("amount".to_owned(), "ix://bench/ring/Level".to_owned()));
+    source.operations[0].modifies.clear();
+    source.body = concat!(
+        "pre Enabled using v on M::Cell::step { true }\n",
+        "post Step using v on M::Cell::step { amount < 1 }\n",
+    )
+    .to_owned();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .expect("the bounded model and clauses check");
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut setup_ctx)
+        .expect("the checked model admits");
+    assert!(system
+        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .expect("the native provider prepares"));
+    let ir = system
+        .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the admitted model exports")
+        .expect("the model has a finite native layout");
+    let binding = NativeCandidateVerifierBinding::from_model_layout_metered(
+        std::sync::Arc::new(ir),
+        0,
+        &mut || PreparationMeter.visit(),
+        &mut |bytes| PreparationMeter.retain_code(bytes),
+    )
+    .expect("the GPU observer binds the exact operation and layout");
+    let initial = system
+        .initial_states(&setup_ctx)
+        .expect("the model has an admitted root")
+        .into_iter()
+        .next()
+        .expect("the initial root exists");
+    let packed = system
+        .pack_state(&initial, &setup_ctx)
+        .expect("the root packs")
+        .expect("the model has a packed state");
+    let padded = packed
+        .with_row_bytes(<[u8]>::to_vec)
+        .expect("packed state bytes are available");
+    let parent_bytes = padded[..binding.layout().logical_byte_len].to_vec();
+    let arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the stored GPU parent arena allocates");
+    let padded_parent = binding
+        .layout()
+        .pad_logical_row(&parent_bytes)
+        .expect("the CPU-owned packed row pads to the shared stride");
+    let row = arena
+        .intern(&padded_parent)
+        .expect("the CPU-owned packed row is retained once");
+    let stored_rows = [NativeStoredParentRow {
+        ordinal: NativeParentOrdinal(41),
+        row: &row,
+    }];
+
+    let mut gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
+        binding.clone(),
+        std::num::NonZeroUsize::new(8).expect("nonzero row limit"),
+        usize::MAX,
+        Cancel::new(),
+    );
+    let mut range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut observed_ctx = root.exec();
+    let page = {
+        let start = range
+            .start_next_parent_with_observer(&mut observed_ctx, &mut gpu, u64::MAX, u64::MAX)
+            .expect("the parent preflight succeeds");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = start else {
+            panic!("the parent starts without a resource pause");
+        };
+        let page = session.next_page(8, u64::MAX, u64::MAX);
+        drop(session);
+        page
+    };
+    assert!(matches!(
+        page.state,
+        fsl_eval::simulation::NativeExpansionPageState::Complete
+    ));
+    let dispositions = page
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            NativeExpansionPageEvent::Candidate(candidate) => Some(candidate.disposition),
+            NativeExpansionPageEvent::Invariant(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        dispositions,
+        vec![
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PostconditionRejected,
+        ],
+        "GPU postcondition outcomes match the CPU cursor's same-input checks"
+    );
+    assert!(range.is_complete());
+
+    let mut failing_gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
+        binding,
+        std::num::NonZeroUsize::new(8).expect("nonzero row limit"),
+        0,
+        Cancel::new(),
+    );
+    let mut failing_range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut failing_ctx = root.exec();
+    let stopped = {
+        let start = failing_range
+            .start_next_parent_with_observer(&mut failing_ctx, &mut failing_gpu, u64::MAX, u64::MAX)
+            .expect("the failure case preflight succeeds");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = start else {
+            panic!("the parent starts before the device byte cap is applied");
+        };
+        let stopped = session.next_page(8, u64::MAX, u64::MAX);
+        drop(session);
+        stopped
+    };
+    assert_eq!(stopped.events.len(), 1);
+    assert!(
+        matches!(
+            stopped.events.first(),
+            Some(NativeExpansionPageEvent::Candidate(candidate))
+                if candidate.global_ordinal == NativeRowOrdinal(100)
+                    && candidate.disposition
+                        == fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+        ),
+        "the committed prefix keeps rank zero's precondition acceptance"
+    );
+    assert!(matches!(
+        stopped.state,
+        fsl_eval::simulation::NativeExpansionPageState::Stopped(ref stop)
+            if matches!(
+                stop.error,
+                fsl_eval::simulation::NativeExpansionError::Provider(provider)
+                    if provider.failure == NativeKernelProviderFailure::Backend
+                        && stop.global_ordinal == Some(NativeRowOrdinal(101))
+            )
+    ));
+    assert!(!failing_range.is_complete());
+    assert_eq!(failing_range.next_global_ordinal(), NativeRowOrdinal(100));
+}
+
+struct FailAfterGpuAtOrdinal {
+    verifier: fsl_gpu_plan::NativeCandidateGpuVerifier,
+    fail_at: NativeRowOrdinal,
+    verified_sentinel: bool,
+}
+
+struct ForeignBindingObserver {
+    binding: NativeCandidateVerifierBinding,
+    verify_called: bool,
+}
+
+struct SwappingBindingObserver {
+    binding: NativeCandidateVerifierBinding,
+    replacement: NativeCandidateVerifierBinding,
+    swapped: bool,
+}
+
+impl NativeCandidatePhaseObserver for SwappingBindingObserver {
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        (operation == self.binding.operation_index()).then_some(&self.binding)
+    }
+
+    fn observes(&self, operation: u32, phase: NativeCandidatePhase) -> bool {
+        operation == self.binding.operation_index() && phase == NativeCandidatePhase::Postcondition
+    }
+
+    fn verify(
+        &mut self,
+        batch: &fsl_eval::simulation::NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        self.binding = self.replacement.clone();
+        self.swapped = true;
+        Ok(NativeCandidatePhaseReply {
+            phase: batch.phase(),
+            outcomes: batch
+                .rows()
+                .iter()
+                .map(|row| fsl_eval::simulation::NativeCandidatePhaseOutcome {
+                    parent: row.parent,
+                    ordinal: row.ordinal,
+                    disposition: fsl_eval::simulation::NativeCandidatePhaseDisposition::Accepted,
+                })
+                .collect(),
+        })
+    }
+}
+
+impl NativeCandidatePhaseObserver for ForeignBindingObserver {
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        (operation == self.binding.operation_index()).then_some(&self.binding)
+    }
+
+    fn observes(&self, operation: u32, phase: NativeCandidatePhase) -> bool {
+        operation == self.binding.operation_index() && phase == NativeCandidatePhase::Postcondition
+    }
+
+    fn verify(
+        &mut self,
+        _batch: &fsl_eval::simulation::NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        self.verify_called = true;
+        Err(NativeKernelProviderFailure::Backend)
+    }
+}
+
+impl NativeCandidatePhaseObserver for FailAfterGpuAtOrdinal {
+    fn begin_cursor(&mut self) {
+        NativeCandidatePhaseObserver::begin_cursor(&mut self.verifier);
+    }
+
+    fn bind_model(
+        &mut self,
+        model: &fsl_eval::simulation::NativeModelIr,
+    ) -> Result<(), NativeKernelProviderFailure> {
+        NativeCandidatePhaseObserver::bind_model(&mut self.verifier, model)
+    }
+
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        NativeCandidatePhaseObserver::binding(&self.verifier, operation)
+    }
+
+    fn observes(&self, operation: u32, phase: NativeCandidatePhase) -> bool {
+        NativeCandidatePhaseObserver::observes(&self.verifier, operation, phase)
+    }
+
+    fn verify(
+        &mut self,
+        batch: &fsl_eval::simulation::NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        let reply = NativeCandidatePhaseObserver::verify(&mut self.verifier, batch)?;
+        if batch
+            .rows()
+            .first()
+            .is_some_and(|row| row.ordinal == self.fail_at)
+        {
+            self.verified_sentinel = reply.outcomes.first().is_some_and(|outcome| {
+                outcome.disposition
+                    == fsl_eval::simulation::NativeCandidatePhaseDisposition::Accepted
+            });
+            Err(NativeKernelProviderFailure::Backend)
+        } else {
+            Ok(reply)
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a qualified CUDA device"]
+#[trace("FR-1070-AC-16")]
+fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop() {
+    let mut source = fsl_bench::mc::ring(1, 1, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.integers[0] = ("Level".to_owned(), 0, 256);
+    source.objects[0].1[0].1 = 0;
+    source.operations[0]
+        .parameters
+        .push(("amount".to_owned(), "ix://bench/ring/Level".to_owned()));
+    source.operations[0].modifies.clear();
+    source.body = concat!(
+        "pre Enabled using v on M::Cell::step { amount = 256 }\n",
+        "post Step using v on M::Cell::step { amount >= 256 }\n",
+    )
+    .to_owned();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .expect("the bounded model and clauses check");
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut setup_ctx)
+        .expect("the checked model admits");
+    assert!(system
+        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .expect("the native provider prepares"));
+    let ir = system
+        .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the admitted model exports")
+        .expect("the model has a finite native layout");
+    let mut foreign_ir = ir.clone();
+    foreign_ir.operations[0].postconditions[0]
+        .name
+        .push_str("_foreign_binding_control");
+    let foreign_binding = NativeCandidateVerifierBinding::from_model_layout_metered(
+        std::sync::Arc::new(foreign_ir),
+        0,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        &mut |_| Ok::<(), std::convert::Infallible>(()),
+    )
+    .expect("foreign binding retains the same packed layout shape");
+    let binding = NativeCandidateVerifierBinding::from_model_layout_metered(
+        std::sync::Arc::new(ir),
+        0,
+        &mut || PreparationMeter.visit(),
+        &mut |bytes| PreparationMeter.retain_code(bytes),
+    )
+    .expect("the observer binds the checked operation and metered layout");
+    let initial = system
+        .initial_states(&setup_ctx)
+        .expect("the model has an admitted root")
+        .into_iter()
+        .next()
+        .expect("the initial root exists");
+    let packed = system
+        .pack_state(&initial, &setup_ctx)
+        .expect("the root packs")
+        .expect("the model has a packed state");
+    let padded = packed
+        .with_row_bytes(<[u8]>::to_vec)
+        .expect("packed state bytes are available");
+    let parent_bytes = padded[..binding.layout().logical_byte_len].to_vec();
+    let arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the stored sentinel arena allocates");
+    let padded_parent = binding
+        .layout()
+        .pad_logical_row(&parent_bytes)
+        .expect("the parent is padded according to the binding layout");
+    let row = arena
+        .intern(&padded_parent)
+        .expect("the parent row is stored once");
+    let stored_rows = [NativeStoredParentRow {
+        ordinal: NativeParentOrdinal(41),
+        row: &row,
+    }];
+
+    let mut foreign_observer = ForeignBindingObserver {
+        binding: foreign_binding,
+        verify_called: false,
+    };
+    let mut foreign_range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut foreign_ctx = root.exec();
+    {
+        let start = foreign_range
+            .start_next_parent_with_observer(
+                &mut foreign_ctx,
+                &mut foreign_observer,
+                u64::MAX,
+                u64::MAX,
+            )
+            .expect("foreign observer enters the same provider path");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = start else {
+            panic!("foreign-binding control starts without a resource pause");
+        };
+        let foreign_prefix = session.next_page(257, u64::MAX, u64::MAX);
+        assert_eq!(foreign_prefix.events.len(), 257);
+        assert!(matches!(
+            foreign_prefix.events.first(),
+            Some(NativeExpansionPageEvent::Candidate(candidate))
+                if candidate.global_ordinal == NativeRowOrdinal(100)
+                    && candidate.disposition
+                        == fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionRejected
+        ));
+        assert!(matches!(
+            foreign_prefix.events.last(),
+            Some(NativeExpansionPageEvent::Candidate(candidate))
+                if candidate.global_ordinal == NativeRowOrdinal(356)
+                    && candidate.disposition
+                        == fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+        ));
+        assert!(matches!(
+            foreign_prefix.state,
+            fsl_eval::simulation::NativeExpansionPageState::More
+        ));
+        let foreign_page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(foreign_page.events.is_empty());
+        assert!(matches!(
+            foreign_page.state,
+            fsl_eval::simulation::NativeExpansionPageState::Stopped(ref stop)
+                if matches!(
+                    stop.error,
+                    fsl_eval::simulation::NativeExpansionError::Provider(provider)
+                        if provider.failure == NativeKernelProviderFailure::MalformedOutput
+                )
+        ));
+        assert_eq!(foreign_page.next_global_ordinal, NativeRowOrdinal(357));
+        drop(session);
+    }
+    assert!(!foreign_observer.verify_called);
+    assert!(!foreign_range.is_complete());
+
+    let mut swapping_observer = SwappingBindingObserver {
+        binding: binding.clone(),
+        replacement: foreign_observer.binding.clone(),
+        swapped: false,
+    };
+    let mut swapping_range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut swapping_ctx = root.exec();
+    {
+        let start = swapping_range
+            .start_next_parent_with_observer(
+                &mut swapping_ctx,
+                &mut swapping_observer,
+                u64::MAX,
+                u64::MAX,
+            )
+            .expect("binding-swap control enters the same provider path");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = start else {
+            panic!("binding-swap control starts without a resource pause");
+        };
+        let swapped_prefix = session.next_page(257, u64::MAX, u64::MAX);
+        assert_eq!(swapped_prefix.events.len(), 257);
+        assert!(matches!(
+            swapped_prefix.state,
+            fsl_eval::simulation::NativeExpansionPageState::More
+        ));
+        let swapped_page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(swapped_page.events.is_empty());
+        assert!(matches!(
+            swapped_page.state,
+            fsl_eval::simulation::NativeExpansionPageState::Stopped(ref stop)
+                if matches!(
+                    stop.error,
+                    fsl_eval::simulation::NativeExpansionError::Provider(provider)
+                        if provider.failure == NativeKernelProviderFailure::MalformedOutput
+                )
+        ));
+        assert_eq!(swapped_page.next_global_ordinal, NativeRowOrdinal(357));
+        drop(session);
+    }
+    assert!(swapping_observer.swapped);
+    assert!(!swapping_range.is_complete());
+
+    let verifier = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
+        binding,
+        std::num::NonZeroUsize::new(1).expect("nonzero row limit"),
+        usize::MAX,
+        Cancel::new(),
+    );
+    let mut observer = FailAfterGpuAtOrdinal {
+        verifier,
+        fail_at: NativeRowOrdinal(357),
+        verified_sentinel: false,
+    };
+    let mut cpu_range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut cpu_ctx = root.exec();
+    let cpu_prefix = {
+        let cpu_start = cpu_range
+            .start_next_parent(&mut cpu_ctx, u64::MAX, u64::MAX)
+            .expect("the same stored parent opens on the CPU reference path");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut cpu_session) =
+            cpu_start
+        else {
+            panic!("the CPU parent starts without a resource pause");
+        };
+        let cpu_prefix = cpu_session.next_page(257, u64::MAX, u64::MAX);
+        drop(cpu_session);
+        cpu_prefix
+    };
+    assert_eq!(cpu_prefix.events.len(), 257);
+    assert!(matches!(
+        cpu_prefix.state,
+        fsl_eval::simulation::NativeExpansionPageState::More
+    ));
+    let cpu_baseline_scratch = cpu_prefix.scratch_bytes;
+    let cpu_event_identity = cpu_prefix
+        .events
+        .iter()
+        .map(|event| format!("{event:?}"))
+        .collect::<Vec<_>>();
+    assert!(!cpu_range.is_complete());
+
+    let mut range = new_stored_parent_range(
+        &system,
+        &arena,
+        &stored_rows,
+        &setup_ctx,
+        NativeRowOrdinal(100),
+    );
+    let mut range_ctx = root.exec();
+    {
+        let start = range
+            .start_next_parent_with_observer(&mut range_ctx, &mut observer, u64::MAX, u64::MAX)
+            .expect("the parent preflight succeeds");
+        let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = start else {
+            panic!("the parent starts without a resource pause");
+        };
+        let row_pause = session.next_page(257, u64::MAX, cpu_baseline_scratch);
+        let fsl_eval::simulation::NativeExpansionPageState::Paused {
+            required_scratch_bytes: observer_scratch,
+            ..
+        } = row_pause.state
+        else {
+            panic!("the CPU baseline scratch allowance pauses before the observer row");
+        };
+        assert!(
+            observer_scratch > cpu_baseline_scratch,
+            "the retained observer row requires scratch beyond the same-split CPU baseline"
+        );
+        let paused_row_count = row_pause.events.len();
+        let resume_row_count = cpu_prefix
+            .events
+            .len()
+            .checked_sub(paused_row_count)
+            .expect("the observed prefix cannot exceed the CPU baseline page");
+        assert!(resume_row_count > 0, "the observer row remains paused");
+        let paused_event_identity = row_pause
+            .events
+            .iter()
+            .map(|event| format!("{event:?}"))
+            .collect::<Vec<_>>();
+        let cpu_paused_identity = cpu_prefix.events[..row_pause.events.len()]
+            .iter()
+            .map(|event| format!("{event:?}"))
+            .collect::<Vec<_>>();
+        assert_eq!(paused_event_identity, cpu_paused_identity);
+        let observer_prefix = session.next_page(resume_row_count, u64::MAX, observer_scratch);
+        assert_eq!(observer_prefix.events.len(), resume_row_count);
+        assert!(matches!(
+            observer_prefix.events.last(),
+            Some(NativeExpansionPageEvent::Candidate(candidate))
+                if candidate.global_ordinal == NativeRowOrdinal(356)
+                    && candidate.disposition
+                        == fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+        ));
+        let combined_events = row_pause
+            .events
+            .iter()
+            .chain(&observer_prefix.events)
+            .map(|event| format!("{event:?}"))
+            .collect::<Vec<_>>();
+        assert_eq!(combined_events, cpu_event_identity);
+        assert_eq!(
+            observer_prefix.next_local_ordinal,
+            cpu_prefix.next_local_ordinal
+        );
+        assert_eq!(
+            observer_prefix.next_global_ordinal,
+            cpu_prefix.next_global_ordinal
+        );
+        assert_eq!(
+            row_pause.output_bytes + observer_prefix.output_bytes,
+            cpu_prefix.output_bytes,
+            "observed and CPU paths charge the same prefix bytes"
+        );
+        assert!(matches!(
+            observer_prefix.state,
+            fsl_eval::simulation::NativeExpansionPageState::More
+        ));
+        assert!(row_pause.events.iter().all(|event| matches!(
+        event,
+        NativeExpansionPageEvent::Candidate(candidate)
+            if candidate.disposition
+                == fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionRejected
+    )));
+        let sentinel_page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(sentinel_page.events.is_empty());
+        assert!(matches!(
+            sentinel_page.state,
+            fsl_eval::simulation::NativeExpansionPageState::Stopped(ref stop)
+                if matches!(
+                    stop.error,
+                    fsl_eval::simulation::NativeExpansionError::Provider(provider)
+                        if provider.failure == NativeKernelProviderFailure::Backend
+                            && stop.global_ordinal == Some(NativeRowOrdinal(357))
+                )
+        ));
+        assert_eq!(sentinel_page.next_global_ordinal, NativeRowOrdinal(357));
+        drop(session);
+    }
+    assert!(
+        observer.verified_sentinel,
+        "CUDA accepts the rank-256 sentinel"
+    );
+    assert!(!range.is_complete());
 }

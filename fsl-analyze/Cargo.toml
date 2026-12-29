@@ -92,6 +92,8 @@ engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
 [dev-dependencies]
 fsl-jit = { path = "../fsl-jit" }
+fsl-gpu-plan = { path = "../fsl-gpu-plan" }
+fsl-bench = { path = "../fsl-bench" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }

@@ -12,24 +12,34 @@ use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeCandidateAdvance, NativeCandidateAdvanceAllowance,
     NativeCandidateCursor, NativeCandidatePhase, NativeCandidatePhaseDisposition,
     NativeCandidatePhaseObserver, NativeCandidatePhaseReply, NativeCandidateValue,
-    NativeCandidateWrite, NativeClause, NativeExpansionCandidate,
+    NativeCandidateVerifierBinding, NativeCandidateWrite, NativeClause, NativeExpansionCandidate,
     NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
     NativeExpansionVisitor, NativeFrameAction, NativeFrameObject, NativeInvariantOutcome,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
-    NativeKernelProviderFailure, NativeModelIr, NativeOperation, NativeParentOrdinal,
-    NativePostconditionIdentity, NativePreconditionIdentity, NativePreparedCandidateBatch,
-    NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel,
-    NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationCapability,
+    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
+    NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
+    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
+    NativeSuccessorKernel, NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(super) enum VerifierBindingCache {
+    Empty,
+    Building,
+    Ready {
+        binding: NativeCandidateVerifierBinding,
+        owner: Option<NativeKernelPreparationCapability>,
+    },
+}
+
 /// Compiled entries and immutable layout for one admitted finite model.
 pub struct PreparedNativeModel {
     pub(super) ir: Arc<NativeModelIr>,
     pub(super) clauses: CompiledClauses,
+    pub(super) verifier_binding: std::sync::Mutex<VerifierBindingCache>,
     frames: CompiledFrames,
     receiver_order: Vec<usize>,
     invariant_order: Vec<(usize, usize)>,
@@ -55,14 +65,16 @@ impl PreparedNativeModel {
         ir: NativeModelIr,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
+        let ir = Arc::new(ir);
         let clauses = CompiledClauses::compile(&ir, meter)?;
         let receiver_order = receiver_order(&ir);
         meter_table::<usize>(meter, receiver_order.capacity())?;
         let invariant_order = invariant_order(&ir, meter)?;
         let frames = CompiledFrames::compile(&ir, meter)?;
         Ok(Self {
-            ir: Arc::new(ir),
+            ir,
             clauses,
+            verifier_binding: std::sync::Mutex::new(VerifierBindingCache::Empty),
             frames,
             receiver_order,
             invariant_order,
@@ -175,6 +187,7 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         global_base: NativeRowOrdinal,
         observer: &'a mut dyn NativeCandidatePhaseObserver,
     ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        observer.begin_cursor();
         let result = (|| {
             let packed = packed_parent(system, parent, ctx)?;
             let predecessor: Arc<[u8]> = Arc::from(packed.as_ref());
@@ -478,6 +491,7 @@ struct PreparedCandidateCursor<'a, 'system, 'ctx> {
     parent_ordinal: NativeParentOrdinal,
     global_base: NativeRowOrdinal,
     phase_observer: Option<&'a mut dyn NativeCandidatePhaseObserver>,
+    observer_attested_operation: Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
     meter: fsl_eval::simulation::NativeCandidateMeter,
     operation_index: usize,
     operation: Option<OperationCursor>,
@@ -508,6 +522,7 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             parent_ordinal,
             global_base,
             phase_observer,
+            observer_attested_operation: None,
             operation_index: 0,
             operation: None,
             pending_frame: None,
@@ -557,6 +572,7 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
                         self.global_base,
                         ordinal,
                         observer,
+                        &mut self.observer_attested_operation,
                     )?
                 } else {
                     self.prepared.postconditions_hold(
@@ -757,12 +773,37 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                 field_count.saturating_mul(std::mem::size_of::<NativeCandidateWrite>() as u64 * 3),
             )
             .saturating_add(relation_nodes.saturating_mul(32));
+        let observer_row_bytes = if self.phase_observer.is_some() {
+            let local_count = model
+                .operations
+                .iter()
+                .flat_map(|operation| {
+                    operation
+                        .preconditions
+                        .iter()
+                        .chain(&operation.postconditions)
+                })
+                .flat_map(|clause| &clause.parameters)
+                .map(|parameter| u64::from(parameter.slot).saturating_add(1))
+                .max()
+                .unwrap_or(0);
+            (std::mem::size_of::<fsl_eval::simulation::NativePreparedCandidateRow>() as u64)
+                .saturating_add(std::mem::size_of::<
+                    fsl_eval::simulation::NativePreparedCandidateBatch,
+                >() as u64)
+                .saturating_add(local_count.saturating_mul(std::mem::size_of::<u128>() as u64))
+                .saturating_add(packed_bytes.saturating_mul(2))
+                .saturating_add(8_u64.saturating_mul(std::mem::size_of::<usize>() as u64))
+        } else {
+            0
+        };
         let scratch = (self.predecessor.len() as u64)
             .saturating_add(output)
             .saturating_add(ranks)
             .saturating_add(frame)
             .saturating_add(packed_bytes)
             .saturating_add(key_limit.saturating_mul(3))
+            .saturating_add(observer_row_bytes)
             .saturating_add(
                 (object_count + parameter_count + action_count)
                     .saturating_mul(std::mem::size_of::<Vec<u128>>() as u64),
@@ -839,6 +880,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                         self.global_base,
                         pending.ordinal,
                         observer,
+                        &mut self.observer_attested_operation,
                     )?
                 } else {
                     self.prepared.preconditions_hold(
@@ -1095,6 +1137,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     self.global_base,
                     ordinal,
                     observer,
+                    &mut self.observer_attested_operation,
                 )?
             } else {
                 self.prepared.preconditions_hold(
@@ -1441,6 +1484,7 @@ impl PreparedNativeModel {
         global_base: NativeRowOrdinal,
         ordinal: NativeExpansionOrdinal,
         observer: &mut dyn NativeCandidatePhaseObserver,
+        attested_operation: &mut Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
     ) -> Result<bool, RunError> {
         Ok(self
             .rejected_precondition(
@@ -1449,7 +1493,7 @@ impl PreparedNativeModel {
                 state,
                 values,
                 receiver,
-                Some((parent, global_base, ordinal, observer)),
+                Some((parent, global_base, ordinal, observer, attested_operation)),
             )?
             .is_none())
     }
@@ -1466,6 +1510,7 @@ impl PreparedNativeModel {
             NativeRowOrdinal,
             NativeExpansionOrdinal,
             &mut dyn NativeCandidatePhaseObserver,
+            &mut Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
         )>,
     ) -> Result<Option<usize>, RunError> {
         let entries = self
@@ -1482,8 +1527,10 @@ impl PreparedNativeModel {
                 .ok_or_else(broken)?;
             let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
             let observed =
-                if let Some((parent, global_base, ordinal, phase_observer)) = observer.as_mut() {
-                    Some(observe_phase(
+                if let Some((parent, global_base, ordinal, phase_observer, attested_operation)) =
+                    observer.as_mut()
+                {
+                    observe_phase(
                         self,
                         &mut **phase_observer,
                         NativeCandidatePhase::Precondition,
@@ -1497,7 +1544,8 @@ impl PreparedNativeModel {
                         None,
                         None,
                         Some(u32::try_from(clause_index).map_err(|_| broken())?),
-                    )?)
+                        &mut **attested_operation,
+                    )?
                 } else {
                     None
                 };
@@ -1549,6 +1597,7 @@ impl PreparedNativeModel {
         global_base: NativeRowOrdinal,
         ordinal: NativeExpansionOrdinal,
         observer: &mut dyn NativeCandidatePhaseObserver,
+        attested_operation: &mut Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
     ) -> Result<bool, RunError> {
         Ok(self
             .rejected_postcondition(
@@ -1558,7 +1607,7 @@ impl PreparedNativeModel {
                 post,
                 values,
                 receiver,
-                Some((parent, global_base, ordinal, observer)),
+                Some((parent, global_base, ordinal, observer, attested_operation)),
             )?
             .is_none())
     }
@@ -1576,6 +1625,7 @@ impl PreparedNativeModel {
             NativeRowOrdinal,
             NativeExpansionOrdinal,
             &mut dyn NativeCandidatePhaseObserver,
+            &mut Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
         )>,
     ) -> Result<Option<usize>, RunError> {
         for (clause_index, compiled_index) in self
@@ -1591,8 +1641,10 @@ impl PreparedNativeModel {
                 .ok_or_else(broken)?;
             let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
             let observed =
-                if let Some((parent, global_base, ordinal, phase_observer)) = observer.as_mut() {
-                    Some(observe_phase(
+                if let Some((parent, global_base, ordinal, phase_observer, attested_operation)) =
+                    observer.as_mut()
+                {
+                    observe_phase(
                         self,
                         &mut **phase_observer,
                         NativeCandidatePhase::Postcondition,
@@ -1606,7 +1658,8 @@ impl PreparedNativeModel {
                         Some(post),
                         Some(u32::try_from(clause_index).map_err(|_| broken())?),
                         None,
-                    )?)
+                        &mut **attested_operation,
+                    )?
                 } else {
                     None
                 };
@@ -1783,8 +1836,40 @@ fn observe_phase(
     candidate_state: Option<&[u8]>,
     postcondition_index: Option<u32>,
     precondition_index: Option<u32>,
-) -> Result<(NativePreparedCandidateBatch, NativeCandidatePhaseReply), RunError> {
+    attested_operation: &mut Option<(u32, Arc<fsl_eval::simulation::NativeModelIr>)>,
+) -> Result<Option<(NativePreparedCandidateBatch, NativeCandidatePhaseReply)>, RunError> {
     let operation = u32::try_from(operation_index).map_err(|_| broken())?;
+    if !observer.observes(operation, phase) {
+        return Ok(None);
+    }
+    if attested_operation.as_ref().map(|(attested, _)| *attested) != Some(operation) {
+        observer
+            .bind_model(&prepared.ir)
+            .map_err(RunError::Provider)?;
+        let binding = observer.binding(operation).ok_or(RunError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ))?;
+        if !binding.attests_operation(&prepared.ir, operation) {
+            return Err(RunError::Provider(
+                NativeKernelProviderFailure::MalformedOutput,
+            ));
+        }
+        *attested_operation = Some((operation, Arc::clone(binding.model_arc())));
+    }
+    let binding = observer.binding(operation).ok_or(RunError::Provider(
+        NativeKernelProviderFailure::MalformedOutput,
+    ))?;
+    if !attested_operation
+        .as_ref()
+        .is_some_and(|(attested, model)| {
+            *attested == operation && Arc::ptr_eq(model, binding.model_arc())
+        })
+        || binding.operation_index() != operation
+    {
+        return Err(RunError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ));
+    }
     let ordinal = NativeRowOrdinal(
         global_base
             .0
@@ -1803,43 +1888,51 @@ fn observe_phase(
         parameters: Vec::<NativeCandidateValue>::new(),
         frame_values: Vec::new(),
         frame_value_identities: Vec::new(),
-        bound_locals: bound_locals.to_vec(),
+        bound_locals: copy_slice(bound_locals)?,
         postcondition,
         precondition,
-        predecessor_state: predecessor.to_vec(),
-        candidate_state: candidate_state.map(|bytes| bytes.to_vec()),
+        predecessor_state: copy_slice(predecessor)?,
+        candidate_state: candidate_state.map(copy_slice).transpose()?,
     };
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(1).map_err(|_| allocation_failed())?;
+    rows.push(row);
     let batch = NativePreparedCandidateBatch::new(
         phase,
         std::num::NonZeroUsize::new(1).ok_or_else(broken)?,
-        vec![row],
+        rows,
         None,
     )
     .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
-    let binding = observer.binding(operation).ok_or(RunError::Provider(
-        NativeKernelProviderFailure::MalformedOutput,
-    ))?;
-    let layout = prepared
-        .ir
-        .layout
-        .packed_view()
-        .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
-    if binding.model() != prepared.ir.as_ref()
-        || binding.layout() != &layout
-        || binding.operation_index() != operation
-    {
-        return Err(RunError::Provider(
-            NativeKernelProviderFailure::MalformedOutput,
-        ));
-    }
     binding
         .validate_batch(&batch)
         .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
     let reply = observer.verify(&batch).map_err(RunError::Provider)?;
+    if !observer.binding(operation).is_some_and(|current| {
+        attested_operation
+            .as_ref()
+            .is_some_and(|(attested, model)| {
+                *attested == operation
+                    && current.operation_index() == operation
+                    && Arc::ptr_eq(model, current.model_arc())
+            })
+    }) {
+        return Err(RunError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ));
+    }
     batch
         .validate_reply(&reply)
         .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
-    Ok((batch, reply))
+    Ok(Some((batch, reply)))
+}
+
+fn copy_slice<T: Clone>(source: &[T]) -> Result<Vec<T>, RunError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(source.len())
+        .map_err(|_| allocation_failed())?;
+    copy.extend_from_slice(source);
+    Ok(copy)
 }
 
 fn compare_phase_reply(
@@ -1898,12 +1991,124 @@ pub(super) fn broken() -> RunError {
 
 #[cfg(test)]
 mod tests {
-    use super::{receiver_order, ReceiverParameterOrder};
-    use fsl_eval::simulation::{
-        NativeInitialStates, NativeIrNodeIdentity, NativeModelIr, NativeObjectIdentity,
-        NativeObjectLayout, NativeOperation, NativeSourceLocus, NativeStateLayout,
-        NativeVariantLayout,
+    use super::super::verifier::NativeModelProviderError;
+    use super::{
+        invariant_order, meter_table, receiver_order, CompiledClauses, CompiledFrames,
+        PreparedNativeModel, ReceiverParameterOrder,
     };
+    use fsl_eval::simulation::{
+        NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationCapability,
+        NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr,
+        NativeObjectIdentity, NativeObjectLayout, NativeOperation, NativeSourceLocus,
+        NativeStateLayout, NativeVariantLayout,
+    };
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct PreparationUsage {
+        visits: u64,
+        retained_bytes: u64,
+    }
+
+    impl NativeKernelPreparationMeter for PreparationUsage {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            self.visits += 1;
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.retained_bytes += bytes;
+            Ok(())
+        }
+    }
+
+    struct PreparationBudget {
+        visit_limit: u64,
+        byte_limit: u64,
+        usage: PreparationUsage,
+    }
+
+    impl NativeKernelPreparationMeter for PreparationBudget {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            if self.usage.visits >= self.visit_limit {
+                return Err(NativeKernelPreparationStopped);
+            }
+            self.usage.visits += 1;
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            let retained_bytes = self
+                .usage
+                .retained_bytes
+                .checked_add(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            if retained_bytes > self.byte_limit {
+                return Err(NativeKernelPreparationStopped);
+            }
+            self.usage.retained_bytes = retained_bytes;
+            Ok(())
+        }
+    }
+
+    struct OwnerMeter {
+        owner: NativeKernelPreparationCapability,
+        visits: u64,
+        retained_bytes: u64,
+        cancelled: bool,
+    }
+
+    impl NativeKernelPreparationMeter for OwnerMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            self.visits += 1;
+            Ok(())
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.retained_bytes = self
+                .retained_bytes
+                .checked_add(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            Ok(())
+        }
+
+        fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+            Some(self.owner.clone())
+        }
+
+        fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            if self.cancelled {
+                Err(NativeKernelPreparationStopped)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct DenyingPreparationMeter;
+
+    impl NativeKernelPreparationMeter for DenyingPreparationMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
+        }
+
+        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
+        }
+    }
+
+    struct ByteDenyingPreparationMeter;
+
+    impl NativeKernelPreparationMeter for ByteDenyingPreparationMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+
+        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
+        }
+    }
 
     fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
         filament_checked::key::DeclarationKey {
@@ -1994,5 +2199,215 @@ mod tests {
             "two receivers × two parameters × two values"
         );
         assert_eq!(actual, reference);
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-6", "FR-1070-AC-7", "FR-1070-AC-16")]
+    fn cpu_prepare_uses_only_compiler_budget_and_leaves_verifier_projection_lazy() {
+        let receiver_variant = declaration("Cell");
+        let operation_key = declaration("Cell/step");
+        let make_ir = || NativeModelIr {
+            layout: NativeStateLayout {
+                objects: Vec::new(),
+                references: Vec::new(),
+                bit_len: 0,
+            },
+            initial: NativeInitialStates::ReferenceGenerator,
+            operations: vec![NativeOperation {
+                declaration: operation_key.clone(),
+                operation_text: "Cell::step".to_owned(),
+                receiver_variant: receiver_variant.clone(),
+                parameters: Vec::new(),
+                preconditions: Vec::new(),
+                postconditions: Vec::new(),
+                frame: Vec::new(),
+                candidate_order: Vec::new(),
+                locus: NativeSourceLocus {
+                    declaration: operation_key.clone(),
+                    node: NativeIrNodeIdentity::Declaration(operation_key.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            }],
+            invariants: Vec::new(),
+        };
+
+        // Reproduce the ordinary CPU compiler work/code accounting only. The
+        // exact limits below therefore stop at the first optional verifier
+        // projection visit or byte reservation if prepare starts doing it.
+        let baseline_ir = Arc::new(make_ir());
+        let mut baseline = PreparationUsage::default();
+        let _clauses = CompiledClauses::compile(&baseline_ir, &mut baseline)
+            .expect("CPU clause compilation succeeds");
+        let receivers = receiver_order(&baseline_ir);
+        meter_table::<usize>(&mut baseline, receivers.capacity())
+            .expect("CPU receiver table fits its measured budget");
+        let _invariants =
+            invariant_order(&baseline_ir, &mut baseline).expect("CPU invariant ordering succeeds");
+        let _frames = CompiledFrames::compile(&baseline_ir, &mut baseline)
+            .expect("CPU frame compilation succeeds");
+
+        let mut exact_cpu_budget = PreparationBudget {
+            visit_limit: baseline.visits,
+            byte_limit: baseline.retained_bytes,
+            usage: PreparationUsage::default(),
+        };
+        let mut prepared = PreparedNativeModel::prepare(make_ir(), &mut exact_cpu_budget)
+            .expect("CPU-only prepare does not spend optional verifier budget");
+        assert_eq!(exact_cpu_budget.usage.visits, baseline.visits);
+        assert_eq!(
+            exact_cpu_budget.usage.retained_bytes,
+            baseline.retained_bytes
+        );
+        assert!(matches!(
+            prepared
+                .verifier_binding
+                .get_mut()
+                .expect("uncontended verifier cache"),
+            super::VerifierBindingCache::Empty
+        ));
+
+        struct ReenterOnce<'a> {
+            prepared: &'a PreparedNativeModel,
+            entered: bool,
+            busy: bool,
+        }
+        impl NativeKernelPreparationMeter for ReenterOnce<'_> {
+            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+                if !self.entered {
+                    self.entered = true;
+                    let mut nested = PreparationUsage::default();
+                    self.busy = matches!(
+                        self.prepared.candidate_phase_verifier(0, &mut nested),
+                        Err(NativeModelProviderError::VerifierBindingBusy)
+                    );
+                }
+                Ok(())
+            }
+
+            fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+                Ok(())
+            }
+        }
+        let mut reentrant = ReenterOnce {
+            prepared: &prepared,
+            entered: false,
+            busy: false,
+        };
+        prepared
+            .candidate_phase_verifier(0, &mut reentrant)
+            .expect("outer projection completes after the reentrant request");
+        assert!(reentrant.entered);
+        assert!(reentrant.busy);
+
+        let mut reuse_prepare_meter = PreparationUsage::default();
+        let reuse_prepared = PreparedNativeModel::prepare(make_ir(), &mut reuse_prepare_meter)
+            .expect("another CPU-only model is prepared for caller-admission controls");
+        let owner = NativeKernelPreparationCapability::new();
+        let mut original_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+            cancelled: false,
+        };
+        let first = reuse_prepared
+            .candidate_phase_verifier(0, &mut original_owner)
+            .expect("the original owner admits the first projection");
+        drop(first);
+        assert!(original_owner.visits > 0);
+        assert!(original_owner.retained_bytes > 0);
+
+        let mut same_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+            cancelled: false,
+        };
+        let reused = reuse_prepared
+            .candidate_phase_verifier(0, &mut same_owner)
+            .expect("the explicit original-owner capability reuses its charged projection");
+        drop(reused);
+        assert_eq!(same_owner.visits, 0);
+        assert_eq!(same_owner.retained_bytes, 0);
+
+        let mut cancelled_same_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+            cancelled: true,
+        };
+        assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut cancelled_same_owner),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert_eq!(cancelled_same_owner.visits, 0);
+        assert_eq!(cancelled_same_owner.retained_bytes, 0);
+
+        let mut distinct_owner = PreparationUsage::default();
+        let revalidated = reuse_prepared
+            .candidate_phase_verifier(0, &mut distinct_owner)
+            .expect("a distinct caller revalidates the retained projection");
+        drop(revalidated);
+        assert!(distinct_owner.visits > 0);
+        assert!(distinct_owner.retained_bytes > 0);
+
+        assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut DenyingPreparationMeter),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut ByteDenyingPreparationMeter),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert!(matches!(
+            &*reuse_prepared
+                .verifier_binding
+                .lock()
+                .expect("denial keeps the cache readable"),
+            super::VerifierBindingCache::Ready { .. }
+        ));
+        let mut owner_after_denial = OwnerMeter {
+            owner,
+            visits: 0,
+            retained_bytes: 0,
+            cancelled: false,
+        };
+        let still_cached = reuse_prepared
+            .candidate_phase_verifier(0, &mut owner_after_denial)
+            .expect("a denied distinct caller does not poison the original owner's cache");
+        drop(still_cached);
+        assert_eq!(owner_after_denial.visits, 0);
+        assert_eq!(owner_after_denial.retained_bytes, 0);
+
+        struct PanicOnVisit;
+        impl NativeKernelPreparationMeter for PanicOnVisit {
+            fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+                panic!("meter panic control");
+            }
+
+            fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+                Ok(())
+            }
+        }
+        let mut panic_prepare_meter = PreparationUsage::default();
+        let panic_prepared = PreparedNativeModel::prepare(make_ir(), &mut panic_prepare_meter)
+            .expect("fresh CPU-only model is prepared before panic control");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut panic_meter = PanicOnVisit;
+            let _ = panic_prepared.candidate_phase_verifier(0, &mut panic_meter);
+        }));
+        assert!(panic.is_err());
+        let mut retry_meter = PreparationUsage::default();
+        panic_prepared
+            .candidate_phase_verifier(0, &mut retry_meter)
+            .expect("panic unwind resets cache state so a later request can retry");
+        assert!(retry_meter.visits > 0, "the retry ran a fresh projection");
+        assert!(matches!(
+            &*panic_prepared
+                .verifier_binding
+                .lock()
+                .expect("retry leaves a readable cache"),
+            super::VerifierBindingCache::Ready { .. }
+        ));
     }
 }

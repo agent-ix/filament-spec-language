@@ -1845,8 +1845,47 @@ pub trait NativeKernelPreparationMeter {
     /// Charge one bounded preparation visit.
     fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
 
-    /// Charge exact executable-code bytes before retaining them.
+    /// Charge exact generated executable and immutable-table bytes before retaining them.
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
+
+    /// Check cancellation for a cached projection owned by this caller without
+    /// charging its already-admitted projection work or bytes again.
+    /// Meters that cannot separate cancellation from work accounting should
+    /// keep the default, which charges one visit.
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.visit()
+    }
+
+    /// Capability for an original preparation owner whose already-charged
+    /// immutable verifier projection may be reused without charging twice.
+    /// Meters for unrelated or fresh budgets should return `None`.
+    fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
+        None
+    }
+}
+
+/// Explicit identity for one caller-owned preparation budget.
+///
+/// A meter may return a clone of this token on later requests that remain
+/// within the same original budget. Creating a new token denotes a different
+/// owner even when the meter's numeric limits are identical.
+#[derive(Clone, Debug)]
+pub struct NativeKernelPreparationCapability(Arc<()>);
+
+impl NativeKernelPreparationCapability {
+    /// Create a new owner capability. Retain and clone it for the lifetime of
+    /// the original preparation owner; do not mint a replacement for a fresh
+    /// budget.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new(()))
+    }
+
+    /// Whether two capabilities identify the same original preparation owner.
+    #[must_use]
+    pub fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Preparation reached a caller-owned bound or cancellation.
