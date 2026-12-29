@@ -24,7 +24,7 @@ use crate::route::TestRoot;
 fn new_stored_parent_range<'rows, 'model>(
     system: &'rows fsl_eval::simulation::model::ModelSystem<'model>,
     arena: &'rows fsl_eval::simulation::ModelRowArena,
-    rows: &'rows [NativeStoredParentRow<'rows>],
+    rows: &'rows [NativeStoredParentRow],
     ctx: &EvalContext<'_>,
     global_base: NativeRowOrdinal,
 ) -> NativeStoredParentRange<'rows, 'model> {
@@ -1394,24 +1394,23 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
         "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("reference-bearing model JSON");
-    let object = model["constructs"]
+    let config_version = model["types"]
         .as_array_mut()
-        .expect("model constructs")
+        .expect("model types")
         .iter_mut()
-        .find(|construct| {
-            construct["construct"]["identity"] == "ix://example/config-version/ConfigVersion"
-        })
-        .expect("reference-bearing object construct");
-    for operation in object["operations"]
+        .find(|object| object["identity"] == "ix://example/config-version/ConfigVersion")
+        .expect("reference-bearing object type");
+    for operation in config_version["operations"]
         .as_array_mut()
         .expect("model operations")
     {
-        let _ = operation
-            .as_object_mut()
-            .expect("operation object")
-            .remove("returns");
+        let operation = operation.as_object_mut().expect("operation object");
+        let _ = operation.remove("returns");
+        operation["frame"]["modifies"] = serde_json::Value::Array(vec![serde_json::Value::String(
+            "ix://example/config-version/ConfigVersion/parent".to_owned(),
+        )]);
     }
-    let model_bytes = serde_json::to_vec(&model).expect("model with finite void operation");
+    let model_bytes = serde_json::to_vec(&model).expect("model with bounded finite operation");
     let models = fsl_model_intake::package_input(
         [model_bytes.as_slice()],
         setup_ctx.bounds(),
@@ -1519,13 +1518,22 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         .pack_state(&state, &initial_ctx)
         .expect("reference state packs")
         .expect("the finite reference state is admitted");
+    let logical_len = system
+        .packed_layout(&initial_ctx)
+        .expect("reference packed layout")
+        .expect("the finite reference state has a packed layout")
+        .logical_byte_len();
     let mut expected_ctx = root.exec();
     let expected_writes = packed
         .with_row_bytes(|bytes| {
             let mut writes = Vec::new();
             system
                 .native_expand_live(
-                    fsl_eval::simulation::NativeExpansionParent::Packed(bytes),
+                    fsl_eval::simulation::NativeExpansionParent::Packed(
+                        bytes
+                            .get(..logical_len)
+                            .expect("packed logical state bytes"),
+                    ),
                     &mut expected_ctx,
                     &mut |candidate, _| {
                         writes.push(candidate.writes.clone());
@@ -1537,6 +1545,20 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             writes
         })
         .expect("packed state row remains live");
+    let mut materialize_ctx = root.exec();
+    let materialized = system
+        .materialize_native_expansion(&state, &mut materialize_ctx)
+        .expect("synchronous producer materializes reference successors");
+    let expected_origin_indices = materialized
+        .successors
+        .iter()
+        .map(|(_, successor)| {
+            successor
+                .product_test_origin_custody()
+                .map(|(indices, _)| format!("{indices:?}"))
+                .expect("reference-bearing successors retain origin indices")
+        })
+        .collect::<Vec<_>>();
 
     let arena =
         fsl_eval::simulation::ModelRowArena::try_new().expect("origin parent arena allocates");
@@ -1577,19 +1599,53 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
 
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
+    let mut page_origin_deltas = Vec::new();
     loop {
         let page = session.next_page(1, u64::MAX, u64::MAX);
         let sidecar = page
             .origin_custody()
             .expect("every page retains its exact reference-origin sidecar");
         assert_eq!(sidecar.parent(), NativeParentOrdinal(91));
-        assert!(
-            sidecar.writes().is_some(),
-            "the generated reference state keeps its exact write-mask root"
-        );
+        match (
+            sidecar.writes(),
+            state
+                .product_test_origin_custody()
+                .and_then(|(_, writes)| writes),
+        ) {
+            (Some(actual), Some(expected)) => {
+                assert!(std::sync::Arc::ptr_eq(actual, expected));
+            }
+            (None, None) => {}
+            _ => panic!("stored parent preserves the exact optional write-mask root"),
+        }
         let identity = std::ptr::from_ref(sidecar);
         assert!(sidecar_identity.is_none_or(|first| first == identity));
         sidecar_identity = Some(identity);
+        let delta_ctx = root.exec();
+        let origin_page = page
+            .candidate_origin_deltas(&system, &delta_ctx, &mut || {
+                Ok::<(), std::convert::Infallible>(())
+            })
+            .expect("bounded candidate page exports origin deltas")
+            .expect("reference-bearing parent exports its write origins");
+        assert_eq!(origin_page.parent(), NativeParentOrdinal(91));
+        for delta in origin_page.deltas() {
+            assert_eq!(delta.parent(), NativeParentOrdinal(91));
+            assert_eq!(delta.global_ordinal().0, delta.ordinal().0);
+            assert_eq!(delta.writes().len(), 2);
+            assert!(delta.writes().iter().all(|write| write
+                .holder()
+                .population
+                .node
+                .ends_with("/config_history")));
+            assert_eq!(delta.writes()[0].holder().key, b"c1");
+            assert_eq!(delta.writes()[1].holder().key, b"c2");
+            assert!(delta
+                .writes()
+                .iter()
+                .all(|write| write.field().node.ends_with("/parent")));
+            page_origin_deltas.push((delta.ordinal().0, format!("{:?}", delta.indices())));
+        }
         for event in &page.events {
             if let fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) = event {
                 page_writes.push(candidate.writes.clone());
@@ -1608,6 +1664,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     }
     assert_eq!(page_writes, expected_writes);
     assert!(page_writes.iter().any(|writes| !writes.is_empty()));
+    assert_eq!(page_origin_deltas.len(), expected_origin_indices.len());
+    for ((ordinal, indices), expected) in page_origin_deltas.iter().zip(&expected_origin_indices) {
+        assert!(ordinal > &0, "accepted invocations do not produce deltas");
+        assert_eq!(
+            indices, expected,
+            "bounded and synchronous origin results match"
+        );
+    }
     let repeated_terminal = session.next_page(1, u64::MAX, u64::MAX);
     assert_eq!(repeated_terminal.parent, NativeParentOrdinal(91));
     assert!(matches!(
@@ -1689,9 +1753,15 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         }
         Err(error) => panic!("reference-free parent session starts: {error:?}"),
     };
-    assert!(plain_session
-        .next_page(1, u64::MAX, u64::MAX)
-        .origin_custody()
+    let plain_page = plain_session.next_page(1, u64::MAX, u64::MAX);
+    assert!(plain_page.origin_custody().is_none());
+    let plain_delta_ctx = root.exec();
+    assert!(plain_page
+        .candidate_origin_deltas(&plain_system, &plain_delta_ctx, &mut || Ok::<
+            (),
+            std::convert::Infallible,
+        >(()),)
+        .expect("reference-free pages need no origin work")
         .is_none());
 }
 
@@ -2015,10 +2085,7 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let row = arena
         .intern(&padded_parent)
         .expect("the CPU-owned packed row is retained once");
-    let stored_rows = [NativeStoredParentRow {
-        ordinal: NativeParentOrdinal(41),
-        row: &row,
-    }];
+    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
 
     let mut gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
         binding.clone(),
@@ -2304,10 +2371,7 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let row = arena
         .intern(&padded_parent)
         .expect("the parent row is stored once");
-    let stored_rows = [NativeStoredParentRow {
-        ordinal: NativeParentOrdinal(41),
-        row: &row,
-    }];
+    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
 
     let mut foreign_observer = ForeignBindingObserver {
         binding: foreign_binding,

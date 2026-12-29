@@ -5,13 +5,15 @@ pub use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use ix_trace_rs::implements;
 
 use super::native_expansion::{
-    range_stop, NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPageState,
+    range_stop, NativeCandidateOriginDelta, NativeCandidateOriginWrite, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionPageEvent, NativeExpansionPageState,
     NativeExpansionProviderStop, NativeExpansionRangeStop, NativeExpansionSession,
     NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
 };
 use super::native_ir::{
     NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
-    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
+    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal, NativeStateLayout,
+    NativeValueDomain,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
@@ -103,15 +105,23 @@ impl NativeStoredParentRow {
             .ok_or(NativeStoredParentOriginError::UnpackableState)?;
         let row = packed
             .with_row_bytes(|bytes| {
+                let logical = bytes.get(..layout.logical_byte_len).ok_or(
+                    NativeStoredParentOriginError::PackedRow(NativePackedRowError::LogicalLength {
+                        expected: layout.logical_byte_len,
+                        actual: bytes.len(),
+                    }),
+                )?;
                 let padded = layout
-                    .pad_logical_row(bytes)
+                    .pad_logical_row(logical)
                     .map_err(NativeStoredParentOriginError::PackedRow)?;
                 arena
                     .intern(&padded)
                     .map_err(NativeStoredParentOriginError::RowStorage)
             })
             .map_err(NativeStoredParentOriginError::PackedRowStorage)??;
-        let origin_custody = if let Some((indices, writes)) = state.origin_custody() {
+        let origin_custody = if !layout_has_reference_fields(&checked_layout) {
+            None
+        } else if let Some((indices, writes)) = state.origin_custody() {
             let indices = indices.clone();
             let writes = writes.cloned();
             let requested = origin_sidecar_allocation_bytes();
@@ -177,6 +187,30 @@ fn origin_sidecar_allocation_bytes() -> usize {
         .extend(Layout::new::<NativeStoredParentOriginCustody>())
         .map(|(layout, _)| layout.pad_to_align().size())
         .unwrap_or(usize::MAX)
+}
+
+fn layout_has_reference_fields(layout: &NativeStateLayout) -> bool {
+    fn domain_has_references(domain: &NativeValueDomain) -> bool {
+        match domain {
+            NativeValueDomain::Reference { .. } => true,
+            NativeValueDomain::Optional { inner, .. } => domain_has_references(inner),
+            _ => false,
+        }
+    }
+
+    layout
+        .objects
+        .iter()
+        .flat_map(|object| &object.variants)
+        .flat_map(|variant| &variant.fields)
+        .any(|field| domain_has_references(&field.domain))
+}
+
+fn candidate_global_ordinal(
+    base: NativeRowOrdinal,
+    local: NativeExpansionOrdinal,
+) -> Option<NativeRowOrdinal> {
+    base.0.checked_add(local.0).map(NativeRowOrdinal)
 }
 
 /// Error while starting the next stored-parent session.
@@ -452,6 +486,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             NativeStoredParentSession {
                 range: self,
                 session,
+                global_base,
                 origin_custody,
                 completed: false,
             },
@@ -483,6 +518,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
 pub struct NativeStoredParentSession<'session, 'range, 'model> {
     range: &'session mut NativeStoredParentRange<'range, 'model>,
     session: NativeExpansionSession<'session>,
+    global_base: NativeRowOrdinal,
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
     completed: bool,
 }
@@ -495,7 +531,62 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
 #[derive(Debug)]
 pub struct NativeStoredParentSessionPage {
     page: NativeExpansionSessionPage,
+    global_base: NativeRowOrdinal,
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+}
+
+/// Ordered native origin deltas for one stored-parent event page.
+#[derive(Debug)]
+pub struct NativeCandidateOriginDeltaPage {
+    parent: NativeParentOrdinal,
+    deltas: Vec<NativeCandidateOriginDelta>,
+    _lease: Option<StorageLease>,
+}
+
+impl NativeCandidateOriginDeltaPage {
+    /// Parent identity shared by all candidate origin deltas in this page.
+    #[must_use]
+    pub const fn parent(&self) -> NativeParentOrdinal {
+        self.parent
+    }
+
+    /// One exact origin delta per reference-bearing candidate write event.
+    #[must_use]
+    pub fn deltas(&self) -> &[NativeCandidateOriginDelta] {
+        &self.deltas
+    }
+}
+
+/// Failure while exporting producer-owned candidate origin deltas.
+#[derive(Debug)]
+pub enum NativeCandidateOriginDeltaPageError<E> {
+    /// Re-export of the actual bound model stopped.
+    ModelExport(NativeIrExportError<E>),
+    /// The bound model no longer has a finite native representation.
+    MissingModel,
+    /// The page and its parent sidecar disagree.
+    ParentMismatch,
+    /// A candidate did not carry the actual bound checked model/layout.
+    CandidateModelMismatch(NativeRowOrdinal),
+    /// Candidate ordinals were duplicated or reordered within this page.
+    CandidateOrdinalOrder(NativeRowOrdinal),
+    /// The exact parent base plus local ordinal overflows the global domain.
+    CandidateGlobalOrdinalOverflow(NativeExpansionOrdinal),
+    /// A candidate ordinal falls beyond the page cursor's next local position.
+    CandidateOrdinalOutsidePage(NativeExpansionOrdinal),
+    /// A candidate's range-global ordinal does not equal base plus local ordinal.
+    CandidateGlobalOrdinalMismatch {
+        /// Parent-local candidate occurrence.
+        local: NativeExpansionOrdinal,
+        /// Global ordinal implied by the page cursor.
+        expected: NativeRowOrdinal,
+        /// Global ordinal carried by the candidate.
+        actual: NativeRowOrdinal,
+    },
+    /// A write-bearing successor did not produce its native origin delta.
+    MissingDelta(NativeRowOrdinal),
+    /// Delta construction, storage admission, or allocation stopped.
+    Storage(crate::simulation::ExpansionFailure),
 }
 
 impl NativeStoredParentSessionPage {
@@ -503,6 +594,149 @@ impl NativeStoredParentSessionPage {
     #[must_use]
     pub fn origin_custody(&self) -> Option<&NativeStoredParentOriginCustody> {
         self.origin_custody.as_deref()
+    }
+
+    /// Compute one checked native origin delta for each reference-bearing
+    /// successor candidate on this page. The exact model export is compared
+    /// before any private layout selectors are used. Pages without parent
+    /// custody return `None` without allocating or charging delta storage.
+    pub fn candidate_origin_deltas<E>(
+        &self,
+        system: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<NativeCandidateOriginDeltaPage>, NativeCandidateOriginDeltaPageError<E>>
+    {
+        let Some(custody) = self.origin_custody.as_ref() else {
+            return Ok(None);
+        };
+        if custody.parent != self.page.parent {
+            return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
+        }
+        let model = system
+            .native_model_ir(ctx, meter)
+            .map_err(NativeCandidateOriginDeltaPageError::ModelExport)?
+            .ok_or(NativeCandidateOriginDeltaPageError::MissingModel)?;
+        let mut delta_count = 0_usize;
+        let mut write_count = 0_usize;
+        let mut last_local = None;
+        let mut last_global = None;
+        for event in &self.page.events {
+            let NativeExpansionPageEvent::Candidate(candidate) = event else {
+                continue;
+            };
+            if candidate.parent != self.page.parent {
+                return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
+            }
+            if candidate.model.as_ref() != &model {
+                return Err(NativeCandidateOriginDeltaPageError::CandidateModelMismatch(
+                    candidate.global_ordinal,
+                ));
+            }
+            if candidate.ordinal.0 >= self.page.next_local_ordinal.0 {
+                return Err(
+                    NativeCandidateOriginDeltaPageError::CandidateOrdinalOutsidePage(
+                        candidate.ordinal,
+                    ),
+                );
+            }
+            let expected_global = candidate_global_ordinal(self.global_base, candidate.ordinal)
+                .ok_or(
+                    NativeCandidateOriginDeltaPageError::CandidateGlobalOrdinalOverflow(
+                        candidate.ordinal,
+                    ),
+                )?;
+            if candidate.global_ordinal != expected_global {
+                return Err(
+                    NativeCandidateOriginDeltaPageError::CandidateGlobalOrdinalMismatch {
+                        local: candidate.ordinal,
+                        expected: expected_global,
+                        actual: candidate.global_ordinal,
+                    },
+                );
+            }
+            if last_local.is_some_and(|last| last >= candidate.ordinal.0)
+                || last_global.is_some_and(|last| last >= candidate.global_ordinal.0)
+            {
+                return Err(NativeCandidateOriginDeltaPageError::CandidateOrdinalOrder(
+                    candidate.global_ordinal,
+                ));
+            }
+            last_local = Some(candidate.ordinal.0);
+            last_global = Some(candidate.global_ordinal.0);
+            if candidate.disposition
+                == super::native_expansion::NativeExpansionCandidateDisposition::Successor
+                && !candidate.writes.is_empty()
+            {
+                delta_count = delta_count.checked_add(1).ok_or_else(|| {
+                    NativeCandidateOriginDeltaPageError::Storage(
+                        crate::simulation::ExpansionFailure::allocation(usize::MAX),
+                    )
+                })?;
+                write_count = write_count
+                    .checked_add(candidate.writes.len())
+                    .ok_or_else(|| {
+                        NativeCandidateOriginDeltaPageError::Storage(
+                            crate::simulation::ExpansionFailure::allocation(usize::MAX),
+                        )
+                    })?;
+            }
+        }
+        let lease = if delta_count == 0 {
+            None
+        } else {
+            let header_bytes = std::mem::size_of::<[std::sync::atomic::AtomicUsize; 2]>()
+                .saturating_mul(delta_count.saturating_add(2));
+            let requested = std::mem::size_of::<NativeCandidateOriginDeltaPage>()
+                .saturating_add(
+                    delta_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginDelta>()),
+                )
+                .saturating_add(
+                    write_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginWrite>()),
+                )
+                .saturating_add(header_bytes);
+            let bytes = u64::try_from(requested).map_err(|_| {
+                NativeCandidateOriginDeltaPageError::Storage(
+                    crate::simulation::ExpansionFailure::allocation(requested),
+                )
+            })?;
+            Some(ctx.builder().reserve(bytes).map_err(|stop| {
+                NativeCandidateOriginDeltaPageError::Storage(
+                    crate::simulation::ExpansionFailure::from_stop(stop),
+                )
+            })?)
+        };
+        let mut deltas = Vec::new();
+        deltas.try_reserve_exact(delta_count).map_err(|_| {
+            NativeCandidateOriginDeltaPageError::Storage(
+                crate::simulation::ExpansionFailure::allocation(
+                    delta_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginDelta>()),
+                ),
+            )
+        })?;
+        for event in &self.page.events {
+            let NativeExpansionPageEvent::Candidate(candidate) = event else {
+                continue;
+            };
+            if candidate.disposition
+                != super::native_expansion::NativeExpansionCandidateDisposition::Successor
+                || candidate.writes.is_empty()
+            {
+                continue;
+            }
+            let delta = system
+                .native_candidate_origin_delta(candidate, &custody.indices, ctx)
+                .map_err(NativeCandidateOriginDeltaPageError::Storage)?
+                .ok_or(NativeCandidateOriginDeltaPageError::MissingDelta(
+                    candidate.global_ordinal,
+                ))?;
+            deltas.push(delta);
+        }
+        Ok(Some(NativeCandidateOriginDeltaPage {
+            parent: self.page.parent,
+            deltas,
+            _lease: lease,
+        }))
     }
 
     /// Borrow the underlying expansion page without dropping parent custody.
@@ -545,6 +779,7 @@ impl NativeStoredParentSession<'_, '_, '_> {
             .next_page(max_rows, max_output_bytes, max_scratch_bytes);
         let page = NativeStoredParentSessionPage {
             page,
+            global_base: self.global_base,
             origin_custody: self.origin_custody.clone(),
         };
         if self.completed {
@@ -576,11 +811,27 @@ impl NativeStoredParentSession<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelRowArena, NativeParentOrdinal, NativeStoredParentRow};
+    use super::{
+        candidate_global_ordinal, ModelRowArena, NativeParentOrdinal, NativeRowOrdinal,
+        NativeStoredParentRow,
+    };
     use crate::simulation::test_route;
+    use crate::simulation::NativeExpansionOrdinal;
     use filament_exact::StorageBudget;
     use filament_exact::StorageClass;
     use fsl_semantics::model::observation::DocumentRef;
+
+    #[test]
+    fn candidate_global_ordinal_handles_max_base_without_saturating_local_offsets() {
+        assert_eq!(
+            candidate_global_ordinal(NativeRowOrdinal(u128::MAX), NativeExpansionOrdinal(0)),
+            Some(NativeRowOrdinal(u128::MAX))
+        );
+        assert_eq!(
+            candidate_global_ordinal(NativeRowOrdinal(u128::MAX), NativeExpansionOrdinal(1)),
+            None
+        );
+    }
 
     #[test]
     fn stored_parent_pairs_exact_reference_custody_and_omits_it_for_bare_states() {

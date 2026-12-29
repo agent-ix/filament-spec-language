@@ -3,8 +3,8 @@
 
 use super::native_ir::{
     NativeCandidatePhaseObserver, NativeCandidateRange, NativeCandidateWrite,
-    NativeInvariantOutcome, NativeModelIr, NativeObjectLayout, NativeParentOrdinal,
-    NativeParentRange, NativeRowOrdinal, NativeStateLayout, NativeValueDomain,
+    NativeInvariantOutcome, NativeModelIr, NativeObjectIdentity, NativeObjectLayout,
+    NativeParentOrdinal, NativeParentRange, NativeRowOrdinal, NativeStateLayout, NativeValueDomain,
 };
 use super::{
     contracts, encode, frames, handler_anchor, integer_arithmetic, ModelFinding, ModelSimState,
@@ -16,7 +16,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, IntegerArithmetic, Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::{
-    object_environment::ReferenceOrigins,
+    object_environment::{ReferenceOriginIndices, ReferenceOrigins},
     state::{ModelState, StateObject},
 };
 use ix_trace_rs::implements;
@@ -104,6 +104,79 @@ pub struct NativeExpansionCandidate {
     /// Canonical identity bytes from this already enumerated transition, or
     /// its deferred encoding refusal. `None` is reserved for test fixtures.
     pub transition_key: Option<NativeTransitionKeyOutcome>,
+}
+
+/// One exact holder/field identity written by a candidate with origin custody.
+///
+/// Layout slots stay private to the producer. Consumers receive only the
+/// canonical holder identity and checked field declaration.
+#[derive(Debug)]
+pub struct NativeCandidateOriginWrite {
+    model: std::sync::Arc<NativeModelIr>,
+    object: u32,
+    variant: u32,
+    field: u32,
+}
+
+impl NativeCandidateOriginWrite {
+    /// Exact canonical holder identity for this candidate write.
+    #[must_use]
+    pub fn holder(&self) -> &NativeObjectIdentity {
+        &self.model.layout.objects[self.object as usize].identity
+    }
+
+    /// Exact checked field declaration for this candidate write.
+    #[must_use]
+    pub fn field(&self) -> &DeclarationKey {
+        &self.model.layout.objects[self.object as usize].variants[self.variant as usize]
+            .fields
+            .iter()
+            .find(|field| field.index == self.field)
+            .expect("origin write was validated when emitted")
+            .declaration
+    }
+}
+
+/// Newly produced native origin indices for one exact candidate occurrence.
+#[derive(Debug)]
+pub struct NativeCandidateOriginDelta {
+    parent: NativeParentOrdinal,
+    ordinal: NativeExpansionOrdinal,
+    global_ordinal: NativeRowOrdinal,
+    writes: Vec<NativeCandidateOriginWrite>,
+    indices: ReferenceOriginIndices,
+}
+
+impl NativeCandidateOriginDelta {
+    /// Stable parent containing this candidate occurrence.
+    #[must_use]
+    pub const fn parent(&self) -> NativeParentOrdinal {
+        self.parent
+    }
+
+    /// Parent-local candidate occurrence.
+    #[must_use]
+    pub const fn ordinal(&self) -> NativeExpansionOrdinal {
+        self.ordinal
+    }
+
+    /// Range-global candidate occurrence.
+    #[must_use]
+    pub const fn global_ordinal(&self) -> NativeRowOrdinal {
+        self.global_ordinal
+    }
+
+    /// Exact ordered holder/field writes paired with these resulting indices.
+    #[must_use]
+    pub fn writes(&self) -> &[NativeCandidateOriginWrite] {
+        &self.writes
+    }
+
+    /// Existing native origin index product produced for this candidate.
+    #[must_use]
+    pub const fn indices(&self) -> &ReferenceOriginIndices {
+        &self.indices
+    }
 }
 
 /// Canonical transition identity inputs captured from an emitted candidate.
@@ -1711,9 +1784,9 @@ impl ModelSystem<'_> {
         .map_err(|_| malformed())?;
 
         let packed_layout = self.packed_layout(ctx)?.ok_or_else(malformed)?;
-        let bytes = candidate.post_state.ok_or_else(malformed)?;
+        let bytes = candidate.post_state.as_ref().ok_or_else(malformed)?;
         let packed = packed_layout
-            .admit_native_bytes(&bytes, ctx.bounds(), ctx.builder())
+            .admit_native_bytes(bytes, ctx.bounds(), ctx.builder())
             .map_err(ExpansionFailure::from_stop)?
             .ok_or_else(malformed)?;
         let post = packed_layout
@@ -1729,38 +1802,103 @@ impl ModelSystem<'_> {
         if candidate.writes.is_empty() {
             return Ok((transition, predecessor.reached(post, anchor, effect)));
         }
+        let indices =
+            self.native_candidate_origin_indices_from_post(indices, &candidate, &post, ctx)?;
+        Ok((
+            transition,
+            predecessor.reached_with_origins(post, anchor, effect, indices),
+        ))
+    }
+
+    /// Produce the exact native origin index delta for one already emitted
+    /// candidate. Both stored-page export and settlement use this same path.
+    pub(super) fn native_candidate_origin_delta(
+        &self,
+        candidate: &NativeExpansionCandidate,
+        base: &ReferenceOriginIndices,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<NativeCandidateOriginDelta>, ExpansionFailure> {
+        if candidate.disposition != NativeExpansionCandidateDisposition::Successor
+            || candidate.writes.is_empty()
+        {
+            return Ok(None);
+        }
+        let post_bytes = candidate
+            .post_state
+            .as_ref()
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let packed_layout = self
+            .packed_layout(ctx)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let packed = packed_layout
+            .admit_native_bytes(post_bytes, ctx.bounds(), ctx.builder())
+            .map_err(ExpansionFailure::from_stop)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let post = packed_layout
+            .unpack(&packed, ctx.bounds(), ctx.builder())
+            .map_err(ExpansionFailure::from_stop)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let indices =
+            self.native_candidate_origin_indices_from_post(base, candidate, &post, ctx)?;
+        let writes = self.native_candidate_origin_writes(candidate, &post)?;
+        Ok(Some(NativeCandidateOriginDelta {
+            parent: candidate.parent,
+            ordinal: candidate.ordinal,
+            global_ordinal: candidate.global_ordinal,
+            writes,
+            indices,
+        }))
+    }
+
+    fn native_candidate_origin_indices_from_post(
+        &self,
+        base: &ReferenceOriginIndices,
+        candidate: &NativeExpansionCandidate,
+        post: &ModelState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ReferenceOriginIndices, ExpansionFailure> {
+        let layout = &candidate.model.layout;
         let mut fields = Vec::new();
         fields
             .try_reserve_exact(candidate.writes.len())
-            .map_err(|_| allocation())?;
-        for write in candidate.writes {
-            let layout_object = object(layout, write.object)?;
-            let key = object_key(layout_object)?;
-            let state = state_object(&post, layout_object, key).ok_or_else(malformed)?;
-            let declaration = layout_object
+            .map_err(|_| {
+                ExpansionFailure::allocation(candidate.writes.len().saturating_mul(
+                    std::mem::size_of::<(
+                        &DeclarationKey,
+                        &str,
+                        &fsl_semantics::model::state::StateField,
+                    )>(),
+                ))
+            })?;
+        for write in &candidate.writes {
+            let layout_object =
+                object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let state = state_object(post, layout_object, key)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = layout_object
                 .variants
                 .iter()
                 .find(|variant| variant.declaration == state.type_identity)
-                .and_then(|variant| {
-                    variant
-                        .fields
-                        .iter()
-                        .find(|field| field.index == write.field)
-                })
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let declaration = variant
+                .fields
+                .iter()
+                .find(|field| field.index == write.field)
                 .map(|field| &field.declaration)
-                .ok_or_else(malformed)?;
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             let field = self
                 .fields
                 .get(&state.type_identity)
                 .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
-                .ok_or_else(malformed)?;
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             fields.push((&layout_object.identity.population, key, field));
         }
         let origins = ReferenceOrigins::default();
         let rows = self
             .model
             .field_origin_rows_with_budget(
-                indices,
+                base,
                 fields
                     .into_iter()
                     .map(|(population, key, field)| (population, key, field, &origins)),
@@ -1768,13 +1906,55 @@ impl ModelSystem<'_> {
                 ctx.builder(),
             )
             .map_err(frames::preparation_stop)?;
-        let delta = indices
-            .with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
-            .map_err(frames::preparation_stop)?;
-        Ok((
-            transition,
-            predecessor.reached_with_origins(post, anchor, effect, delta),
-        ))
+        base.with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
+            .map_err(frames::preparation_stop)
+    }
+
+    fn native_candidate_origin_writes(
+        &self,
+        candidate: &NativeExpansionCandidate,
+        post: &ModelState,
+    ) -> Result<Vec<NativeCandidateOriginWrite>, ExpansionFailure> {
+        let layout = &candidate.model.layout;
+        let mut writes = Vec::new();
+        writes
+            .try_reserve_exact(candidate.writes.len())
+            .map_err(|_| {
+                ExpansionFailure::allocation(
+                    candidate
+                        .writes
+                        .len()
+                        .saturating_mul(std::mem::size_of::<NativeCandidateOriginWrite>()),
+                )
+            })?;
+        for write in &candidate.writes {
+            let layout_object =
+                object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let state = state_object(post, layout_object, key)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let (variant_index, variant) = layout_object
+                .variants
+                .iter()
+                .enumerate()
+                .find(|(_, variant)| variant.declaration == state.type_identity)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            if !variant
+                .fields
+                .iter()
+                .any(|field| field.index == write.field)
+            {
+                return Err(ExpansionFailure::fault(BROKEN));
+            }
+            writes.push(NativeCandidateOriginWrite {
+                model: std::sync::Arc::clone(&candidate.model),
+                object: write.object,
+                variant: u32::try_from(variant_index)
+                    .map_err(|_| ExpansionFailure::fault(BROKEN))?,
+                field: write.field,
+            });
+        }
+        Ok(writes)
     }
 
     fn materialize_native_findings(
