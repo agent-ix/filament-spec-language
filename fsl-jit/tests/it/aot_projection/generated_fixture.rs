@@ -2,10 +2,11 @@
 //! Materialize a test program for an independently admitted Cargo build.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fsl_plan::aot::ContentDigest;
 use fsl_plan::OpId;
+use ix_trace_rs::trace;
 
 pub(super) struct Files<'a> {
     pub(super) package: &'a [u8],
@@ -20,25 +21,7 @@ pub(super) struct Case<'a> {
     pub(super) expected: &'a [u8],
 }
 
-pub(super) fn write_if_selected(
-    files: Files<'_>,
-    package_digest: ContentDigest,
-    plan_digest: ContentDigest,
-    op: OpId,
-) {
-    let Some(directory) = std::env::var_os("FSL_AOT_SMOKE_CRATE") else {
-        return;
-    };
-    let directory = PathBuf::from(directory);
-    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("FSL checkout")
-        .to_path_buf();
-    fs::create_dir(&directory).expect("fresh standalone fixture directory");
-    fs::create_dir(directory.join("src")).expect("standalone fixture source directory");
-
-    let workspace =
-        fs::read_to_string(checkout.join("Cargo.toml")).expect("FSL workspace dependencies");
+fn standalone_manifest(workspace: &str, checkout: &Path) -> String {
     let mut manifest = String::from(concat!(
         "[package]\n",
         "name = 'generated-aot-smoke'\n",
@@ -77,6 +60,36 @@ pub(super) fn write_if_selected(
         manifest.push_str(pinned);
         manifest.push('\n');
     }
+    manifest
+}
+
+fn has_direct_dependency(manifest: &str, dependency: &str) -> bool {
+    let prefix = format!("{dependency} =");
+    manifest
+        .lines()
+        .any(|line| line.trim_start().starts_with(&prefix))
+}
+
+pub(super) fn write_if_selected(
+    files: Files<'_>,
+    package_digest: ContentDigest,
+    plan_digest: ContentDigest,
+    op: OpId,
+) {
+    let Some(directory) = std::env::var_os("FSL_AOT_SMOKE_CRATE") else {
+        return;
+    };
+    let directory = PathBuf::from(directory);
+    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("FSL checkout")
+        .to_path_buf();
+    fs::create_dir(&directory).expect("fresh standalone fixture directory");
+    fs::create_dir(directory.join("src")).expect("standalone fixture source directory");
+
+    let workspace =
+        fs::read_to_string(checkout.join("Cargo.toml")).expect("FSL workspace dependencies");
+    let manifest = standalone_manifest(&workspace, &checkout);
     fs::write(directory.join("Cargo.toml"), manifest).expect("standalone Cargo manifest");
     fs::copy(checkout.join("Cargo.lock"), directory.join("Cargo.lock"))
         .expect("seed the identical dependency resolution");
@@ -109,5 +122,52 @@ pub(super) fn write_if_selected(
             case.expected,
         )
         .expect("exact expected-result member");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[trace("FR-1059-AC-4")]
+    #[test]
+    fn launcher_and_emitted_child_have_no_direct_driver_codegen_or_ir_edges() {
+        let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("FSL checkout")
+            .to_path_buf();
+        let workspace = fs::read_to_string(checkout.join("Cargo.toml"))
+            .expect("FSL workspace dependency graph");
+        let child_manifest = standalone_manifest(&workspace, &checkout);
+        let launcher_manifest = fs::read_to_string(checkout.join("fsl-plan/Cargo.toml"))
+            .expect("FSL launcher dependency graph");
+        let child_source = include_str!("child.rs.in");
+
+        for dependency in [
+            "filament-driver",
+            "filament-contract-codegen",
+            "filament-contract-ir",
+            "filament-contract-model",
+        ] {
+            assert!(
+                !has_direct_dependency(&launcher_manifest, dependency),
+                "launcher directly depends on {dependency}"
+            );
+            assert!(
+                !has_direct_dependency(&child_manifest, dependency),
+                "emitted child directly depends on {dependency}"
+            );
+        }
+        for crate_name in [
+            "filament_driver",
+            "filament_contract_codegen",
+            "filament_contract_ir",
+            "filament_contract_model",
+        ] {
+            assert!(
+                !child_source.contains(crate_name),
+                "emitted child imports {crate_name}"
+            );
+        }
     }
 }
