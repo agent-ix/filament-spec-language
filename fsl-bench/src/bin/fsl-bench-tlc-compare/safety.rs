@@ -227,14 +227,13 @@ fn replay_prefix(
         if key != terminal_key {
             return Err("intended terminal has a non-stutter successor".into());
         }
-        // The replay established that the terminal falsifies the planted
-        // invariant. Its no-op preserves that state, so the same finding at
-        // the successor's anchor is expected and no other finding is allowed.
+        // Expansion reads the invariant on its input state before running
+        // operations. Only the planted finding at that anchor is expected.
         if !matches!(
             expansion.findings.as_slice(),
             [ModelFinding::InvariantViolated { clause: found, self_object, anchor }]
                 if found == clause && self_object.object().as_str() == "system"
-                    && next.anchor() == Some(anchor)
+                    && state.anchor() == Some(anchor)
         ) {
             return Err(format!(
                 "terminal no-op did not produce exactly its planted finding: {:?}",
