@@ -124,6 +124,11 @@ fn orders_package_with_population_bound_and_functions(
     functions: &str,
 ) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let fixture_bounds = crate::common::fixture_bounds();
+    let fixture_storage = crate::common::fixture_storage();
+    let pump_identity =
+        EffectiveId::construct(None, key("Pump"), &fixture_bounds, &fixture_storage)
+            .expect("the optional parent type identity is admitted");
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
         role: Some(role.to_owned()),
@@ -210,6 +215,25 @@ fn orders_package_with_population_bound_and_functions(
             subsets: Vec::new(),
             redefines: None,
             position: 1,
+        }),
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("Pump/parent"),
+            owner: key("Pump"),
+            value_type: ValueTypeRef::Resolved(
+                filament_exact::StorageBox::admitted(
+                    filament_exact::ValueType::Option(Arc::new(
+                        filament_exact::ValueType::Reference(pump_identity),
+                    )),
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
+                .unwrap(),
+            ),
+            multiplicity: one(),
+            presence: Presence::Optional,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 2,
         }),
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
@@ -306,7 +330,7 @@ fn navigation_observations_with_levels(
     };
     let pump_type = object_type("Pump").clone();
     let tank_type = object_type("Tank").clone();
-    let (pump, tank, levels, pump_levels) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (pump, tank, parent, levels, pump_levels) = crate::common::with_ctx(&bounds, None, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("navigation".to_owned())],
@@ -361,6 +385,7 @@ fn navigation_observations_with_levels(
         Ok::<_, filament_exact::Stop>((
             reference(&pump_type, "pump")?,
             reference(&tank_type, "tank")?,
+            reference(&pump_type, "parent")?,
             levels,
             pump_levels,
         ))
@@ -422,6 +447,25 @@ fn navigation_observations_with_levels(
                         FieldValue::Present(Value::Integer(Integer::from(receiver_level))),
                     ),
                     ("levels", FieldValue::Present(pump_levels)),
+                    (
+                        "parent",
+                        if with_home {
+                            FieldValue::Present(Value::Reference(parent.clone()))
+                        } else {
+                            FieldValue::Absent
+                        },
+                    ),
+                ],
+            ),
+            (
+                parent.clone(),
+                vec![
+                    (
+                        "level",
+                        FieldValue::Present(Value::Integer(Integer::from(0))),
+                    ),
+                    ("levels", FieldValue::Present(levels.clone())),
+                    ("parent", FieldValue::Absent),
                 ],
             ),
             (
@@ -2322,7 +2366,7 @@ fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
 #[test]
 fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
     let package = orders_package_with_population_bound(
-        "present(self.home) implies forall(c in M::pumps: c.level < 5)",
+        "present(self.parent) implies (let refs: Sequence<M::Pump>[2, 2] = sequence[value(self.parent), self] in forall(c in refs: c.level < 5))",
         &["Pump", "Tank"],
         2,
     )
@@ -2341,7 +2385,7 @@ fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
     };
     for (with_home, expected_index) in [(true, Some(1)), (false, None)] {
         let observations =
-            navigation_observations_with_levels(&package, &[0, 1, 2, 3], 0, 10, with_home);
+            navigation_observations_with_levels(&package, &[0, 1, 2, 3], 10, 10, with_home);
         let bounds = crate::common::bounds(crate::common::ROOMY);
         let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&clause, &observations, ctx)
