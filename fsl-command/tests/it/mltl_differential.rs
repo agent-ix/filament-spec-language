@@ -201,7 +201,11 @@ fn the_pre_origin_reading_is_one_reading() {
 /// FR-044-AC-10: measure end-to-end incremental cross-check overhead against
 /// the same native FSL request. The prepared route includes the native run,
 /// then TL lowering, preparation and evaluation; the rows are not equal-work
-/// backend comparisons.
+/// backend comparisons. The settled native route evaluates the clause once;
+/// the lowering route builds an `ObservedValuation` by seeking each active
+/// position separately, then evaluates all anchors in one prepared TL batch.
+/// The timing table therefore records the cost of that all-activation
+/// cross-check request, while the opt-in phase profile isolates TL work.
 #[test]
 #[ignore = "manual end-to-end performance evidence"]
 #[trace("FR-044-AC-10")]
