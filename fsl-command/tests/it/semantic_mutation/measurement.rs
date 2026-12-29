@@ -29,6 +29,38 @@ fn emit(report: &CampaignReport<'_>) -> String {
     )
 }
 
+/// Emit one raw baseline observation as an NDJSON row. The measured interval
+/// ends when `emit` has produced the complete report string; construction and
+/// writing of this outer evidence envelope are outside the interval.
+fn emit_baseline_row(
+    rows: usize,
+    path: &str,
+    round: Option<usize>,
+    elapsed: Duration,
+    setup: Duration,
+    report: &str,
+) {
+    let row = serde_json::json!({
+        "schema": "fsl-semantic-mutation-baseline-observation/1",
+        "qualification": "baseline_control_only_no_cpu_column_candidate",
+        "scoring_status": "not_scored_baseline_control",
+        "censor_status": "not_applicable_no_candidate_arm",
+        "rows": rows,
+        "path": path,
+        "round": round,
+        "sample": if round.is_some() { "warm" } else { "cold_or_initial_reference" },
+        "source_setup_wall_ns_separate": setup.as_nanos(),
+        "measured_wall_ns": elapsed.as_nanos(),
+        "measurement_scope": "request value construction through complete Debug report string creation; outer NDJSON serialization and stderr write excluded",
+        "complete_debug_report_utf8": report,
+        "complete_debug_report_bytes": report.len(),
+    });
+    eprintln!(
+        "{}",
+        serde_json::to_string(&row).expect("baseline row serializes")
+    );
+}
+
 #[test]
 #[ignore = "paired, same-host CPU measurement over checked FSL predicates"]
 #[trace("FR-1075-AC-1", "FR-1075-AC-2")]
@@ -91,6 +123,7 @@ fn measure(rows: usize) {
     };
 
     let (first, reference, expected) = observe(1);
+    emit_baseline_row(rows, PATHS[1], None, first, setup, &expected);
     assert_eq!(
         reference.mutants[0].disposition,
         Disposition::Stronger,
@@ -126,6 +159,7 @@ fn measure(rows: usize) {
     for path in [0, 2, 3] {
         let (elapsed, _, output) = observe(path);
         assert_eq!(output, expected, "first {} report", PATHS[path]);
+        emit_baseline_row(rows, PATHS[path], None, elapsed, setup, &output);
         cold[path] = elapsed;
     }
     for round in 0..PAIRS {
@@ -137,6 +171,7 @@ fn measure(rows: usize) {
                 "paired round {round}, {} report",
                 PATHS[path]
             );
+            emit_baseline_row(rows, PATHS[path], Some(round), elapsed, setup, &output);
             warm[path][round] = elapsed;
         }
     }
