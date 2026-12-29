@@ -1751,7 +1751,7 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
         ),
         (
             "MatchesParent",
-            "self.home.level > 0 implies self.home.level = self.home.pump.home.level + 1",
+            "self.home.level > 0 implies self.home.pump.home.level < self.home.level",
         ),
     ] {
         let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
