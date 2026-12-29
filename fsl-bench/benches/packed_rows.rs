@@ -100,19 +100,8 @@ fn production(c: &mut Criterion) {
                 shared_chunk_tree(rows).1,
             )
         });
-        let candidate_minima = representation_sizes.map(|(count, dense, sparse, tree)| {
-            [
-                ("dense-assigned-id dictionary", dense),
-                ("sparse full-key arena", sparse),
-                ("exact shared chunk tree", tree),
-            ]
-            .into_iter()
-            .min_by_key(|(_, bytes)| *bytes)
-            .map(|(name, bytes)| (count, name, bytes))
-            .expect("the representation set is nonempty")
-        });
         eprintln!(
-            "packed row representation estimates {label}: states,dense_assigned_id_dictionary_bytes,sparse_full_key_arena_bytes,exact_chunk_tree_bytes={representation_sizes:?}, candidate_minimum_estimated_resident_bytes={candidate_minima:?}, production_representation=sparse_full_key_arena, direct_checked_rank_bitmap_minimum_bytes={direct_rank_bitmap_bytes:?}"
+            "packed row comparison models {label}: states,dense_assigned_id_dictionary_model_bytes,sparse_full_key_arena_resident_estimate_bytes,exact_chunk_tree_model_bytes={representation_sizes:?}; candidate size models are diagnostic only, not selection inputs; implemented_representation=sparse_full_key_arena, direct_checked_rank_bitmap_minimum_bytes={direct_rank_bitmap_bytes:?}"
         );
         let pack_scratch_bound = row_bytes;
         let retained = [1_usize, 100, 1_000].map(|states| {
