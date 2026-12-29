@@ -248,6 +248,27 @@ impl JitClauseObserver<'_> {
     ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
         fsl_eval::value::expression_locus(self.package, location)
     }
+    fn runtime_source_occurrence(
+        &self,
+        location: &ExpressionLocation,
+    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        let graph = self.package.checked();
+        let at = graph.occurrences().at(location);
+        let occurrence = at
+            .iter()
+            .find(|(key, _)| {
+                graph
+                    .semantic_graph()
+                    .node(key)
+                    .and_then(|node| node.application())
+                    .is_some()
+            })
+            .or_else(|| at.first())?;
+        Some(filament_semantic_value::provenance::OccurrenceKey::new(
+            occurrence.0.clone(),
+            occurrence.1.clone(),
+        ))
+    }
 
     fn copy(value: &Value, exec: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
         value.checked_copy(exec.bounds(), exec.builder())
@@ -564,7 +585,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         };
         let source_origin = self.source_origin(source);
         let source_occurrence = if self.local_sources.contains_key(source) {
-            self.occurrence(source)
+            self.runtime_source_occurrence(source)
         } else {
             self.sequence_sources
                 .get(source_origin)
