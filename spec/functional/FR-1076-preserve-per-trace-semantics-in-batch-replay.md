@@ -63,6 +63,20 @@ clock bindings because every word uses the same Boolean reduction. A
 comparison publishes only after every reply agrees with its native result.
 Native evidence and ledger publication remain under the replay owner.
 
+For an offline non-proof CPU batch, prepare one temporal plan for rows with
+the same checked revision, monitor, temporal profile, clock configuration,
+and discrete trace extent. The immutable plan may be shared by those rows;
+each row has its own execution stream, state, progress, native result slot,
+and settlement. A different extent or any unequal group-key member starts a
+different group. The group key never grants evidence or proof authority.
+Correction-chain edges remain dependencies between individual rows and are
+settled only from the direct predecessor's authoritative ledger. Bound the
+number of workers and retain each result at its input ordinal. Include source
+reading, validation, sorting, progression, evidence, and serialization in
+the complete-result cost. If a row cannot enter the prepared route, preserve
+its existing native fallback result and account for that work in the same
+candidate measurement.
+
 ## Dependencies
 
 [FR-522](./FR-522-bind-a-temporal-trace-to-the-checked-clause-s-profile-and-clock-and-report-the-authenticated-clock.md)
@@ -81,3 +95,5 @@ admission, cancellation and whole-result dispatch for the comparison.
 | FR-1076-AC-1 | A mixed corpus contains an inclusive endpoint, two equal-timestamp events whose canonical order matters, an unknown valuation, and an open trace followed by its admitted closure. Batch permutation and different lane widths preserve reference results and evidence after ordering by corpus ordinal. | Test |
 | FR-1076-AC-2 | An admitted late-data correction and its predecessor have separately replayable results. Scheduling a successor before its predecessor cannot establish it until the authoritative predecessor exists, and reproduces the original predecessor refusal when that authority is absent. Late data excluded by the cutoff retains the same omitted positions and late-list evidence. A mismatched clock parameter produces the same typed admission refusal as reference evaluation. | Test |
 | FR-1076-AC-3 | A protocol trace with a stale first step and a malformed later step declines the item with the later shape diagnostic before replay. A shape-valid trace with the stale first step declines at its original position. A legal bare nonterminal trace settles replay success for that supplied prefix. An interrupted replay or truncated device result retains the existing incomplete or operational failure disposition without a witness. | Test |
+| FR-1076-AC-4 | Compatible non-proof temporal rows share one immutable prepared plan only when checked revision, monitor, profile, clock configuration, and trace extent agree and the selected corpus/worker width meets the throughput qualification. Different extents or key members use separate plans or the native fallback. Every row retains its own state, progress, evidence settlement, correction authority and ordinal result slot; changing input order or worker width preserves exact native outputs, first witnesses, resource stops and proof strength. | Test |
+| FR-1076-AC-5 | A prepared-plan batch rejects malformed, duplicated, missing or disagreeing row results before publication. The 32-position probe keeps its existing eligibility and capture rules; ambiguous, missing, open, uncertain, corrected or otherwise ineligible rows do not enter it. Probe rows remain in original corpus order and a failed device comparison cannot alter native settlement. | Test |

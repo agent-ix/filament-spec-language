@@ -311,7 +311,7 @@ fn timestamped(request: &mut Value) -> &mut Value {
     &mut request["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"]
 }
 
-#[trace("FR-1076-AC-1", "FR-1076-AC-2")]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-4")]
 #[test]
 #[ignore = "paired end-to-end native corpus timing"]
 fn paired_native_temporal_corpus_replay() {
@@ -322,7 +322,7 @@ fn paired_native_temporal_corpus_replay() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     setup(dir);
-    let paths: Vec<_> = (0..16)
+    let paths: Vec<_> = (0..259)
         .map(|index| {
             let mut selected = request([0, 1, 2, 3][index % 4]);
             let observations = selected["request"]["clause"]["selection"]["temporal"]["trace"]
@@ -342,44 +342,23 @@ fn paired_native_temporal_corpus_replay() {
         std::thread::available_parallelism(), cfg!(debug_assertions));
     eprintln!("temporal warm timings include request and source reads, native admission/check/replay, complete evidence and canonical bytes; immutable fixture creation, comparisons and extra baseline ledger extraction are outside timing");
 
-    for count in [4, 16] {
+    for count in [4, 259] {
         let paths = &paths[..count];
         let serial = || {
             let start = Instant::now();
             let output = paths
                 .iter()
-                .map(|path| {
-                    let result =
-                        command::run(&mut RunRequest::new(path, &mut crate::negotiation::Fr290))
-                            .unwrap();
-                    let bytes = fsl_command::outcome_format::outcome_document_bytes(
-                        &result.outcome.unwrap(),
-                    )
-                    .unwrap();
-                    (result.exit_code, bytes)
-                })
+                .map(|path| ordinary_publication(path))
                 .collect::<Vec<_>>();
             (output, start.elapsed().as_micros())
         };
         let (expected, first_us) = serial();
-        let ledgers: Vec<_> = expected
-            .iter()
-            .map(|(_, document)| {
-                let native: Value = serde_json::from_slice(document).unwrap();
-                fsl_foundation::canonical_json::encode_value(&native["items"][0]["evidence_ledger"])
-                    .unwrap()
-            })
-            .collect();
         let assert_equal = |rows: &[command::corpus_replay::CorpusResult],
-                            native: &[(u8, Vec<u8>)]| {
+                            native: &[CorpusPublication]| {
             assert_eq!(rows.len(), native.len());
-            for (index, (row, (exit_code, bytes))) in rows.iter().zip(native).enumerate() {
+            for (index, (row, expected_publication)) in rows.iter().zip(native).enumerate() {
                 assert_eq!(row.ordinal, index as u64);
-                let publication = output(row);
-                assert_eq!(publication.exit_code, *exit_code);
-                assert_eq!(publication.outcome, *bytes);
-                assert!(publication.diagnostic.is_none());
-                assert_eq!(publication.ledger.as_ref(), Some(&ledgers[index]));
+                assert_eq!(output(row), expected_publication);
             }
         };
         let input_bytes = std::fs::metadata(dir.join("seen.native")).unwrap().len() * count as u64
@@ -387,12 +366,19 @@ fn paired_native_temporal_corpus_replay() {
                 .iter()
                 .map(|path| std::fs::metadata(path).unwrap().len())
                 .sum::<u64>();
-        let output_bytes = expected.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
-        let ledger_bytes = ledgers.iter().map(Vec::len).sum::<usize>();
+        let output_bytes = expected.iter().map(|row| row.outcome.len()).sum::<usize>();
+        let ledger_bytes = expected
+            .iter()
+            .map(|row| row.ledger.as_ref().map_or(0, Vec::len))
+            .sum::<usize>();
         eprintln!("temporal rows={count} events={} length_distribution=2..5_uniform input_bytes={input_bytes} document_bytes={output_bytes} ledger_sidecars_bytes={ledger_bytes} first_serial_us={first_us}", count * 7 / 2);
 
         for width in [1, 2, 4] {
-            let limits = corpus_limits(width);
+            let mut limits = corpus_limits(width);
+            limits.rows = count;
+            limits.input_bytes = 512 * 1024;
+            limits.result_bytes = count * 64 * 1024;
+            limits.wave_rows = NonZeroUsize::new(count).unwrap();
             let batch = || {
                 let start = Instant::now();
                 let rows = paths
@@ -440,7 +426,7 @@ fn paired_native_temporal_corpus_replay() {
                 sorted.sort_unstable();
                 sorted[PAIRS / 2]
             };
-            eprintln!("temporal rows={count} width={width} wave_rows={} input_cap={} row_output_cap={} first_batch_us={first_batch_us} first_capture_us={first_capture_us} serial_median_us={} batch_median_us={} capture_median_us={} dispatch_and_output_median_us={} (serial,batch,capture)_us={samples:?}",
+            eprintln!("temporal rows={count} width={width} wave_rows={} input_cap={} row_output_cap={} first_batch_us={first_batch_us} first_capture_us={first_capture_us} serial_median_us={} batch_median_us={} capture_median_us={} dispatch_and_output_median_us={}",
                 limits.wave_rows, limits.input_bytes, limits.row_result_bytes,
                 median(|row| row.0), median(|row| row.1), median(|row| row.2), median(|row| row.1 - row.2));
         }
@@ -449,6 +435,89 @@ fn paired_native_temporal_corpus_replay() {
         if let Some(peak) = status.lines().find(|line| line.starts_with("VmHWM:")) {
             eprintln!("temporal whole benchmark process {peak}");
         }
+    }
+}
+
+#[trace("FR-1076-AC-4")]
+#[test]
+#[ignore = "paired long homogeneous native corpus timing"]
+fn paired_long_homogeneous_temporal_corpus_replay() {
+    use std::time::Instant;
+
+    const PAIRS: usize = 11;
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let paths: Vec<_> = (0..259)
+        .map(|index| {
+            let mut selected = request(2);
+            let observations = timestamped(&mut selected)["observations"]
+                .as_array_mut()
+                .unwrap();
+            for stamp in 5..35 {
+                observations.push(json!({
+                    "position": {"sample": {"level": {"integer": "0"}}},
+                    "stamp": stamp
+                }));
+            }
+            write(dir, &format!("homogeneous-{index}.json"), &selected)
+        })
+        .collect();
+    let serial = || {
+        let start = Instant::now();
+        let publications = paths
+            .iter()
+            .map(|path| ordinary_publication(path))
+            .collect::<Vec<_>>();
+        (publications, start.elapsed().as_micros())
+    };
+    let expected = serial().0;
+    for width in [1, 2, 4] {
+        let mut limits = corpus_limits(width);
+        limits.rows = paths.len();
+        limits.input_bytes = 512 * 1024;
+        limits.result_bytes = paths.len() * 64 * 1024;
+        limits.wave_rows = NonZeroUsize::new(paths.len()).unwrap();
+        let batch = || {
+            let start = Instant::now();
+            let rows = paths
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, path)| prepared_corpus_row(path, index as u64, None, None))
+                .collect();
+            let capture = start.elapsed().as_micros();
+            let rows = replay_temporal_corpus(rows, &limits, &Cancel::new()).unwrap();
+            (rows, start.elapsed().as_micros(), capture)
+        };
+        let check = |actual: &[command::corpus_replay::CorpusResult]| {
+            assert_eq!(actual.len(), expected.len());
+            for (ordinal, (row, want)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(row.ordinal, ordinal as u64);
+                assert_eq!(output(row), want, "homogeneous row {ordinal}");
+            }
+        };
+        let (primed, _, _) = batch();
+        check(&primed);
+        let mut samples = Vec::with_capacity(PAIRS);
+        for pair in 0..PAIRS {
+            let ((native, serial_us), (actual, batch_us, capture_us)) = if pair % 2 == 0 {
+                (serial(), batch())
+            } else {
+                let batch = batch();
+                (serial(), batch)
+            };
+            assert_eq!(native, expected);
+            check(&actual);
+            samples.push((serial_us, batch_us, capture_us));
+        }
+        let median = |column: fn(&(u128, u128, u128)) -> u128| {
+            let mut sorted: Vec<_> = samples.iter().map(column).collect();
+            sorted.sort_unstable();
+            sorted[PAIRS / 2]
+        };
+        eprintln!("homogeneous_temporal rows=259 positions=32 width={width} pairs={PAIRS} serial_median_us={} batch_median_us={} capture_median_us={}",
+            median(|row| row.0), median(|row| row.1), median(|row| row.2));
     }
 }
 

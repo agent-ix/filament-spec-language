@@ -250,6 +250,10 @@ pub(in crate::command) struct PreparedDeadline {
 }
 
 impl PreparedDeadline {
+    pub(in crate::command) fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
+
     /// A supervised proof borrows a cancellation handle whose authoritative
     /// deadline is maintained by the worker. Sample FSL checkpoints on the
     /// same intake epoch without starting a second deadline thread.
