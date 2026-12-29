@@ -1775,7 +1775,6 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        let layout = &candidate.model.layout;
         let post_bytes = candidate
             .post_state
             .as_ref()
@@ -1814,7 +1813,15 @@ impl ModelSystem<'_> {
         let mut fields = Vec::new();
         fields
             .try_reserve_exact(candidate.writes.len())
-            .map_err(|_| allocation())?;
+            .map_err(|_| {
+                ExpansionFailure::allocation(candidate.writes.len().saturating_mul(
+                    std::mem::size_of::<(
+                        &DeclarationKey,
+                        &str,
+                        &fsl_semantics::model::state::StateField,
+                    )>(),
+                ))
+            })?;
         for write in &candidate.writes {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
@@ -1864,7 +1871,14 @@ impl ModelSystem<'_> {
         let mut writes = Vec::new();
         writes
             .try_reserve_exact(candidate.writes.len())
-            .map_err(|_| allocation())?;
+            .map_err(|_| {
+                ExpansionFailure::allocation(
+                    candidate
+                        .writes
+                        .len()
+                        .saturating_mul(std::mem::size_of::<NativeCandidateOriginWrite>()),
+                )
+            })?;
         for write in &candidate.writes {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
