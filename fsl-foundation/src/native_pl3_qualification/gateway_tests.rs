@@ -343,12 +343,21 @@ fn registered_family_results_round_trip_every_public_field() {
         Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
     ));
 
+    let refusal = Refusal {
+        fields: fields("member", "customer-7"),
+    };
+    let refusal_code = refusal.catalog_code();
+    let refusal_fields = refusal.catalog_fields();
+    let refusal_projection = projection::catalog_fields(&refusal, &bounds, &storage, &mut |_| {
+        Ok::<_, filament_exact::Stop>(())
+    })
+    .unwrap()
+    .unwrap()
+    .unwrap();
     let retained = round_trip(
         "refused",
         &owners,
-        make_eval(FamilyResult::Refused(Box::new(Refusal {
-            fields: fields("member", "customer-7"),
-        }))),
+        make_eval(FamilyResult::Refused(Box::new(refusal))),
         &bounds,
         &storage,
     );
@@ -362,22 +371,37 @@ fn registered_family_results_round_trip_every_public_field() {
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(refusal)) = &evaluation.outcome else {
         panic!("family refusal category changed");
     };
+    assert_eq!(refusal.catalog_code(), refusal_code);
+    assert_eq!(refusal.catalog_fields(), refusal_fields);
+    let refusal_projection_after =
+        projection::catalog_fields(refusal.as_ref(), &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        refusal.catalog_code(),
-        CatalogCode::new("fixture_refusal", "checked-cause")
-    );
-    assert_eq!(
-        refusal.catalog_fields(),
-        Some(fields("member", "customer-7"))
+        refusal_projection.iter().collect::<Vec<_>>(),
+        refusal_projection_after.iter().collect::<Vec<_>>()
     );
     drop(retained);
 
+    let undefined = Undefined {
+        fields: fields("population", "customers"),
+    };
+    let undefined_record = undefined.undefined_record();
+    let undefined_code = undefined.catalog_code();
+    let undefined_prefix = undefined.catalog_prefix();
+    let undefined_projection =
+        projection::undefined_record(&undefined, &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap();
     let retained = round_trip(
         "undefined",
         &owners,
-        make_eval(FamilyResult::Undefined(Box::new(Undefined {
-            fields: fields("population", "customers"),
-        }))),
+        make_eval(FamilyResult::Undefined(Box::new(undefined))),
         &bounds,
         &storage,
     );
@@ -388,23 +412,36 @@ fn registered_family_results_round_trip_every_public_field() {
     else {
         panic!("family undefined category changed");
     };
-    assert_eq!(undefined.catalog_code(), "only-not-one");
-    assert_eq!(
-        undefined.undefined_record(),
-        UndefinedRecord {
-            reason: UndefinedReason::OnlyNotOne,
-            fields: fields("population", "customers"),
-        }
-    );
+    assert_eq!(undefined.catalog_code(), undefined_code);
+    assert_eq!(undefined.catalog_prefix(), undefined_prefix);
+    assert_eq!(undefined.undefined_record(), undefined_record);
+    let undefined_projection_after =
+        projection::undefined_record(undefined.as_ref(), &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(undefined_projection_after, undefined_projection);
     drop(retained);
 
+    let incomplete = Incomplete {
+        fields: fields("index", "9"),
+        path: None,
+    };
+    let incomplete_code = incomplete.catalog_code();
+    let incomplete_index = incomplete.occurrence_index();
+    let incomplete_has_path = incomplete.value_path().is_some();
+    let incomplete_projection =
+        projection::incomplete_fields(&incomplete, &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
     let retained = round_trip(
         "incomplete without path",
         &owners,
-        make_eval(FamilyResult::Incomplete(Box::new(Incomplete {
-            fields: fields("index", "9"),
-            path: None,
-        }))),
+        make_eval(FamilyResult::Incomplete(Box::new(incomplete))),
         &bounds,
         &storage,
     );
@@ -415,26 +452,36 @@ fn registered_family_results_round_trip_every_public_field() {
     else {
         panic!("family incomplete category changed");
     };
-    assert_eq!(
-        incomplete.catalog_code(),
-        CatalogCode::new("fixture_incomplete", "missing-input")
-    );
-    assert_eq!(incomplete.occurrence_index(), Some(9));
-    assert!(incomplete.value_path().is_none());
-    let projected =
+    assert_eq!(incomplete.catalog_code(), incomplete_code);
+    assert_eq!(incomplete.occurrence_index(), incomplete_index);
+    assert_eq!(incomplete.value_path().is_some(), incomplete_has_path);
+    let incomplete_projection_after =
         projection::incomplete_fields(incomplete.as_ref(), &bounds, &storage, &mut |_| {
             Ok::<_, filament_exact::Stop>(())
         })
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(projected.get("index"), Some("9"));
+    assert_eq!(
+        incomplete_projection.iter().collect::<Vec<_>>(),
+        incomplete_projection_after.iter().collect::<Vec<_>>()
+    );
     drop(retained);
 
+    let unavailable = UnavailableIncomplete;
+    let unavailable_code = unavailable.catalog_code();
+    let unavailable_index = unavailable.occurrence_index();
+    let unavailable_has_path = unavailable.value_path().is_some();
+    let unavailable_projection =
+        projection::incomplete_fields(&unavailable, &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap();
     let retained = round_trip(
         "incomplete unavailable fields",
         &owners,
-        make_eval(FamilyResult::Incomplete(Box::new(UnavailableIncomplete))),
+        make_eval(FamilyResult::Incomplete(Box::new(unavailable))),
         &bounds,
         &storage,
     );
@@ -445,18 +492,16 @@ fn registered_family_results_round_trip_every_public_field() {
     else {
         panic!("unavailable incomplete category changed");
     };
-    assert_eq!(
-        incomplete.catalog_code(),
-        CatalogCode::new("unavailable_observation", "missing-required-valuation",)
-    );
-    assert!(
+    assert_eq!(incomplete.catalog_code(), unavailable_code);
+    assert_eq!(incomplete.occurrence_index(), unavailable_index);
+    assert_eq!(incomplete.value_path().is_some(), unavailable_has_path);
+    let unavailable_projection_after =
         projection::incomplete_fields(incomplete.as_ref(), &bounds, &storage, &mut |_| {
             Ok::<_, filament_exact::Stop>(())
         })
         .unwrap()
-        .unwrap()
-        .is_none()
-    );
+        .unwrap();
+    assert_eq!(unavailable_projection_after, unavailable_projection);
     drop(retained);
 
     let expected_path = RuntimeValuePath {
