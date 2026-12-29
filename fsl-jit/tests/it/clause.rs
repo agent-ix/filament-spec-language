@@ -2318,6 +2318,73 @@ fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
         .any(|step| matches!(step, fsl_eval::value::ValuePathStep::Index(0))));
 }
 
+#[trace("FR-560-AC-7", "FR-265-AC-3")]
+#[test]
+fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
+    let package = orders_package_with_population_bound(
+        "present(self.home) implies forall(c in M::pumps: c.level < 5)",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the report clause prepares");
+    let limits = fsl_eval::execution::CallLimits {
+        session: filament_eval::SessionLimits::default(),
+    };
+    for (with_home, expected_index) in [(true, Some(1)), (false, None)] {
+        let observations =
+            navigation_observations_with_levels(&package, &[0, 1, 2, 3], 0, 10, with_home);
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&clause, &observations, ctx)
+        })
+        .expect("the interpreter returns its complete report");
+        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(&clause, &observations, &limits, ctx, bounds.cancel())
+        })
+        .expect("the JIT returns its complete report");
+        assert_eq!(actual.completed_boolean(), expected.completed_boolean());
+        assert_eq!(actual.reads().len(), expected.reads().len());
+        for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+            assert_eq!(actual.location, expected.location);
+            match (&actual.path, &expected.path) {
+                (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+                (None, None) => {}
+                _ => panic!("reference GuardedAll read paths differ"),
+            }
+        }
+        let (actual_basis, actual_witness) = derive_clause_basis(&package, &clause, &mut actual);
+        let (expected_basis, expected_witness) =
+            derive_clause_basis(&package, &clause, &mut expected);
+        assert_eq!(actual_basis, expected_basis);
+        match (actual_witness, expected_witness, expected_index) {
+            (Some(actual), Some(expected), Some(index)) => {
+                assert_witness_records_match(&actual, &expected);
+                assert_eq!(actual.index, Some(index));
+                assert!(matches!(
+                    actual.deciding_element,
+                    fsl_replay_base::result::DecidingElement::Value(Value::Reference(_))
+                ));
+            }
+            (None, None, None) => {
+                assert_eq!(
+                    actual_basis,
+                    fsl_replay_base::proof_result::SettlementBasis::ClosedScope
+                );
+            }
+            _ => panic!("reference GuardedAll witness presence differs"),
+        }
+    }
+}
+
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
 fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_paths() {
