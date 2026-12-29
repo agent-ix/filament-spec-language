@@ -1135,7 +1135,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
                 }
                 staged.push((request_bytes, expected.clone()));
             }
-            Ok(staged)
+            Ok::<_, fsl_plan::aot::NativeCallWireError>(staged)
         },
     )
     .expect("package-only runtime binds the admitted callable")
