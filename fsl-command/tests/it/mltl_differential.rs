@@ -8,6 +8,7 @@
 use crate::command_harness::run_file;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::time::Instant;
 
 /// The record of a lowering as its wire value.
 fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value {
@@ -197,6 +198,47 @@ fn the_pre_origin_reading_is_one_reading() {
             value["tl_lowering"]["cross_evaluation"]["agree"], true,
             "{body}"
         );
+    }
+}
+
+/// FR-044-AC-10: compare cold and warm FSL command runs for the native route and prepared TL route.
+#[test]
+#[ignore = "manual end-to-end performance evidence"]
+#[trace("FR-044-AC-10")]
+fn native_and_prepared_temporal_end_to_end_scaling() {
+    let body = "eventually[0,8] holds(c.level = 1)";
+    eprintln!("route,word,cold_ms,warm_median_ms");
+    for length in [32, 128, 512] {
+        let values = (0..length)
+            .map(|index| if index % 11 == 0 { 1 } else { 0 })
+            .collect::<Vec<_>>();
+        for lowering in [false, true] {
+            let mut elapsed = Vec::with_capacity(5);
+            for _ in 0..5 {
+                let start = Instant::now();
+                let (code, output) = run(body, &values, lowering);
+                elapsed.push(start.elapsed());
+                assert_eq!(code, 0, "length={length} lowering={lowering}: {output}");
+                if lowering {
+                    assert_eq!(
+                        output["tl_lowering"]["cross_evaluation"]["agree"], true,
+                        "prepared TL output agrees with native FSL at length={length}"
+                    );
+                }
+            }
+            elapsed.sort_unstable();
+            eprintln!(
+                "{}, {}, {}, {}",
+                if lowering {
+                    "prepared-tl"
+                } else {
+                    "native-fsl"
+                },
+                length,
+                elapsed[0].as_millis(),
+                elapsed[elapsed.len() / 2].as_millis(),
+            );
+        }
     }
 }
 
