@@ -37,6 +37,8 @@ mod finite_hyper_proof_certification;
 mod fixture_ids;
 mod fr114_process_attempt;
 mod fr400_clause_claims;
+#[path = "graph_world.rs"]
+mod graph_world;
 mod hyper;
 mod hyper_identity_limit;
 mod hyper_projected;
@@ -46,12 +48,6 @@ mod hyper_support;
 mod hyper_world;
 #[path = "../support/letters.rs"]
 mod letters;
-#[allow(
-    dead_code,
-    reason = "shared fixture support spans split integration test binaries"
-)]
-#[path = "../support/route.rs"]
-mod route;
 mod litmus;
 #[allow(
     dead_code,
@@ -61,6 +57,7 @@ mod model_intake_support;
 mod model_settle_support;
 mod model_world;
 mod native_join_replay_limits;
+mod native_model_oracle;
 mod observation_mapping;
 mod plan;
 mod plan_search;
@@ -88,6 +85,12 @@ mod refinement_fixture;
 mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
+#[path = "../support/route.rs"]
+mod route;
 mod route_parity;
 mod shared_world_contract;
 mod stack_safe_analysis_request;
@@ -96,6 +99,10 @@ mod stack_safe_recording;
 mod stack_safe_statistical;
 mod stack_safe_support;
 mod stack_safe_window;
+#[path = "../support/state_space_catalogue.rs"]
+mod state_space_catalogue;
+#[path = "../support/state_space_oracle.rs"]
+mod state_space_oracle_support;
 mod statistical_witness_replay;
 mod statistical_witness_support;
 #[path = "../support/timed_world.rs"]
@@ -104,4 +111,3 @@ mod timed_world;
 mod units;
 mod value_validity;
 mod value_validity_support;
-

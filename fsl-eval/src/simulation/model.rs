@@ -55,8 +55,21 @@ pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
 mod input;
+mod native_expansion;
 mod native_export;
 pub mod native_ir;
+pub use native_expansion::{
+    NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeExpansionCandidate,
+    NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeExpansionPageState, NativeExpansionPageVisitor, NativeExpansionParent,
+    NativeExpansionProviderStop, NativeExpansionRangeError, NativeExpansionRangeSession,
+    NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,
+    NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
+    NativeExpansionVisitor, NativeParentFindings, NativeParentPreflight,
+    NativeParentPreflightResult, NativeTransitionDescriptor, NativeTransitionKeyError,
+    NativeTransitionKeyOutcome,
+};
 mod nested_shape;
 mod plan_native;
 mod prepared_walk;
@@ -1712,9 +1725,171 @@ impl std::ops::Deref for AdmittedModel {
     }
 }
 
+/// The CPU-compiled provider for one completely admitted finite model.
+///
+/// The provider owns candidate enumeration and packed writes. It does not own
+/// EN-1 admission, seen-set arbitration, accounting, frontier settlement, or
+/// replay. Implementations must return provider failures separately from
+/// semantic expansion stops.
+pub trait NativeSuccessorKernel: Send + Sync {
+    /// Evaluate the model's ordered state invariants for one packed parent,
+    /// before any operation candidate is enumerated.
+    fn invariant_outcomes<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<NativeParentFindings<'a>, NativeExpansionError>> {
+        None
+    }
+
+    /// Conservative output and scratch bounds for invariant materialization.
+    /// The caller checks these before requesting the allocated outcome vector.
+    fn invariant_outcome_bounds(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// Visit accepted packed successors in one parent's canonical order.
+    /// The visitor completes before the provider evaluates a later candidate.
+    /// `None` means the provider has no live streaming capability.
+    fn expand_live(
+        &self,
+        _system: &ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &mut EvalContext<'_>,
+        _visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        None
+    }
+
+    /// Start a retained candidate walk for one packed parent. The returned
+    /// cursor owns the provider traversal state and the exclusive route
+    /// context borrow, so each call to `next_candidate` continues without
+    /// replaying or recharging earlier rows.
+    fn candidate_cursor<'a>(
+        &'a self,
+        _system: &'a ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &'a mut EvalContext<'_>,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        None
+    }
+
+    /// Start a retained candidate walk with an optional checked phase observer.
+    /// The observer sees each precondition or postcondition row immediately
+    /// before CPU evaluation; CPU enumeration, charging, frame writes, and
+    /// semantic disposition remain authoritative.
+    fn candidate_cursor_with_observer<'a>(
+        &'a self,
+        _system: &'a ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &'a mut EvalContext<'_>,
+        _parent_ordinal: native_ir::NativeParentOrdinal,
+        _global_base: native_ir::NativeRowOrdinal,
+        _observer: &'a mut dyn native_ir::NativeCandidatePhaseObserver,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        None
+    }
+
+    /// Whether this provider implements the retained candidate cursor.
+    /// Providers that only implement the synchronous visitor keep their
+    /// existing `None` capability result for range APIs.
+    fn supports_candidate_cursor(&self) -> bool {
+        false
+    }
+}
+
+/// Retained CPU-owned cursor over one parent's canonical charged candidate
+/// stream. The cursor stops at semantic/provider failures with their original
+/// local ordinal; callers may request the next row repeatedly without
+/// restarting enumeration.
+pub trait NativeCandidateCursor {
+    /// Advance the retained walk by at most one charged event.
+    fn next_candidate(&mut self) -> Result<Option<NativeExpansionCandidate>, NativeExpansionError>;
+
+    /// Advance only when the provider's conservative preflight bounds fit.
+    /// A pause must not change ordinal, charge, odometer, or frame state.
+    fn advance_bounded(
+        &mut self,
+        allowance: NativeCandidateAdvanceAllowance,
+    ) -> Result<NativeCandidateAdvance, NativeExpansionError>;
+}
+
+/// Safe compiler boundary for the complete checked native-model profile.
+pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
+    /// Compile the admitted finite model under the caller's preparation meter.
+    fn compile(
+        &self,
+        ir: native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
+}
+
+/// Caller-owned work and code-output accounting for native preparation.
+pub trait NativeKernelPreparationMeter {
+    /// Charge one bounded preparation visit.
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
+
+    /// Charge exact executable-code bytes before retaining them.
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
+}
+
+/// Preparation reached a caller-owned bound or cancellation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeKernelPreparationStopped;
+
+/// Native provider compilation failure, distinct from a preparation stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeKernelCompileError {
+    /// The host execution target could not be initialized.
+    Target,
+    /// The complete admitted IR could not be represented consistently.
+    MalformedIr,
+    /// The provider backend could not declare, define, or finalize code.
+    Backend,
+    /// Caller-owned preparation limits stopped compilation.
+    PreparationStopped,
+}
+
+/// Failure while exporting and compiling the exact model owned by one system.
+#[derive(Debug)]
+pub enum NativeModelPreparationError {
+    /// No native compiler was injected into the admitted model input.
+    CompilerUnavailable,
+    /// A native provider was already installed on this system.
+    AlreadyPrepared,
+    /// The checked model export stopped or refused with its exact typed cause.
+    Export(native_ir::NativeIrExportError<NativeKernelPreparationStopped>),
+    /// The admitted IR could not be compiled by the selected provider.
+    Compile(NativeKernelCompileError),
+}
+
+/// One native expansion's candidate meter, backed by the reference walk's
+/// exact dispatch and cancellation accounting.
+pub struct NativeCandidateMeter {
+    inner: walk::CandidateCount,
+}
+
+impl NativeCandidateMeter {
+    /// Charge one invocation or frame candidate through the original route
+    /// counter and cancellation handle.
+    pub fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        self.inner.charge(ctx)
+    }
+
+    /// Candidate positions charged in this expansion so far.
+    #[must_use]
+    pub const fn used(&self) -> u64 {
+        self.inner.used()
+    }
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
+    /// Optional compiled successor provider installed after complete model
+    /// admission. EN-1 remains the owner of all search and replay state.
+    native_successors: std::sync::OnceLock<Arc<dyn NativeSuccessorKernel>>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -2650,6 +2825,193 @@ impl<'a> ModelSystem<'a> {
         Self::over(request, selections, None, ctx)
     }
 
+    /// Install one completely prepared native successor provider. A model
+    /// system cannot change providers after its first installation.
+    fn install_native_successors(
+        &self,
+        kernel: Arc<dyn NativeSuccessorKernel>,
+    ) -> Result<(), Arc<dyn NativeSuccessorKernel>> {
+        self.native_successors.set(kernel)
+    }
+
+    /// Export and compile this exact admitted model, then install its provider
+    /// atomically. The caller supplies the request's preparation meter.
+    pub fn prepare_native_successors(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<bool, NativeModelPreparationError> {
+        let Some(compiler) = self.input.native_kernel_compiler() else {
+            return Err(NativeModelPreparationError::CompilerUnavailable);
+        };
+        let ir = self
+            .native_model_ir(ctx, &mut || meter.visit())
+            .map_err(NativeModelPreparationError::Export)?;
+        let Some(ir) = ir else {
+            return Ok(false);
+        };
+        let kernel = compiler
+            .compile(ir, meter)
+            .map_err(NativeModelPreparationError::Compile)?;
+        self.install_native_successors(kernel)
+            .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
+        Ok(true)
+    }
+
+    /// Visit a prepared provider's packed successors directly. EN-1 callers
+    /// remain responsible for candidate charging, settlement, and replay.
+    pub fn native_expand_live(
+        &self,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        self.native_successors
+            .get()?
+            .expand_live(self, parent, ctx, visit)
+    }
+
+    /// Start a retained native candidate walk for one parent. The cursor
+    /// holds `ctx` exclusively until it is dropped, preserving one route's
+    /// exact charging and cancellation state across calls.
+    /// Invariant outcomes remain a separate prelude through
+    /// [`ModelSystem::native_invariant_outcomes`].
+    pub fn native_expansion_cursor<'cursor>(
+        &'cursor self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'cursor mut EvalContext<'_>,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let provider = self
+            .native_successors
+            .get()?
+            .candidate_cursor(self, parent, ctx)?;
+        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
+    }
+
+    /// Start a retained ordered expansion session with a bounded phase hook.
+    /// Each supported phase callback contains exactly one row and runs before
+    /// the corresponding CPU evaluator. A successful hook result is compared
+    /// with that CPU result before the cursor yields its candidate.
+    ///
+    /// Frame membership and field-value generation remain CPU-owned. The hook
+    /// currently covers precondition and postcondition clause evaluation only.
+    pub fn native_expansion_cursor_with_observer<'cursor>(
+        &'cursor self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'cursor mut EvalContext<'_>,
+        observer: &'cursor mut dyn native_ir::NativeCandidatePhaseObserver,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let provider = self
+            .native_successors
+            .get()?
+            .candidate_cursor_with_observer(
+                self,
+                parent,
+                ctx,
+                parent_ordinal,
+                global_base,
+                observer,
+            )?;
+        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
+    }
+
+    /// Evaluate ordered invariants through the installed compiled provider.
+    pub fn native_invariant_outcomes(
+        &self,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<NativeParentFindings<'_>, NativeExpansionError>> {
+        self.native_successors
+            .get()?
+            .invariant_outcomes(self, parent, ctx)
+    }
+
+    /// Preflight and materialize ordered invariant outcomes before opening a
+    /// candidate session. The provider bound is checked before its outcome
+    /// vector is allocated; the resulting token must be consumed by the
+    /// matching parent session.
+    pub fn native_parent_preflight(
+        &self,
+        parent_ordinal: NativeParentOrdinal,
+        global_base: NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        max_output_bytes: u64,
+        max_scratch_bytes: u64,
+    ) -> Option<Result<NativeParentPreflightResult, NativeExpansionRangeStop>> {
+        let kernel = self.native_successors.get()?;
+        let (required_output_bytes, required_scratch_bytes) = kernel.invariant_outcome_bounds()?;
+        if required_output_bytes > max_output_bytes || required_scratch_bytes > max_scratch_bytes {
+            return Some(Ok(NativeParentPreflightResult::Paused {
+                required_output_bytes,
+                required_scratch_bytes,
+            }));
+        }
+        let findings = match kernel.invariant_outcomes(self, parent, ctx)? {
+            Ok(findings) => findings,
+            Err(error) => {
+                return Some(Err(native_expansion::range_stop(
+                    parent_ordinal,
+                    global_base.0,
+                    error,
+                )));
+            }
+        };
+        let output_bytes = (findings
+            .outcomes
+            .len()
+            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>()))
+            as u64;
+        let scratch_bytes = (findings
+            .outcomes
+            .capacity()
+            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>()))
+            as u64;
+        if output_bytes > required_output_bytes || scratch_bytes > required_scratch_bytes {
+            return Some(Err(native_expansion::range_stop(
+                parent_ordinal,
+                global_base.0,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                }),
+            )));
+        }
+        Some(Ok(NativeParentPreflightResult::Ready(
+            NativeParentPreflight {
+                parent: parent_ordinal,
+                outcomes: findings.outcomes,
+                output_bytes,
+                scratch_bytes,
+            },
+        )))
+    }
+
+    /// Create the native provider's per-parent candidate meter using the
+    /// same limits and route accounting as the reference frame walker.
+    pub fn native_candidate_meter(&self) -> NativeCandidateMeter {
+        NativeCandidateMeter {
+            inner: walk::CandidateCount::scoped(self.limits.max_candidates, self),
+        }
+    }
+
+    /// Whether this checked operation declaration resolves for one exact
+    /// effective receiver type, including inherited methods and overrides.
+    #[must_use]
+    pub fn native_operation_applies(
+        &self,
+        receiver: &EffectiveId,
+        operation: &DeclarationKey,
+    ) -> bool {
+        self.applications
+            .get(receiver)
+            .is_some_and(|applications| applications.iter().any(|item| &item.key == operation))
+    }
+
     /// Select this operation's canonical identity allowance without copying its backend.
     #[must_use]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -3572,6 +3934,7 @@ impl<'a> ModelSystem<'a> {
         )?;
         let system = Self {
             identity: input.operation_identity_limits(),
+            native_successors: std::sync::OnceLock::new(),
             shared_expansions: None,
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,

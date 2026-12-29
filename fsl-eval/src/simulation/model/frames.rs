@@ -2310,7 +2310,7 @@ fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionFa
 /// The expansion stop of an admission that did not complete: a kernel stop
 /// keeps its cause; a refusal of an admitted model's own object is a broken
 /// invariant.
-fn admission_stop(
+pub(super) fn admission_stop(
     failure: fsl_semantics::model::observation::AdmissionFailure,
 ) -> ExpansionFailure {
     match failure {
@@ -2346,7 +2346,7 @@ fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFai
 /// The expansion stop of an observation preparation that did not complete:
 /// a kernel stop keeps its cause, a refused allocation its measured size, and
 /// any refusal of the admitted model is a broken invariant.
-fn preparation_stop(
+pub(super) fn preparation_stop(
     error: fsl_semantics::model::observation::ObservationPreparationError,
 ) -> ExpansionFailure {
     use fsl_semantics::model::clock_reference::identity::IdentityError;
@@ -3623,87 +3623,19 @@ impl Run<'_, '_, '_, '_> {
         Ok(writable)
     }
 
-    /// The effect of the step to `candidate`, with `result` as its result.
+    /// Build the effect of this already evaluated candidate.
     fn effect_of(
         &self,
         candidate: &ModelState,
         delta: &Delta,
     ) -> Result<StepEffect, ExpansionFailure> {
-        let system = self.walk.system;
-        let pre = self.walk.state.state();
-        let reference = |state: &ModelState, population: &DeclarationKey, key: &str| {
-            state
-                .populations
-                .get(population)
-                .and_then(|objects| objects.get(key))
-                .ok_or_else(|| stop(BROKEN))
-                .and_then(|object| {
-                    let ctx = self.walk.ctx();
-                    system
-                        .model
-                        .object_reference(&object.type_identity, key, ctx.bounds(), ctx.builder())
-                        .map_err(admission_stop)
-                })
-        };
-        let mut created = delta
-            .created
-            .iter()
-            .map(|(population, key)| reference(candidate, population, key))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut deleted = delta
-            .deleted
-            .iter()
-            .map(|(population, key)| reference(pre, population, key))
-            .collect::<Result<Vec<_>, _>>()?;
-        created.sort();
-        deleted.sort();
-
-        let mut changed: Vec<FieldChange> = Vec::new();
-        for (population, objects) in &pre.populations {
-            for (key, before) in objects.iter() {
-                let Some(after) = candidate
-                    .populations
-                    .get(population)
-                    .and_then(|survivors| survivors.get(key))
-                else {
-                    continue;
-                };
-                let fields = system
-                    .fields
-                    .get(&before.type_identity)
-                    .ok_or_else(|| stop(BROKEN))?;
-                for field in fields.iter() {
-                    let (left, right) =
-                        (before.fields.get(&field.key), after.fields.get(&field.key));
-                    let same = match (left, right) {
-                        (None, None) => true,
-                        (Some(left), Some(right)) => values_equal(left, right),
-                        (Some(_), None) | (None, Some(_)) => false,
-                    };
-                    if same {
-                        continue;
-                    }
-                    changed.push(FieldChange {
-                        object: reference(pre, population, key)?,
-                        field: field.name.clone(),
-                        pre: left
-                            .map(|value| text_of(value, system.typing()))
-                            .transpose()?,
-                        post: right
-                            .map(|value| text_of(value, system.typing()))
-                            .transpose()?,
-                    });
-                }
-            }
-        }
-        changed.sort_by(|left, right| left.object.cmp(&right.object));
-        Ok(StepEffect {
-            created,
-            deleted,
-            changed,
-            result: None,
-            written: Vec::new(),
-        })
+        self.walk.system.native_effect_for_candidate(
+            self.walk.state.state(),
+            candidate,
+            &delta.created,
+            &delta.deleted,
+            &self.walk.ctx(),
+        )
     }
 
     /// The complete result set over the post-state, in typed value order;
@@ -5160,5 +5092,92 @@ mod collect_references_tests {
                 assert_eq!(out, [&target]);
             }
         });
+    }
+}
+
+impl ModelSystem<'_> {
+    /// Rebuild the FR-120 step effect from a completed candidate state. This
+    /// preserves the same reference and field ordering in both expansion paths.
+    #[implements("FR-120-AC-11")]
+    pub(super) fn native_effect_for_candidate(
+        &self,
+        pre: &ModelState,
+        candidate: &ModelState,
+        created: &[(DeclarationKey, String)],
+        deleted: &[(DeclarationKey, String)],
+        ctx: &EvalContext<'_>,
+    ) -> Result<StepEffect, ExpansionFailure> {
+        let reference = |state: &ModelState,
+                         population: &DeclarationKey,
+                         key: &str,
+                         ctx: &EvalContext<'_>| {
+            state
+                .populations
+                .get(population)
+                .and_then(|objects| objects.get(key))
+                .ok_or_else(|| stop(BROKEN))
+                .and_then(|object| {
+                    self.model
+                        .object_reference(&object.type_identity, key, ctx.bounds(), ctx.builder())
+                        .map_err(admission_stop)
+                })
+        };
+        let mut created_refs = created
+            .iter()
+            .map(|(population, key)| reference(candidate, population, key, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut deleted_refs = deleted
+            .iter()
+            .map(|(population, key)| reference(pre, population, key, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        created_refs.sort();
+        deleted_refs.sort();
+
+        let mut changed = Vec::new();
+        for (population, objects) in &pre.populations {
+            for (key, before) in objects.iter() {
+                let Some(after) = candidate
+                    .populations
+                    .get(population)
+                    .and_then(|survivors| survivors.get(key))
+                else {
+                    continue;
+                };
+                let fields = self
+                    .fields
+                    .get(&before.type_identity)
+                    .ok_or_else(|| stop(BROKEN))?;
+                for field in fields.iter() {
+                    let (left, right) =
+                        (before.fields.get(&field.key), after.fields.get(&field.key));
+                    let same = match (left, right) {
+                        (None, None) => true,
+                        (Some(left), Some(right)) => values_equal(left, right),
+                        (Some(_), None) | (None, Some(_)) => false,
+                    };
+                    if same {
+                        continue;
+                    }
+                    changed.push(FieldChange {
+                        object: reference(pre, population, key, ctx)?,
+                        field: field.name.clone(),
+                        pre: left
+                            .map(|value| text_of(value, self.typing()))
+                            .transpose()?,
+                        post: right
+                            .map(|value| text_of(value, self.typing()))
+                            .transpose()?,
+                    });
+                }
+            }
+        }
+        changed.sort_by(|left, right| left.object.cmp(&right.object));
+        Ok(StepEffect {
+            created: created_refs,
+            deleted: deleted_refs,
+            changed,
+            result: None,
+            written: Vec::new(),
+        })
     }
 }
