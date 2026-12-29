@@ -146,7 +146,7 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
         };
         let total_calls_to_payback = payback_calls.map(|additional| additional.saturating_add(1));
         eprintln!(
-            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, generated_code_bytes={}, estimated_4k_code_pages={}, retained_operand_records={}, retained_operand_shallow_bytes={}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total_calls_to_payback:?}",
+            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, generated_code_bytes={}, page_rounded_code_bytes={}, retained_operand_records={}, retained_operand_shallow_bytes={}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total_calls_to_payback:?}",
             prepared.generated_code_bytes(),
             prepared.generated_code_bytes().div_ceil(4096) * 4096,
             prepared.retained_operand_records(),

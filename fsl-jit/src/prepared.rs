@@ -53,6 +53,7 @@ struct JitClauseObserver<'p> {
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
+    context_receiver_without_invocation: bool,
     call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
@@ -157,6 +158,7 @@ impl JitClauseObserver<'_> {
         observation: ObservationIdentity,
         receiver: ObjectReference,
         context_invocation: Option<InvocationIdentity>,
+        context_receiver_without_invocation: bool,
     ) -> JitClauseObserver<'p> {
         JitClauseObserver {
             package,
@@ -168,6 +170,7 @@ impl JitClauseObserver<'_> {
             call_sources: locations.call_sources.clone(),
             receiver,
             context_invocation,
+            context_receiver_without_invocation,
             call_stack: Vec::new(),
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
@@ -597,7 +600,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                     steps: vec![ValuePathStep::Field(field.name.to_owned())],
                 })
             }
-            None if receiver == &self.receiver && self.operand_is_receiver(operand) => None,
+            None if self.context_receiver_without_invocation
+                && receiver == &self.receiver
+                && self.operand_is_receiver(operand) => None,
             None => Some(RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Object(receiver.clone()),
@@ -1378,6 +1383,8 @@ impl PreparedEntries for PreparedJit<'_> {
             observation.clone(),
             input.self_object.clone(),
             context_invocation,
+            input.self_kind == fsl_semantics::model::observation::SelfKind::Context
+                && input.invocation.is_none(),
         );
         let evaluation = self.run_entry(
             compiled,

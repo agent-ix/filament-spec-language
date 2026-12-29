@@ -1940,11 +1940,12 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
 fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_projection() {
-    for (name, domain, expected_index, context_receiver) in [
+    for (name, domain, expected_index, context_receiver, context_invocation) in [
         (
             "AllBelow",
             "forall(n in filter(m in ints(sequence[0, 1, 2, 3]): m > 0): n < 2)",
             2,
+            false,
             false,
         ),
         (
@@ -1952,11 +1953,13 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             "exists(n in map(m in ints(sequence[0, 1, 2]): m + 1): n >= 3)",
             2,
             false,
+            false,
         ),
         (
             "MappedSet",
             "forall(n in map(m in nums(set[0, 1, 2]): 3 - m): n < 1)",
             2,
+            false,
             false,
         ),
         (
@@ -1964,12 +1967,21 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             "forall(n in filter(m in self.home.levels: m > 0): n < 2)",
             2,
             false,
+            false,
         ),
         (
             "ContextStoredFiltered",
             "forall(n in filter(m in self.levels: m > 0): n < 2)",
             2,
             true,
+            true,
+        ),
+        (
+            "ContextStoredFilteredWithoutInvocation",
+            "forall(n in filter(m in self.levels: m > 0): n < 2)",
+            2,
+            true,
+            false,
         ),
     ] {
         let functions = "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n\
@@ -1984,10 +1996,12 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
         let mut observations = navigation_observations(&package);
         if context_receiver {
             observations.self_kind = SelfKind::Context;
-            observations.invocation = Some(DocumentRef {
-                authority: "test".to_owned(),
-                identity: "selected-context-invocation".to_owned(),
-            });
+            if context_invocation {
+                observations.invocation = Some(DocumentRef {
+                    authority: "test".to_owned(),
+                    identity: "selected-context-invocation".to_owned(),
+                });
+            }
         }
         let clause_name = crate::common::name("TankLevel");
         let selection = EntrySelection::clause(clause_name.clone());
@@ -2576,7 +2590,7 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, estimated_4k_code_pages={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, page_rounded_code_bytes={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
         prepared.generated_code_bytes(),
         prepared.generated_code_bytes().div_ceil(4096) * 4096,
         prepared.retained_operand_records(),
