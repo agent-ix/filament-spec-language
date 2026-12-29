@@ -93,6 +93,11 @@ family denominator, or the customer-shaped, example, conformance, and
 long-running populations. Those need their own stable rows before a coverage
 percentage is reported.
 
+The separate source-and-controls inventory has ten definitions: four
+repository-owned controls, one synthetic benchmark, and five
+checkout-dependent example definitions. The source census records what is
+defined and its exact obligation; it does not claim the examples were run.
+
 ## Collection Procedure
 
 `fsl-bench-probe census initial-prepared-probe` emits the seven-row inventory
@@ -105,6 +110,15 @@ the row scope; complete-request costs include startup, preparation, output,
 and independent checking, while an isolated prepared probe reports only its
 named run interval. Exact results, counters, refusal points, and evidence are
 compared before making a speed claim.
+
+Native invocation collection is opt-in and wraps an already-created
+`AnalyzeExecution` with the command API's `execute_observing_native` callback.
+The helper snapshots selection before consuming the execution and returns the
+original command result unchanged beside the ordered invocation receipts. Each
+receipt retains the original request index and backend identity. A callback
+means native item work was entered; it does not establish a returned native
+result or provider/tool execution. Provider execution, total executed items,
+and non-Engine request executions remain unobserved by this callback.
 
 ## Interpretation
 

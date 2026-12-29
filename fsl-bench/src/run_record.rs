@@ -649,6 +649,27 @@ pub struct AnalyzeRouteSnapshot {
     pub executed_items: Metric<u64>,
 }
 
+/// One observed entry into native Analyze item work.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeInvocationReceipt {
+    /// Original request item position.
+    pub request_index: u64,
+    /// Backend identity at native invocation entry.
+    pub backend: String,
+}
+
+/// Native invocation receipts observed during one opt-in command execution.
+/// These receipts do not imply that native work completed or that a provider ran.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeInvocationObservation {
+    /// Passive selection snapshot taken before execution.
+    pub selection: AnalyzeRouteSnapshot,
+    /// Native work entry events in original callback order.
+    pub invocations: Vec<NativeInvocationReceipt>,
+}
+
 impl AnalyzeRouteSnapshot {
     /// Take a passive snapshot from the same selection used by command execution.
     ///
@@ -690,4 +711,34 @@ impl AnalyzeRouteSnapshot {
             },
         }
     }
+}
+
+/// Execute an existing command once while collecting its native-entry events.
+/// The original command result is returned unchanged alongside the separate
+/// observation; invocation does not imply provider execution or completion.
+pub fn execute_observing_native(
+    execution: fsl_command::command::AnalyzeExecution<'_>,
+) -> (
+    std::result::Result<
+        fsl_command::command::RunResult,
+        Box<fsl_command::command::RunError>,
+    >,
+    NativeInvocationObservation,
+) {
+    let selection = AnalyzeRouteSnapshot::from_selection(execution.selection());
+    let mut invocations = Vec::new();
+    let result = execution.execute_observing_native(&mut |invocation| {
+        invocations.push(NativeInvocationReceipt {
+            request_index: u64::try_from(invocation.request_index.get())
+                .expect("request index fits in u64"),
+            backend: invocation.backend.to_string(),
+        });
+    });
+    (
+        result,
+        NativeInvocationObservation {
+            selection,
+            invocations,
+        },
+    )
 }
