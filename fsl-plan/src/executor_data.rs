@@ -313,6 +313,8 @@ pub struct IterationNextData {
     pub source: ExpressionLocation,
     /// Checked local slot bound to this iteration's element.
     pub binder: usize,
+    /// Query binders have FR-265 path provenance; fold binders do not.
+    pub query_binder: bool,
 }
 
 /// Data for an iteration accumulator.

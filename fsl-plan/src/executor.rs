@@ -2423,10 +2423,12 @@ impl Executor<'_, '_> {
         };
         match flow {
             Flow::Exhausted => {
-                if let Some(observer) = self.observer.as_deref_mut() {
-                    observer
-                        .iteration_element(&data.source, data.binder, None, None, self.exec)
-                        .map_err(Halt::Stop)?;
+                if data.query_binder {
+                    if let Some(observer) = self.observer.as_deref_mut() {
+                        observer
+                            .iteration_element(&data.source, data.binder, None, None, self.exec)
+                            .map_err(Halt::Stop)?;
+                    }
                 }
                 Ok(-1)
             }
@@ -2434,16 +2436,18 @@ impl Executor<'_, '_> {
                 UnavailableObservation::new(position),
             ))),
             Flow::Visit { element, position } => {
-                if let Some(observer) = self.observer.as_deref_mut() {
-                    observer
-                        .iteration_element(
-                            &data.source,
-                            data.binder,
-                            Some(position),
-                            Some(&element),
-                            self.exec,
-                        )
-                        .map_err(Halt::Stop)?;
+                if data.query_binder {
+                    if let Some(observer) = self.observer.as_deref_mut() {
+                        observer
+                            .iteration_element(
+                                &data.source,
+                                data.binder,
+                                Some(position),
+                                Some(&element),
+                                self.exec,
+                            )
+                            .map_err(Halt::Stop)?;
+                    }
                 }
                 if data.element_boolean {
                     match element {

@@ -270,6 +270,7 @@ impl<'g> Lower<'g, '_, '_> {
         } = iteration;
         let identity_value = identity.map(|_| self.pop()).transpose()?;
         let source_value = self.pop()?;
+        let query_binder = matches!(shape, Shape::Query(_));
         let element_boolean = matches!(source.value_type(), ValueType::Collection(ty) if ty.element() == &ValueType::Boolean);
         let direct_integer_sum = shape == Shape::Query(Visit::Sum)
             && matches!(step.kind(), NodeKind::Local(slot) if *slot == binder)
@@ -309,6 +310,7 @@ impl<'g> Lower<'g, '_, '_> {
                 element_integer: false,
                 source: source.location().clone(),
                 binder,
+                query_binder,
             },
             [Some(state), None],
             element_rep,

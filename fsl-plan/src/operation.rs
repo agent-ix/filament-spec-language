@@ -4,7 +4,7 @@
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
-    Arithmetic, Connective, IntegerDivisionOperator, OrderedKind, RecordField, RecordSlot,
+    Arithmetic, Connective, IntegerDivisionOperator, OrderedKind, RecordField, RecordSlot, Slot,
 };
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, IntegerInterval,
@@ -174,6 +174,7 @@ pub enum KernelOp<'g> {
         element_integer: bool,
         source: ExpressionLocation,
         binder: Slot,
+        query_binder: bool,
     },
     IterationAccumulator {
         boolean: bool,

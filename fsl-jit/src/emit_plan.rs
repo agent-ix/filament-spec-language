@@ -2210,11 +2210,12 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             );
         }
         if let Some(Operation {
-            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequencePush {
-                boolean,
-                integer,
-                source,
-            }),
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::SequencePush {
+                    boolean,
+                    integer,
+                    source,
+                }),
             ..
         }) = self.ops.get(id)
         {
@@ -2745,8 +2746,9 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 ShimOp::Kernel(fsl_plan::KernelOp::IterationNext {
                     element_boolean,
                     element_integer,
-                        source,
-                        binder,
+                    source,
+                    binder,
+                    query_binder,
                 }),
             ..
         }) = self.ops.get(id)
@@ -2758,6 +2760,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     element_integer: *element_integer,
                     source: source.clone(),
                     binder: *binder,
+                    query_binder: *query_binder,
                 },
                 operands,
                 location,

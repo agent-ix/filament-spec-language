@@ -2159,7 +2159,8 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
 fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
-    let functions = "function check_tank using v(t: Reference<M::Tank>): Boolean pure { t.level > 0 }\n";
+    let functions =
+        "function check_tank using v(t: Reference<M::Tank>): Boolean pure { t.level > 0 }\n";
     for (name, body, declarations) in [
         (
             "reference-binder",
@@ -2202,7 +2203,13 @@ fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
             )
         })
         .expect("the JIT returns its clause report");
-        assert_eq!(actual.evaluation.outcome, expected.evaluation.outcome, "{name}");
+        match (&actual.evaluation.outcome, &expected.evaluation.outcome) {
+            (
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected))),
+            ) => assert_eq!(actual, expected, "{name} outcome"),
+            (actual, expected) => panic!("{name} outcome differs: {actual:?} != {expected:?}"),
+        }
         assert_eq!(actual.reads().len(), expected.reads().len(), "{name}");
         for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
             assert_eq!(actual.location, expected.location, "{name} read location");

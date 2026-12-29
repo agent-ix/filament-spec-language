@@ -55,7 +55,8 @@ struct JitClauseObserver<'p> {
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     context_receiver_without_invocation: bool,
-    active_binders: std::collections::BTreeMap<usize, RuntimeValuePath>,
+    active_binders:
+        std::collections::BTreeMap<usize, (RuntimeValuePath, filament_exact::StorageLease)>,
     call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
@@ -82,6 +83,7 @@ impl ClauseLocations {
             .saturating_add(self.calls.len())
             .saturating_add(self.receiver_operands.len())
             .saturating_add(self.local_sources.len())
+            .saturating_add(self.local_slots.len())
             .saturating_add(self.call_sources.len())
     }
 
@@ -141,7 +143,7 @@ impl ClauseLocations {
             .collect();
         let local_slots = local_nodes
             .into_iter()
-            .map(|(slot, location)| (location, *slot))
+            .map(|(slot, location)| (location, slot))
             .collect();
         let mut claim = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
@@ -223,6 +225,23 @@ impl JitClauseObserver<'_> {
         path: &RuntimeValuePath,
         exec: &EvalContext<'_>,
     ) -> Result<RuntimeValuePath, filament_exact::Stop> {
+        let (copied, lease) = Self::copy_path_with_lease(path, exec)?;
+        storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        storage.push(lease);
+        Ok(copied)
+    }
+
+    fn copy_path_with_lease(
+        path: &RuntimeValuePath,
+        exec: &EvalContext<'_>,
+    ) -> Result<(RuntimeValuePath, filament_exact::StorageLease), filament_exact::Stop> {
         let mut bytes = std::mem::size_of::<RuntimeValuePath>()
             .saturating_add(
                 path.steps
@@ -255,17 +274,8 @@ impl JitClauseObserver<'_> {
             })
         })?;
         let lease = exec.builder().reserve(bytes)?;
-        storage.try_reserve(1).map_err(|_| {
-            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                requested_bytes: storage
-                    .len()
-                    .saturating_add(1)
-                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
-            })
-        })?;
         let copied = copy_runtime_path(path, exec)?;
-        storage.push(lease);
-        Ok(copied)
+        Ok((copied, lease))
     }
 
     fn operand_path(
@@ -280,7 +290,7 @@ impl JitClauseObserver<'_> {
             }
             if let Some(slot) = self.local_slots.get(location) {
                 if let Some(path) = self.active_binders.get(slot) {
-                    return Self::copy_path(&mut self.report.storage, path, exec).map(Some);
+                    return Self::copy_path(&mut self.report.storage, &path.0, exec).map(Some);
                 }
             }
             let Some(source) = self.local_sources.get(location) else {
@@ -438,20 +448,43 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         element: Option<&Value>,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
+        if !self.call_stack.is_empty() {
+            return Ok(());
+        }
         let (Some(position), Some(element)) = (position, element) else {
             self.active_binders.remove(&binder);
             return Ok(());
         };
         let source_origin = self.source_origin(source);
+        let mut indexed_source = source_origin;
+        let mut index = position;
+        while let Some(indices) = self.computed_origins.get(indexed_source) {
+            let Some(mapped) = indices.get(index).copied() else {
+                self.active_binders.remove(&binder);
+                return Ok(());
+            };
+            index = mapped;
+            let Some(parent) = self.computed_sources.get(indexed_source) else {
+                self.active_binders.remove(&binder);
+                return Ok(());
+            };
+            indexed_source = self.source_origin(parent);
+        }
         let base = self
             .stored_collection_paths
             .get(source)
             .or_else(|| self.source_paths.get(source))
-            .or_else(|| self.stored_collection_paths.get(source_origin))
-            .or_else(|| self.source_paths.get(source_origin));
+            .or_else(|| self.stored_collection_paths.get(indexed_source))
+            .or_else(|| self.source_paths.get(indexed_source));
         let mut path = match base {
-            Some(path) => Self::copy_path(&mut self.report.storage, path, exec)?,
+            Some(path) => path.clone(),
             None => {
+                if !self.sequence_origins.contains_key(source)
+                    && !self.sequence_origins.contains_key(source_origin)
+                {
+                    self.active_binders.remove(&binder);
+                    return Ok(());
+                }
                 let Some(occurrence) = self
                     .occurrence(source)
                     .or_else(|| self.occurrence(source_origin))
@@ -466,17 +499,28 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 }
             }
         };
-        let index = u64::try_from(position).map_err(|_| {
-            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                requested: filament_exact::Needed::Unrepresentable,
-            })
-        })?;
-        path.steps.push(ValuePathStep::Index(index));
-        if let Value::Reference(reference) = element {
-            path.steps.push(ValuePathStep::Reference(reference.clone()));
+        let navigated = matches!(&path.subject, ValuePathSubject::Object(_));
+        if navigated {
+            if let Value::Reference(reference) = element {
+                path = RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Object(reference.clone()),
+                    steps: Vec::new(),
+                };
+            }
+        } else {
+            let index = u64::try_from(index).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+            path.steps.push(ValuePathStep::Index(index));
+            if let Value::Reference(reference) = element {
+                path.steps.push(ValuePathStep::Reference(reference.clone()));
+            }
         }
-        let owned = Self::copy_path(&mut self.report.storage, &path, exec)?;
-        self.active_binders.insert(binder, owned);
+        let (owned, lease) = Self::copy_path_with_lease(&path, exec)?;
+        self.active_binders.insert(binder, (owned, lease));
         Ok(())
     }
 
@@ -636,7 +680,11 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let operand_path = self.operand_path(operand, exec)?;
+        let operand_path = if self.call_stack.is_empty() {
+            self.operand_path(operand, exec)?
+        } else {
+            None
+        };
         let invocation_receiver = operand_path.as_ref().is_some_and(|path| {
             path.steps.is_empty()
                 && matches!(
@@ -649,48 +697,51 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         });
         let path = if self.call_stack.is_empty() {
             match operand_path {
-            Some(mut path) => {
-                if invocation_receiver {
-                    path.steps.push(ValuePathStep::Field(field.name.to_owned()));
-                } else {
-                    let direct_object = path.steps.is_empty()
-                        && matches!(
-                            &path.subject,
-                            ValuePathSubject::Object(object) if object == receiver
+                Some(mut path) => {
+                    if invocation_receiver {
+                        path.steps.push(ValuePathStep::Field(field.name.to_owned()));
+                    } else {
+                        let direct_object = path.steps.is_empty()
+                            && matches!(
+                                &path.subject,
+                                ValuePathSubject::Object(object) if object == receiver
+                            );
+                        let already_referenced = matches!(
+                            path.steps.last(),
+                            Some(ValuePathStep::Reference(object)) if object == receiver
                         );
-                    let already_referenced = matches!(
-                        path.steps.last(),
-                        Some(ValuePathStep::Reference(object)) if object == receiver
-                    );
-                    if !direct_object && !already_referenced {
-                        path.steps.push(ValuePathStep::Reference(receiver.clone()));
+                        if !direct_object && !already_referenced {
+                            path.steps.push(ValuePathStep::Reference(receiver.clone()));
+                        }
+                        path.steps
+                            .push(ValuePathStep::Member(field.name.to_owned()));
                     }
-                    path.steps
-                        .push(ValuePathStep::Member(field.name.to_owned()));
+                    Some(path)
                 }
-                Some(path)
-            }
-            None if self.context_invocation.is_some()
-                && receiver == &self.receiver
-                && self.operand_is_receiver(operand) =>
-            {
-                Some(RuntimeValuePath {
+                None if self.context_invocation.is_some()
+                    && receiver == &self.receiver
+                    && self.operand_is_receiver(operand) =>
+                {
+                    Some(RuntimeValuePath {
+                        observation: self.observation.clone(),
+                        subject: ValuePathSubject::Invocation {
+                            invocation: self.context_invocation.clone().expect("checked above"),
+                            binding: InvocationBinding::Receiver,
+                        },
+                        steps: vec![ValuePathStep::Field(field.name.to_owned())],
+                    })
+                }
+                None if self.context_receiver_without_invocation
+                    && receiver == &self.receiver
+                    && self.operand_is_receiver(operand) =>
+                {
+                    None
+                }
+                None => Some(RuntimeValuePath {
                     observation: self.observation.clone(),
-                    subject: ValuePathSubject::Invocation {
-                        invocation: self.context_invocation.clone().expect("checked above"),
-                        binding: InvocationBinding::Receiver,
-                    },
-                    steps: vec![ValuePathStep::Field(field.name.to_owned())],
-                })
-            }
-            None if self.context_receiver_without_invocation
-                && receiver == &self.receiver
-                && self.operand_is_receiver(operand) => None,
-            None => Some(RuntimeValuePath {
-                observation: self.observation.clone(),
-                subject: ValuePathSubject::Object(receiver.clone()),
-                steps: vec![ValuePathStep::Member(field.name.to_owned())],
-            }),
+                    subject: ValuePathSubject::Object(receiver.clone()),
+                    steps: vec![ValuePathStep::Member(field.name.to_owned())],
+                }),
             }
         } else {
             None
