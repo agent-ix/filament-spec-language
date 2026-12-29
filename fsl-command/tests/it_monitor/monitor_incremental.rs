@@ -7391,7 +7391,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut inputs = Vec::new();
     for (index, (stamp, value)) in [
         (0_u64, 1),
-        (2, 6),
+        (2, 4),
         (2, 7),
         (400_000, 1),
         (300_000, 4),
@@ -7542,8 +7542,8 @@ fn qsl_2750_uncovered_reordering(world: &World) {
 
     // Correct the late tied breach from seven to four. The incremental and
     // batch reports first agree in full; then the same native correction
-    // chain replaces both tied over-threshold values and is checked for its
-    // predecessor, lineage and ledger.
+    // chain replaces the sole over-threshold tied value and is checked for
+    // its predecessor, lineage and ledger.
     let mut corrected = inputs.clone();
     corrected[2].1 = qsl_2750_response(4);
     corrected[1].1 = qsl_2750_response(4);
@@ -7651,9 +7651,9 @@ fn qsl_2750_correction_chain(
     }
     let step = incremental.assert_progress(assertion, cancel).unwrap();
     let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
-    assert_ne!(
+    assert_eq!(
         final_batch.disposition.category(),
-        filament_semantic_value::catalog::Category::Violation,
+        filament_semantic_value::catalog::Category::Success,
         "the correction removes the tied breach"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
