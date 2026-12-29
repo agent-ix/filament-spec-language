@@ -12,10 +12,10 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::execution::{PrepareLimits, PrepareSteps};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{
-    NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseVerifier,
-    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeParentOrdinal,
-    NativePostconditionIdentity, NativePreparedCandidateBatch, NativePreparedCandidateRow,
-    NativeRowOrdinal,
+    NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver,
+    NativeCandidatePhaseVerifier, NativeCandidateVerifierBinding, NativeCandidateVerifierError,
+    NativeKernelProviderFailure, NativeParentOrdinal, NativePostconditionIdentity,
+    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal,
 };
 use fsl_gpu::U32_BLOCK_THREADS;
 use fsl_gpu_plan::{NativeCandidateGpuVerifier, NativeCandidateGpuVerifierError};
@@ -107,6 +107,7 @@ fn prepared_batch(
                 frame_values: Vec::new(),
                 frame_value_identities: Vec::new(),
                 bound_locals,
+                precondition: None,
                 postcondition,
                 predecessor_state: state_bytes.to_vec(),
                 candidate_state: Some(state_bytes.to_vec()),
@@ -154,7 +155,7 @@ fn unsupported_phase_is_an_operational_provider_error() {
     let batch = prepared_batch(
         &binding,
         &[0, 1],
-        NativeCandidatePhase::Precondition,
+        NativeCandidatePhase::Invariant,
         &state_bytes,
         0,
     );
@@ -164,7 +165,7 @@ fn unsupported_phase_is_an_operational_provider_error() {
     assert!(matches!(
         error,
         NativeCandidateVerifierError::Provider(NativeCandidateGpuVerifierError::UnsupportedPhase(
-            NativeCandidatePhase::Precondition
+            NativeCandidatePhase::Invariant
         ))
     ));
 }
@@ -206,7 +207,7 @@ fn device_memory_refusal_is_an_operational_provider_error() {
         &state_bytes,
         u32::MAX,
     );
-    let error = verifier(binding, 7)
+    let error = verifier(binding.clone(), 7)
         .verify(&batch)
         .expect_err("one input and one output word need eight bytes");
     assert!(matches!(
@@ -217,6 +218,12 @@ fn device_memory_refusal_is_an_operational_provider_error() {
                 limit: 7
             }
         ))
+    ));
+
+    let mut observer = verifier(binding, 7);
+    assert!(matches!(
+        NativeCandidatePhaseObserver::verify(&mut observer, &batch),
+        Err(NativeKernelProviderFailure::Backend)
     ));
 }
 

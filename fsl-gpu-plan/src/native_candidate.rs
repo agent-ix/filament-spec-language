@@ -15,10 +15,10 @@ use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::{
-    NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome,
-    NativeCandidatePhaseReply, NativeCandidatePhaseVerifier, NativeCandidateVerifierBinding,
-    NativeCandidateVerifierError, NativeExpression, NativeLiteral, NativePreparedCandidateBatch,
-    NativeValueDomain,
+    NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver,
+    NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseVerifier,
+    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeExpression,
+    NativeKernelProviderFailure, NativeLiteral, NativePreparedCandidateBatch, NativeValueDomain,
 };
 use fsl_gpu::{GpuDevice, GpuError, PreparedU32Kernel, U32Launch, U32_BLOCK_THREADS};
 use ix_trace_rs::implements;
@@ -320,6 +320,28 @@ impl NativeCandidateGpuVerifier {
                 }
             })?,
         })
+    }
+}
+
+impl NativeCandidatePhaseObserver for NativeCandidateGpuVerifier {
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        (operation == self.binding.operation_index()).then_some(&self.binding)
+    }
+
+    fn verify(
+        &mut self,
+        batch: &NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        match NativeCandidatePhaseVerifier::verify(self, batch) {
+            Ok(reply) => Ok(reply),
+            Err(NativeCandidateVerifierError::Provider(
+                NativeCandidateGpuVerifierError::HostAllocation { .. }
+                | NativeCandidateGpuVerifierError::Device(GpuError::HostAllocation { .. }),
+            )) => Err(NativeKernelProviderFailure::Allocation),
+            Err(NativeCandidateVerifierError::Provider(_)) => {
+                Err(NativeKernelProviderFailure::Backend)
+            }
+        }
     }
 }
 
