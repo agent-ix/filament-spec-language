@@ -53,6 +53,7 @@ struct JitClauseObserver<'p> {
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    built_collection_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     context_receiver_without_invocation: bool,
@@ -76,6 +77,7 @@ struct ClauseLocations {
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    built_collection_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
 }
 
 impl ClauseLocations {
@@ -87,6 +89,8 @@ impl ClauseLocations {
             .saturating_add(self.local_sources.len())
             .saturating_add(self.local_slots.len())
             .saturating_add(self.call_sources.len())
+            .saturating_add(self.navigated_sources.len())
+            .saturating_add(self.built_collection_sources.len())
     }
 
     fn new(
@@ -100,6 +104,7 @@ impl ClauseLocations {
         let mut bindings = std::collections::BTreeMap::new();
         let mut call_sources = std::collections::BTreeMap::new();
         let mut navigated_sources = std::collections::BTreeSet::new();
+        let mut built_collection_sources = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             calls.insert(node.location().clone());
@@ -138,6 +143,10 @@ impl ClauseLocations {
                         match source_kind.kind() {
                             filament_checked::node::NodeKind::Navigate { .. } => {
                                 navigated_sources.insert(source_node.location().clone());
+                                break;
+                            }
+                            filament_checked::node::NodeKind::Collection { .. } => {
+                                built_collection_sources.insert(source_node.location().clone());
                                 break;
                             }
                             filament_checked::node::NodeKind::Value(operand)
@@ -188,6 +197,7 @@ impl ClauseLocations {
             local_sources: Arc::new(local_sources),
             call_sources: Arc::new(call_sources),
             navigated_sources: Arc::new(navigated_sources),
+            built_collection_sources: Arc::new(built_collection_sources),
         }
     }
 }
@@ -211,6 +221,7 @@ impl JitClauseObserver<'_> {
             local_sources: locations.local_sources.clone(),
             call_sources: locations.call_sources.clone(),
             navigated_sources: locations.navigated_sources.clone(),
+            built_collection_sources: locations.built_collection_sources.clone(),
             receiver,
             context_invocation,
             context_receiver_without_invocation,
@@ -478,6 +489,20 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             self.active_binders.remove(&binder);
             return Ok(());
         };
+        if self.navigated_sources.contains(source) {
+            if let Value::Reference(reference) = element {
+                let path = RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Object(reference.clone()),
+                    steps: Vec::new(),
+                };
+                let (owned, lease) = Self::copy_path_with_lease(&path, exec)?;
+                self.active_binders.insert(binder, (owned, lease));
+            } else {
+                self.active_binders.remove(&binder);
+            }
+            return Ok(());
+        }
         let source_origin = self.source_origin(source);
         let mut indexed_source = source_origin;
         let mut index = position;
@@ -504,6 +529,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             None => {
                 if !self.sequence_origins.contains_key(source)
                     && !self.sequence_origins.contains_key(source_origin)
+                    && !self.built_collection_sources.contains(source)
+                    && !self.built_collection_sources.contains(source_origin)
                 {
                     self.active_binders.remove(&binder);
                     return Ok(());
@@ -522,16 +549,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 }
             }
         };
-        let navigated = self.navigated_sources.contains(source);
-        if navigated {
-            if let Value::Reference(reference) = element {
-                path = RuntimeValuePath {
-                    observation: self.observation.clone(),
-                    subject: ValuePathSubject::Object(reference.clone()),
-                    steps: Vec::new(),
-                };
-            }
-        } else if matches!(&path.subject, ValuePathSubject::Built(_)) {
+        if matches!(&path.subject, ValuePathSubject::Built(_)) {
             let index = u64::try_from(index).map_err(|_| {
                 filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                     requested: filament_exact::Needed::Unrepresentable,

@@ -1225,6 +1225,27 @@ fn relationship_end_reaches_is_reported_as_an_unlisted_operation() {
         panic!("relationship-end reaches is an unsupported operation");
     };
     assert!(matches!(construct, UntranslatableConstruct::Operation(_)));
+    let observations = reach_observations(&package, true);
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &crate::common::name("ReachEnd"),
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    });
+    assert!(
+        matches!(
+            &actual,
+            Err(filament_eval::CallFailure::Unsupported(reason))
+                if reason == &prepared.unsupported()[0].1
+        ),
+        "the prepared clause call preserves its typed unsupported entry: {actual:?}"
+    );
     assert!(fsl_jit::coverage().operations.iter().any(|operation| {
         operation.operator == fsl_eval::execution::CoverageOperator::Other("reaches".to_owned())
     }));
@@ -2218,9 +2239,9 @@ fn jit_reference_binder_paths_match_the_interpreter() {
 
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
-fn jit_stored_collection_binder_paths_match_the_interpreter() {
+fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
     let package = orders_package_with_population_bound(
-        "forall(x in self.home.levels: x < 1000)",
+        "forall(c in sequence[self.home, self.home]: c.level < 1)",
         &["Pump", "Tank"],
         2,
     )
@@ -2254,6 +2275,18 @@ fn jit_stored_collection_binder_paths_match_the_interpreter() {
     .expect("the JIT returns its clause report");
     assert_eq!(actual.completed_boolean(), expected.completed_boolean());
     assert_eq!(actual.reads().len(), expected.reads().len());
+    assert!(
+        actual.reads().iter().any(|read| {
+            read.path.as_ref().is_some_and(|path| {
+                matches!(&path.subject, fsl_eval::value::ValuePathSubject::Built(_))
+                    && path
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step, fsl_eval::value::ValuePathStep::Index(0)))
+            })
+        }),
+        "the quantified reference read retains its built index path"
+    );
     for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
         assert_eq!(actual.location, expected.location, "read location");
         match (&actual.path, &expected.path) {
