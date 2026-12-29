@@ -138,7 +138,7 @@ fn registered_family_results_round_trip_every_public_field() {
         StopRecord,
     };
     use filament_semantic_value::catalog::{
-        projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
+        projection, CatalogCode, CatalogCoded, UndefinedCoded,
     };
     use filament_semantic_value::incomplete::{IncompleteCoded, UnavailableObservation};
     use filament_semantic_value::value_path::{
