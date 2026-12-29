@@ -34,6 +34,8 @@ formats! {
     CompileRequest => "native-compile/1",
     /// FR-620: an analyze request over every behaviour of a subject.
     AnalyzeRequest => "native-analyze/1",
+    /// FR-620: an analyze request with an independent closure action.
+    AnalyzeClosureRequest => "native-analyze-closure/1",
     /// FSpec FR-833: a prove request over selected claims of a subject.
     ProveRequest => "native-prove/1",
     /// FSpec FR-834: a request to generate target artifacts for selected claims.

@@ -122,6 +122,104 @@ pub(super) struct Envelope<'a> {
     pub request: &'a RawValue,
 }
 
+/// FR-620's closed closure wrapper. The nested analyze request remains its
+/// original raw JSON value until the ordinary analyze reader admits it.
+#[implements("FR-620-AC-23", "FR-620-AC-24")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnalyzeClosureEnvelope<'a> {
+    pub format: String,
+    #[serde(borrow)]
+    pub request: &'a RawValue,
+    pub closure: AnalyzeClosure,
+}
+
+/// The wrapper-owned closure operation. It carries only checker controls and
+/// the artifact location; it does not open the artifact or source.
+#[implements("FR-620-AC-23", "FR-620-AC-24")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnalyzeClosure {
+    pub mode: AnalyzeClosureMode,
+    pub artifact: AnalyzeClosureArtifact,
+    pub checker: AnalyzeClosureChecker,
+    #[serde(default, deserialize_with = "present_check_limits")]
+    pub check_limits: Option<AnalyzeClosureLimits>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum AnalyzeClosureMode {
+    Emit,
+    Check,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnalyzeClosureArtifact {
+    #[serde(deserialize_with = "nonempty_artifact_file")]
+    pub file: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum AnalyzeClosureChecker {
+    Ordinary,
+    Compact,
+    Auto,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnalyzeClosureLimits {
+    #[serde(default, deserialize_with = "check_limit")]
+    pub input_bytes: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "check_limit")]
+    pub check_states: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "check_limit")]
+    pub check_transitions: Option<NonZeroU64>,
+}
+
+const MAX_SAFE_JSON_INTEGER: u64 = 9_007_199_254_740_991;
+
+#[implements("FR-620-AC-24")]
+fn present_check_limits<'de, D>(decoder: D) -> Result<Option<AnalyzeClosureLimits>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    AnalyzeClosureLimits::deserialize(decoder).map(Some)
+}
+
+#[implements("FR-620-AC-24")]
+fn check_limit<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = u64::deserialize(decoder)?;
+    let value = NonZeroU64::new(value)
+        .filter(|value| value.get() <= MAX_SAFE_JSON_INTEGER)
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "check limit must be an integer from 1 to {MAX_SAFE_JSON_INTEGER}"
+            ))
+        })?;
+    Ok(Some(value))
+}
+
+#[implements("FR-620-AC-24")]
+fn nonempty_artifact_file<'de, D>(decoder: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let file = String::deserialize(decoder)?;
+    if file.is_empty() {
+        return Err(serde::de::Error::custom(
+            "artifact.file must be a non-empty path",
+        ));
+    }
+    Ok(file)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompileRequest {
@@ -2083,6 +2181,81 @@ pub(super) enum MonitorKindWire {
     Progressed,
     Timestamped,
     Timed,
+}
+
+#[cfg(test)]
+mod analyze_closure_wire_tests {
+    use super::AnalyzeClosureEnvelope;
+    use std::num::NonZeroU64;
+
+    const PREFIX: &str = r#"{"format":"native-analyze-closure/1","request":{"program":{}},"closure":{"mode":"emit","artifact":{"file":"proof.json"},"checker":"ordinary""#;
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
+    fn closure_envelope_keeps_the_nested_request_as_borrowed_raw_json() {
+        let input = r#"{"format":"native-analyze-closure/1","request": { "program": {} },"closure":{"mode":"check","artifact":{"file":"proof.json"},"checker":"compact","check_limits":{"input_bytes":1,"check_states":2,"check_transitions":3}}}"#;
+        let envelope: AnalyzeClosureEnvelope<'_> =
+            serde_json::from_str(input).expect("closed closure request is accepted");
+        assert_eq!(envelope.format, "native-analyze-closure/1");
+        assert_eq!(envelope.request.get(), r#"{ "program": {} }"#);
+        assert_eq!(
+            envelope
+                .closure
+                .check_limits
+                .as_ref()
+                .and_then(|limits| limits.check_transitions)
+                .map(NonZeroU64::get),
+            Some(3)
+        );
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-24")]
+    fn closure_wire_rejects_null_zero_oversized_and_unknown_limits() {
+        for suffix in [
+            r#", "check_limits":null"#,
+            r#", "check_limits":{"input_bytes":null}"#,
+            r#", "check_limits":{"input_bytes":0}"#,
+            r#", "check_limits":{"check_states":9007199254740992}"#,
+            r#", "check_limits":{"unexpected":1}"#,
+        ] {
+            let input = format!("{PREFIX}{suffix}{}", "}}");
+            assert!(
+                serde_json::from_str::<AnalyzeClosureEnvelope<'_>>(&input).is_err(),
+                "closure accepted invalid limits: {suffix}"
+            );
+        }
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-24")]
+    fn closure_wire_rejects_invalid_mode_checker_and_artifact() {
+        for (member, value) in [
+            ("mode", "\"replay\""),
+            ("checker", "\"best-effort\""),
+            ("artifact", "{\"file\":\"\",\"other\":1}"),
+        ] {
+            let mut closure = serde_json::json!({
+                "mode":"emit",
+                "artifact":{"file":"proof.json"},
+                "checker":"ordinary"
+            });
+            closure[member] = serde_json::from_str(value).expect("test value is JSON");
+            let input = serde_json::json!({
+                "format":"native-analyze-closure/1",
+                "request":{},
+                "closure":closure
+            });
+            let input = serde_json::to_string(&input).expect("test request serializes");
+            assert!(
+                serde_json::from_str::<AnalyzeClosureEnvelope<'_>>(&input).is_err(),
+                "closure accepted invalid {member}"
+            );
+        }
+
+        let unknown = r#"{"format":"native-analyze-closure/1","request":{},"closure":{"mode":"emit","artifact":{"file":"proof.json"},"checker":"ordinary"},"extra":true}"#;
+        assert!(serde_json::from_str::<AnalyzeClosureEnvelope<'_>>(unknown).is_err());
+    }
 }
 
 #[cfg(test)]

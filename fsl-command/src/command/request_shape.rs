@@ -76,7 +76,10 @@ impl Family {
             ],
             Self::RunReader => &[WireFormat::RunRequest],
             Self::Compile => &[WireFormat::CompileRequest],
-            Self::Analyze => &[WireFormat::AnalyzeRequest],
+            Self::Analyze => &[
+                WireFormat::AnalyzeRequest,
+                WireFormat::AnalyzeClosureRequest,
+            ],
             Self::Prove => &[WireFormat::ProveRequest],
             Self::Generate => &[WireFormat::GenerateRequest],
             Self::Monitor => &[WireFormat::MonitorRequest],
@@ -89,6 +92,7 @@ impl Family {
         match format {
             WireFormat::CompileRequest => Self::Compile,
             WireFormat::AnalyzeRequest => Self::Analyze,
+            WireFormat::AnalyzeClosureRequest => Self::Analyze,
             WireFormat::ProveRequest => Self::Prove,
             WireFormat::GenerateRequest => Self::Generate,
             WireFormat::MonitorRequest => Self::Monitor,
@@ -98,10 +102,11 @@ impl Family {
 }
 
 /// The request formats `request_example` knows, in FR-1047's order.
-const EXAMPLE_FORMATS: [WireFormat; 7] = [
+const EXAMPLE_FORMATS: [WireFormat; 8] = [
     WireFormat::RunRequest,
     WireFormat::CompileRequest,
     WireFormat::AnalyzeRequest,
+    WireFormat::AnalyzeClosureRequest,
     WireFormat::ProveRequest,
     WireFormat::GenerateRequest,
     WireFormat::MonitorRequest,
@@ -440,6 +445,21 @@ const ANALYZE: &[Entry] = &[
     libraries(),
 ];
 
+const CLOSURE_ARTIFACT: &[Entry] = &[required("file", Shape::Leaf("\"closure.json\""))];
+
+const CLOSURE_LIMITS: &[Entry] = &[
+    Entry::Optional(field("input_bytes", Shape::Leaf("8388608"))),
+    Entry::Optional(field("check_states", Shape::Leaf("100000"))),
+    Entry::Optional(field("check_transitions", Shape::Leaf("1000000"))),
+];
+
+const CLOSURE: &[Entry] = &[
+    required("mode", Shape::Leaf("\"emit\"")),
+    required("artifact", Shape::Object(CLOSURE_ARTIFACT)),
+    required("checker", Shape::Leaf("\"ordinary\"")),
+    Entry::Optional(field("check_limits", Shape::Object(CLOSURE_LIMITS))),
+];
+
 const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];
 
 const PROVE: &[Entry] = &[
@@ -616,6 +636,7 @@ fn shape(
         }
         (WireFormat::CompileRequest, _) => COMPILE,
         (WireFormat::AnalyzeRequest, _) => ANALYZE,
+        (WireFormat::AnalyzeClosureRequest, _) => ANALYZE,
         (WireFormat::ProveRequest, _) => PROVE,
         (WireFormat::GenerateRequest, _) => GENERATE,
         (WireFormat::MonitorRequest, Family::Monitor) if request.contains_key("protocol") => {
@@ -721,7 +742,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
         if !document.contains_key("request") {
             absent.push(Missing::Member("/request".to_owned()));
         }
-        if envelope_defect(&document, bytes, false) {
+        if envelope_defect(&document, bytes, false, false) {
             return Ok(entry);
         }
         return Err(missing_members(&absent, None));
@@ -745,14 +766,18 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
         format,
         WireFormat::RunRequest | WireFormat::ReplayRequest | WireFormat::GenerateRequest
     );
+    let has_closure = format == WireFormat::AnalyzeClosureRequest;
     let Some(request) = document.get("request") else {
-        if envelope_defect(&document, bytes, whole_document) {
+        if envelope_defect(&document, bytes, whole_document, has_closure)
+            || closure_defect(&document, format)
+        {
             return Ok(entry);
         }
-        return Err(missing_members(
-            &[Missing::Member("/request".to_owned())],
-            None,
-        ));
+        let mut missing = vec![Missing::Member("/request".to_owned())];
+        if has_closure {
+            collect_closure_missing(&document, &mut missing);
+        }
+        return Err(missing_members(&missing, None));
     };
     let Some(request) = object(request) else {
         return Ok(entry);
@@ -764,6 +789,9 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
         "/request",
         &mut missing,
     );
+    if has_closure {
+        collect_closure_missing(&document, &mut missing);
+    }
     if family == Family::Prove && format == WireFormat::ProveRequest {
         validate_prove(&request)?;
     }
@@ -808,12 +836,40 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
     });
     // An unknown, wrong-kind or repeated member is refused for that defect
     // by the reader that owns it, ahead of any missing member.
-    if envelope_defect(&document, bytes, whole_document)
+    if envelope_defect(&document, bytes, whole_document, has_closure)
+        || closure_defect(&document, format)
         || another_defect(family, format, &request, sentence.is_some())
     {
         return Ok(entry);
     }
     Err(missing_members(&missing, sentence))
+}
+
+/// Add the wrapper's missing members without decoding or rewriting its inner
+/// analyze request. Type and unknown-member defects remain with the wrapper
+/// reader, which reports those at their owning member.
+fn collect_closure_missing(document: &BTreeMap<String, &RawValue>, missing: &mut Vec<Missing>) {
+    let Some(raw) = document.get("closure") else {
+        missing.push(Missing::Member("/closure".to_owned()));
+        return;
+    };
+    if let Some(closure) = object(raw) {
+        collect(CLOSURE, &closure, "/closure", missing);
+    }
+}
+
+/// Whether the selected closure wrapper has a defect owned by its typed
+/// closure reader rather than by missing-member admission.
+fn closure_defect(document: &BTreeMap<String, &RawValue>, format: WireFormat) -> bool {
+    if format != WireFormat::AnalyzeClosureRequest {
+        return false;
+    }
+    let Some(raw) = document.get("closure") else {
+        return false;
+    };
+    serde_json::from_str::<fsl_foundation::serde_object::Object<wire::AnalyzeClosure>>(raw.get())
+        .err()
+        .is_some_and(|error| !is_missing_member(&error))
 }
 
 /// FSpec FR-833 members that the shared analyze request does not carry.
@@ -891,15 +947,19 @@ fn envelope_defect(
     document: &BTreeMap<String, &RawValue>,
     bytes: &[u8],
     whole_document: bool,
+    allow_closure: bool,
 ) -> bool {
-    document
-        .keys()
-        .any(|name| !matches!(name.as_str(), "format" | "request"))
-        || (whole_document && fsl_foundation::unique_json::read(bytes).is_err())
+    document.keys().any(|name| {
+        !matches!(name.as_str(), "format" | "request") && !(allow_closure && name == "closure")
+    }) || (whole_document && fsl_foundation::unique_json::read(bytes).is_err())
         || repeats_a_name(bytes)
         || document
             .get("request")
             .is_some_and(|request| repeats_a_name(request.get().as_bytes()))
+        || (allow_closure
+            && document
+                .get("closure")
+                .is_some_and(|closure| repeats_a_name(closure.get().as_bytes())))
 }
 
 /// Whether the JSON object in `bytes` repeats a member name at its own level.
@@ -981,7 +1041,7 @@ fn reading_error(
         (WireFormat::RunRequest, Family::Export(_)) => compile(),
         (WireFormat::RunRequest, _) => run(),
         (WireFormat::CompileRequest, _) => compile(),
-        (WireFormat::AnalyzeRequest, _) => {
+        (WireFormat::AnalyzeRequest | WireFormat::AnalyzeClosureRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
         (WireFormat::ProveRequest, _) => {
@@ -1129,7 +1189,7 @@ pub(super) fn not_read(expected: WireFormat, format: &str) -> RunCause {
 /// Why [`request_example`] returned no document.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RequestExampleError {
-    /// The format is not one of the five request formats.
+    /// The format is not one of the catalogued request formats.
     #[error(
         "unknown request format {format}; request formats are {}",
         .known.join(", ")
@@ -1245,6 +1305,7 @@ pub fn request_example(
         (WireFormat::RunRequest, None) => RUN,
         (WireFormat::CompileRequest, None) => COMPILE,
         (WireFormat::AnalyzeRequest, None) => ANALYZE,
+        (WireFormat::AnalyzeClosureRequest, None) => ANALYZE,
         (WireFormat::ProveRequest, None) => PROVE,
         (WireFormat::GenerateRequest, None) => GENERATE,
         (WireFormat::MonitorRequest, None) => MONITOR,
@@ -1252,6 +1313,11 @@ pub fn request_example(
     };
     let mut out = format!("{{\n  \"format\": \"{}\",\n  \"request\": ", known.as_str());
     write_object(entries, 1, &mut out);
+    if known == WireFormat::AnalyzeClosureRequest {
+        out.push_str(
+            ",\n  \"closure\": {\n    \"mode\": \"emit\",\n    \"artifact\": {\n      \"file\": \"closure.json\"\n    },\n    \"checker\": \"ordinary\"\n  }",
+        );
+    }
     out.push_str("\n}");
     Ok(out)
 }
@@ -1276,6 +1342,74 @@ const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"pack
 #[cfg(test)]
 mod tests {
     use super::is_missing_member;
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
+    fn closure_request_shape_reports_missing_wrapper_members() {
+        use super::{admit, Family};
+
+        let request = serde_json::json!({
+            "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}}
+        });
+        let cases = [
+            (None, "/closure"),
+            (
+                Some(serde_json::json!({"artifact":{"file":"proof.json"},"checker":"ordinary"})),
+                "/closure/mode",
+            ),
+            (
+                Some(serde_json::json!({"mode":"emit","artifact":{},"checker":"ordinary"})),
+                "/closure/artifact/file",
+            ),
+            (
+                Some(serde_json::json!({"mode":"emit","artifact":{"file":"proof.json"}})),
+                "/closure/checker",
+            ),
+        ];
+        for (closure, expected) in cases {
+            let mut document = serde_json::json!({
+                "format":"native-analyze-closure/1",
+                "request":request
+            });
+            if let Some(closure) = closure {
+                document["closure"] = closure;
+            }
+            let bytes = serde_json::to_vec(&document).expect("request is valid JSON");
+            let error = admit(Family::Analyze, &bytes).expect_err("shape is incomplete");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
+    fn legacy_analyze_does_not_admit_the_closure_wrapper_member() {
+        use super::{admit, Family};
+
+        let bytes = br#"{
+            "format":"native-analyze/1",
+            "request":{"program":{"source":{"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}}},
+            "closure":{"mode":"emit","artifact":{"file":"proof.json"},"checker":"ordinary"}
+        }"#;
+        assert!(admit(Family::Analyze, bytes).is_ok());
+        let error = serde_json::from_slice::<
+            fsl_foundation::serde_object::Object<super::super::wire::Envelope<'_>>,
+        >(bytes)
+        .expect_err("legacy reader rejects the closure member");
+        assert!(error.to_string().contains("closure"));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
+    fn closure_request_example_carries_the_closed_wrapper() {
+        let example = super::super::request_example("native-analyze-closure/1", None)
+            .expect("closure format is catalogued");
+        let value: serde_json::Value = serde_json::from_str(&example).expect("example is JSON");
+        assert_eq!(value["format"], "native-analyze-closure/1");
+        assert_eq!(value["closure"]["mode"], "emit");
+        assert_eq!(value["closure"]["artifact"]["file"], "closure.json");
+        assert_eq!(value["closure"]["checker"], "ordinary");
+        assert!(value["request"].is_object());
+    }
 
     #[test]
     #[ix_trace_rs::trace("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]

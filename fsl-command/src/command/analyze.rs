@@ -1182,23 +1182,90 @@ mod package_intake_tests {
 
 /// The request document `bytes` hold: its shape, members and items, before any
 /// file it names is opened. The items are open from here on (FR-620).
-fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::AnalyzeRequest> {
-    let format = match family {
-        super::request_shape::Family::Prove => {
-            fsl_foundation::wire_format::WireFormat::ProveRequest
-        }
-        _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
-    };
-    super::request_shape::admit(family, bytes)?;
+/// One typed analyze request and its exact borrowed inner document. A closure
+/// wrapper must be consumed by its dedicated route; [`decode`] refuses to
+/// erase the wrapper metadata into ordinary analyze execution.
+struct DecodedAnalyzeRequest<'a> {
+    request: wire::AnalyzeRequest,
+    raw: &'a serde_json::value::RawValue,
+    closure: Option<wire::AnalyzeClosure>,
+}
+
+#[implements("FR-620-AC-23", "FR-620-AC-24")]
+fn decode_parts<'a>(
+    bytes: &'a [u8],
+    family: super::request_shape::Family,
+) -> Result<DecodedAnalyzeRequest<'a>> {
     let malformed = |cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     };
-    validate_protocol_options(bytes).map_err(malformed)?;
-    let request: wire::AnalyzeRequest =
-        super::request_with_format(bytes, format).map_err(malformed)?;
+    super::request_shape::admit(family, bytes)?;
+    let document: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_slice(bytes).map_err(malformed)?;
+    let selected_format = document
+        .get("format")
+        .and_then(|format| serde_json::from_str::<String>(format.get()).ok());
+    let closure_format = fsl_foundation::wire_format::WireFormat::AnalyzeClosureRequest.as_str();
+    let (raw, closure) = if selected_format.as_deref() == Some(closure_format) {
+        let envelope: Object<wire::AnalyzeClosureEnvelope<'_>> =
+            serde_json::from_slice(bytes).map_err(|error| invalid("closure", error.to_string()))?;
+        (envelope.0.request, Some(envelope.0.closure))
+    } else {
+        let envelope: Object<wire::Envelope<'_>> =
+            serde_json::from_slice(bytes).map_err(malformed)?;
+        let expected = match family {
+            super::request_shape::Family::Prove => {
+                fsl_foundation::wire_format::WireFormat::ProveRequest
+            }
+            _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
+        };
+        if envelope.0.format != expected.as_str() {
+            return Err(super::request_shape::not_read(expected, &envelope.0.format));
+        }
+        (envelope.0.request, None)
+    };
+    validate_protocol_options(raw).map_err(malformed)?;
+    let request: Object<wire::AnalyzeRequest> =
+        serde_json::from_str(raw.get()).map_err(malformed)?;
+    let mut request = request.0;
+    wire::RequestKind::validate(&request)?;
     validate_items(request.items.as_deref())?;
-    Ok(request)
+    Ok(DecodedAnalyzeRequest {
+        request,
+        raw,
+        closure,
+    })
+}
+
+fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::AnalyzeRequest> {
+    let decoded = decode_parts(bytes, family)?;
+    if decoded.closure.is_some() {
+        return Err(invalid(
+            "closure",
+            "native-analyze-closure/1 requires its dedicated command route",
+        ));
+    }
+    let _inner_request = decoded.raw;
+    Ok(decoded.request)
+}
+
+#[cfg(test)]
+mod closure_request_decode_tests {
+    use super::{decode, RunCause};
+
+    #[test]
+    #[ix_trace_rs::trace("FR-620-AC-23", "FR-620-AC-24")]
+    fn supplied_closure_cannot_enter_the_ordinary_analyze_decoder() {
+        let request = br#"{"format":"native-analyze-closure/1","request":{"program":{"source":{"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}}},"closure":{"mode":"check","artifact":{"file":"proof.json"},"checker":"ordinary"}}"#;
+        let Err(RunCause::AnalyzeRequest { member, reason }) =
+            decode(request, super::super::request_shape::Family::Analyze)
+        else {
+            panic!("supplied closure must use the dedicated command route")
+        };
+        assert_eq!(member, "closure");
+        assert!(reason.contains("dedicated command route"));
+    }
 }
 
 pub(super) fn prove_explicit_member_count(bytes: &[u8]) -> Result<usize> {
@@ -1751,10 +1818,9 @@ pub(super) fn admit_generate_inputs(
 /// Validate the outer realizability carrier before typed item deserialization.
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
-fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
-    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+fn validate_protocol_options(raw_request: &serde_json::value::RawValue) -> Result<()> {
     let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
-        serde_json::from_str(envelope.request.get())?;
+        serde_json::from_str(raw_request.get())?;
     let Some(items) = request.get("items") else {
         return Ok(());
     };
