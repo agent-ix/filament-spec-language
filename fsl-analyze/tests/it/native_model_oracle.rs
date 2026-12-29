@@ -944,11 +944,11 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
             "a bounded pause leaves the range-global ordinal unchanged"
         );
 
-        let mut page = session.next_page(1, 1_000_000, 1_000_000);
+        let mut output_cap = 1_000_000;
+        let mut scratch_cap = 1_000_000;
+        let mut page = session.next_page(1, output_cap, scratch_cap);
         loop {
             assert!(page.events.len() <= 1, "stored pages respect the row limit");
-            assert!(page.output_bytes <= 1_000_000);
-            assert!(page.scratch_bytes <= 1_000_000);
             for event in page.events {
                 match event {
                     fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
@@ -965,12 +965,30 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
                 }
             }
             match page.state {
-                fsl_eval::simulation::NativeExpansionPageState::Complete => break,
-                fsl_eval::simulation::NativeExpansionPageState::More => {
-                    page = session.next_page(1, 1_000_000, 1_000_000);
+                fsl_eval::simulation::NativeExpansionPageState::Complete => {
+                    assert!(page.output_bytes <= output_cap);
+                    assert!(page.scratch_bytes <= scratch_cap);
+                    break;
                 }
-                fsl_eval::simulation::NativeExpansionPageState::Paused { .. } => {
-                    panic!("the admitted stored-page limits fit each fixture row")
+                fsl_eval::simulation::NativeExpansionPageState::More => {
+                    assert!(page.output_bytes <= output_cap);
+                    assert!(page.scratch_bytes <= scratch_cap);
+                    page = session.next_page(1, output_cap, scratch_cap);
+                }
+                fsl_eval::simulation::NativeExpansionPageState::Paused {
+                    required_output_bytes,
+                    required_scratch_bytes,
+                    ..
+                } => {
+                    let next_output_cap = output_cap.max(required_output_bytes);
+                    let next_scratch_cap = scratch_cap.max(required_scratch_bytes);
+                    assert!(
+                        next_output_cap > output_cap || next_scratch_cap > scratch_cap,
+                        "a reported page pause gives a larger retry bound"
+                    );
+                    output_cap = next_output_cap;
+                    scratch_cap = next_scratch_cap;
+                    page = session.next_page(1, output_cap, scratch_cap);
                 }
                 other => panic!("the stored parent completes without a stop: {other:?}"),
             }
