@@ -1389,8 +1389,12 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
 #[trace("TC-1381", "FR-560-AC-5")]
 #[test]
 fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_interpreter() {
-    let package =
-        orders_package_with_population_bound("self.home.level < 50", &["Pump", "Tank"], 2).0;
+    let package = orders_package_with_population_bound(
+        "if self.home.level < 50 then self.home.level < 60 else self.home.level > 60",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
     let observations = navigation_observations(&package);
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let prepared = Jit
@@ -1452,24 +1456,45 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
         .expect("TankLevel is checked")
         .body()
         .root();
-    let location = root.location();
-    let actual_comparison = actual.comparison(location).expect("JIT reports comparison");
-    let expected_comparison = expected
-        .comparison(location)
-        .expect("interpreter reports comparison");
-    assert!(comparison_matches(
-        actual_comparison,
-        expected_comparison,
-        actual_comparison.result
-    ));
-    assert!(
-        !comparison_matches(
-            actual_comparison,
-            expected_comparison,
-            !actual_comparison.result
-        ),
-        "a deliberate comparison-detail mutation must fail parity"
+    assert_eq!(
+        actual.decision(root.location()),
+        expected.decision(root.location()),
+        "the JIT preserves the If's deciding value"
     );
+    assert!(actual.decision(root.location()).is_some());
+    let mut pending = vec![root];
+    let mut comparisons = 0;
+    let mut mutation_control_checked = false;
+    while let Some(node) = pending.pop() {
+        if let Some(actual_comparison) = actual.comparison(node.location()) {
+            let expected_comparison = expected
+                .comparison(node.location())
+                .expect("interpreter reports the same checked comparison");
+            assert!(comparison_matches(
+                actual_comparison,
+                expected_comparison,
+                actual_comparison.result
+            ));
+            if !mutation_control_checked {
+                assert!(
+                    !comparison_matches(
+                        actual_comparison,
+                        expected_comparison,
+                        !actual_comparison.result
+                    ),
+                    "a deliberate comparison-detail mutation must fail parity"
+                );
+                mutation_control_checked = true;
+            }
+            comparisons += 1;
+        }
+        pending.extend(node.children());
+    }
+    assert!(
+        comparisons >= 2,
+        "both the condition and selected body compare"
+    );
+    assert!(mutation_control_checked);
 }
 
 #[trace("TC-1381", "FR-560-AC-5")]
