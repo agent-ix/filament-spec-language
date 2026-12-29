@@ -32,9 +32,15 @@ use ix_trace_rs::implements;
 /// Stable-slot rows for snapshot payloads. The vector is keyed in ascending
 /// slot order, so an undo journal restores removals by moving their payloads
 /// back into the same allocation instead of reinserting into a tree.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct SlotRows<T> {
     pub(super) rows: Vec<(u64, T)>,
+}
+
+impl<T> Default for SlotRows<T> {
+    fn default() -> Self {
+        Self { rows: Vec::new() }
+    }
 }
 
 /// Snapshot admission and its tape allocation, prepared before a marked
@@ -42,9 +48,9 @@ pub(super) struct SlotRows<T> {
 pub(super) struct PreparedSnapshot {
     retained: Vec<u8>,
     environment: Option<ObjectEnvironment>,
-    failure: Option<AdmissionFailure>,
+    pub(super) failure: Option<AdmissionFailure>,
     over: Option<Result<filament_exact::ObjectReference, OverMiss>>,
-    pending_failures: Vec<(u64, AdmissionFailure)>,
+    pub(super) pending_failures: Vec<(u64, AdmissionFailure)>,
 }
 
 impl PreparedSnapshot {
@@ -431,7 +437,7 @@ impl ByteRows {
     #[implements("FR-643-AC-29")]
     pub(super) fn rollback(
         &mut self,
-        journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+        mut journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         counts: (usize, usize),
     ) {
         journal.rollback(&mut self.rows);
@@ -909,7 +915,7 @@ impl<'a> ClauseState<'a> {
     fn preflight_complete_population(
         &self,
         offset: usize,
-        compiled: &super::CompiledRun<'_>,
+        compiled: &super::super::CompiledRun<'_>,
         over_name: &OverObject,
         ctx: &EvalContext<'_>,
         pending_failures: &mut Vec<(u64, AdmissionFailure)>,
@@ -1567,7 +1573,7 @@ impl<'a> ClauseState<'a> {
                     Ok(Err(_)) => return Err(failure("decisive-snapshot-admits-again")),
                     Err(ClauseRefusal::Stopped(record)) => {
                         return Err(Box::new(ClauseDisposition::Temporal(
-                            TemporalVerdict::Incomplete(record),
+                            TemporalVerdict::Incomplete(Box::new(record)),
                         )))
                     }
                     Err(_) => {
@@ -1800,7 +1806,7 @@ impl ClauseState<'_> {
             let Some(bytes) = self.objects.bytes.get(&seen.slot) else {
                 continue;
             };
-            let Ok(Ok(environment)) = self.admit_snapshot(bytes, ctx)? else {
+            let Ok(environment) = self.admit_snapshot(bytes, ctx)? else {
                 continue;
             };
             let provision = DocumentProvision::new();
@@ -2050,7 +2056,7 @@ impl ClauseState<'_> {
                 let Some(bytes) = self.objects.bytes.get(&seen.slot) else {
                     continue;
                 };
-                let Ok(Ok(environment)) = self.admit_snapshot(bytes, ctx)? else {
+                let Ok(environment) = self.admit_snapshot(bytes, ctx)? else {
                     continue;
                 };
                 let provision = DocumentProvision::new();
@@ -2390,6 +2396,7 @@ mod journal_tests {
                 .expect("populate the large window");
         }
         let historical_capacity = bytes.rows.capacity();
+        let backing = bytes.rows.as_ptr();
         let mut compacted_rows = 0usize;
 
         for expired in 0..LARGE - SMALL {
@@ -2400,6 +2407,11 @@ mod journal_tests {
                 .expect("large-window expiry");
             if bytes.rows.len() < before {
                 compacted_rows = compacted_rows.saturating_add(before);
+                assert_eq!(
+                    bytes.rows.as_ptr(),
+                    backing,
+                    "compaction retains the original backing allocation"
+                );
             }
             journal.commit();
         }
@@ -2417,6 +2429,11 @@ mod journal_tests {
                 .expect("one small-window expiry");
             if bytes.rows.len() < before {
                 compacted_rows = compacted_rows.saturating_add(before);
+                assert_eq!(
+                    bytes.rows.as_ptr(),
+                    backing,
+                    "steady-state compaction retains the original allocation"
+                );
             }
             journal.commit();
         }

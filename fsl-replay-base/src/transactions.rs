@@ -53,6 +53,11 @@ enum Undo<T> {
         original_len: usize,
         rows: Vec<(usize, T)>,
     },
+    FilteredInPlace {
+        original_len: usize,
+        rows: Vec<(usize, T)>,
+        make_default: fn() -> T,
+    },
     Replaced {
         at: usize,
         row: T,
@@ -288,9 +293,10 @@ impl<T> VecJournal<T> {
             retained
         });
         debug_assert_eq!(values.len().saturating_add(removed.len()), original_len);
-        self.undo.push(Undo::Filtered {
+        self.undo.push(Undo::FilteredInPlace {
             original_len,
             rows: removed,
+            make_default: T::default,
         });
         Ok(())
     }
@@ -575,6 +581,32 @@ impl<T> VecJournal<T> {
                     for (at, row) in rows {
                         values.insert(at, row);
                     }
+                    debug_assert_eq!(values.len(), original_len);
+                }
+                Undo::FilteredInPlace {
+                    original_len,
+                    rows,
+                    make_default,
+                } => {
+                    let removed_count = rows.len();
+                    debug_assert!(values.capacity() >= original_len);
+                    values.resize_with(original_len, make_default);
+                    let mut removed = rows.into_iter().rev().peekable();
+                    let mut source = original_len.saturating_sub(removed_count);
+                    for destination in (0..original_len).rev() {
+                        if removed.peek().is_some_and(|(at, _)| *at == destination) {
+                            let Some((_, row)) = removed.next() else {
+                                unreachable!("peeked filtered row is present");
+                            };
+                            values[destination] = row;
+                        } else {
+                            source = source.saturating_sub(1);
+                            if source != destination {
+                                values[destination] = std::mem::take(&mut values[source]);
+                            }
+                        }
+                    }
+                    debug_assert!(removed.next().is_none());
                     debug_assert_eq!(values.len(), original_len);
                 }
                 Undo::Inserted { at } => {

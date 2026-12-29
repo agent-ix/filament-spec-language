@@ -352,8 +352,9 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
 
 #[implements("FR-501-AC-18", "FR-643-AC-29")]
 fn position_precedes_seen(position: &AdmittedPosition<'_>, seen: &Seen) -> bool {
-    let key =
-        |key: Option<&TimestampedOrderKey>| key.map(|order| (order.authority.as_str(), order.key));
+    let key = move |key: Option<&TimestampedOrderKey>| {
+        key.map(move |order| (order.authority.as_str(), order.key))
+    };
     position
         .stamp
         .cmp(&seen.stamp)
@@ -377,16 +378,32 @@ fn pending_read_dirty_watermark(current: Option<u64>, dirty: u64) -> Option<u64>
     current.map(|watermark| watermark.min(dirty))
 }
 
+trait LogicalSlotLookup<T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T>;
+}
+
+impl<T> LogicalSlotLookup<T> for snapshot::SlotRows<T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T> {
+        self.get(slot)
+    }
+}
+
+impl<T> LogicalSlotLookup<T> for BTreeMap<u64, T> {
+    fn logical_get(&self, slot: &u64) -> Option<&T> {
+        self.get(slot)
+    }
+}
+
 #[implements("FR-643-AC-29")]
 fn logical_map_entries<'a, T>(
-    values: &'a BTreeMap<u64, T>,
+    values: &'a impl LogicalSlotLookup<T>,
     positions: impl Iterator<Item = &'a Seen>,
     base: u64,
 ) -> Vec<(u64, &'a T)> {
     positions
         .enumerate()
         .filter_map(|(offset, position)| {
-            values.get(&position.slot).map(|value| {
+            values.logical_get(&position.slot).map(|value| {
                 (
                     base.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
                     value,
@@ -2705,7 +2722,7 @@ impl<'a> ClauseState<'a> {
         &mut self,
         assertion: ProgressAssertion,
         ctx: &EvalContext<'_>,
-    ) -> Result<std::cell::Ref<'_, TraceInput>, ClauseRefusal> {
+    ) -> Result<(), ClauseRefusal> {
         let seen = self.seen.len();
         let from = self.evaluated.map_or(0, |(count, _)| count).min(seen);
         let expected = seen.saturating_sub(from);
@@ -2830,10 +2847,7 @@ impl<'a> ClauseState<'a> {
         }
         cache.dirty_from = seen;
         drop(cached);
-        std::cell::Ref::filter_map(self.provisional_trace.borrow(), |cache| {
-            cache.as_ref().map(|cache| &cache.trace)
-        })
-        .map_err(|_| refusal::fault("provisional-trace-cache-is-held"))
+        Ok(())
     }
 
     fn provisional_source_index(&self, from: usize, output: usize) -> usize {
@@ -3277,10 +3291,15 @@ impl<'a> ClauseState<'a> {
                 let mut report = if self.open.kind == ClauseTraceKind::Timestamped {
                     // Seed the canonical index before a resumed state uses it,
                     // then build the cache while it addresses source slots.
-                    drop(self.provisional_timestamped_trace(provisional_assertion, ctx)?);
+                    self.provisional_timestamped_trace(provisional_assertion, ctx)?;
                     self.order_covered(ctx, &mut mark, false)?;
-                    let trace = self.provisional_timestamped_trace(provisional_assertion, ctx)?;
-                    self.run_with_monitor_window(&trace, self.seen.len(), false, ctx)
+                    self.provisional_timestamped_trace(provisional_assertion, ctx)?;
+                    let cached = self.provisional_trace.borrow();
+                    let trace = cached
+                        .as_ref()
+                        .map(|cache| &cache.trace)
+                        .ok_or_else(|| refusal::fault("provisional-trace-cache-is-present"))?;
+                    self.run_with_monitor_window(trace, self.seen.len(), false, ctx)
                 } else {
                     self.order_covered(ctx, &mut mark, false)?;
                     let trace = self.trace_of(self.seen.len(), provisional_assertion, ctx)?;
@@ -3333,9 +3352,11 @@ impl<'a> ClauseState<'a> {
             .evaluated
             .map_or(0, |(seen, _)| seen)
             .min(self.seen.len());
-        let first = self
-            .identity_base
-            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
+        let first = usize::try_from(
+            self.identity_base
+                .saturating_add(u64::try_from(from).unwrap_or(u64::MAX)),
+        )
+        .unwrap_or(usize::MAX);
         let tail_len = self.seen.len().saturating_sub(from);
         if self.pending_requires_full_normalization {
             mark.pending_order_journal
@@ -4296,9 +4317,11 @@ impl<'a> ClauseState<'a> {
                 .all(|(offset, position)| *position == from + offset);
             self.pending_requires_full_normalization = !self.pending_identity;
         }
-        let first = self
-            .identity_base
-            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
+        let first = usize::try_from(
+            self.identity_base
+                .saturating_add(u64::try_from(from).unwrap_or(u64::MAX)),
+        )
+        .unwrap_or(usize::MAX);
         self.snapshot_order_view = !canonicalize_samples && self.reading == Reading::Snapshot;
         let changed = !self.pending_identity;
         let mut replacements = Vec::new();
@@ -4925,13 +4948,13 @@ impl<'a> ClauseState<'a> {
             return;
         }
         let base = self.evidence_base();
-        let drop =
+        let drop_count =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        if drop_count == 0 {
             return;
         }
         let stopped = self.stop.as_ref().map(|(position, _)| *position);
-        for (offset, position) in self.streamed_identities.iter().take(drop).enumerate() {
+        for (offset, position) in self.streamed_identities.iter().take(drop_count).enumerate() {
             let logical = self
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
@@ -4939,8 +4962,8 @@ impl<'a> ClauseState<'a> {
                 self.texts.remove(&position.slot);
             }
         }
-        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
-        self.streamed_identities.drain(..drop);
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.streamed_identities.drain(..drop_count);
         self.identity_base = base;
         self.evaluated = Some((self.streamed_identities.len(), None));
     }
@@ -4950,9 +4973,9 @@ impl<'a> ClauseState<'a> {
         let base = self
             .evidence_base()
             .min(u64::try_from(self.timed.get_mut().position_base()).unwrap_or(u64::MAX));
-        let drop =
+        let drop_count =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        if drop_count == 0 {
             return;
         }
         self.objects.provisional_reads.rows.clear();
@@ -4960,19 +4983,19 @@ impl<'a> ClauseState<'a> {
         if self.timed_origin.is_none() {
             self.timed_origin = self.timed_stamps.first().copied();
         }
-        for position in self.seen.iter().take(drop) {
+        for position in self.seen.iter().take(drop_count) {
             self.texts.remove(&position.slot);
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
-        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
-        self.seen.drain(..drop);
-        self.timed_stamps.drain(..drop);
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.seen.drain(..drop_count);
+        self.timed_stamps.drain(..drop_count);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             if let Some(TraceInput::Timed { prefix, .. }) = listing {
-                prefix.drain(..drop.min(prefix.len()));
+                prefix.drain(..drop_count.min(prefix.len()));
             }
         }
         self.identity_base = base;
@@ -5077,19 +5100,19 @@ impl<'a> ClauseState<'a> {
             .min(u64::try_from(scan).unwrap_or(u64::MAX))
             .min(established)
             .min(self.position_count().saturating_sub(1));
-        let drop =
+        let drop_count =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
-        if drop == 0 {
+        if drop_count == 0 {
             return false;
         }
         self.objects.provisional_reads.rows.clear();
         self.objects.provisional_read_watermark = None;
-        drop(self.provisional_trace.replace(None));
+        std::mem::drop(self.provisional_trace.replace(None));
         if self.progress_origin.is_none() {
             self.progress_origin = self.seen.first().map(|position| position.stamp);
         }
         let stopped = self.stop.as_ref().map(|(at, _)| *at);
-        for (offset, position) in self.seen.iter().take(drop).enumerate() {
+        for (offset, position) in self.seen.iter().take(drop_count).enumerate() {
             let logical = self
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
@@ -5099,20 +5122,20 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
-        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
-        self.seen.drain(..drop);
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop_count);
+        self.seen.drain(..drop_count);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             match listing {
                 Some(TraceInput::Finite(trace)) => {
-                    trace.drain(..drop.min(trace.len()));
+                    trace.drain(..drop_count.min(trace.len()));
                 }
                 Some(TraceInput::Progressed { trace, .. }) => {
-                    trace.drain(..drop.min(trace.len()));
+                    trace.drain(..drop_count.min(trace.len()));
                 }
                 Some(TraceInput::Timestamped { observations, .. }) => {
-                    observations.drain(..drop.min(observations.len()));
+                    observations.drain(..drop_count.min(observations.len()));
                 }
                 _ => {}
             }
@@ -5671,7 +5694,7 @@ impl<'a> ClauseState<'a> {
                     &position["letter"],
                     ctx,
                 )?;
-            } else if let Some(document) = text("document") {
+            } else if let Some(document) = position.get("document").and_then(Json::as_str) {
                 state
                     .snapshots
                     .insert(reference.clone(), document.into_bytes());

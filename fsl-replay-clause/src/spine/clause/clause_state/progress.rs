@@ -228,7 +228,7 @@ impl ClauseProgress {
 
     /// Restore the state recorded by [`Self::mark`].
     #[implements("FR-643-AC-29")]
-    pub fn restore(&mut self, mark: ClauseProgressMark) {
+    pub fn restore(&mut self, mut mark: ClauseProgressMark) {
         self.first = mark.first;
         self.fixed = mark.fixed;
         mark.positions.rollback(&mut self.positions);
@@ -406,12 +406,19 @@ impl ClauseProgress {
         position: &AdmittedPosition<'_>,
         mark: &mut ClauseProgressMark,
     ) -> Result<(), ClauseRefusal> {
+        let slot = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         mark.positions
             .push_with(&mut self.positions, || {
                 let mut absent = copy_positions(&position.absent)?;
                 absent.sort_unstable();
                 absent.dedup();
+                let fingerprint = indexed_sample(&position.reference)
+                    .and_then(|(_, fingerprint)| fingerprint)
+                    .map(super::fallible_clone_text)
+                    .transpose()?;
                 Ok(Seen {
+                    slot,
+                    fingerprint,
                     reference: copy_reference(&position.reference)?,
                     stamp: position.stamp,
                     order_key: position
@@ -436,6 +443,7 @@ impl ClauseProgress {
         position: &AdmittedPosition<'_>,
         mark: &mut ClauseProgressMark,
     ) -> Result<(), ClauseRefusal> {
+        let slot = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         mark.positions
             .push_with(&mut self.positions, || {
                 let fingerprint = sample_fingerprint_with_fallible(
@@ -452,6 +460,8 @@ impl ClauseProgress {
                     SampleFingerprintFailure::Fault(fault) => ClauseRefusal::Fault(fault),
                 })?;
                 Ok(Seen {
+                    slot,
+                    fingerprint: Some(super::fallible_clone_text(&fingerprint)?),
                     reference: copy_sample_index(position.stamp, &fingerprint)?,
                     stamp: position.stamp,
                     order_key: None,
@@ -555,7 +565,7 @@ impl ClauseProgress {
                     .order_key
                     .as_ref()
                     .map(|key| {
-                        Ok(fsl_eval::temporal::OrderKey {
+                        Ok::<_, Box<ClauseDisposition>>(fsl_eval::temporal::OrderKey {
                             authority: copy_string_for_admit(&key.authority)?,
                             key: key.key,
                         })
@@ -658,17 +668,27 @@ impl ClauseProgress {
             positions: wire
                 .positions
                 .into_iter()
-                .map(|p| Seen {
-                    reference: DocumentRef {
+                .enumerate()
+                .map(|(offset, p)| {
+                    let reference = DocumentRef {
                         authority: p.authority,
                         identity: p.identity,
-                    },
-                    stamp: p.stamp,
-                    order_key: p.order.map(|o| TimestampedOrderKey {
-                        authority: o.authority,
-                        key: o.key,
-                    }),
-                    absent: p.absent,
+                    };
+                    let fingerprint = indexed_sample(&reference)
+                        .and_then(|(_, fingerprint)| fingerprint.map(str::to_owned));
+                    Seen {
+                        slot: wire
+                            .first
+                            .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                        fingerprint,
+                        reference,
+                        stamp: p.stamp,
+                        order_key: p.order.map(|o| TimestampedOrderKey {
+                            authority: o.authority,
+                            key: o.key,
+                        }),
+                        absent: p.absent,
+                    }
                 })
                 .collect(),
         })
