@@ -1087,10 +1087,10 @@ impl Admission<'_> {
             if let Some((_, last)) = previous.take() {
                 location = cache.pop_to(last, depth, self)?;
             }
-            location = match cache.links.get(location.chain_address(), at) {
+            location = match cache.links.get(location.chain_address(), at).cloned() {
                 Some(link) => {
                     cache.reuse_link();
-                    link.clone()
+                    link
                 }
                 None => new_child(&location, at),
             };
