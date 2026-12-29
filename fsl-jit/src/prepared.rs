@@ -190,6 +190,68 @@ impl JitClauseObserver<'_> {
     fn copy(value: &Value, exec: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
         value.checked_copy(exec.bounds(), exec.builder())
     }
+
+    fn reserve_event<T>(
+        events: &mut Vec<T>,
+        storage: &mut Vec<filament_exact::StorageLease>,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<T>()
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        events.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: events
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<T>()),
+            })
+        })?;
+        storage.push(lease);
+        Ok(())
+    }
+
+    fn reserve_path_mapping(
+        &mut self,
+        location: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if !self.source_paths.contains_key(location) {
+            let bytes = std::mem::size_of::<(ExpressionLocation, RuntimeValuePath)>()
+                .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+            let bytes = u64::try_from(bytes).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+            let lease = exec.builder().reserve(bytes)?;
+            self.report.storage.try_reserve(1).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: self
+                        .report
+                        .storage
+                        .len()
+                        .saturating_add(1)
+                        .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+                })
+            })?;
+            self.report.storage.push(lease);
+        }
+        Ok(())
+    }
 }
 
 fn copy_runtime_path(
@@ -243,8 +305,10 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         &mut self,
         location: &ExpressionLocation,
         value: bool,
+        exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
         if self.visible_claim_event(location) {
+            Self::reserve_event(&mut self.report.decisions, &mut self.report.storage, exec)?;
             self.report.decisions.push((location.clone(), value));
         }
         Ok(())
@@ -264,6 +328,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 .push(ValuePathStep::Field(field.name().to_owned()));
             path
         });
+        Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
             path: path
@@ -272,6 +337,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 .transpose()?,
         });
         if let Some(path) = &path {
+            self.reserve_path_mapping(location, exec)?;
             self.source_paths
                 .insert(location.clone(), copy_runtime_path(path, exec)?);
         }
@@ -317,10 +383,12 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             },
         };
         let read_path = copy_runtime_path(&path, exec)?;
+        Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
             path: Some(read_path),
         });
+        self.reserve_path_mapping(location, exec)?;
         self.source_paths
             .insert(location.clone(), copy_runtime_path(&path, exec)?);
         Ok(())
@@ -340,6 +408,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let Some(comparison) = self.occurrence(location) else {
             return Ok(());
         };
+        Self::reserve_event(&mut self.report.comparisons, &mut self.report.storage, exec)?;
         self.report.comparisons.push((
             location.clone(),
             ComparisonReport {
@@ -387,6 +456,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         if matches!(value_path.subject, ValuePathSubject::Built(_)) {
             value_path.steps.push(ValuePathStep::Index(index));
         }
+        Self::reserve_event(&mut self.report.stops, &mut self.report.storage, exec)?;
         self.report.stops.push((
             location.clone(),
             StopReport {

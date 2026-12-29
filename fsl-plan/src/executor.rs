@@ -1363,7 +1363,9 @@ impl Executor<'_, '_> {
         value: bool,
     ) -> Result<(), Halt> {
         if let Some(observer) = self.observer.as_deref_mut() {
-            observer.decision(location, value).map_err(Halt::Stop)?;
+            observer
+                .decision(location, value, self.exec)
+                .map_err(Halt::Stop)?;
         }
         Ok(())
     }

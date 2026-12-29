@@ -28,7 +28,12 @@ pub trait ExecutorObserver {
 
     /// The left operand that selected a short-circuit connective or `if` arm.
     #[implements("FR-560-AC-7")]
-    fn decision(&mut self, location: &ExpressionLocation, value: bool) -> Result<(), Stop>;
+    fn decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
 
     /// A checked field selection completed.
     #[implements("FR-560-AC-7")]

@@ -17,7 +17,7 @@
 
 use filament_exact::{
     Bounds, CollectionValue, CompositeValue, ObjectReference, OptionValue, PhysicalStop, Stop,
-    StorageBudget, Value, ValueArc,
+    StorageBudget, StorageLease, Value, ValueArc,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -183,6 +183,9 @@ pub struct NativeClauseReport {
     pub stops: Vec<(Location, StopReport)>,
     /// Call site active when the evaluation stopped, if it stopped in a call.
     pub stopped_call: Option<Location>,
+    /// Reservations for report event storage retained by the resulting trail.
+    #[doc(hidden)]
+    pub storage: Vec<StorageLease>,
 }
 
 impl ClauseEvaluation {
@@ -202,6 +205,7 @@ impl ClauseEvaluation {
         trail.comparisons.extend(report.comparisons);
         trail.stops.extend(report.stops);
         trail.stopped_call = report.stopped_call;
+        trail.storage = report.storage;
         Self::new(evaluation, trail, receiver_path)
     }
 
@@ -550,6 +554,7 @@ pub(crate) struct Trail {
     open_call: Option<Location>,
     /// The call of `open_call` when the evaluation stopped inside its body.
     stopped_call: Option<Location>,
+    storage: Vec<StorageLease>,
 }
 
 impl Trail {
@@ -574,6 +579,7 @@ impl Trail {
             located: Vec::new(),
             open_call: None,
             stopped_call: None,
+            storage: Vec::new(),
         }
     }
 
