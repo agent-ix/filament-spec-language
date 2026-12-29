@@ -1373,7 +1373,12 @@ fn assert_witness_records_match(
         actual.trace_position.is_some(),
         expected.trace_position.is_some()
     );
-    assert!(same_runtime_path(&actual.value_path, &expected.value_path));
+    assert!(
+        same_runtime_path(&actual.value_path, &expected.value_path),
+        "witness paths differ: JIT {:?}, interpreter {:?}",
+        actual.value_path,
+        expected.value_path
+    );
     match (&actual.deciding_element, &expected.deciding_element) {
         (
             fsl_replay_base::result::DecidingElement::Value(actual),
