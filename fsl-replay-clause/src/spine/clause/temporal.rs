@@ -993,7 +993,7 @@ pub(super) fn refused(
 ) -> ClauseDisposition {
     ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(AdmissionRecord {
         catalog: CatalogCode::new(Code::InvalidRuntimeInput.as_str(), cause),
-        fields,
+        fields: fields.into(),
         path: Vec::new(),
         kernel: None,
     })))

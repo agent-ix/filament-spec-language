@@ -772,7 +772,7 @@ fn refuse(cause: &'static str, fields: BTreeMap<&'static str, String>) -> Clause
         fsl_semantics::model::observation::AdmissionFailure::Refused(Box::new(
             fsl_semantics::model::observation::AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", cause),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },
