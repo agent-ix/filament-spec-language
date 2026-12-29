@@ -366,10 +366,9 @@ fn qsl_inner(
         .iter()
         .find(|clause| clause.name() == name)
         .ok_or_else(|| format!("QSL fixture lacks invariant {name}"))?;
-    let limits = ModelCheckLimits {
-        witness_samples: 0,
-        ..ModelCheckLimits::default()
-    };
+    // This is a named invariant. Only a possible item uses phase-zero
+    // witness sampling, so pass the ordinary product defaults unchanged.
+    let limits = ModelCheckLimits::default();
     let bounds = Bounds::new(AMPLE, cancel);
     let mut context = route::root(&bounds);
     let native = match std::env::var("QSL_SAFETY_ROUTE").as_deref() {
