@@ -1003,6 +1003,7 @@ fn try_early_bounded_always_refutation(
                 tamper,
                 producer_storage: budget.retained,
                 accounting,
+                phases: None,
             },
             exec,
         );
@@ -3480,19 +3481,7 @@ fn run_accounted(
         &mut accounting,
         phases,
     );
-    let needs_check = matches!(
-        &report,
-        EngineReport::Exact(report)
-            if matches!(
-                report.as_ref(),
-                ExactReport::Proved { .. }
-                    | ExactReport::ProvedBounds { .. }
-                    | ExactReport::ProvedPartialBounds { .. }
-            )
-    );
-    let checking = super::AnalyzePhase::IndependentChecking.begin(phases.filter(|_| needs_check));
     let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
-    drop(checking);
     accounting::stopped(&mut accounting, &report);
     report.with_accounting(accounting)
 }
@@ -3802,6 +3791,7 @@ fn run_product<'a>(
         exec,
         tamper,
         tamper_witness,
+        phases,
     };
     let shape = match Shape::of(&cx) {
         Ok(shape) => shape,
@@ -3828,13 +3818,35 @@ fn run_product<'a>(
         Err(report) => return *report,
     };
     drop(construction);
-    let solving = super::AnalyzePhase::ExactRationalSolve.begin(phases);
-    let solution = match solve(&cx, &shape, &prep, exec, accounting) {
+    let mut solving = super::AnalyzePhase::ExactRationalSolve.begin(phases);
+    let sparse_work = std::cell::Cell::new(std::time::Duration::ZERO);
+    let observe_sparse_work = |elapsed: std::time::Duration| {
+        sparse_work.set(sparse_work.get().saturating_add(elapsed));
+    };
+    let solution = solve(
+        &cx,
+        &shape,
+        &prep,
+        exec,
+        accounting,
+        phases.map(|_| &observe_sparse_work as &dyn Fn(std::time::Duration)),
+    );
+    if let Some(solving) = solving.as_mut() {
+        solving.exclude(sparse_work.get());
+    }
+    drop(solving);
+    if let (Some(observer), elapsed) = (phases, sparse_work.get()) {
+        if !elapsed.is_zero() {
+            observer(super::AnalyzePhaseObservation {
+                phase: super::AnalyzePhase::SparseRepeatedMatrix,
+                elapsed,
+            });
+        }
+    }
+    let solution = match solution {
         Ok(solution) => solution,
         Err(report) => return *report,
     };
-    drop(solving);
-    let _evidence = super::AnalyzePhase::ExactEvidence.begin(phases);
     let (start, holds) = match verdict(&cx, &shape, &prep, &solution) {
         Ok(verdict) => verdict,
         Err(report) => return *report,
@@ -3915,6 +3927,7 @@ struct ProductCx<'a> {
     exec: &'a ItemExec<'a>,
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    phases: Option<super::AnalyzePhaseObserver<'a>>,
 }
 
 impl ProductCx<'_> {
@@ -4413,11 +4426,12 @@ fn solve(
     prep: &Prepared,
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
+    sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Step<Solution> {
     let mut solution = if shape.fair_eventual {
         solve_fair(cx, shape, prep, exec, accounting)?
     } else if shape.bounded_formula.is_some() {
-        solve_bounded(cx, shape, prep, accounting)?
+        solve_bounded(cx, shape, prep, accounting, sparse_work)?
     } else {
         solve_unbounded(cx, shape, prep, exec, accounting)?
     };
@@ -4507,12 +4521,13 @@ fn solve_fair(
 }
 
 /// The finite-horizon solve of a bounded-formula claim (FR-1042).
-#[implements("FR-197-AC-4", "FR-203-AC-23")]
+#[implements("FR-197-AC-4", "FR-203-AC-23", "FR-203-AC-42")]
 fn solve_bounded(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
     prep: &Prepared,
     accounting: &mut accounting::Capture,
+    sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Step<Solution> {
     let limits = cx.limits;
     let cancel = cx.cancel;
@@ -4530,11 +4545,12 @@ fn solve_bounded(
         )
         .map(|result| result.outcome)
     } else {
-        decide_bounded_event(
+        crate::exact_probabilistic::decide_bounded_event_observing_sparse_work(
             product,
             bound,
             accounting::bounded_solver(accounting, &limits),
             cx.exec,
+            sparse_work,
         )
     };
     let (values, policy) = match outcome {
@@ -5408,6 +5424,7 @@ struct Settling<'s, 'a> {
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
 #[implements("FR-1041-AC-1")]
+#[implements("FR-203-AC-42")]
 fn settle_fair_proved<'s, 'exec>(
     at: &'s Settling<'s, 'exec>,
     interval: Option<&Interval>,
@@ -5445,6 +5462,7 @@ fn settle_fair_proved<'s, 'exec>(
                 return Some(broken());
             };
             let mut make_document = |ends: &[crate::exact_probabilistic::Dyadic], side| {
+                let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
                 let mut values = Vec::with_capacity(ends.len());
                 for end in ends {
                     let value = match end.rational(exec) {
@@ -5481,6 +5499,8 @@ fn settle_fair_proved<'s, 'exec>(
                     cancel,
                     None,
                 )?;
+                drop(evidence);
+                let checking = super::AnalyzePhase::IndependentChecking.begin(cx.phases);
                 let check = checker.check_document_as(
                     claims,
                     item,
@@ -5488,7 +5508,9 @@ fn settle_fair_proved<'s, 'exec>(
                     interval_role(side, bound),
                     accounting::document(accounting, document_limits),
                     cancel,
-                )?;
+                );
+                drop(checking);
+                let check = check?;
                 Ok::<_, ProbabilityDocumentError>((certificate, check))
             };
             let lower = make_document(&interval.lower, fsl_replay::SubsystemBoundKind::Lower);
@@ -5520,6 +5542,7 @@ fn settle_fair_proved<'s, 'exec>(
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return Some(broken());
         };
+        let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
         let certificate = match candidate::values(product, bindings, values, candidate_budget, exec)
         {
             Ok(certificate) => certificate,
@@ -5539,16 +5562,20 @@ fn settle_fair_proved<'s, 'exec>(
                 accounting::document(accounting, document_limits),
                 cancel,
             )
-        })
-        .and_then(|bytes| {
-            checker.check_document_as(
+        });
+        drop(evidence);
+        let checked = checked.and_then(|bytes| {
+            let checking = super::AnalyzePhase::IndependentChecking.begin(cx.phases);
+            let checked = checker.check_document_as(
                 claims,
                 item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-            )
+            );
+            drop(checking);
+            checked
         });
         return Some(proof_output(
             checked_report_at_claim(
@@ -5593,6 +5620,7 @@ fn copy_probability_values(
 }
 
 #[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
+#[implements("FR-203-AC-42")]
 fn settle_partial_lower<'exec>(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
@@ -5633,7 +5661,8 @@ fn settle_partial_lower<'exec>(
             bytes: document_limits.bytes,
             storage_bytes: document_limits.storage_bytes,
         };
-        let checked = (|| {
+        let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
+        let bytes = (|| {
             let mut certificate = certificate_of(
                 product,
                 reference,
@@ -5662,16 +5691,22 @@ fn settle_partial_lower<'exec>(
                 cancel,
                 None,
             )?;
-            let check = checker.check_document_as(
+            Ok::<_, ProbabilityDocumentError>((certificate, bytes))
+        })();
+        drop(evidence);
+        let checked = bytes.and_then(|(certificate, bytes)| {
+            let checking = super::AnalyzePhase::IndependentChecking.begin(cx.phases);
+            let checked = checker.check_document_as(
                 claims,
                 item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
                 cancel,
-            )?;
-            Ok::<_, ProbabilityDocumentError>((certificate, check))
-        })();
+            );
+            drop(checking);
+            checked.map(|check| (certificate, check))
+        });
         let (certificate, check) = match checked {
             Ok(checked) => checked,
             Err(error) => return Some(document_failure_at_claim(error, subject, claim, exec)),
@@ -5828,6 +5863,7 @@ fn refute<'item, 'exec>(
                 monitor: bounded_monitor.as_ref(),
                 tamper: tamper_witness,
                 accounting,
+                phases: cx.phases,
             },
             exec,
         );
@@ -5890,6 +5926,7 @@ fn refute<'item, 'exec>(
             subject,
             tamper: tamper_witness,
             accounting,
+            phases: cx.phases,
         },
         cx.exec,
     )
@@ -5927,6 +5964,7 @@ fn settle_interval_claim<'exec>(
     let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
+    let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
             match qualified_monitor(cx, formula, monitor, reference) {
@@ -5969,6 +6007,7 @@ fn settle_interval_claim<'exec>(
                     subject,
                     exec,
                     accounting,
+                    cx.phases,
                 )
             },
             accounting,
@@ -5983,6 +6022,7 @@ fn settle_interval_claim<'exec>(
         subject,
         exec,
         accounting,
+        cx.phases,
     ) {
         Ok(report) => report,
         Err(report) => *report,
@@ -5991,6 +6031,7 @@ fn settle_interval_claim<'exec>(
 
 /// The proved settlement of a claim whose bound holds with exact values:
 /// the certificate, its proof document, and the checker's acceptance.
+#[implements("FR-203-AC-42")]
 fn settle_certificate<'exec>(
     at: &Settling<'_, 'exec>,
     monitor: Option<PropertyMonitor>,
@@ -6023,6 +6064,7 @@ fn settle_certificate<'exec>(
     let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
+    let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
             match qualified_monitor(cx, formula, monitor, reference) {
@@ -6089,7 +6131,7 @@ fn settle_certificate<'exec>(
     } else {
         Vec::new()
     };
-    let checked = (|| {
+    let bytes = (|| {
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
                 system,
@@ -6121,15 +6163,22 @@ fn settle_certificate<'exec>(
             accounting::document(accounting, document_limits),
             cancel,
         )?;
-        checker.check_document_as(
+        Ok::<_, ProbabilityDocumentError>(bytes)
+    })();
+    drop(evidence);
+    let checked = bytes.and_then(|bytes| {
+        let checking = super::AnalyzePhase::IndependentChecking.begin(cx.phases);
+        let checked = checker.check_document_as(
             claims,
             item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
             cancel,
-        )
-    })();
+        );
+        drop(checking);
+        checked
+    });
     proof_output(
         checked_report_at_claim(
             checked,
@@ -6765,7 +6814,7 @@ fn raise_until_accepted(
 /// FR-1042: certify a decided interval with its `lower` and `upper` documents
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FR-203-AC-42")]
 fn settle_interval<'subject, 'item, 'exec>(
     subject_of: &'subject IntervalSubject<'item>,
     interval: &Interval,
@@ -6775,6 +6824,7 @@ fn settle_interval<'subject, 'item, 'exec>(
     subject: SubjectLimits<'_>,
     exec: &'exec ItemExec<'exec>,
     accounting: &mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, Box<EngineReport>> {
     use fsl_replay::SubsystemBoundKind;
     let io = fsl_replay::ProbabilityDocumentIoLimits {
@@ -6786,6 +6836,7 @@ fn settle_interval<'subject, 'item, 'exec>(
         (SubsystemBoundKind::Lower, &interval.lower),
         (SubsystemBoundKind::Upper, &interval.upper),
     ] {
+        let evidence = super::AnalyzePhase::ExactEvidence.begin(phases);
         let mut values = Vec::with_capacity(ends.len());
         for end in ends {
             let value = match end.rational(exec) {
@@ -6805,7 +6856,7 @@ fn settle_interval<'subject, 'item, 'exec>(
             };
             values.push(ExtRational::Finite(value));
         }
-        let checked = (|| {
+        let bytes = (|| {
             let mut certificate = match subject_of.monitor {
                 Some(monitor) => bounded_certificate_of(
                     subject_of.product,
@@ -6859,16 +6910,22 @@ fn settle_interval<'subject, 'item, 'exec>(
                 cancel,
                 None,
             )?;
-            let check = subject_of.checker.check_document_as(
+            Ok::<_, ProbabilityDocumentError>((certificate, bytes))
+        })();
+        drop(evidence);
+        let checked = bytes.and_then(|(certificate, bytes)| {
+            let checking = super::AnalyzePhase::IndependentChecking.begin(phases);
+            let checked = subject_of.checker.check_document_as(
                 subject_of.claims,
                 subject_of.item,
                 &bytes,
                 interval_role(side, subject_of.bound),
                 accounting::document(accounting, limits),
                 cancel,
-            )?;
-            Ok::<_, ProbabilityDocumentError>((certificate, check))
-        })();
+            );
+            drop(checking);
+            checked.map(|check| (certificate, check))
+        });
         sides.push((side, checked));
     }
     let mut documents = sides.into_iter().map(|(_, checked)| checked);
@@ -7400,6 +7457,7 @@ struct ReplayRefutation<'a, 'model> {
     subject: SubjectLimits<'model>,
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &'a mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'a>>,
 }
 
 #[implements("FR-203-AC-31")]
@@ -7420,6 +7478,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
         subject,
         tamper,
         accounting,
+        phases,
     } = request;
     use crate::exact_probabilistic::{
         FormulaState, MonitorState, MonitorVerdict, ProductAction, WitnessScope,
@@ -7645,6 +7704,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
             tamper,
             producer_storage,
             accounting,
+            phases,
         },
         exec,
     )
@@ -7717,10 +7777,12 @@ struct ReplayFairRefutation<'a, 'model> {
     monitor: Option<&'a fsl_eval::automaton::QualifiedBoundedMonitor>,
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &'a mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'a>>,
 }
 
 #[implements("FR-203-AC-31")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42")]
 fn replay_fair_refutation(
     request: ReplayFairRefutation<'_, '_>,
     exec: &ItemExec<'_>,
@@ -7742,6 +7804,7 @@ fn replay_fair_refutation(
         monitor,
         tamper,
         accounting,
+        phases,
     } = request;
     let (accepting, past) = match reach_accepting(product, bound, target, exec) {
         Ok(value) => value,
@@ -7831,6 +7894,7 @@ fn replay_fair_refutation(
             tamper,
             producer_storage: 0,
             accounting,
+            phases,
         },
         exec,
     )
@@ -7851,6 +7915,7 @@ struct ReplayProducedWitness<'a, 'model, Produced> {
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     producer_storage: u64,
     accounting: &'a mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'a>>,
 }
 
 #[implements(
@@ -7862,6 +7927,7 @@ struct ReplayProducedWitness<'a, 'model, Produced> {
     "FR-204-AC-56"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42")]
 fn replay_produced_witness<
     Produced: Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
 >(
@@ -7883,7 +7949,9 @@ fn replay_produced_witness<
         tamper,
         mut producer_storage,
         accounting,
+        phases,
     } = request;
+    let evidence = super::AnalyzePhase::ExactEvidence.begin(phases);
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let one = match exec.one() {
@@ -8338,13 +8406,17 @@ fn replay_produced_witness<
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
+    drop(evidence);
+    let checking = super::AnalyzePhase::IndependentChecking.begin(phases);
+    let checked = checker.replay_witness(
+        &item,
+        &witness,
+        accounting::replay(accounting, limits),
+        cancel,
+    );
+    drop(checking);
     finish_replay(
-        checker.replay_witness(
-            &item,
-            &witness,
-            accounting::replay(accounting, limits),
-            cancel,
-        ),
+        checked,
         claim,
         system,
         ReplayWitness {

@@ -94,6 +94,7 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::Preparation => Phase::Preparation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
             AnalyzePhase::ExactProductConstruction => Phase::ExactProductConstruction,
+            AnalyzePhase::SparseRepeatedMatrix => Phase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
             AnalyzePhase::ExactEvidence => Phase::ExactEvidence,
             AnalyzePhase::Settlement => Phase::Settlement,
@@ -307,6 +308,10 @@ fn missing_phases(phases: &[PhaseObservation]) -> Vec<UnavailablePhase> {
         (
             IndependentChecking,
             "no observed model witness or certificate check was reached",
+        ),
+        (
+            SparseRepeatedMatrix,
+            "the exact bounded solver did not evaluate sparse transition rows",
         ),
     ]
     .into_iter()

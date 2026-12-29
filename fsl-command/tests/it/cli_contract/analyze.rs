@@ -125,6 +125,108 @@ fn finite_probability_case() -> (Case, std::path::PathBuf) {
     (case, path)
 }
 
+fn large_sparse_probability_case() -> (Case, std::path::PathBuf) {
+    const MODEL: &[u8] = include_bytes!(
+        "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+    );
+    const SNAPSHOT: &[u8] =
+        include_bytes!("../../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    const SOURCE: &str =
+        include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    let model: Value = serde_json::from_slice(MODEL).expect("the link model is JSON");
+    let mut snapshot: Value = serde_json::from_slice(SNAPSHOT).expect("the link snapshot is JSON");
+    snapshot["populations"][0]["objects"][0]["fields"]["attempts"]["integer"] = json!("0");
+    snapshot["populations"][0]["objects"][0]["fields"]["delivered"]["boolean"] = json!(false);
+    let source = SOURCE
+        .replace(
+            "profile inf = \"filament.temporal.infinite-trace/v1\";",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile ev = \"filament.temporal.event-position.false-extension/v1\";",
+        )
+        .replace(
+            "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
+            "self.attempts = pre(self.attempts) and self.delivered = pre(self.delivered)",
+        )
+        .replace(
+            "random Msg::send_a(lost) ~ { true: 1, false: 9 };",
+            "random Msg::send_a(lost) ~ { false: 1 };",
+        )
+        .replace(
+            "random Msg::send_b(lost) ~ { true: 1, false: 4 };",
+            "random Msg::send_b(lost) ~ { false: 1 };",
+        );
+    let source = format!(
+        "{source}\nprobabilistic SparseControl using ev on M over (m: M::Msg) under Even on origin \
+         {{ probability >= rational(9, 10) [ always[0,10000] holds(not m.delivered) ] }}\n"
+    );
+    let case = Case::new();
+    case.write("workflow.fsl", source.as_bytes());
+    case.json("link.json", &model);
+    case.json("snapshot.json", &snapshot);
+    let request = json!({"format":"native-analyze/1", "request": {
+        "program":{"source":{"file":"workflow.fsl","authority":"contracts",
+            "identity":"sparse-workflow","document":"SparseWorkflow","formal_revision":1}},
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"link.json",
+            "authority":"contracts","identity":"link-reference","document":"LinkInput","formal_revision":1}}],
+        "documents":[{"file":"snapshot.json"}],
+        "items":[{"claim":"SparseControl","kind":"probabilistic-satisfaction",
+            "probabilistic":{"evidence":"exact"}}]
+    }});
+    let path = case.json("analyze.json", &request);
+    (case, path)
+}
+
+fn no_fault_probability_case(attempt_count: u64) -> (Case, std::path::PathBuf) {
+    const MODEL: &[u8] = include_bytes!(
+        "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+    );
+    const SNAPSHOT: &[u8] =
+        include_bytes!("../../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    const SOURCE: &str =
+        include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    let model: Value = serde_json::from_slice(MODEL).expect("the link model is JSON");
+    let mut snapshot: Value = serde_json::from_slice(SNAPSHOT).expect("the link snapshot is JSON");
+    snapshot["populations"][0]["objects"][0]["fields"]["attempts"]["integer"] = json!("0");
+    snapshot["populations"][0]["objects"][0]["fields"]["delivered"]["boolean"] = json!(false);
+    let source = SOURCE
+        .replace(
+            "profile inf = \"filament.temporal.infinite-trace/v1\";",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile ev = \"filament.temporal.event-position.false-extension/v1\";",
+        )
+        .replace(
+            "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
+            "self.attempts = pre(self.attempts) and self.delivered = (pre(self.delivered) or lost)",
+        )
+        .replace(
+            "random Msg::send_a(lost) ~ { true: 1, false: 9 };",
+            "random Msg::send_a(lost) ~ { true: 1, false: 9999999 };",
+        )
+        .replace(
+            "random Msg::send_b(lost) ~ { true: 1, false: 4 };",
+            "random Msg::send_b(lost) ~ { true: 1, false: 9999999 };",
+        );
+    let source = format!(
+        "{source}\nprobabilistic NoFault using ev on M over (m: M::Msg) under Even on origin \
+         {{ probability >= rational(9999,10000) [ always[0,{attempt_count}] holds(not m.delivered) ] }}\n"
+    );
+    let case = Case::new();
+    case.write("workflow.fsl", source.as_bytes());
+    case.json("link.json", &model);
+    case.json("snapshot.json", &snapshot);
+    let request = json!({"format":"native-analyze/1", "request": {
+        "program":{"source":{"file":"workflow.fsl","authority":"contracts",
+            "identity":"no-fault-workflow","document":"NoFaultWorkflow","formal_revision":1}},
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"link.json",
+            "authority":"contracts","identity":"link-reference","document":"LinkInput","formal_revision":1}}],
+        "documents":[{"file":"snapshot.json"}],
+        "items":[{"claim":"NoFault","kind":"probabilistic-satisfaction",
+            "probabilistic":{"evidence":"exact"}}]
+    }});
+    let path = case.json("analyze.json", &request);
+    (case, path)
+}
+
 fn results(document: &Value) -> Vec<String> {
     document["items"]
         .as_array()
@@ -332,6 +434,7 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
     let phases = phases.into_inner();
     for phase in [
         AnalyzePhase::ExactProductConstruction,
+        AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
         AnalyzePhase::ExactEvidence,
         AnalyzePhase::IndependentChecking,
@@ -340,6 +443,149 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
             phases.iter().any(|event| event.phase == phase),
             "missing elapsed-time event for {phase:?}: {phases:?}"
         );
+    }
+    assert_eq!(
+        phases
+            .iter()
+            .filter(|event| event.phase == AnalyzePhase::IndependentChecking)
+            .count(),
+        1,
+        "the positive certificate reaches one checker boundary: {phases:?}"
+    );
+    for phase in [
+        AnalyzePhase::ExactProductConstruction,
+        AnalyzePhase::SparseRepeatedMatrix,
+        AnalyzePhase::ExactRationalSolve,
+        AnalyzePhase::ExactEvidence,
+        AnalyzePhase::IndependentChecking,
+    ] {
+        let elapsed = phases
+            .iter()
+            .filter(|event| event.phase == phase)
+            .map(|event| event.elapsed)
+            .sum::<std::time::Duration>();
+        eprintln!(
+            "QSL-5088 row=DeliverEven phase={phase:?} elapsed_ns={}",
+            elapsed.as_nanos()
+        );
+    }
+}
+
+#[test]
+#[trace("TC-638", "FR-203-AC-42")]
+fn exact_probability_observer_reports_large_sparse_control() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    let (_case, path) = large_sparse_probability_case();
+    let ordinary = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary large sparse probability analyze");
+    let phases = std::cell::RefCell::new(Vec::new());
+    let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event);
+    let observed = command::with_analyze_execution_observing_phases(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        &observe,
+        |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
+    )
+    .expect("admit the large sparse probability analyze")
+    .expect("execute the large sparse probability analyze");
+    assert_eq!(results(observed.value.as_value()), ["proved"]);
+    assert_eq!(observed.value.as_value(), ordinary.value.as_value());
+    assert_eq!(observed.exit_code, ordinary.exit_code);
+    let phases = phases.into_inner();
+    for phase in [
+        AnalyzePhase::ExactProductConstruction,
+        AnalyzePhase::SparseRepeatedMatrix,
+        AnalyzePhase::ExactRationalSolve,
+        AnalyzePhase::ExactEvidence,
+        AnalyzePhase::IndependentChecking,
+    ] {
+        let elapsed = phases
+            .iter()
+            .filter(|event| event.phase == phase)
+            .map(|event| event.elapsed)
+            .sum::<std::time::Duration>();
+        assert!(
+            !elapsed.is_zero(),
+            "no elapsed interval for {phase:?}: {phases:?}"
+        );
+        eprintln!(
+            "QSL-5088 row=LargeSparse phase={phase:?} elapsed_ns={}",
+            elapsed.as_nanos()
+        );
+    }
+}
+
+#[test]
+#[trace("TC-638", "FR-203-AC-42")]
+fn exact_probability_observer_profiles_nofault_size_ladder() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    for attempt_count in [10, 100, 300, 1000] {
+        let (_case, path) = no_fault_probability_case(attempt_count);
+        let phases = std::cell::RefCell::new(Vec::new());
+        let observe = |event: AnalyzePhaseObservation| {
+            eprintln!(
+                "QSL-5088 row=NoFault-{attempt_count} phase={:?} elapsed_ns={}",
+                event.phase,
+                event.elapsed.as_nanos()
+            );
+            phases.borrow_mut().push(event);
+        };
+        let started = std::time::Instant::now();
+        let observed = command::with_analyze_execution_observing_phases(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            &observe,
+            |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
+        )
+        .expect("admit NoFault probability analyze")
+        .expect("execute NoFault probability analyze");
+        assert_eq!(results(observed.value.as_value()), ["proved"]);
+        eprintln!(
+            "QSL-5088 row=NoFault-{attempt_count} end_to_end_ns={}",
+            started.elapsed().as_nanos()
+        );
+        let phases = phases.into_inner();
+        for phase in [
+            AnalyzePhase::ExactProductConstruction,
+            AnalyzePhase::SparseRepeatedMatrix,
+            AnalyzePhase::ExactRationalSolve,
+            AnalyzePhase::ExactEvidence,
+            AnalyzePhase::IndependentChecking,
+        ] {
+            let elapsed = phases
+                .iter()
+                .filter(|event| event.phase == phase)
+                .map(|event| event.elapsed)
+                .sum::<std::time::Duration>();
+            assert!(
+                !elapsed.is_zero(),
+                "NoFault-{attempt_count} has no elapsed interval for {phase:?}: {phases:?}"
+            );
+            eprintln!(
+                "QSL-5088 row=NoFault-{attempt_count} phase={phase:?} elapsed_ns={}",
+                elapsed.as_nanos()
+            );
+        }
     }
 }
 

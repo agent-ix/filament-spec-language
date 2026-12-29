@@ -181,6 +181,8 @@ pub enum Phase {
     Evaluation,
     /// Construct and prepare the EN-5 exact probabilistic product.
     ExactProductConstruction,
+    /// Evaluate repeated sparse transition rows against the current vector.
+    SparseRepeatedMatrix,
     /// Solve the EN-5 exact probabilistic product.
     ExactRationalSolve,
     /// Produce the EN-5 probability certificate or witness evidence.

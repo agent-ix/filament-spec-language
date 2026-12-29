@@ -1,0 +1,7 @@
+dtmc
+module Health
+  step : [0..1000] init 0;
+  healthy : bool init true;
+  [tick] step < 1000 -> 9999999/10000000:(step'=step+1) & (healthy'=healthy) + 1/10000000:(step'=step+1) & (healthy'=false);
+endmodule
+label "healthy" = healthy;
