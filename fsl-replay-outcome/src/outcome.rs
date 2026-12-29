@@ -6073,14 +6073,15 @@ fn validate_producer_stop_item(
                 "emit.use_location_steps" | "emit.use_location_storage"
             )
         });
+    let incomplete_disposition =
+        record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
+            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete");
+    let source_diagnostic = incomplete_disposition && has_source_use_limit_diagnostic(record);
     let producer_disposition = has_locus
-        || (record.get("settled_by").and_then(serde_json::Value::as_str)
-            == Some("disposition")
-            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
-            && (has_source_use_limit_diagnostic(record)
-                || (source_setting
-                    && cause.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("stopped"))));
+        || source_diagnostic
+        || (incomplete_disposition
+            && source_setting
+            && cause.get("kind").and_then(serde_json::Value::as_str) == Some("stopped"));
     if !producer_disposition {
         return Ok(());
     }
@@ -6126,7 +6127,7 @@ fn validate_producer_stop_item(
         ));
     }
     if !source_use_stop {
-        return if source_setting {
+        return if source_setting || source_diagnostic {
             Err(fail(
                 "/record/cause/stop",
                 "diagnostic source-use setting disagrees with stop",
