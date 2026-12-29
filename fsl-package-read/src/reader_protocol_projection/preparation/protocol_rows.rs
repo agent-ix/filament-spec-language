@@ -309,6 +309,36 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_index_growth_funds_both_bucket_arrays_during_rehash() {
+        let root = Location::root(Origin::Expression);
+        let mut cache = LocationPathCache::new("Claim");
+        let amount = std::mem::size_of::<Option<CachedLocation>>();
+        let mut remember = |ordinal, credit| {
+            cache
+                .links
+                .remember(None, ordinal, root.child(ordinal), Some(credit));
+            cache.links.slots().len()
+        };
+        assert_eq!(remember(0, 0), 4);
+        assert_eq!(remember(1, 0), 4);
+        assert_eq!(remember(2, 8 * amount - 1), 4);
+        assert_eq!(remember(2, 8 * amount), 8);
+        assert_eq!(remember(3, 8 * amount), 8);
+        assert_eq!(remember(4, (8 + 16) * amount - 1), 8);
+        assert_eq!(remember(4, (8 + 16) * amount), 16);
+        for ordinal in 0..5 {
+            assert_eq!(
+                cache
+                    .links
+                    .get(None, ordinal)
+                    .and_then(Location::last_index),
+                Some(ordinal)
+            );
+        }
+    }
+
+    #[trace("FR-226-AC-13")]
     #[trace("FR-383-AC-39")]
     #[test]
     fn path_cache_roots_remain_separate_for_each_exact_origin() {
