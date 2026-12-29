@@ -637,6 +637,13 @@ impl<'a> PrepareSteps<'a> {
         Ok(())
     }
 
+    /// Generated code bytes admitted so far during this preparation.
+    #[implements("FR-294-AC-6")]
+    #[must_use]
+    pub const fn code_bytes(&self) -> u64 {
+        self.bytes
+    }
+
     fn poll(&self) -> Result<(), PrepareFailure> {
         self.cancel
             .cause()

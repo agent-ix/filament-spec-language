@@ -20,12 +20,17 @@
 //! bypasses it.
 
 use std::ffi::c_void;
+use std::io;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_jit::{
+    BranchProtection, JITBuilder, JITMemoryKind, JITMemoryProvider, JITModule, SystemMemoryProvider,
+};
+use cranelift_module::{FuncId, Linkage, Module, ModuleResult};
 use filament_eval::StopRecord;
 use filament_exact::Stop;
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -77,6 +82,7 @@ pub(crate) struct EntryFrame<'a, 'e> {
     result: i64,
     state: KernelState<'a, 'e>,
     halt: Option<Halt>,
+    root_frame_base: Option<usize>,
     #[cfg(feature = "test-support")]
     checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
 }
@@ -101,18 +107,42 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
+        Self::new_observed(
+            exec,
+            graph,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+            None,
+        )
+    }
+
+    pub(crate) fn new_observed(
+        exec: &'a mut EvalContext<'e>,
+        graph: &'a SourceCheckedGraph,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+        observer: Option<&'a mut dyn fsl_plan::ExecutorObserver>,
+    ) -> Self {
+        let state = KernelState::new(
+            exec,
+            graph,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        );
+        let state = match observer {
+            Some(observer) => state.with_observer(observer),
+            None => state,
+        };
         Self {
             failed: 0,
             arguments: std::ptr::null(),
             result: 0,
-            state: KernelState::new(
-                exec,
-                graph,
-                environment,
-                initial_live_occurrences,
-                live_occurrence_limit,
-            ),
+            state,
             halt: None,
+            root_frame_base: None,
             #[cfg(feature = "test-support")]
             checkpoint: None,
         }
@@ -135,8 +165,12 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     }
 
     /// Why the run stopped, if it did.
-    pub(crate) fn into_halt(self) -> Option<Halt> {
-        self.halt
+    pub(crate) fn into_halt(&mut self) -> Option<Halt> {
+        self.halt.take()
+    }
+
+    pub(crate) fn set_root_frame_base(&mut self, base: usize) {
+        self.root_frame_base = Some(base);
     }
 
     #[implements("FR-1056-AC-3")]
@@ -216,6 +250,14 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     /// The record of a stop arising now: the frame stack and the step.
     pub(crate) fn stop_record(&self, stop: Option<&Stop>) -> Box<StopRecord> {
         self.state.stop_record(stop)
+    }
+}
+
+impl Drop for EntryFrame<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(base) = self.root_frame_base {
+            self.state.pop_frames_to(base);
+        }
     }
 }
 
@@ -352,10 +394,12 @@ typed_shim!(
      b| { state.run_frame_argument(record, a, b) }
 );
 typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
-                                   _,
+                                   record: &OperandRecord<()>,
                                    a,
                                    _| {
-    state.enter_frame(a)
+    state.enter_frame(a)?;
+    state.observe_call_enter(&record.meta.location)?;
+    Ok(0)
 });
 typed_shim!(
     frame_address_shim,
@@ -391,10 +435,12 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>, _, a, _| state.release_continuation(a)
 );
 typed_shim!(frame_leave_shim, (), |state: &mut KernelState<'_, '_>,
-                                   _,
+                                   record: &OperandRecord<()>,
                                    a,
                                    _| {
-    state.leave_frame(a)
+    state.leave_frame(a)?;
+    state.observe_call_exit(&record.meta.location)?;
+    Ok(0)
 });
 typed_shim!(
     check_native_shim,
@@ -630,17 +676,58 @@ typed_shim!(
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_and(a, b)
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>,
+                           record: &OperandRecord<()>,
+                           a,
+                           b| {
+    state.run_and(a, b, &record.meta.location)
 });
-typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_or(a, b)
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>,
+                          record: &OperandRecord<()>,
+                          a,
+                          b| {
+    state.run_or(a, b, &record.meta.location)
 });
 typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
-                               _,
+                               record: &OperandRecord<()>,
                                a,
                                b| state
-    .run_implies(a, b));
+    .run_implies(a, b, &record.meta.location));
+
+/// Observe an `if` selector without taking another execution dispatch.
+#[implements("FR-560-AC-7")]
+unsafe extern "C" fn observe_decision_shim(
+    frame: *mut c_void,
+    record: *const OperandRecord<()>,
+    value: i64,
+    _b: i64,
+) -> i64 {
+    // SAFETY: generated code passes the active, unique frame and a stable
+    // operand record retained by PreparedJit.
+    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+    if frame.failed != 0 {
+        return 0;
+    }
+    // SAFETY: the immutable operand record is retained for the entry's life.
+    let record = unsafe { &*record };
+    match frame
+        .state
+        .observe_decision(&record.meta.location, value != 0)
+    {
+        Ok(()) => 0,
+        Err(KernelHalt::Stop(stop)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, record.meta.location.clone(), stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(_) => {
+            frame.halt = Some(Halt::Fault("jit-clause-decision-observer-halt"));
+            frame.failed = 1;
+            0
+        }
+    }
+}
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
@@ -697,9 +784,9 @@ typed_shim!(
 );
 typed_shim!(
     sequence_push_shim,
-    crate::shim::SequencePushData,
+    crate::shim::SequencePushData<'static>,
     |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<crate::shim::SequencePushData>,
+     record: &OperandRecord<crate::shim::SequencePushData<'static>>,
      a,
      b| { state.run_sequence_push(&record.data, record.meta.operands, a, b) }
 );
@@ -709,7 +796,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<&'static filament_exact::CollectionType>,
      a,
-     _| { state.run_sequence_finish(record.data, a) }
+     _| { state.run_sequence_finish(record.data, a, &record.meta.location) }
 );
 typed_shim!(build_start_shim, (), |state: &mut KernelState<'_, '_>,
                                    _,
@@ -947,7 +1034,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::IterationFinishData<'static>>,
      a,
-     _| state.run_iteration_finish(&record.data, a)
+     _| state.run_iteration_finish(&record.data, a, &record.meta.location)
 );
 
 /// The declared kernel shim of a module.
@@ -982,6 +1069,7 @@ pub(crate) struct Shim {
     and: FuncId,
     or: FuncId,
     implies: FuncId,
+    observe_decision: FuncId,
     materialize: FuncId,
     unbox: FuncId,
     size: FuncId,
@@ -1067,6 +1155,7 @@ impl Shim {
             self.and,
             self.or,
             self.implies,
+            self.observe_decision,
             self.materialize,
             self.unbox,
             self.size,
@@ -1212,6 +1301,9 @@ impl Shim {
     }
     pub(crate) fn implies(&self) -> FuncId {
         self.implies
+    }
+    pub(crate) fn observe_decision(&self) -> FuncId {
+        self.observe_decision
     }
     pub(crate) fn materialize(&self) -> FuncId {
         self.materialize
@@ -1372,6 +1464,36 @@ impl Shim {
 /// A module of generated functions and the executable memory behind them.
 pub(crate) struct Machine {
     module: Option<JITModule>,
+    executable_allocation_request_bytes: Arc<AtomicU64>,
+}
+
+struct MeasuredSystemMemoryProvider {
+    inner: SystemMemoryProvider,
+    executable_allocation_request_bytes: Arc<AtomicU64>,
+}
+
+impl JITMemoryProvider for MeasuredSystemMemoryProvider {
+    fn allocate(&mut self, size: usize, align: u64, kind: JITMemoryKind) -> io::Result<*mut u8> {
+        let executable = matches!(kind, JITMemoryKind::Executable);
+        let pointer = self.inner.allocate(size, align, kind)?;
+        if executable {
+            self.executable_allocation_request_bytes.fetch_add(
+                u64::try_from(size).unwrap_or(u64::MAX),
+                AtomicOrdering::Relaxed,
+            );
+        }
+        Ok(pointer)
+    }
+
+    unsafe fn free_memory(&mut self) {
+        // SAFETY: forwarded to the provider with the same module-lifetime
+        // contract as JITModule::free_memory.
+        unsafe { self.inner.free_memory() };
+    }
+
+    fn finalize(&mut self, branch_protection: BranchProtection) -> ModuleResult<()> {
+        self.inner.finalize(branch_protection)
+    }
 }
 
 /// Why a machine could not be initialized or finalized.
@@ -1403,6 +1525,11 @@ impl Machine {
             .finish(settings::Flags::new(flags))
             .map_err(|_| MachineError::Unavailable)?;
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let executable_allocation_request_bytes = Arc::new(AtomicU64::new(0));
+        builder.memory_provider(Box::new(MeasuredSystemMemoryProvider {
+            inner: SystemMemoryProvider::new(),
+            executable_allocation_request_bytes: Arc::clone(&executable_allocation_request_bytes),
+        }));
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
         builder.symbol("fsl_jit_integer_add", integer_add_shim as *const u8);
@@ -1459,6 +1586,10 @@ impl Machine {
         builder.symbol("fsl_jit_and", and_shim as *const u8);
         builder.symbol("fsl_jit_or", or_shim as *const u8);
         builder.symbol("fsl_jit_implies", implies_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_observe_decision",
+            observe_decision_shim as *const u8,
+        );
         builder.symbol("fsl_jit_materialize", materialize_shim as *const u8);
         builder.symbol("fsl_jit_unbox", unbox_shim as *const u8);
         builder.symbol("fsl_jit_size", size_shim as *const u8);
@@ -1698,6 +1829,13 @@ impl Machine {
             .map_err(|_| MachineError::Unavailable)?;
         let implies = module
             .declare_function("fsl_jit_implies", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let observe_decision = module
+            .declare_function(
+                "fsl_jit_observe_decision",
+                Linkage::Import,
+                &literal_signature,
+            )
             .map_err(|_| MachineError::Unavailable)?;
         let materialize = module
             .declare_function("fsl_jit_materialize", Linkage::Import, &literal_signature)
@@ -1943,6 +2081,7 @@ impl Machine {
         Ok((
             Self {
                 module: Some(module),
+                executable_allocation_request_bytes,
             },
             Shim {
                 literal,
@@ -1974,6 +2113,7 @@ impl Machine {
                 and,
                 or,
                 implies,
+                observe_decision,
                 materialize,
                 unbox,
                 size,
@@ -2034,6 +2174,12 @@ impl Machine {
         self.module
             .as_mut()
             .unwrap_or_else(|| unreachable!("a module is present until drop"))
+    }
+
+    /// Bytes requested from the system provider for executable segments.
+    pub(crate) fn executable_allocation_request_bytes(&self) -> u64 {
+        self.executable_allocation_request_bytes
+            .load(AtomicOrdering::Relaxed)
     }
 
     /// Make every defined function callable.

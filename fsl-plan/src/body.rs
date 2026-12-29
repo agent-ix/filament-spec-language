@@ -134,6 +134,7 @@ enum Work<'g> {
         owner: CheckedNode<'g>,
         connective: Connective,
         right: CheckedNode<'g>,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     },
     ShortCircuitJoin {
         owner: CheckedNode<'g>,
@@ -210,6 +211,7 @@ enum Work<'g> {
         state: SlotId,
         head: BlockId,
         finish: BlockId,
+        body: CheckedNode<'g>,
     },
 }
 
@@ -279,7 +281,7 @@ impl<'g> Lower<'g, '_, '_> {
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
                 let otherwise = self.builder.block();
-                self.branch(on, then, otherwise)?;
+                self.branch(on, then, otherwise, Some(owner.location().clone()))?;
                 self.builder.switch(then);
                 self.work.push(Work::SelectOtherwise {
                     owner,
@@ -320,7 +322,8 @@ impl<'g> Lower<'g, '_, '_> {
                 owner,
                 connective,
                 right,
-            } => self.short_circuit(owner, connective, right)?,
+                decision,
+            } => self.short_circuit(owner, connective, right, decision)?,
             Work::ShortCircuitJoin {
                 owner,
                 connective,
@@ -526,6 +529,7 @@ impl<'g> Lower<'g, '_, '_> {
                 state,
                 head,
                 finish,
+                body,
             } => {
                 let value = self.pop()?;
                 self.kernel(
@@ -533,6 +537,7 @@ impl<'g> Lower<'g, '_, '_> {
                     KernelOp::SequencePush {
                         boolean: self.builder.rep(value) == Rep::Boolean,
                         integer: matches!(self.builder.rep(value), Rep::Int { .. }),
+                        source: body.location(),
                     },
                     [Some(state), Some(value)],
                     Rep::Handle,
@@ -639,11 +644,13 @@ impl<'g> Lower<'g, '_, '_> {
                 });
                 self.work.push(Work::Visit(node.at(*low)));
             }
-            NodeKind::Connective(connective, _, left, right) => {
+            NodeKind::Connective(connective, origin, left, right) => {
                 self.work.push(Work::ShortCircuit {
                     owner: node,
                     connective: *connective,
                     right: node.at(*right),
+                    decision: matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
+                        .then(|| node.location().clone()),
                 });
                 self.work.push(Work::Visit(node.at(*left)));
             }
@@ -791,7 +798,7 @@ impl<'g> Lower<'g, '_, '_> {
             );
             let body_block = self.builder.block();
             let next = self.builder.block();
-            self.branch(selected, body_block, next)?;
+            self.branch(selected, body_block, next, None)?;
             (body_block, Some(next))
         };
         self.builder.switch(body_block);
@@ -881,7 +888,7 @@ impl<'g> Lower<'g, '_, '_> {
             [Some(state), None],
             Rep::Boolean,
         );
-        self.branch(available, visit, finish)?;
+        self.branch(available, visit, finish, None)?;
         self.builder.switch(visit);
         let item = self.kernel(
             owner,
@@ -895,6 +902,7 @@ impl<'g> Lower<'g, '_, '_> {
             state,
             head,
             finish,
+            body,
         });
         self.work.push(Work::Restore { local: binder, old });
         self.work.push(Work::Visit(body));
@@ -999,9 +1007,12 @@ impl<'g> Lower<'g, '_, '_> {
             },
             NodeKind::DropFirst(_) => KernelOp::DropFirst,
             NodeKind::Field {
-                field, optional, ..
+                operand,
+                field,
+                optional,
             } => KernelOp::Field {
                 field: field.clone(),
+                operand: node.at(*operand).location().clone(),
                 optional: *optional,
                 value_type: node.value_type(),
             },
@@ -1013,9 +1024,13 @@ impl<'g> Lower<'g, '_, '_> {
                 integer: integer(a),
             },
             NodeKind::Attribute {
-                field, optional, ..
+                reference: operand,
+                field,
+                optional,
+                ..
             } => KernelOp::Attribute {
                 field,
+                operand: node.at(*operand).location().clone(),
                 optional: *optional,
                 value_type: node.value_type(),
             },
@@ -1080,6 +1095,7 @@ impl<'g> Lower<'g, '_, '_> {
         owner: CheckedNode<'g>,
         connective: Connective,
         right: CheckedNode<'g>,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), BodyFailure> {
         let left = self.pop()?;
         self.require_boolean(owner, left)?;
@@ -1092,7 +1108,7 @@ impl<'g> Lower<'g, '_, '_> {
         } else {
             (take, skip)
         };
-        self.branch(left, then, otherwise)?;
+        self.branch(left, then, otherwise, decision)?;
         self.builder.switch(skip);
         let known = self.constant(i64::from(connective != Connective::And), Rep::Boolean);
         self.jump(merge, vec![known])?;
@@ -1226,9 +1242,11 @@ impl<'g> Lower<'g, '_, '_> {
         on: SlotId,
         then: BlockId,
         otherwise: BlockId,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), PrepareFailure> {
         self.builder.end(Terminator::Branch {
             on,
+            decision,
             then: Edge {
                 to: then,
                 args: Vec::new(),

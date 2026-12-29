@@ -129,6 +129,7 @@ pub(crate) fn emit<'g>(
             and_shim: shim.and(),
             or_shim: shim.or(),
             implies_shim: shim.implies(),
+            observe_decision_shim: shim.observe_decision(),
             materialize_shim: shim.materialize(),
             unbox_shim: shim.unbox(),
             size_shim: shim.size(),
@@ -1339,6 +1340,7 @@ struct Emit<'b, 'm, 'g> {
     and_shim: FuncId,
     or_shim: FuncId,
     implies_shim: FuncId,
+    observe_decision_shim: FuncId,
     materialize_shim: FuncId,
     unbox_shim: FuncId,
     size_shim: FuncId,
@@ -1563,10 +1565,21 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             }
             Terminator::Branch {
                 on,
+                decision,
                 then,
                 otherwise,
             } => {
                 let condition = self.value(*on)?;
+                if let Some(location) = decision {
+                    let zero = self.zero();
+                    self.frame(
+                        location,
+                        FrameOp::ObserveDecision,
+                        condition,
+                        zero,
+                        Repr::Register,
+                    )?;
+                }
                 let (then, yes) = self.edge(then)?;
                 let (otherwise, no) = self.edge(otherwise)?;
                 self.builder
@@ -2197,7 +2210,12 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             );
         }
         if let Some(Operation {
-            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequencePush { boolean, integer }),
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::SequencePush {
+                    boolean,
+                    integer,
+                    source,
+                }),
             ..
         }) = self.ops.get(id)
         {
@@ -2206,6 +2224,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::SequencePushData {
                     boolean: *boolean,
                     integer: *integer,
+                    source,
                 },
                 operands,
                 location,
@@ -2307,6 +2326,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             kind:
                 ShimOp::Kernel(fsl_plan::KernelOp::Field {
                     field,
+                    operand,
                     optional,
                     value_type,
                 }),
@@ -2317,6 +2337,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 self.field_shim,
                 crate::shim::FieldData {
                     field: field.clone(),
+                    operand: operand.clone(),
                     optional: *optional,
                     value_type,
                 },
@@ -2369,6 +2390,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             kind:
                 ShimOp::Kernel(fsl_plan::KernelOp::Attribute {
                     field,
+                    operand,
                     optional,
                     value_type,
                 }),
@@ -2379,6 +2401,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 self.attribute_shim,
                 crate::shim::AttributeData {
                     field: *field,
+                    operand: operand.clone(),
                     optional: *optional,
                     value_type: *value_type,
                 },
@@ -2690,6 +2713,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 ShimOp::Kernel(fsl_plan::KernelOp::IterationStart {
                     shape,
                     value_type,
+                    source,
                     direct_integer_sum: _,
                     reduce,
                     has_identity,
@@ -2704,6 +2728,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::IterationStartData {
                     shape: *shape,
                     value_type,
+                    source: source.clone(),
                     reduce: *reduce,
                     has_identity: *has_identity,
                     identity_boolean: *identity_boolean,
@@ -2721,6 +2746,9 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 ShimOp::Kernel(fsl_plan::KernelOp::IterationNext {
                     element_boolean,
                     element_integer,
+                    source,
+                    binder,
+                    query_binder,
                 }),
             ..
         }) = self.ops.get(id)
@@ -2730,6 +2758,9 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::IterationNextData {
                     element_boolean: *element_boolean,
                     element_integer: *element_integer,
+                    source: source.clone(),
+                    binder: *binder,
+                    query_binder: *query_binder,
                 },
                 operands,
                 location,
@@ -2852,6 +2883,15 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 FrameOp::FrameAddress => {
                     self.typed_call(self.frame_address_shim, (), operands, location, sites, a, b)
                 }
+                FrameOp::ObserveDecision => self.typed_call(
+                    self.observe_decision_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
                 FrameOp::ContinuationStart => self.typed_call(
                     self.continuation_start_shim,
                     (),

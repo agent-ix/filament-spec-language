@@ -4,7 +4,7 @@
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
-    Arithmetic, Connective, IntegerDivisionOperator, OrderedKind, RecordField, RecordSlot,
+    Arithmetic, Connective, IntegerDivisionOperator, OrderedKind, RecordField, RecordSlot, Slot,
 };
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, IntegerInterval,
@@ -57,6 +57,7 @@ pub enum KernelOp<'g> {
     Size,
     Field {
         field: RecordField,
+        operand: ExpressionLocation,
         optional: bool,
         value_type: &'g ValueType,
     },
@@ -69,6 +70,7 @@ pub enum KernelOp<'g> {
     },
     Attribute {
         field: &'g FieldRef,
+        operand: ExpressionLocation,
         optional: bool,
         value_type: &'g ValueType,
     },
@@ -135,6 +137,7 @@ pub enum KernelOp<'g> {
     SequencePush {
         boolean: bool,
         integer: bool,
+        source: &'g ExpressionLocation,
     },
     SequenceFinish {
         collection_type: &'g CollectionType,
@@ -158,6 +161,7 @@ pub enum KernelOp<'g> {
     IterationStart {
         shape: IterationShape,
         value_type: &'g ValueType,
+        source: Option<ExpressionLocation>,
         /// Every summand is the integer element itself.
         direct_integer_sum: bool,
         reduce: bool,
@@ -168,6 +172,9 @@ pub enum KernelOp<'g> {
     IterationNext {
         element_boolean: bool,
         element_integer: bool,
+        source: ExpressionLocation,
+        binder: Slot,
+        query_binder: bool,
     },
     IterationAccumulator {
         boolean: bool,

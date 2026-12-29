@@ -2007,6 +2007,8 @@ dependencies = [
  "fsl-jit",
  "fsl-package",
  "fsl-plan",
+ "fsl-replay-base",
+ "fsl-replay-engine",
  "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",

@@ -70,6 +70,7 @@ impl<'g> Plan<'g> {
             has_identity: false,
             identity_boolean: false,
             identity_integer: false,
+            ..
         } = started.kind
         else {
             return None;
@@ -100,6 +101,7 @@ impl<'g> Plan<'g> {
             on,
             then,
             otherwise,
+            ..
         } = &head.end
         else {
             return None;
@@ -113,7 +115,8 @@ impl<'g> Plan<'g> {
                 next.kind,
                 KernelOp::IterationNext {
                     element_boolean: false,
-                    element_integer: false
+                    element_integer: false,
+                    ..
                 }
             )
         {

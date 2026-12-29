@@ -178,9 +178,11 @@ pub use expression::{
     AdmittedEvaluationViewEvaluation, ApplicationObservation, ApplicationObservationOptions,
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, CheckedPackageEvaluation,
     ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome,
-    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, PackageClosure, PackageTask,
+    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, NativeClauseReport,
+    InvocationBinding, InvocationIdentity, ObservationIdentity, PackageClosure, PackageTask,
     ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
-    ProtocolSupply, Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
+    ProtocolSupply, RuntimeValuePath, Separation, SeparationStep, StopReport, SuppliedValue,
+    TemporalUseFailure, ValuePathStep, ValuePathSubject,
     ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
     ValueInvariantResult, WitnessClaim,
 };

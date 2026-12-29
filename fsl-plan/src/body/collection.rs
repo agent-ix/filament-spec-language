@@ -270,6 +270,7 @@ impl<'g> Lower<'g, '_, '_> {
         } = iteration;
         let identity_value = identity.map(|_| self.pop()).transpose()?;
         let source_value = self.pop()?;
+        let query_binder = matches!(shape, Shape::Query(_));
         let element_boolean = matches!(source.value_type(), ValueType::Collection(ty) if ty.element() == &ValueType::Boolean);
         let direct_integer_sum = shape == Shape::Query(Visit::Sum)
             && matches!(step.kind(), NodeKind::Local(slot) if *slot == binder)
@@ -282,6 +283,7 @@ impl<'g> Lower<'g, '_, '_> {
             KernelOp::IterationStart {
                 shape,
                 value_type: owner.value_type(),
+                source: Some(source.location().clone()),
                 direct_integer_sum,
                 reduce: accumulator.is_some() && identity.is_none(),
                 has_identity: identity.is_some(),
@@ -306,6 +308,9 @@ impl<'g> Lower<'g, '_, '_> {
             KernelOp::IterationNext {
                 element_boolean,
                 element_integer: false,
+                source: source.location().clone(),
+                binder,
+                query_binder,
             },
             [Some(state), None],
             element_rep,
@@ -315,7 +320,7 @@ impl<'g> Lower<'g, '_, '_> {
             dst: available,
             item,
         });
-        self.branch(available, visit, finish)?;
+        self.branch(available, visit, finish, None)?;
         self.builder.switch(visit);
         self.work
             .push(Work::Collection(CollectionWork::LoopBack(Loop {
@@ -377,7 +382,7 @@ impl<'g> Lower<'g, '_, '_> {
             } else {
                 (early, head)
             };
-            self.branch(value, then, otherwise)?;
+            self.branch(value, then, otherwise, None)?;
             self.builder.switch(early);
             self.jump(join, vec![value])?;
             self.builder.switch(finish);

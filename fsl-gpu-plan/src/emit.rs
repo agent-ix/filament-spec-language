@@ -139,6 +139,7 @@ fn emit_block(
             on,
             then,
             otherwise,
+            ..
         } => {
             writeln!(
                 body,

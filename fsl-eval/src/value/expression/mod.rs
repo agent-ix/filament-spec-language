@@ -132,14 +132,16 @@ pub use consequent::{
 };
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, plan_is_step_sum, plan_reads_field, refusal_record};
-pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
+pub use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
 pub use protocol_slot::{
     ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
     ProtocolSupply, SuppliedValue,
 };
 pub use s6a::separation::{
-    ClauseEvaluation, ClauseRead, ComparisonReport, Separation, SeparationStep, StopReport,
-    WitnessClaim,
+    ClauseEvaluation, ClauseRead, ComparisonReport, InvocationBinding, InvocationIdentity,
+    NativeClauseReport, Separation, SeparationStep, StopReport, WitnessClaim,
 };
 pub use value_invariants::{
     ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,
