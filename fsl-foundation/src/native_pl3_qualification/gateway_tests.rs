@@ -288,7 +288,7 @@ fn registered_family_results_round_trip_every_public_field() {
             location: None,
             losses: Vec::new(),
             stop: Some(Box::new(StopRecord {
-                operation: Some("filament.op.string.to_integer"),
+                operation: Some("filament.op.text.to_integer"),
                 location: None,
                 frames: Vec::new(),
                 depth: 0,
@@ -323,7 +323,7 @@ fn registered_family_results_round_trip_every_public_field() {
     };
     assert_eq!(
         evaluation.stop.as_ref().unwrap().operation,
-        Some("filament.op.string.to_integer")
+        Some("filament.op.text.to_integer")
     );
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(refusal)) = &evaluation.outcome else {
         panic!("family refusal category changed");
