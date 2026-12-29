@@ -430,7 +430,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>, _, a, _| state.release_continuation(a)
 );
 typed_shim!(frame_leave_shim, (), |state: &mut KernelState<'_, '_>,
-                                   record,
+                                   record: &OperandRecord<()>,
                                    a,
                                    _| {
     state.leave_frame(a)?;

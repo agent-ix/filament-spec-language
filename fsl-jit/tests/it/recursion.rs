@@ -84,6 +84,14 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
         let jit_start = Instant::now();
         let jit_first = jitted(&prepared, &package, entry, &arguments, ROOMY);
         let jit_first_elapsed = jit_start.elapsed();
+        assert!(
+            interpreter_first.result.contains("Completed"),
+            "{shape} interpreter first call must complete"
+        );
+        assert!(
+            jit_first.result.contains("Completed"),
+            "{shape} JIT first call must complete"
+        );
         assert_eq!(
             jit_first.result, interpreter_first.result,
             "{shape} first call"
@@ -99,6 +107,11 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
                 let start = Instant::now();
                 let jitted = jitted(&prepared, &package, entry, &arguments, ROOMY);
                 let jit_elapsed = start.elapsed();
+                assert!(
+                    interpreted.result.contains("Completed"),
+                    "{shape} pair {pair}"
+                );
+                assert!(jitted.result.contains("Completed"), "{shape} pair {pair}");
                 assert_eq!(jitted.result, interpreted.result, "{shape} pair {pair}");
                 (interpreter_elapsed, jit_elapsed)
             } else {
@@ -107,8 +120,14 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
                 let jit_elapsed = start.elapsed();
                 let start = Instant::now();
                 let interpreted = interpreted(&package, entry, &arguments, ROOMY);
+                let interpreter_elapsed = start.elapsed();
+                assert!(
+                    interpreted.result.contains("Completed"),
+                    "{shape} pair {pair}"
+                );
+                assert!(jitted.result.contains("Completed"), "{shape} pair {pair}");
                 assert_eq!(jitted.result, interpreted.result, "{shape} pair {pair}");
-                (start.elapsed(), jit_elapsed)
+                (interpreter_elapsed, jit_elapsed)
             };
             interpreter_samples.push(interpreter_elapsed);
             jit_samples.push(jit_elapsed);
@@ -116,10 +135,18 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
         let interpreter_median = median(interpreter_samples);
         let jit_median = median(jit_samples);
         let saved = interpreter_median.saturating_sub(jit_median);
-        let upfront = prepare_elapsed + jit_first_elapsed;
-        let payback = (saved.as_nanos() > 0).then(|| upfront.as_nanos().div_ceil(saved.as_nanos()));
+        let first_call_cost =
+            (prepare_elapsed + jit_first_elapsed).saturating_sub(interpreter_first_elapsed);
+        let payback_calls = if first_call_cost.is_zero() {
+            Some(0)
+        } else if saved.is_zero() {
+            None
+        } else {
+            Some(first_call_cost.as_nanos().div_ceil(saved.as_nanos()))
+        };
+        let total_calls_to_payback = payback_calls.map(|additional| additional.saturating_add(1));
         eprintln!(
-            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, payback_calls={payback:?}"
+            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total_calls_to_payback:?}"
         );
     }
 }

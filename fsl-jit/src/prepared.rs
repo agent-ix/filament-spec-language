@@ -3,7 +3,7 @@
 //! the safe wrapper that upholds the contract of the `exec` module.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
@@ -11,8 +11,8 @@ use filament_eval::{
     UntranslatableConstruct,
 };
 use filament_exact::{
-    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, Outcome, Refusal,
-    SemanticStop, Stop, Value,
+    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, ObjectReference,
+    Outcome, Refusal, SemanticStop, Stop, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -46,8 +46,7 @@ use fsl_plan::coverage;
 struct JitClauseObserver<'p> {
     package: &'p CheckedPackage,
     observation: ObservationIdentity,
-    read_locations: std::collections::BTreeSet<ExpressionLocation>,
-    claim_locations: std::collections::BTreeSet<ExpressionLocation>,
+    claim_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     call_stack: Vec<ExpressionLocation>,
@@ -55,25 +54,20 @@ struct JitClauseObserver<'p> {
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
 }
 
-impl JitClauseObserver<'_> {
-    fn for_clause<'p>(
-        package: &'p CheckedPackage,
+struct ClauseLocations {
+    claim: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+}
+
+impl ClauseLocations {
+    fn new(
+        package: &CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
-        observation: ObservationIdentity,
-        receiver: ObjectReference,
-        context_invocation: Option<InvocationIdentity>,
-    ) -> JitClauseObserver<'p> {
+    ) -> Self {
         let graph = package.checker_record().checked();
-        let mut read_locations = std::collections::BTreeSet::new();
+        let mut claim = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
-            read_locations.insert(node.location().clone());
-            pending.extend(node.children());
-        }
-        let mut claim_locations = std::collections::BTreeSet::new();
-        let mut pending = vec![clause.body().root()];
-        while let Some(node) = pending.pop() {
-            claim_locations.insert(node.location().clone());
+            claim.insert(node.location().clone());
             let excluded_child = match node.kind() {
                 filament_checked::node::NodeKind::Query { body, .. } => Some(node.at(*body)),
                 filament_checked::node::NodeKind::Fold { step, .. } => Some(node.at(*step)),
@@ -84,21 +78,30 @@ impl JitClauseObserver<'_> {
                 excluded_key.is_none_or(|key| graph.node_key(*child) != Some(key))
             }));
         }
+        Self {
+            claim: Arc::new(claim),
+        }
+    }
+}
+
+impl JitClauseObserver<'_> {
+    fn for_clause<'p>(
+        package: &'p CheckedPackage,
+        locations: &ClauseLocations,
+        observation: ObservationIdentity,
+        receiver: ObjectReference,
+        context_invocation: Option<InvocationIdentity>,
+    ) -> JitClauseObserver<'p> {
         JitClauseObserver {
             package,
             observation,
-            read_locations,
-            claim_locations,
+            claim_locations: locations.claim.clone(),
             receiver,
             context_invocation,
             call_stack: Vec::new(),
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
         }
-    }
-
-    fn visible_read(&self, location: &ExpressionLocation) -> bool {
-        self.read_locations.contains(location)
     }
 
     fn visible_claim_event(&self, location: &ExpressionLocation) -> bool {
@@ -184,9 +187,6 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible_read(location) {
-            return Ok(());
-        }
         let path = self
             .source_paths
             .get(operand)
@@ -219,9 +219,6 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        if !self.visible_read(location) {
-            return Ok(());
-        }
         let path = match &self.context_invocation {
             Some(invocation) if receiver == &self.receiver => RuntimeValuePath {
                 observation: self.observation.clone(),
@@ -383,6 +380,7 @@ pub struct PreparedJit<'p> {
     call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
+    clause_locations: BTreeMap<QualifiedName, ClauseLocations>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
     // Keep executable memory before the operand pool in declaration order so
     // the machine is freed before embedded record addresses can be invalidated.
@@ -462,6 +460,7 @@ fn refused_prepared<'p>(
         call_checkpoint: None,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
+        clause_locations: BTreeMap::new(),
         pool: OperandPool::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
         _machine: None,
@@ -607,6 +606,7 @@ impl Jit {
         }
         let mut compiled = BTreeMap::new();
         let mut compiled_clauses = BTreeMap::new();
+        let mut clause_locations = BTreeMap::new();
         for (name, index, entry) in translated {
             let (Some(function), Some(callable)) = (
                 graph.checked().functions().function_state(index),
@@ -638,7 +638,7 @@ impl Jit {
                 return Err(fault("jit-clause-vanished"));
             };
             compiled_clauses.insert(
-                name,
+                name.clone(),
                 Compiled {
                     entry: machine.entry(entry.id, clause.parameters().len(), entry.signature),
                     parameters: clause
@@ -653,6 +653,7 @@ impl Jit {
                     callee: None,
                 },
             );
+            clause_locations.insert(name, ClauseLocations::new(package, clause));
         }
         if let Some(cause) = cancel.cause() {
             return Err(PrepareFailure::Cancelled(cause));
@@ -663,6 +664,7 @@ impl Jit {
             call_checkpoint: None,
             compiled,
             compiled_clauses,
+            clause_locations,
             pool,
             unsupported,
             _machine: Some(Mutex::new(machine)),
@@ -845,6 +847,10 @@ impl PreparedEntries for PreparedJit<'_> {
         let Some(compiled) = self.compiled_clauses.get(clause) else {
             return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
         };
+        let locations = self
+            .clause_locations
+            .get(clause)
+            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         let graph = self.package.checker_record().checked();
         let checked_clause = graph
             .state_clause(&clause.render_double_colon())
@@ -914,7 +920,7 @@ impl PreparedEntries for PreparedJit<'_> {
         let arguments: Vec<&Value> = owned_arguments;
         let mut observer = JitClauseObserver::for_clause(
             &self.package,
-            checked_clause,
+            locations,
             observation.clone(),
             input.self_object.clone(),
             context_invocation,

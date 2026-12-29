@@ -134,6 +134,7 @@ enum Work<'g> {
         owner: CheckedNode<'g>,
         connective: Connective,
         right: CheckedNode<'g>,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     },
     ShortCircuitJoin {
         owner: CheckedNode<'g>,
@@ -320,7 +321,8 @@ impl<'g> Lower<'g, '_, '_> {
                 owner,
                 connective,
                 right,
-            } => self.short_circuit(owner, connective, right)?,
+                decision,
+            } => self.short_circuit(owner, connective, right, decision)?,
             Work::ShortCircuitJoin {
                 owner,
                 connective,
@@ -639,11 +641,13 @@ impl<'g> Lower<'g, '_, '_> {
                 });
                 self.work.push(Work::Visit(node.at(*low)));
             }
-            NodeKind::Connective(connective, _, left, right) => {
+            NodeKind::Connective(connective, origin, left, right) => {
                 self.work.push(Work::ShortCircuit {
                     owner: node,
                     connective: *connective,
                     right: node.at(*right),
+                    decision: matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
+                        .then(|| node.location().clone()),
                 });
                 self.work.push(Work::Visit(node.at(*left)));
             }
@@ -1083,6 +1087,7 @@ impl<'g> Lower<'g, '_, '_> {
         owner: CheckedNode<'g>,
         connective: Connective,
         right: CheckedNode<'g>,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), BodyFailure> {
         let left = self.pop()?;
         self.require_boolean(owner, left)?;
@@ -1095,7 +1100,7 @@ impl<'g> Lower<'g, '_, '_> {
         } else {
             (take, skip)
         };
-        self.branch(left, then, otherwise, Some(owner.location().clone()))?;
+        self.branch(left, then, otherwise, decision)?;
         self.builder.switch(skip);
         let known = self.constant(i64::from(connective != Connective::And), Rep::Boolean);
         self.jump(merge, vec![known])?;
