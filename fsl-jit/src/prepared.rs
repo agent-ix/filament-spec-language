@@ -563,12 +563,15 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             return Ok(());
         };
         let source_origin = self.source_origin(source);
-        let source_occurrence = self
-            .sequence_sources
-            .get(source_origin)
-            .and_then(|element| self.occurrence(element))
-            .or_else(|| self.occurrence(source))
-            .or_else(|| self.occurrence(source_origin));
+        let source_occurrence = if self.local_sources.contains_key(source) {
+            self.occurrence(location)
+        } else {
+            self.sequence_sources
+                .get(source_origin)
+                .and_then(|element| self.occurrence(element))
+                .or_else(|| self.occurrence(source))
+                .or_else(|| self.occurrence(source_origin))
+        };
         let index = self
             .sequence_origins
             .get(source_origin)
