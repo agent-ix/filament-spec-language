@@ -1025,7 +1025,7 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         .as_object_mut()
         .expect("counter fields")
         .remove("next");
-    initial["fields"]["zz_enabled"] = json!(true);
+    initial["fields"]["zz_enabled"] = json!({"boolean": true});
     let root = store_counter_snapshot(&mut world, "s0", initial);
     let system = system(&world, vec![root], &["c1"]);
     let bounds = route::bounds();
