@@ -991,6 +991,24 @@ fn lower_expression(
             .copied()
             .ok_or(CompileError::MalformedIr)?,
         NativeExpression::IntegerIdentity(value) => prior_value(*value)?,
+        NativeExpression::IntegerAdd(a, b) => {
+            builder.ins().iadd(prior_value(*a)?, prior_value(*b)?)
+        }
+        NativeExpression::IntegerSubtract(a, b, span) => {
+            let span = wide_constant(builder, u128::from(*span));
+            let reversed = builder.ins().isub(span, prior_value(*b)?);
+            builder.ins().iadd(prior_value(*a)?, reversed)
+        }
+        NativeExpression::IntegerModulo(a, divisor, origin) => {
+            if *divisor == 0 {
+                return Err(CompileError::MalformedIr);
+            }
+            let rank = builder.ins().ireduce(types::I64, prior_value(*a)?);
+            let value = builder.ins().iadd_imm(rank, *origin as i64);
+            let modulus = builder.ins().iconst(types::I64, *divisor as i64);
+            let result = builder.ins().urem(value, modulus);
+            builder.ins().uextend(types::I128, result)
+        }
         NativeExpression::Some(value) => {
             let value = prior_value(*value)?;
             builder.ins().iadd_imm(value, 1)

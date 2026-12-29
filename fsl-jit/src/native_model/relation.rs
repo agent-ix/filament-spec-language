@@ -154,11 +154,14 @@ fn pre_only(
             }
             Expr::Unwrap(_) => false,
             Expr::Present(child)
+            | Expr::IntegerModulo(child, ..)
             | Expr::Some(child)
             | Expr::Not(child)
             | Expr::Coerce { value: child, .. }
             | Expr::IntegerIdentity(child) => known(child, pre),
             Expr::And(left, right)
+            | Expr::IntegerAdd(left, right)
+            | Expr::IntegerSubtract(left, right, _)
             | Expr::Or(left, right)
             | Expr::Implies(left, right)
             | Expr::Equal(left, right)

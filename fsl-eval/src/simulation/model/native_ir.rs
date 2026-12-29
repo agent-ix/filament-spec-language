@@ -4,6 +4,7 @@
 //! model owners.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::{Arithmetic, IntegerDivisionOperator};
 use filament_checked::{CheckedBody, NodeKind};
 use filament_exact::{IeeeWidth, Integer, NodeKey, OrderingOperator, Value, ValueType, VariantId};
 use filament_semantic_value::declaration::EqualityOperator;
@@ -1299,6 +1300,13 @@ pub enum NativeExpression {
     Local(u32),
     /// Exact integer widening that leaves the operand's packed rank unchanged.
     IntegerIdentity(usize),
+    /// Add two ranks. The result origin is the sum of operand origins.
+    IntegerAdd(usize, usize),
+    /// Subtract using the reversed rank of the right operand.
+    IntegerSubtract(usize, usize, u64),
+    /// Mathematical remainder of a nonnegative value by a positive
+    /// singleton divisor. The third operand is the dividend origin.
+    IntegerModulo(usize, u64, u64),
     /// Checked narrowing to an admitted bounded-integer interval.
     Coerce {
         /// Operand node.
@@ -1687,6 +1695,61 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Prove a finite image before lowering mathematical integer arithmetic.
+/// An endpoint that cannot be represented keeps the original refusal. In
+/// particular an overflow never wraps around to a representable rank.
+fn arithmetic_image<Child: Copy>(
+    kind: &NodeKind<Child>,
+    child: impl Fn(Child) -> usize,
+    prior: &[NativeExpressionNode],
+) -> Option<(NativeExpression, i64, i64)> {
+    let endpoints = |i: usize| -> Option<(i64, i64)> {
+        let NativeValueDomain::Integer { lower, upper, .. } = &prior.get(i)?.domain else {
+            return None;
+        };
+        Some((lower.parse().ok()?, upper.parse().ok()?))
+    };
+    match kind {
+        NodeKind::Arithmetic(operator, left, right) => {
+            let (a, b) = (child(*left), child(*right));
+            let (lo, hi) = endpoints(a)?;
+            let (min, max) = endpoints(b)?;
+            match operator {
+                Arithmetic::Add => Some((
+                    NativeExpression::IntegerAdd(a, b),
+                    lo.checked_add(min)?,
+                    hi.checked_add(max)?,
+                )),
+                Arithmetic::Subtract => Some((
+                    NativeExpression::IntegerSubtract(a, b, max.abs_diff(min)),
+                    lo.checked_sub(max)?,
+                    hi.checked_sub(min)?,
+                )),
+                _ => None,
+            }
+        }
+        NodeKind::IntegerDivision {
+            operator: IntegerDivisionOperator::Mod,
+            left,
+            right,
+            ..
+        } => {
+            let a = child(*left);
+            let (lo, _) = endpoints(a)?;
+            let (min, max) = endpoints(child(*right))?;
+            if min != max || min <= 0 || lo < 0 {
+                return None;
+            }
+            Some((
+                NativeExpression::IntegerModulo(a, min as u64, lo as u64),
+                0,
+                min - 1,
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn expression_domain<E, Child: Copy>(
     kind: &NodeKind<Child>,
     child: impl Fn(Child) -> usize,
@@ -1719,6 +1782,17 @@ fn expression_domain<E, Child: Copy>(
         }
     }
     if matches!(checked_type, ValueType::Integer) {
+        if let Some((_, lo, hi)) = arithmetic_image(kind, &child, prior) {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let (lower, lower_value) = integer_bound(&Integer::from(lo))?;
+            let (upper, upper_value) = integer_bound(&Integer::from(hi))?;
+            return Ok(NativeValueDomain::Integer {
+                lower,
+                upper,
+                lower_value,
+                upper_value,
+            });
+        }
         let known = match kind {
             NodeKind::Attribute { field, .. } => field_domain(field, meter)?,
             NodeKind::Local(slot) => parameters
@@ -1888,6 +1962,23 @@ fn lower_expression<E, Child: Copy>(
                 field,
                 observation,
             }
+        }
+        NodeKind::Arithmetic(..) | NodeKind::IntegerDivision { .. } => {
+            let Some((expression, lo, hi)) = arithmetic_image(kind, &child, prior) else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            };
+            if !matches!(domain, NativeValueDomain::Integer {lower_value, upper_value, ..}
+                if **lower_value == Integer::from(lo) && **upper_value == Integer::from(hi))
+            {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            }
+            expression
         }
         NodeKind::Present(value) => NativeExpression::Present(child(*value)),
         NodeKind::Value(value) => NativeExpression::Unwrap(child(*value)),

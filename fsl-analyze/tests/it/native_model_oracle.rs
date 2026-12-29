@@ -2951,3 +2951,50 @@ fn linked_invariant_executes_native_work_and_settles_checked_closure() {
         records[0].value()
     );
 }
+
+/// Match complete small arithmetic graphs and the first admission boundary
+/// of every larger catalogue member, including its ordered error evidence.
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn catalogue_native_admission_and_bounded_arithmetic() {
+    use crate::state_space_catalogue::Case;
+    for case in Case::catalogue() {
+        let world =
+            case.world_with("invariant Safe using v on M::Cell at current { self.f0 >= 0 }\n");
+        let complete = case.initial.len() <= 2;
+        let limits = if complete {
+            ModelCheckLimits::default()
+        } else {
+            ModelCheckLimits {
+                limits: ExplorationLimits::default().with_max_transitions(1),
+                ..ModelCheckLimits::default()
+            }
+        };
+        let expected = invariant_run(&world, 1, limits, false);
+        if complete {
+            if let Some((states, edges)) = case.closed_form() {
+                assert_eq!(
+                    expected.stats().product_states as usize,
+                    states,
+                    "{}",
+                    case.name
+                );
+                assert_eq!(
+                    expected.stats().product_edges as usize,
+                    edges,
+                    "{}",
+                    case.name
+                );
+            }
+        }
+        for workers in [1, 3, 8] {
+            let actual = invariant_run(&world, workers, limits, true);
+            assert_eq!(
+                format!("{actual:?}"),
+                format!("{expected:?}"),
+                "{} at {workers} workers",
+                case.name
+            );
+        }
+    }
+}
