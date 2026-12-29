@@ -777,7 +777,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::AnalyzeEmission(
             fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
         ) if let fsl_package::EmitRefusal::Cancelled { cause } = refusal.as_ref() => (
-            types::Stage::SpineRun("evaluate"),
+            types::Stage::SpineRun("emit"),
             types::Details::Object(super::kernel_stop_details(
                 &filament_exact::Stop::Cancelled { cause: *cause },
             )),
@@ -2026,6 +2026,48 @@ mod tests {
             assert_eq!(diagnostic["code"], code, "{outcome}");
             assert_eq!(diagnostic["cause"], cause, "{outcome}");
         }
+    }
+
+    #[test]
+    #[trace("FR-531-AC-68", "FR-621-AC-12")]
+    fn analyze_emitter_cancellation_uses_emit_stage_and_keeps_null_outcome_stage() {
+        use fsl_analyze::analyze::GraphUnavailable;
+        use filament_exact::{CancelCause, Stop};
+        use fsl_package::EmitRefusal;
+
+        let cancelled = RunError::new(
+            fsl_replay::Operation::Analyze,
+            RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(
+                EmitRefusal::Cancelled {
+                    cause: CancelCause::Deadline,
+                },
+            ))),
+            crate::Sources::default(),
+        );
+        let rendered = error(&cancelled, false).expect("the native envelope serializes");
+        assert_eq!(rendered["stage"], "emit");
+        assert_eq!(rendered["code"], "cancelled");
+        assert!(rendered["cause"].is_null());
+        assert_eq!(rendered["details"]["source"], "deadline");
+        let outcome = crate::outcome_format::outcome_document_value(
+            &cancelled.outcome_document(),
+        )
+        .expect("the outcome serializes");
+        assert!(outcome["last_stage"].is_null());
+        assert_eq!(outcome["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "cancelled");
+
+        let ordinary_stop = RunError::new(
+            fsl_replay::Operation::Analyze,
+            RunCause::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            }),
+            crate::Sources::default(),
+        );
+        assert_eq!(
+            error(&ordinary_stop, false).expect("the native stop serializes")["stage"],
+            "evaluate"
+        );
     }
 
     /// Assert `spine_run_result`'s whole stdout document and exit code for
