@@ -8,7 +8,7 @@ relationships:
   - target: ix://agent-ix/filament-specification/FR-390
     type: verifies
 ---
-# TC-1162: Bound native candidate tiles while preserving canonical prefixes
+# TC-1169: Bound native candidate tiles while preserving canonical prefixes
 
 ## Description
 
