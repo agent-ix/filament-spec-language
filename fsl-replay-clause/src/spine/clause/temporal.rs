@@ -1030,21 +1030,30 @@ fn admit_carried_progress(
             })?;
     }
     let updated = match monitor {
-        Some(limit) => ledger.admit_monitor_window_with_prefix(
+        Some(limit) => ledger.admit_monitor_window_with_fallible_order_key(
             binding,
             assertion,
             u64::try_from(from).unwrap_or(u64::MAX),
             &positions,
-            |offset| match trace {
-                TraceInput::Timestamped { observations, .. } => observations
-                    .get(from.saturating_sub(base).saturating_add(offset))?
-                    .order_key
-                    .as_ref()
-                    .map(|key| fsl_eval::temporal::OrderKey {
-                        authority: key.authority.clone(),
-                        key: key.key,
-                    }),
-                _ => None,
+            |offset| {
+                let key = match trace {
+                    TraceInput::Timestamped { observations, .. } => observations
+                        .get(from.saturating_sub(base).saturating_add(offset))
+                        .and_then(|observation| observation.order_key.as_ref()),
+                    _ => None,
+                };
+                let Some(key) = key else {
+                    return Ok(None);
+                };
+                let mut authority = String::new();
+                authority
+                    .try_reserve_exact(key.authority.len())
+                    .map_err(|_| key.authority.len())?;
+                authority.push_str(&key.authority);
+                Ok(Some(fsl_eval::temporal::OrderKey {
+                    authority,
+                    key: key.key,
+                }))
             },
             (limit, covered_positions),
             validated_prefix,

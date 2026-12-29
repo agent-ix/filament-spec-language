@@ -285,6 +285,7 @@ impl ProgressLedger {
             None,
             None,
             None,
+            None,
         )
     }
 
@@ -303,6 +304,36 @@ impl ProgressLedger {
         first: u64,
         positions: &[ObservedPosition],
         mut order_key_at: impl FnMut(usize) -> Option<OrderKey>,
+        (limit, covered_positions): (u64, u64),
+        validated_prefix: Option<LedgerEntry>,
+        published_prefix: Option<LedgerEntry>,
+        mut checkpoints: Option<&mut Vec<LedgerEntry>>,
+        mut published_checkpoints: Option<&mut Vec<LedgerEntry>>,
+    ) -> Result<Self, LedgerRefusal> {
+        self.admit_monitor_window_with_fallible_order_key(
+            binding,
+            assertion,
+            first,
+            positions,
+            |offset| Ok(order_key_at(offset)),
+            (limit, covered_positions),
+            validated_prefix,
+            published_prefix,
+            checkpoints,
+            published_checkpoints,
+        )
+    }
+
+    /// Fallible order-key variant for callers that must reserve copied
+    /// authority data before ledger publication.
+    #[ix_trace_rs::implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
+    pub fn admit_monitor_window_with_fallible_order_key(
+        &self,
+        binding: &LedgerBinding,
+        assertion: ProgressAssertion,
+        first: u64,
+        positions: &[ObservedPosition],
+        mut order_key_at: impl FnMut(usize) -> Result<Option<OrderKey>, usize>,
         (limit, covered_positions): (u64, u64),
         validated_prefix: Option<LedgerEntry>,
         published_prefix: Option<LedgerEntry>,
@@ -353,13 +384,6 @@ impl ProgressLedger {
                     .map(|entry| entry.covered.clone())
                     .unwrap_or_default()
             });
-        let mut initial_publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
-        initial_publication.monitor_boundary = published_boundary;
-        initial_publication
-            .try_limit_monitor_coverage(limit)
-            .map_err(LedgerRefusal::Allocation)?;
-        published_boundary = initial_publication.monitor_boundary;
-        published = initial_publication.covered;
         if let Some(retained) = retained {
             if let (Some(boundary), ProgressCompleteness::Complete { through }) =
                 (authoritative_boundary, retained.completeness)
@@ -390,10 +414,19 @@ impl ProgressLedger {
             check_progress(binding, retained, assertion, positions)
                 .map_err(LedgerRefusal::Contradiction)?;
         }
+        let mut initial_publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
+        initial_publication.monitor_boundary = published_boundary;
+        initial_publication
+            .try_limit_monitor_coverage(limit)
+            .map_err(LedgerRefusal::Allocation)?;
+        published_boundary = initial_publication.monitor_boundary;
+        published = initial_publication.covered;
         for (offset, position) in positions.iter().enumerate() {
             if covered.get_by_identity(&position.identity).is_none() {
                 let ordinal = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-                let order_key = order_key_at(offset).map(std::sync::Arc::new);
+                let order_key = order_key_at(offset)
+                    .map_err(LedgerRefusal::Allocation)?
+                    .map(std::sync::Arc::new);
                 covered
                     .try_insert_at(position, ordinal, order_key.clone())
                     .map_err(LedgerRefusal::Allocation)?;
@@ -939,6 +972,78 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["c", "d"]
         );
+    }
+
+    /// FR-643-AC-29: contradiction checks precede fallible publication work,
+    /// so an allocation refusal cannot replace the first semantic refusal.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn monitor_contradiction_precedes_fallible_order_key_and_trimming() {
+        let binding = binding();
+        let positions = [at("a", 0), at("b", 1), at("c", 2)];
+        let retained = ProgressLedger::new()
+            .admit_monitor_window(
+                &binding,
+                assertion(10, complete(10)),
+                0,
+                &positions,
+                |_| None,
+                (3, 3),
+            )
+            .expect("initial complete progress");
+        let mut order_key_called = false;
+        let refusal = retained
+            .admit_monitor_window_with_fallible_order_key(
+                &binding,
+                assertion(9, complete(9)),
+                3,
+                &[],
+                |_| {
+                    order_key_called = true;
+                    Err(usize::MAX)
+                },
+                (1, 1),
+                None,
+                Some(retained.entry(&binding).unwrap().clone()),
+                None,
+                None,
+            )
+            .expect_err("watermark contradiction has priority");
+        assert!(matches!(
+            refusal,
+            LedgerRefusal::Contradiction(ProgressContradiction {
+                dimension: ContradictedDimension::Watermark,
+                ..
+            })
+        ));
+        assert!(!order_key_called);
+        assert_eq!(retained.entry(&binding).unwrap().watermark(), 10);
+    }
+
+    /// FR-643-AC-29: a caller's fallible order-authority copy keeps allocation
+    /// failure typed and leaves the immutable input ledger unchanged.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn monitor_order_key_reservation_failure_is_typed() {
+        let binding = binding();
+        let ledger = ProgressLedger::new();
+        let positions = [at("a", 0)];
+        let refusal = ledger
+            .admit_monitor_window_with_fallible_order_key(
+                &binding,
+                assertion(1, ProgressCompleteness::Incomplete),
+                0,
+                &positions,
+                |_| Err(37),
+                (8, 8),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect_err("order authority reservation failure is returned");
+        assert!(matches!(refusal, LedgerRefusal::Allocation(37)));
+        assert!(ledger.entry(&binding).is_none());
     }
 
     #[test]

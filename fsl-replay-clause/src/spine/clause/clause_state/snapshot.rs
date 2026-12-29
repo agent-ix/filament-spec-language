@@ -228,6 +228,21 @@ impl<T> SlotRows<T> {
         Ok(())
     }
 
+    /// Remove only the named stable slots, in descending key order so each
+    /// journal operation can use the current binary-search position. This
+    /// avoids a retained-table scan when a prune pass evicts a sparse set.
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove_slots_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        slots: &[u64],
+    ) -> Result<(), super::ClauseRefusal> {
+        for slot in slots.iter().rev() {
+            self.remove_journaled(journal, slot)?;
+        }
+        Ok(())
+    }
+
     #[implements("FR-643-AC-29")]
     pub(super) fn retain_journaled(
         &mut self,
@@ -1179,9 +1194,7 @@ impl<'a> ClauseState<'a> {
         if !remove_slots.is_empty() {
             self.objects
                 .bytes
-                .retain_journaled(bytes_journal, |slot, _| {
-                    remove_slots.binary_search(slot).is_err()
-                })?;
+                .remove_slots_journaled(bytes_journal, &remove_slots)?;
         }
         self.snapshot_prune_cursor = total;
         self.snapshot_prune_policy = Some(policy);
@@ -1941,6 +1954,31 @@ mod journal_tests {
             environments.keys().copied().collect::<Vec<_>>(),
             original_environment_slots
         );
+    }
+
+    /// FR-643-AC-29: sparse byte eviction removes only named stable slots and
+    /// its journal restores their exact ordered table contents.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn sparse_snapshot_byte_eviction_avoids_table_retain_and_rolls_back() {
+        let mut bytes = SlotRows::default();
+        for slot in [1, 3, 8, 13, 21] {
+            bytes.insert_direct(slot, vec![u8::try_from(slot).unwrap_or_default()]);
+        }
+        let original = bytes
+            .as_slice()
+            .iter()
+            .map(|(slot, payload)| (*slot, payload.clone()))
+            .collect::<Vec<_>>();
+        let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+
+        bytes
+            .remove_slots_journaled(&mut journal, &[3, 13])
+            .expect("only the selected slots are removed");
+        assert_eq!(bytes.keys().copied().collect::<Vec<_>>(), [1, 8, 21]);
+
+        journal.rollback(&mut bytes.rows);
+        assert_eq!(bytes.as_slice(), original.as_slice());
     }
 
     /// FR-643-AC-29: a timestamp reorder changes the logical slot view while
