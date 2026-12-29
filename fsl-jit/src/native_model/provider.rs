@@ -10,15 +10,15 @@ use super::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeCandidateCursor, NativeCandidatePhase,
-    NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver, NativeCandidatePhaseOutcome,
-    NativeCandidatePhaseReply, NativeCandidateValue, NativeCandidateVerifierBinding, NativeClause,
-    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
-    NativeExpansionStop, NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError,
-    NativeKernelCompiler, NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr,
-    NativeOperation, NativeOptionalValue, NativeParentOrdinal, NativePostconditionIdentity,
-    NativePreconditionIdentity, NativePreparedCandidateBatch, NativePreparedCandidateRow,
-    NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel, NativeValueDomain,
+    NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver, NativeCandidatePhaseReply,
+    NativeCandidateValue, NativeClause, NativeExpansionCandidate,
+    NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
+    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
+    NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
+    NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
+    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
+    NativeSuccessorKernel, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
