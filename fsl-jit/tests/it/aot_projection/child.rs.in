@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use filament_canonical::Node;
 use filament_eval::{result_wire, SessionLimits, StorageLimits};
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::execution::{CallLimits, PreparedCall};
@@ -29,6 +30,23 @@ const REQUEST_ID: u64 = 17;
 const PLAN_BYTES: usize = 1 << 20;
 const PACKAGE_ID: &str = "PACKAGE_DIGEST_LITERAL";
 const PLAN_ID: &str = "PLAN_DIGEST_LITERAL";
+
+fn expression_location_bytes(
+    location: &ExpressionLocation,
+) -> Result<usize, io::Error> {
+    let text_bytes = match &location.origin {
+        ExpressionOwner::Body { function, .. } | ExpressionOwner::Measure { function, .. } => {
+            function.len()
+        }
+        ExpressionOwner::Expression | ExpressionOwner::ProtocolAttempt { .. } => 0,
+        ExpressionOwner::TypeDeclaration { name } => name.len(),
+        ExpressionOwner::StateClause { clause, .. } => clause.len(),
+        ExpressionOwner::ModelOperationClause { operation, .. } => operation.len(),
+    };
+    core::mem::size_of::<ExpressionLocation>()
+        .checked_add(text_bytes)
+        .ok_or_else(|| io::Error::other("expression-location authority size overflow"))
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cancel = Cancel::new();
@@ -79,6 +97,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         wire,
         |runtime, binding| {
+            let location_count = runtime.expression_locations().len();
+            let location_bytes = runtime
+                .expression_locations()
+                .try_fold(0_usize, |total, location| {
+                    total
+                        .checked_add(expression_location_bytes(location)?)
+                        .ok_or_else(|| io::Error::other("expression-location authority overflow"))
+                })?;
+            let _location_lease = storage.reserve(
+                u64::try_from(location_bytes)
+                    .map_err(|_| io::Error::other("expression-location authority overflow"))?,
+            )?;
+            let mut expression_locations = Vec::new();
+            expression_locations.try_reserve_exact(location_count)?;
+            for location in runtime.expression_locations() {
+                expression_locations.push(location.try_clone()?);
+            }
             let family = FamilyResultOwner::new(
                 FamilyResultRegistry::new(&[])
                     .map_err(|_| io::Error::other("fixture family registry"))?,
@@ -86,7 +121,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &storage,
                 runtime.types(),
             );
-            let leaves = StaticNativeResultLeafAuthorities::new(&[], &[], &[], &[])
+            let leaves = StaticNativeResultLeafAuthorities::with_expression_locations(
+                &[],
+                &[],
+                &[],
+                &[],
+                &expression_locations,
+            )
                 .map_err(|_| io::Error::other("fixture native leaf registry"))?;
             let owners = NativeResultOwners::new(leaves, family);
             let codec = NativeCallCodec::new(&owners, wire);

@@ -9,6 +9,7 @@ use filament_exact::{
     Undefined, Value,
 };
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::execution::{CallLimits, PrepareLimits, PrepareSteps, PreparedCall};
 use fsl_foundation::identity_text::WireLimits;
@@ -57,6 +58,29 @@ fn native_result_owners<'a>(
     );
     let leaves = StaticNativeResultLeafAuthorities::new(&[], &[], &[], &[])
         .expect("empty fixture leaf registry");
+    NativeResultOwners::new(leaves, family)
+}
+
+fn native_result_owners_with_locations<'a>(
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    expression_locations: &'a [ExpressionLocation],
+) -> NativeResultOwners<'a, StaticNativeResultLeafAuthorities<'a>> {
+    let family = FamilyResultOwner::new(
+        FamilyResultRegistry::new(&[]).expect("empty fixture family registry"),
+        bounds,
+        storage,
+        types,
+    );
+    let leaves = StaticNativeResultLeafAuthorities::with_expression_locations(
+        &[],
+        &[],
+        &[],
+        &[],
+        expression_locations,
+    )
+    .expect("fixture native leaf registry");
     NativeResultOwners::new(leaves, family)
 }
 
@@ -723,6 +747,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     let package =
         package_of("function same using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a = b }");
     let graph = package.checker_record();
+    let checked_function = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("checked equality function");
+    let expression_locations = [checked_function.body().location()];
     let original = original_read(&package);
     let read = original.admitted_read();
     let emitted = read.emission();
@@ -903,7 +933,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         wire,
         |runtime, actual_binding| {
             assert_eq!(&binding, actual_binding);
-            let owners = native_result_owners(&value_bounds, &storage, runtime.types());
+            let owners = native_result_owners_with_locations(
+                &value_bounds,
+                &storage,
+                runtime.types(),
+                &expression_locations,
+            );
             let codec = NativeCallCodec::new(&owners, wire);
             codec.serve(
                 &mut request_bytes.as_slice(),
@@ -975,7 +1010,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
         .expect("interpreter call");
     let mut expected_result_bytes = Vec::new();
-    let expected_owners = native_result_owners(&value_bounds, &storage, graph.scope().types());
+    let expected_owners = native_result_owners_with_locations(
+        &value_bounds,
+        &storage,
+        graph.scope().types(),
+        &expression_locations,
+    );
     let mut expected_writer = filament_canonical::Writer::new(
         &mut expected_result_bytes,
         filament_canonical::Limits::new(1 << 20),
@@ -993,7 +1033,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     );
     result_wire::write_result(
         retained.as_result(),
-        &native_result_owners(&value_bounds, &storage, graph.scope().types()),
+        &native_result_owners_with_locations(
+            &value_bounds,
+            &storage,
+            graph.scope().types(),
+            &expression_locations,
+        ),
         &mut actual_writer,
     )
     .expect("generated result uses the shared native result codec");
@@ -1004,7 +1049,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
     assert!(matches!(
         NativeCallCodec::new(
-            &native_result_owners(&value_bounds, &storage, graph.scope().types()),
+            &native_result_owners_with_locations(
+                &value_bounds,
+                &storage,
+                graph.scope().types(),
+                &expression_locations,
+            ),
             wire,
         )
         .receive(

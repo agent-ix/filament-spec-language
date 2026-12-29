@@ -69,6 +69,16 @@ impl<'g> RuntimePlan<'g> {
         self.authority.types()
     }
 
+    /// The expression locations admitted while binding this frozen plan.
+    /// Result readers can use these checked owners to resolve returned stops.
+    pub fn expression_locations(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &ExpressionLocation> + '_ {
+        self.operations
+            .iter()
+            .map(|operation| &operation.meta.location)
+    }
+
     /// Decode one canonical argument against this package's admitted type authority.
     pub fn decode_value(
         &self,
