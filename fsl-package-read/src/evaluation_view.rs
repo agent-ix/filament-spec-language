@@ -78,10 +78,10 @@ impl<'package> AdmittedEvaluationView<'package> {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_reader_signature(&self) -> Option<String> {
+    pub(crate) fn test_reader_slots(&self) -> Option<Arc<ReaderProtocolSlots>> {
         self.reader
             .as_ref()
-            .map(|reader| reader.slots.test_signature())
+            .map(|reader| Arc::clone(&reader.slots))
     }
 
     /// Admit one current snapshot for a model selected by this package.

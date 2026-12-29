@@ -24,14 +24,6 @@ pub(in crate::reader_protocol_projection) struct OriginRows<'a> {
     rows: Vec<OriginGroup<'a>>,
 }
 
-/// How protocol-row locations are reconstructed. Production uses the cached
-/// path stack; tests can compare it with the original per-row walk.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LocationPathStrategy {
-    Cached,
-    Legacy,
-}
-
 struct OriginGroup<'a> {
     name: &'a str,
     applications: NodeMap<ApplicationRows<'a>>,
@@ -43,7 +35,8 @@ struct OriginGroup<'a> {
 /// later nonadjacent repeat can reuse the same validated parent chain.
 struct LocationPathCache<'a> {
     name: &'a str,
-    strategy: LocationPathStrategy,
+    #[cfg(test)]
+    legacy: bool,
     ordinals: Vec<usize>,
     locations: Vec<Location>,
     links: ParentOrdinalIndex,
@@ -66,13 +59,24 @@ const PATH_INDEX_MAX_BUCKETS: usize = PATH_INDEX_MAX_ENTRIES * 2;
 
 impl<'a> LocationPathCache<'a> {
     fn new(name: &'a str) -> Self {
-        Self::with_strategy(name, LocationPathStrategy::Cached)
-    }
-
-    fn with_strategy(name: &'a str, strategy: LocationPathStrategy) -> Self {
         Self {
             name,
-            strategy,
+            #[cfg(test)]
+            legacy: false,
+            ordinals: Vec::new(),
+            locations: Vec::new(),
+            links: ParentOrdinalIndex {
+                slots: Vec::new(),
+                len: 0,
+            },
+        }
+    }
+
+    #[cfg(test)]
+    fn legacy(name: &'a str) -> Self {
+        Self {
+            name,
+            legacy: true,
             ordinals: Vec::new(),
             locations: Vec::new(),
             links: ParentOrdinalIndex {
@@ -493,16 +497,8 @@ mod tests {
             Ok(read) => {
                 let (bounds, storage) =
                     read_limits.execution_resources(&filament_exact::Cancel::new());
-                let cached = read.evaluation_view_with_path_strategy(
-                    &bounds,
-                    &storage,
-                    LocationPathStrategy::Cached,
-                );
-                let legacy = read.evaluation_view_with_path_strategy(
-                    &bounds,
-                    &storage,
-                    LocationPathStrategy::Legacy,
-                );
+                let cached = read.evaluation_view(&bounds, &storage);
+                let legacy = read.evaluation_view_with_legacy_paths(&bounds, &storage);
                 let cached = match cached {
                     Ok(_) => panic!("the mutated package must refuse"),
                     Err(error) => format!("{error:?}"),
@@ -605,7 +601,7 @@ mod tests {
         for count in [1_000, 2_000, 4_000] {
             let (package, emission) = package_with_protocol_captures(count);
             let domain_packages = model_input();
-            let measure = |path_strategy| {
+            let measure = |legacy_paths: bool| {
                 let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
                 let cancel = filament_exact::Cancel::new();
                 let (view_bounds, view_storage) =
@@ -613,6 +609,7 @@ mod tests {
                 let identity = fsl_semantics::library::LibraryName::new("scale")
                     .expect("the library name is valid");
                 let mut measurements = None;
+                let mut slots = None;
                 let measured = allocation_counter::measure(|| {
                     let total_started = Instant::now();
                     let decode_started = Instant::now();
@@ -633,21 +630,23 @@ mod tests {
                         .checked_term_data()
                         .map_or(0, |data| data.protocol_locations.len());
                     assert!(rows >= count, "the generator emits a row for every capture");
-                    let view = read
-                        .evaluation_view_with_path_strategy(
-                            &view_bounds,
-                            &view_storage,
-                            path_strategy,
-                        )
-                        .unwrap_or_else(|_| panic!("reader view projects every capture"));
-                    let signature = view
-                        .test_reader_signature()
-                        .expect("reader-backed view retains its projected slots");
-                    std::hint::black_box(&signature);
-                    measurements = Some((rows, decode, total_started.elapsed(), signature));
+                    let view = if legacy_paths {
+                        read.evaluation_view_with_legacy_paths(&view_bounds, &view_storage)
+                    } else {
+                        read.evaluation_view(&view_bounds, &view_storage)
+                    }
+                    .unwrap_or_else(|_| panic!("reader view projects every capture"));
+                    slots = Some(
+                        view.test_reader_slots()
+                            .expect("reader-backed view retains its projected slots"),
+                    );
+                    std::hint::black_box(&view);
+                    measurements = Some((rows, decode, total_started.elapsed()));
                 });
-                let (rows, decode, total, signature) =
-                    measurements.expect("full read metrics are captured");
+                let (rows, decode, total) = measurements.expect("full read metrics are captured");
+                let signature = slots
+                    .expect("reader slots are retained beyond allocation measurement")
+                    .test_signature();
                 (
                     rows,
                     measured.bytes_max,
@@ -656,8 +655,8 @@ mod tests {
                     signature,
                 )
             };
-            let cached = measure(LocationPathStrategy::Cached);
-            let legacy = measure(LocationPathStrategy::Legacy);
+            let cached = measure(false);
+            let legacy = measure(true);
             assert_eq!(cached.0, legacy.0, "both strategies see the same rows");
             assert_eq!(cached.4, legacy.4, "both strategies produce equal views");
             eprintln!(
@@ -858,7 +857,8 @@ impl Admission<'_> {
         if name.as_ref() != cache.name {
             return Err(fault("protocol-location-cache-matches-exact-origin").into());
         }
-        if cache.strategy == LocationPathStrategy::Legacy {
+        #[cfg(test)]
+        if cache.legacy {
             let owner = Origin::TypeDeclaration {
                 name: self.text(name)?,
             };
@@ -1002,17 +1002,21 @@ impl Admission<'_> {
 
 impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new_with_strategy(
-        admitted: &'a CheckedPackageV2,
-        strategy: LocationPathStrategy,
-    ) -> Self {
-        Self::new_using_strategy(admitted, None, strategy)
+    pub(in crate::reader_protocol_projection) fn new(admitted: &'a CheckedPackageV2) -> Self {
+        Self::new_using(admitted, None, LocationPathCache::new)
             .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
     }
-    pub(in crate::reader_protocol_projection) fn new_using_strategy(
+    #[cfg(test)]
+    pub(in crate::reader_protocol_projection) fn new_legacy(
+        admitted: &'a CheckedPackageV2,
+    ) -> Self {
+        Self::new_using(admitted, None, LocationPathCache::legacy)
+            .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
+    }
+    fn new_using(
         admitted: &'a CheckedPackageV2,
         caller: Option<&dyn ReaderProvision>,
-        strategy: LocationPathStrategy,
+        mut make_cache: impl FnMut(&'a str) -> LocationPathCache<'a>,
     ) -> Result<Self, BuildError> {
         let admission = Admission(caller);
         let mut rows: Vec<OriginGroup<'a>> = Vec::new();
@@ -1052,7 +1056,7 @@ impl<'a> OriginRows<'a> {
                     OriginGroup {
                         name: name.as_ref(),
                         applications: NodeMap::new(caller.map(MapFunding::Diagnostic)),
-                        locations: LocationPathCache::with_strategy(name.as_ref(), strategy),
+                        locations: make_cache(name.as_ref()),
                     },
                 )?;
                 let last = rows.len() - 1;

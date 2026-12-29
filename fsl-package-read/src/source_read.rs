@@ -607,31 +607,33 @@ impl AdmittedPackageRead<'_> {
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
     > {
-        self.evaluation_view_using_path_strategy(
-            bounds,
-            storage,
-            crate::reader_protocol_projection::LocationPathStrategy::Cached,
-        )
+        #[cfg(test)]
+        {
+            self.evaluation_view_inner(bounds, storage, false)
+        }
+        #[cfg(not(test))]
+        {
+            self.evaluation_view_inner(bounds, storage)
+        }
     }
 
     #[cfg(test)]
-    pub(crate) fn evaluation_view_with_path_strategy(
+    pub(crate) fn evaluation_view_with_legacy_paths(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-        path_strategy: crate::reader_protocol_projection::LocationPathStrategy,
     ) -> Result<
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
     > {
-        self.evaluation_view_using_path_strategy(bounds, storage, path_strategy)
+        self.evaluation_view_inner(bounds, storage, true)
     }
 
-    fn evaluation_view_using_path_strategy(
+    fn evaluation_view_inner(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-        path_strategy: crate::reader_protocol_projection::LocationPathStrategy,
+        #[cfg(test)] use_legacy_paths: bool,
     ) -> Result<
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
@@ -722,7 +724,38 @@ impl AdmittedPackageRead<'_> {
         let requests = self
             .slot_requests(bounds, storage)
             .map_err(ViewFailure::Stopped)?;
-        let slots = crate::reader_protocol_projection::project_package_with_path_strategy(
+        #[cfg(test)]
+        let slots = if use_legacy_paths {
+            crate::reader_protocol_projection::project_package_legacy(
+                &self.read.admitted,
+                &self.emission,
+                self.emission.package().name(),
+                requests,
+                identities,
+                &dependencies,
+                bounds,
+                storage,
+            )
+        } else {
+            crate::reader_protocol_projection::project_package(
+                &self.read.admitted,
+                &self.emission,
+                self.emission.package().name(),
+                requests,
+                identities,
+                &dependencies,
+                bounds,
+                storage,
+            )
+        }
+        .map_err(|refusal| match refusal {
+            PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),
+            PackageRefusal::Fault(fault) => ViewFailure::Fault(fault),
+            PackageRefusal::Exhausted(native) =>
+                native.into_stop().map_or_else(|_| fault(), ViewFailure::Stopped),
+        })?;
+        #[cfg(not(test))]
+        let slots = crate::reader_protocol_projection::project_package(
             &self.read.admitted,
             &self.emission,
             self.emission.package().name(),
@@ -731,7 +764,6 @@ impl AdmittedPackageRead<'_> {
             &dependencies,
             bounds,
             storage,
-            path_strategy,
         )
         .map_err(|refusal| match refusal {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),

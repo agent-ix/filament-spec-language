@@ -26,7 +26,7 @@ use preparation::list_room::list_room;
 use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
-pub(crate) use preparation::protocol_rows::LocationPathStrategy;
+use preparation::protocol_rows::OriginRows;
 pub(crate) mod native_index;
 pub(crate) use native_index::{room as native_input_room, LookupPreparation};
 mod callable;
@@ -1080,7 +1080,11 @@ impl ReaderProtocolSlots {
                         projection
                             .nodes
                             .iter()
-                            .map(|node| node.location.as_ref().map(Location::chain_address))
+                            .map(|node| {
+                                node.location
+                                    .as_ref()
+                                    .map(|location| (&location.origin, location.path()))
+                            })
                             .collect::<Vec<_>>(),
                     ),
                     ReaderSlot::Unsupported(view) => format!("unsupported:{view:?}"),
@@ -1408,7 +1412,7 @@ pub(crate) fn project_package(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    project_package_with_path_strategy(
+    project_package_inner(
         admitted,
         emission,
         package,
@@ -1417,11 +1421,12 @@ pub(crate) fn project_package(
         dependencies,
         bounds,
         storage,
-        LocationPathStrategy::Cached,
+        OriginRows::new,
     )
 }
 
-pub(crate) fn project_package_with_path_strategy(
+#[cfg(test)]
+pub(crate) fn project_package_legacy(
     admitted: &CheckedPackageV2,
     emission: &fsl_package_base::Emission,
     package: &str,
@@ -1430,7 +1435,30 @@ pub(crate) fn project_package_with_path_strategy(
     dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-    path_strategy: LocationPathStrategy,
+) -> Result<ReaderProtocolSlots, PackageRefusal> {
+    project_package_inner(
+        admitted,
+        emission,
+        package,
+        requests,
+        identities,
+        dependencies,
+        bounds,
+        storage,
+        OriginRows::new_legacy,
+    )
+}
+
+fn project_package_inner<'a>(
+    admitted: &'a CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    package: &str,
+    requests: Vec<SlotRequest>,
+    identities: filament_contract_model::SelectedExactIdentities,
+    dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    make_rows: impl FnOnce(&'a CheckedPackageV2) -> OriginRows<'a>,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
     let mut index = source_index(admitted, emission, identities, bounds, storage)?;
@@ -1463,7 +1491,7 @@ pub(crate) fn project_package_with_path_strategy(
         let dependency = source_index(admitted, emission, identities, bounds, storage)?;
         index.dependencies.push(dependency);
     }
-    project_index(&index, admitted, package, requests, path_strategy)
+    project_index(&index, package, requests, make_rows(admitted))
 }
 
 fn source_index<'wire>(
@@ -1524,12 +1552,10 @@ fn package_key_refusal(original: BuildError) -> PackageRefusal {
 #[implements("FR-226-AC-13")]
 fn project_index(
     index: &WireIndex<'_>,
-    admitted: &CheckedPackageV2,
     package: &str,
     requests: Vec<SlotRequest>,
-    path_strategy: LocationPathStrategy,
+    mut rows: OriginRows<'_>,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    let mut rows = OriginRows::new_with_strategy(admitted, path_strategy);
     let mut slots = BTreeMap::new();
     let mut refusal: Option<UnsupportedView> = None;
     for request in requests {
