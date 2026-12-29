@@ -5,6 +5,10 @@ use super::ModelCheckRequest;
 use filament_exact::{Bounds, Needed};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::native_ir::{
+    NativeClause, NativeExpression, NativeFieldLayout, NativeFrameAction, NativeFrameObject,
+    NativeInitialStates, NativeLiteral, NativeModelIr, NativeObservation, NativeValueDomain,
+};
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeIrExportError, NativeIrUnsupported,
     NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
@@ -85,11 +89,23 @@ pub fn prepare_native_model(
 }
 
 #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
-fn eligible(request: &ModelCheckRequest<'_>) -> bool {
+fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
+    let input = system.input();
+    let probability = &input.probabilistic;
     request.fingerprint.is_none()
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
         && request.temporal_clock_selections.is_empty()
+        && request.max_depth.is_none()
+        && input.time_sources.is_empty()
+        && input.timed_models.is_empty()
+        && input.terminals.as_ref().is_ok_and(Vec::is_empty)
+        && probability.random_parameters().is_empty()
+        && probability.rewards().is_empty()
+        && probability.delays().is_empty()
+        && probability.workloads().is_empty()
+        && probability.claims().is_empty()
+        && request.workers == 1
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
         && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
@@ -119,7 +135,7 @@ pub(super) fn prepare(
     let result = select(request, system, meter, ctx);
     let reason = match &result {
         Ok(NativePreparationRoute::Native) => "native",
-        Ok(NativePreparationRoute::Reference) if !eligible(request) => "excluded-request",
+        Ok(NativePreparationRoute::Reference) if !eligible(request, system) => "excluded-request",
         Ok(NativePreparationRoute::Reference)
             if system.input().native_kernel_compiler().is_none() =>
         {
@@ -147,9 +163,12 @@ fn select(
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     if !eligible(request) || system.input().native_kernel_compiler().is_none() {
+    if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
         return Ok(NativePreparationRoute::Reference);
     }
-    match system.prepare_native_successors(ctx, meter) {
+    match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
+        supports_narrow_safety_profile(ir, request, system)
+    }) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
         Err(NativeModelPreparationError::Export(error)) => match error {
@@ -176,6 +195,250 @@ fn select(
             NativePreparationError::Compiler(NativeKernelCompileError::Backend),
         ),
     }
+}
+
+/// Keep this early profile deliberately smaller than the general packed IR.
+/// The outer EN-1 run still owns roots, FIFO failure choice, boundary handling,
+/// and canonical successor ordering; this admits only the relation shapes for
+/// which the native operation table has a complete, deterministic account.
+#[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+fn supports_narrow_safety_profile(
+    ir: &NativeModelIr,
+    request: &ModelCheckRequest<'_>,
+    system: &ModelSystem<'_>,
+) -> bool {
+    if ir.layout.objects.len() != 1 || !ir.layout.references.is_empty() {
+        return false;
+    }
+    let object = &ir.layout.objects[0];
+    if object.variants.len() != 1 || !matches!(&ir.initial, NativeInitialStates::ReferenceGenerator)
+    {
+        return false;
+    }
+    let variant = &object.variants[0];
+    if variant.fields.iter().any(|field| {
+        field.optional
+            || !matches!(
+                field.domain,
+                NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+            )
+    }) {
+        return false;
+    }
+    let Some(key_bits) = variant.fields.iter().try_fold(0usize, |bits, field| {
+        bits.checked_add(usize::from(field.bit_width))
+    }) else {
+        return false;
+    };
+    // Constant presence and variant bits do not enter this first dense key.
+    if key_bits > 20 || variant.fields.iter().any(|field| field.bit_width == 0) {
+        return false;
+    }
+
+    let ModelCheckItem::Invariant { clause } = request.item else {
+        return false;
+    };
+    let Some(selected) = system
+        .input()
+        .state_clauses
+        .iter()
+        .find(|entry| entry.identity == *clause.node && entry.claim == *clause.claim)
+    else {
+        return false;
+    };
+    if !selected.invariant
+        || selected.operation.is_some()
+        || selected.observation != filament_checked::model::observation::Observation::Current
+        || variant.effective.as_ref() != Some(&selected.context)
+        || system
+            .input()
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .count()
+            != 1
+        || system
+            .input()
+            .state_clauses
+            .iter()
+            .any(|entry| entry.operation.is_none() && !entry.invariant)
+        || ir.invariants.len() != 1
+        || ir.invariants[0].identity != *clause.node
+        || !total_clause(&ir.invariants[0], true)
+    {
+        return false;
+    }
+
+    let declared_operations = system.operations();
+    if declared_operations.len() != ir.operations.len() {
+        return false;
+    }
+    ir.operations.iter().all(|operation| {
+        let Some((declaring, name, _text)) = declared_operations
+            .iter()
+            .find(|(_, _, text)| *text == operation.operation_text)
+        else {
+            return false;
+        };
+        if operation.receiver_variant != variant.declaration
+            || !variant.effective.as_ref().is_some_and(|receiver| {
+                system.native_operation_applies(receiver, &operation.declaration)
+            })
+            || !operation.parameters.is_empty()
+            || !operation
+                .preconditions
+                .iter()
+                .chain(&operation.postconditions)
+                .all(|clause| total_clause(clause, false))
+        {
+            return false;
+        }
+
+        let mut exported_clauses = operation
+            .preconditions
+            .iter()
+            .chain(&operation.postconditions)
+            .map(|clause| clause.identity.clone())
+            .collect::<Vec<_>>();
+        let mut admitted_clauses = system
+            .input()
+            .state_clauses
+            .iter()
+            .filter(|entry| {
+                entry
+                    .operation
+                    .as_ref()
+                    .is_some_and(|(owner, operation_name)| {
+                        owner == declaring && operation_name == name
+                    })
+            })
+            .map(|entry| entry.identity.clone())
+            .collect::<Vec<_>>();
+        exported_clauses.sort();
+        admitted_clauses.sort();
+        if exported_clauses != admitted_clauses {
+            return false;
+        }
+
+        let mut written_fields = Vec::new();
+        operation.frame.iter().all(|action| {
+            let NativeFrameAction::WriteField {
+                object: NativeFrameObject::Fixed(0) | NativeFrameObject::Receiver(0),
+                field,
+                ..
+            } = action
+            else {
+                return false;
+            };
+            if written_fields.contains(field) {
+                return false;
+            }
+            written_fields.push(*field);
+            let Some(layout_field) = variant
+                .fields
+                .iter()
+                .find(|candidate| candidate.index == *field)
+            else {
+                return false;
+            };
+            operation
+                .postconditions
+                .iter()
+                .filter(|clause| constant_post_assignment(clause, *field, layout_field))
+                .count()
+                == 1
+        })
+    })
+}
+
+/// Exclude partial, dynamically bound, or history-dependent expressions.
+/// `current_only` is used for the selected safety invariant; transition clauses
+/// may read their checked pre/post observations.
+fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
+    if !clause.parameters.is_empty() || clause.root >= clause.nodes.len() {
+        return false;
+    }
+    clause.nodes.iter().all(|node| {
+        if !matches!(
+            node.domain,
+            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+        ) {
+            return false;
+        }
+        match &node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
+                true
+            }
+            NativeExpression::Literal(_) => false,
+            NativeExpression::Field {
+                object: None,
+                observation,
+                ..
+            } => {
+                if current_only {
+                    *observation == NativeObservation::Current
+                } else {
+                    *observation != NativeObservation::Current
+                }
+            }
+            NativeExpression::Pre(_) => !current_only,
+            NativeExpression::IntegerIdentity(_)
+            | NativeExpression::Not(_)
+            | NativeExpression::And(_, _)
+            | NativeExpression::Or(_, _)
+            | NativeExpression::Implies(_, _)
+            | NativeExpression::Equal(_, _)
+            | NativeExpression::NotEqual(_, _)
+            | NativeExpression::Less(_, _)
+            | NativeExpression::LessEqual(_, _)
+            | NativeExpression::Greater(_, _)
+            | NativeExpression::GreaterEqual(_, _) => true,
+            NativeExpression::Present(_)
+            | NativeExpression::Unwrap(_)
+            | NativeExpression::Some(_)
+            | NativeExpression::Local(_)
+            | NativeExpression::Coerce { .. }
+            | NativeExpression::IeeeEqual(_, _)
+            | NativeExpression::Field { .. } => false,
+        }
+    })
+}
+
+fn constant_post_assignment(
+    clause: &NativeClause,
+    field: u32,
+    layout_field: &NativeFieldLayout,
+) -> bool {
+    let Some(root) = clause.nodes.get(clause.root) else {
+        return false;
+    };
+    let NativeExpression::Equal(left, right) = root.expression else {
+        return false;
+    };
+    let is_written_field = |index: usize| {
+        clause.nodes.get(index).is_some_and(|node| {
+            matches!(
+                node.expression,
+                NativeExpression::Field {
+                    object: None,
+                    field: candidate,
+                    observation: NativeObservation::Post,
+                } if candidate == field
+            )
+        })
+    };
+    let is_literal = |index: usize| {
+        clause.nodes.get(index).is_some_and(|node| {
+            node.domain == layout_field.domain
+                && matches!(
+                    node.expression,
+                    NativeExpression::Literal(
+                        NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)
+                    )
+                )
+        })
+    };
+    (is_written_field(left) && is_literal(right)) || (is_written_field(right) && is_literal(left))
 }
 
 pub(super) struct PreparationMeter<'a> {

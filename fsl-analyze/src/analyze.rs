@@ -784,7 +784,8 @@ impl<'a> RunInput<'a> {
     pub fn source(package: &'a fsl_package::CheckedPackage) -> Self {
         Self {
             package,
-            model: fsl_eval::simulation::model::ModelCheckInput::source(package),
+            model: fsl_eval::simulation::model::ModelCheckInput::source(package)
+                .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler)),
             invocation: None,
             source_observation: None,
         }

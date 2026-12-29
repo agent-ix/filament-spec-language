@@ -2936,6 +2936,20 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<bool, NativeModelPreparationError> {
+        self.prepare_native_successors_with_profile(ctx, meter, |_| true)
+    }
+
+    /// Export this model once, admit the complete checked IR through a
+    /// caller-supplied capability predicate, then compile and install it.
+    /// A rejected profile returns `Ok(false)` without selecting the native
+    /// provider or compiling a partial relation.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn prepare_native_successors_with_profile(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+        admits: impl FnOnce(&native_ir::NativeModelIr) -> bool,
+    ) -> Result<bool, NativeModelPreparationError> {
         let Some(compiler) = self.input.native_kernel_compiler() else {
             return Err(NativeModelPreparationError::CompilerUnavailable);
         };
@@ -2945,6 +2959,9 @@ impl<'a> ModelSystem<'a> {
         let Some(ir) = ir else {
             return Ok(false);
         };
+        if !admits(&ir) {
+            return Ok(false);
+        }
         let kernel = compiler
             .compile(ir, meter)
             .map_err(NativeModelPreparationError::Compile)?;

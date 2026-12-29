@@ -17,6 +17,9 @@ description = "The analyze operation and the facade over the fsl-engine-* engine
 # and its arithmetic is its own, so the checker recomputes it independently.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
+# QSL-1951: the ordinary analyze product route prepares the optional native
+# EN-1 compiler on its shared model input.
+fsl-jit = { path = "../fsl-jit" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 # ADR-040 D-1: shared producer-side engine machinery.
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
@@ -91,7 +94,6 @@ test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-replay-
 engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
 [dev-dependencies]
-fsl-jit = { path = "../fsl-jit" }
 fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 fsl-bench = { path = "../fsl-bench" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
