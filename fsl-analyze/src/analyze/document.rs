@@ -6330,6 +6330,7 @@ fn with_settlement<'a, R>(
     // Reduction admission and later settlement share the original prepared
     // owners and native-join allowance, after the native package admission.
     let mut analysis = super::RunInput::source(package);
+    analysis.finite_induction = operation == fsl_replay::Operation::Analyze;
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();
     let reference_budget = (

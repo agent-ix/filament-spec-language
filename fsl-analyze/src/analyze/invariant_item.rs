@@ -150,7 +150,8 @@ pub(super) fn invariant_item<'a>(
     ));
     // Explicit exploration settings require the existing native search. Its
     // default ceilings do not preclude proving an ordinary invariant directly.
-    let finite_induction = !evidence_mode.is_checked()
+    let finite_induction = analysis.finite_induction
+        && !evidence_mode.is_checked()
         && form.max_depth.is_none()
         && form.requested_limits.is_empty()
         && !form.max_candidates_requested

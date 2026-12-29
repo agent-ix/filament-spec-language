@@ -771,6 +771,8 @@ pub struct RunInput<'a> {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation identity for function-target replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The source document owner selected the native analyze operation.
+    pub(crate) finite_induction: bool,
 }
 
 impl<'a> RunInput<'a> {
@@ -782,6 +784,7 @@ impl<'a> RunInput<'a> {
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
             invocation: None,
             source_observation: None,
+            finite_induction: false,
         }
     }
 
