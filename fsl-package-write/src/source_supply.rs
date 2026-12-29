@@ -13,7 +13,6 @@ use fsl_package_read::equality_file::EqualityFileRefusal;
 use fsl_package_read::{dependency_artifact::AdmittedDependencyPackage, AdmittedPackages};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
-use std::sync::Arc;
 
 /// Why the source acquisition's witnesses could not be supplied.
 #[derive(Debug, thiserror::Error)]
