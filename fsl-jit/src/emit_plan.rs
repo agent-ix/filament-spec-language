@@ -1577,7 +1577,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                         FrameOp::ObserveDecision,
                         condition,
                         zero,
-                        Repr::Boolean,
+                        Repr::Register,
                     )?;
                 }
                 let (then, yes) = self.edge(then)?;
