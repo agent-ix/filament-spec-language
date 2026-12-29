@@ -20,12 +20,17 @@
 //! bypasses it.
 
 use std::ffi::c_void;
+use std::io;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_jit::{
+    BranchProtection, JITBuilder, JITMemoryKind, JITMemoryProvider, JITModule, SystemMemoryProvider,
+};
+use cranelift_module::{FuncId, Linkage, Module, ModuleResult};
 use filament_eval::StopRecord;
 use filament_exact::Stop;
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -1459,6 +1464,35 @@ impl Shim {
 /// A module of generated functions and the executable memory behind them.
 pub(crate) struct Machine {
     module: Option<JITModule>,
+    executable_allocation_request_bytes: Arc<AtomicU64>,
+}
+
+struct MeasuredSystemMemoryProvider {
+    inner: SystemMemoryProvider,
+    executable_allocation_request_bytes: Arc<AtomicU64>,
+}
+
+impl JITMemoryProvider for MeasuredSystemMemoryProvider {
+    fn allocate(&mut self, size: usize, align: u64, kind: JITMemoryKind) -> io::Result<*mut u8> {
+        let pointer = self.inner.allocate(size, align, kind)?;
+        if kind == JITMemoryKind::Executable {
+            self.executable_allocation_request_bytes.fetch_add(
+                u64::try_from(size).unwrap_or(u64::MAX),
+                AtomicOrdering::Relaxed,
+            );
+        }
+        Ok(pointer)
+    }
+
+    unsafe fn free_memory(&mut self) {
+        // SAFETY: forwarded to the provider with the same module-lifetime
+        // contract as JITModule::free_memory.
+        unsafe { self.inner.free_memory() };
+    }
+
+    fn finalize(&mut self, branch_protection: BranchProtection) -> ModuleResult<()> {
+        self.inner.finalize(branch_protection)
+    }
 }
 
 /// Why a machine could not be initialized or finalized.
@@ -1490,6 +1524,11 @@ impl Machine {
             .finish(settings::Flags::new(flags))
             .map_err(|_| MachineError::Unavailable)?;
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let executable_allocation_request_bytes = Arc::new(AtomicU64::new(0));
+        builder.memory_provider(Box::new(MeasuredSystemMemoryProvider {
+            inner: SystemMemoryProvider::new(),
+            executable_allocation_request_bytes: Arc::clone(&executable_allocation_request_bytes),
+        }));
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
         builder.symbol("fsl_jit_integer_add", integer_add_shim as *const u8);
@@ -2041,6 +2080,7 @@ impl Machine {
         Ok((
             Self {
                 module: Some(module),
+                executable_allocation_request_bytes,
             },
             Shim {
                 literal,
@@ -2133,6 +2173,12 @@ impl Machine {
         self.module
             .as_mut()
             .unwrap_or_else(|| unreachable!("a module is present until drop"))
+    }
+
+    /// Bytes requested from the system provider for executable segments.
+    pub(crate) fn executable_allocation_request_bytes(&self) -> u64 {
+        self.executable_allocation_request_bytes
+            .load(AtomicOrdering::Relaxed)
     }
 
     /// Make every defined function callable.

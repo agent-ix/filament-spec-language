@@ -93,6 +93,49 @@ impl ClauseLocations {
             .saturating_add(self.built_collection_sources.len())
     }
 
+    fn shallow_bytes(&self) -> usize {
+        use std::mem::size_of;
+
+        self.claim
+            .len()
+            .saturating_mul(size_of::<ExpressionLocation>())
+            .saturating_add(
+                self.calls
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.receiver_operands
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.local_slots
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, usize)>()),
+            )
+            .saturating_add(
+                self.local_sources
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, ExpressionLocation)>()),
+            )
+            .saturating_add(
+                self.call_sources
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, ExpressionLocation)>()),
+            )
+            .saturating_add(
+                self.navigated_sources
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.built_collection_sources
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+    }
+
     fn new(
         package: &CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
@@ -1011,6 +1054,7 @@ struct Compiled {
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
     generated_code_bytes: u64,
+    executable_allocation_request_bytes: u64,
     #[cfg(feature = "test-support")]
     call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
@@ -1092,6 +1136,7 @@ fn refused_prepared<'p>(
     PreparedJit {
         package,
         generated_code_bytes: 0,
+        executable_allocation_request_bytes: 0,
         #[cfg(feature = "test-support")]
         call_checkpoint: None,
         compiled: BTreeMap::new(),
@@ -1297,6 +1342,7 @@ impl Jit {
         Ok(PreparedJit {
             package,
             generated_code_bytes: meter.code_bytes(),
+            executable_allocation_request_bytes: machine.executable_allocation_request_bytes(),
             #[cfg(feature = "test-support")]
             call_checkpoint: None,
             compiled,
@@ -1638,6 +1684,12 @@ impl<'p> PreparedJit<'p> {
         self.generated_code_bytes
     }
 
+    /// Bytes the system JIT provider requested for executable segments.
+    #[must_use]
+    pub const fn executable_allocation_request_bytes(&self) -> u64 {
+        self.executable_allocation_request_bytes
+    }
+
     /// Number of immutable operand records retained with this prepared value.
     pub fn retained_operand_records(&self) -> usize {
         self.pool.record_count()
@@ -1655,6 +1707,16 @@ impl<'p> PreparedJit<'p> {
             .values()
             .fold(0usize, |total, locations| {
                 total.saturating_add(locations.entry_count())
+            })
+    }
+
+    /// Shallow byte sizes of retained clause-location entries, excluding
+    /// allocator nodes, shared location-path allocations, and owner strings.
+    pub fn retained_clause_metadata_shallow_bytes(&self) -> u64 {
+        self.clause_locations
+            .values()
+            .fold(0u64, |total, locations| {
+                total.saturating_add(u64::try_from(locations.shallow_bytes()).unwrap_or(u64::MAX))
             })
     }
 

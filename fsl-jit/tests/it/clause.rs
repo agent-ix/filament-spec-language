@@ -2821,10 +2821,12 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, page_rounded_code_bytes={}, retained_clause_metadata_entries={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported_entries={}",
+        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, executable_allocation_request_bytes={}, page_rounded_code_estimate_bytes={}, retained_clause_metadata_entries={}, retained_clause_metadata_shallow_bytes={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported_entries={}",
         prepared.generated_code_bytes(),
+        prepared.executable_allocation_request_bytes(),
         prepared.generated_code_bytes().div_ceil(4096) * 4096,
         prepared.retained_clause_metadata_entries(),
+        prepared.retained_clause_metadata_shallow_bytes(),
         prepared.retained_operand_records(),
         prepared.retained_operand_shallow_bytes(),
         prepared.unsupported().len()
