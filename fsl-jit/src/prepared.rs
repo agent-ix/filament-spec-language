@@ -555,16 +555,19 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let path = match self.operand_path(operand, exec)? {
+        let operand_path = self.operand_path(operand, exec)?;
+        let invocation_receiver = operand_path.as_ref().is_some_and(|path| {
+            path.steps.is_empty()
+                && matches!(
+                    &path.subject,
+                    ValuePathSubject::Invocation {
+                        binding: InvocationBinding::Receiver,
+                        ..
+                    }
+                )
+        });
+        let path = match operand_path {
             Some(mut path) => {
-                let invocation_receiver = path.steps.is_empty()
-                    && matches!(
-                        &path.subject,
-                        ValuePathSubject::Invocation {
-                            binding: InvocationBinding::Receiver,
-                            ..
-                        }
-                    );
                 if invocation_receiver {
                     path.steps.push(ValuePathStep::Field(field.name.to_owned()));
                 } else {
