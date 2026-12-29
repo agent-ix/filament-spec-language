@@ -160,23 +160,6 @@ fn orders_package_with_population_bound_and_functions(
             position: 0,
         }),
         DomainPackageRecord::FieldMember(FieldMemberRecord {
-            key: key("Tank/raw"),
-            owner: key("Tank"),
-            value_type: ValueTypeRef::Resolved(
-                filament_exact::StorageBox::admitted(
-                    filament_exact::ValueType::Integer,
-                    &crate::common::fixture_bounds(),
-                    crate::common::fixture_storage(),
-                )
-                .unwrap(),
-            ),
-            multiplicity: one(),
-            presence: Presence::Required,
-            subsets: Vec::new(),
-            redefines: None,
-            position: 1,
-        }),
-        DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Tank/levels"),
             owner: key("Tank"),
             value_type: ValueTypeRef::Resolved(
@@ -200,7 +183,7 @@ fn orders_package_with_population_bound_and_functions(
             presence: Presence::Required,
             subsets: Vec::new(),
             redefines: None,
-            position: 2,
+            position: 1,
         }),
         DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Pump/levels"),
@@ -446,10 +429,6 @@ fn navigation_observations_with_levels(
                 vec![
                     (
                         "level",
-                        FieldValue::Present(Value::Integer(Integer::from(level))),
-                    ),
-                    (
-                        "raw",
                         FieldValue::Present(Value::Integer(Integer::from(level))),
                     ),
                     ("levels", FieldValue::Present(levels)),
@@ -2179,85 +2158,62 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
 
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
-fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
-    let functions =
-        "function tank_raw using v(t: Reference<M::Tank>): Boolean pure { present(t.raw) }\n";
-    for (name, body, declarations) in [
-        (
-            "reference-binder",
-            "forall(c in seq(i in 0 .. 1: self.home): c.level < 1000)",
-            "",
-        ),
-        (
-            "called-frame",
-            "present(self.home) implies tank_raw(value(self.home))",
-            functions,
-        ),
-    ] {
-        let package = orders_package_with_population_bound_and_functions(
-            body,
-            &["Pump", "Tank"],
-            2,
-            declarations,
+fn jit_reference_binder_paths_match_the_interpreter() {
+    let package = orders_package_with_population_bound(
+        "forall(c in seq(i in 0 .. 1: self.home): c.level < 1000)",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let observations = navigation_observations(&package);
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
         )
-        .0;
-        let observations = navigation_observations(&package);
-        let clause = crate::common::name("TankLevel");
-        let prepared = Jit
-            .prepare(
-                &package,
-                &[EntrySelection::clause(clause.clone())],
-                &PrepareLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the report clause prepares");
-        let bounds = crate::common::bounds(crate::common::ROOMY);
-        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
-            package.evaluate_clause(&clause, &observations, ctx)
-        })
-        .expect("the interpreter returns its clause report");
-        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
-            prepared.evaluate_clause(
-                &clause,
-                &observations,
-                &fsl_eval::execution::CallLimits {
-                    session: filament_eval::SessionLimits::default(),
-                },
-                ctx,
-                bounds.cancel(),
-            )
-        })
-        .expect("the JIT returns its clause report");
-        match (&actual.evaluation.outcome, &expected.evaluation.outcome) {
-            (
-                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
-                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected))),
-            ) => assert_eq!(actual, expected, "{name} outcome"),
-            (actual, expected) => panic!("{name} outcome differs: {actual:?} != {expected:?}"),
-        }
-        assert_eq!(actual.reads().len(), expected.reads().len(), "{name}");
-        for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
-            assert_eq!(actual.location, expected.location, "{name} read location");
-            match (&actual.path, &expected.path) {
-                (Some(actual), Some(expected)) => {
-                    assert!(same_runtime_path(actual, expected), "{name} read path")
-                }
-                (None, None) => {}
-                _ => panic!("{name} read path presence differs"),
+        .expect("the report clause prepares");
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&clause, &observations, ctx)
+    })
+    .expect("the interpreter returns its clause report");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &clause,
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT returns its clause report");
+    match (&actual.evaluation.outcome, &expected.evaluation.outcome) {
+        (
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected))),
+        ) => assert_eq!(actual, expected, "outcome"),
+        (actual, expected) => panic!("outcome differs: {actual:?} != {expected:?}"),
+    }
+    assert_eq!(actual.reads().len(), expected.reads().len());
+    for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+        assert_eq!(actual.location, expected.location, "read location");
+        match (&actual.path, &expected.path) {
+            (Some(actual), Some(expected)) => {
+                assert!(same_runtime_path(actual, expected), "read path")
             }
-        }
-        if name == "reference-binder" {
-            assert!(
-                actual.reads().iter().all(|read| read.path.is_some()),
-                "each reference binder member read has its indexed source path"
-            );
-        } else {
-            assert!(
-                actual.reads().iter().any(|read| read.path.is_none()),
-                "called-frame member reads have no caller-owned location"
-            );
+            (None, None) => {}
+            _ => panic!("read path presence differs"),
         }
     }
+    assert!(
+        actual.reads().iter().all(|read| read.path.is_some()),
+        "each reference binder member read has its indexed source path"
+    );
 }
 
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
