@@ -282,7 +282,7 @@ impl<'g> Lower<'g, '_, '_> {
             KernelOp::IterationStart {
                 shape,
                 value_type: owner.value_type(),
-                source: source.location().cloned(),
+                source: Some(source.location().clone()),
                 direct_integer_sum,
                 reduce: accumulator.is_some() && identity.is_none(),
                 has_identity: identity.is_some(),
