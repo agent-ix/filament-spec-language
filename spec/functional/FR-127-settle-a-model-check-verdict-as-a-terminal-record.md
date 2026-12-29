@@ -49,8 +49,9 @@ A verification operator reads a run's results. A `proved` item says how it
 was proved: exhaustive exploration, a bounded-complete unrolling, or
 induction. A depth-limited search that found nothing says `inconclusive`
 with its depth, never `proved`. A run that hit a limit says which limit, its
-value and how to raise it. A counterexample counts as `refuted` only after
-it replays.
+value and how to raise it. A counterexample is independently replayed when
+evidence checking is explicitly requested; otherwise the exact engine's
+refutation settles without replay or evidence writing.
 
 ## Semantic authority and boundary
 

@@ -54,8 +54,9 @@ checker verifies. The layer-6 facade entry
 `fsl_replay::check_probability_certificate` SHALL apply that contract using
 FSL's recompile, product enumeration and graph code, without an engine
 present. It solves no equation and runs no iteration. The checker is part of
-the qualified core (ADR-028 CE-7): an EN-5 `proved` SHALL count only after
-this checker accepts its certificate.
+the qualified core (ADR-028 CE-7). When evidence checking is explicitly
+requested, a `proved` result with emitted evidence counts only after this
+checker accepts its certificate.
 
 EN-5 consumes FSpec FR-412's exact-probability request options. An omitted
 `options.exact_probability_route` selects `product/v1`; the accepted values
@@ -70,7 +71,8 @@ FR-741's item-option type/value refusal behavior.
 
 ## Use case
 
-A reviewer receives a `proved` result for §15.4's claim at threshold 0.95.
+A reviewer receives a `proved` result for §15.4's claim at threshold 0.95
+with evidence checking explicitly requested.
 The checker recompiles the model, rebuilds the product, checks that the
 certificate's values `24/25` and `4/5` are the minimum over both actions at
 each live state, and accepts. A certificate with one value altered is

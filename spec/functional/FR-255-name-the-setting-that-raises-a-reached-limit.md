@@ -904,8 +904,8 @@ add aliases to `StopRecord.cause`.
     SHALL be checked before the allocation or loop step it bounds. The
     first denied step SHALL stop the operation with the outcome of its
     setting's row, and nothing past the bound SHALL be allocated or run. A
-    loop bounded by a setting SHALL also poll the caller's `Cancel` handle. A
-    certificate checker that reaches a limit SHALL settle `incomplete` and
+    loop bounded by a setting SHALL also poll the caller's `Cancel` handle. When
+    explicitly requested, a certificate checker that reaches a limit SHALL settle `incomplete` and
     SHALL never accept the certificate.
 
 14. **Effective value.** The effective value of a setting SHALL be the
