@@ -1049,48 +1049,45 @@ impl<'p> PreparedJit<'p> {
     /// Run the translated `compiled` over `arguments` with the root frame
     /// recorded on the execution's frame stack, and release that frame when
     /// the run ends.
-    fn run_entry<'call, 'e>(
-        &'call self,
+    fn run_entry<'e>(
+        &self,
         compiled: &Compiled,
         arguments: &[&Value],
-        environment: Option<&'call ObjectEnvironment>,
+        environment: Option<&ObjectEnvironment>,
         (live, live_limit): (u64, u64),
         population_preflight: Option<(
             &filament_checked::model::state_clause::CheckedStateClause,
             &AdmittedObservations,
         )>,
         admit_root_after_binding: bool,
-        observer: Option<&'call mut dyn fsl_plan::ExecutorObserver>,
-        exec: &'call mut EvalContext<'e>,
-    ) -> Result<Evaluation, CallFailure>
-    where
-        'p: 'call,
-        'e: 'call,
-    {
+        observer: Option<&mut dyn fsl_plan::ExecutorObserver>,
+        exec: &mut EvalContext<'e>,
+    ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
         exec.push_frame(FrameRecord {
             callee: compiled.callee.clone(),
             site: None,
         });
-        let mut frame = EntryFrame::new_observed(
-            &mut *exec,
-            self.package.checker_record(),
-            environment,
-            live,
-            live_limit,
-            observer,
-        );
-        #[cfg(feature = "test-support")]
-        let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
-        let evaluation = drive(
-            compiled,
-            arguments,
-            &mut frame,
-            population_preflight,
-            admit_root_after_binding,
-            live_limit,
-        );
-        drop(frame);
+        let evaluation = {
+            let frame = EntryFrame::new_observed(
+                &mut *exec,
+                self.package.checker_record(),
+                environment,
+                live,
+                live_limit,
+                observer,
+            );
+            #[cfg(feature = "test-support")]
+            let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
+            drive(
+                compiled,
+                arguments,
+                frame,
+                population_preflight,
+                admit_root_after_binding,
+                live_limit,
+            )
+        };
         while exec.frame_height() > base {
             exec.pop_frame();
         }
@@ -1103,7 +1100,7 @@ impl<'p> PreparedJit<'p> {
 fn drive(
     compiled: &Compiled,
     arguments: &[&Value],
-    frame: &mut EntryFrame<'_, '_>,
+    mut frame: EntryFrame<'_, '_>,
     population_preflight: Option<(
         &filament_checked::model::state_clause::CheckedStateClause,
         &AdmittedObservations,
