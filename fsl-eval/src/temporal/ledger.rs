@@ -307,8 +307,8 @@ impl ProgressLedger {
         (limit, covered_positions): (u64, u64),
         validated_prefix: Option<LedgerEntry>,
         published_prefix: Option<LedgerEntry>,
-        mut checkpoints: Option<&mut Vec<LedgerEntry>>,
-        mut published_checkpoints: Option<&mut Vec<LedgerEntry>>,
+        checkpoints: Option<&mut Vec<LedgerEntry>>,
+        published_checkpoints: Option<&mut Vec<LedgerEntry>>,
     ) -> Result<Self, LedgerRefusal> {
         self.admit_monitor_window_with_fallible_order_key(
             binding,

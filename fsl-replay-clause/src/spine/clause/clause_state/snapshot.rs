@@ -263,6 +263,11 @@ impl ByteRows {
     }
 
     #[implements("FR-643-AC-29")]
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.live, self.tombstones)
+    }
+
+    #[implements("FR-643-AC-29")]
     pub(super) fn is_empty(&self) -> bool {
         self.live == 0
     }
@@ -410,12 +415,16 @@ impl ByteRows {
         journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         mut keep: impl FnMut(&u64, &Vec<u8>) -> bool,
     ) -> Result<(), super::ClauseRefusal> {
+        let mut live = 0;
         journal
-            .retain(&mut self.rows, |(slot, bytes)| {
-                bytes.as_ref().is_some_and(|bytes| keep(slot, bytes))
+            .retain_in_place(&mut self.rows, |(slot, bytes)| {
+                let retained = bytes.as_ref().is_some_and(|bytes| keep(slot, bytes));
+                live += usize::from(retained);
+                retained
             })
             .map_err(super::journal_refusal)?;
-        self.recount();
+        self.live = live;
+        self.tombstones = self.rows.len().saturating_sub(live);
         Ok(())
     }
 
@@ -423,9 +432,10 @@ impl ByteRows {
     pub(super) fn rollback(
         &mut self,
         journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+        counts: (usize, usize),
     ) {
         journal.rollback(&mut self.rows);
-        self.recount();
+        (self.live, self.tombstones) = counts;
     }
 
     #[implements("FR-643-AC-29")]
@@ -437,7 +447,7 @@ impl ByteRows {
             return Ok(());
         }
         journal
-            .retain(&mut self.rows, |(_, bytes)| bytes.is_some())
+            .retain_in_place(&mut self.rows, |(_, bytes)| bytes.is_some())
             .map_err(super::journal_refusal)?;
         self.tombstones = 0;
         Ok(())
@@ -449,16 +459,6 @@ impl ByteRows {
             self.rows.retain(|(_, bytes)| bytes.is_some());
             self.tombstones = 0;
         }
-    }
-
-    #[implements("FR-643-AC-29")]
-    fn recount(&mut self) {
-        self.live = self
-            .rows
-            .iter()
-            .filter(|(_, bytes)| bytes.is_some())
-            .count();
-        self.tombstones = self.rows.len().saturating_sub(self.live);
     }
 }
 
@@ -2166,6 +2166,7 @@ mod journal_tests {
             .entries()
             .map(|(slot, payload)| (slot, payload.clone()))
             .collect::<Vec<_>>();
+        let original_counts = bytes.counts();
         let original_failures = failures
             .as_slice()
             .iter()
@@ -2206,7 +2207,7 @@ mod journal_tests {
             .insert_journaled(&mut environments_journal, 8, ObjectEnvironment::default())
             .expect("environment insertion is journaled");
 
-        bytes.rollback(bytes_journal);
+        bytes.rollback(bytes_journal, original_counts);
         failures_journal.rollback(&mut failures.rows);
         environments_journal.rollback(&mut environments.rows);
         assert_eq!(
@@ -2238,6 +2239,7 @@ mod journal_tests {
             .entries()
             .map(|(slot, payload)| (slot, payload.clone()))
             .collect::<Vec<_>>();
+        let original_counts = bytes.counts();
         let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
 
         bytes
@@ -2245,7 +2247,7 @@ mod journal_tests {
             .expect("only the selected slots are removed");
         assert_eq!(bytes.keys().copied().collect::<Vec<_>>(), [1, 8, 21]);
 
-        bytes.rollback(journal);
+        bytes.rollback(journal, original_counts);
         assert_eq!(
             bytes
                 .entries()
@@ -2351,6 +2353,7 @@ mod journal_tests {
             .entries()
             .map(|(slot, payload)| (slot, payload.clone()))
             .collect::<Vec<_>>();
+        let original_counts = bytes.counts();
         let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
 
         for slot in 0..64_u64 {
@@ -2361,7 +2364,7 @@ mod journal_tests {
         assert!(bytes.rows.len() < 300, "threshold compacts tombstones");
         assert_eq!(bytes.len(), 236);
 
-        bytes.rollback(journal);
+        bytes.rollback(journal, original_counts);
         assert_eq!(bytes.len(), 300);
         assert_eq!(
             bytes
@@ -2370,6 +2373,69 @@ mod journal_tests {
                 .collect::<Vec<_>>(),
             original
         );
+    }
+
+    /// FR-643-AC-29: shrinking from a large byte window to a small steady
+    /// window does not reserve replacement buffers at the historical capacity.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn snapshot_byte_compaction_scales_after_large_to_small_window() {
+        const LARGE: u64 = 4_096;
+        const SMALL: u64 = 256;
+        const STEADY_APPENDS: u64 = 4_096;
+        let mut bytes = ByteRows::default();
+        for slot in 0..LARGE {
+            bytes
+                .insert_fallible(slot, slot.to_le_bytes().to_vec())
+                .expect("populate the large window");
+        }
+        let historical_capacity = bytes.rows.capacity();
+        let mut compacted_rows = 0usize;
+
+        for expired in 0..LARGE - SMALL {
+            let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+            let before = bytes.rows.len();
+            bytes
+                .remove_journaled(&mut journal, &expired)
+                .expect("large-window expiry");
+            if bytes.rows.len() < before {
+                compacted_rows = compacted_rows.saturating_add(before);
+            }
+            journal.commit();
+        }
+        assert_eq!(bytes.len(), usize::try_from(SMALL).unwrap_or(usize::MAX));
+
+        for offset in 0..STEADY_APPENDS {
+            let slot = LARGE.saturating_add(offset);
+            let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+            bytes
+                .insert_journaled(&mut journal, slot, slot.to_le_bytes().to_vec())
+                .expect("small-window append");
+            let before = bytes.rows.len();
+            bytes
+                .remove_journaled(&mut journal, &(slot - SMALL))
+                .expect("one small-window expiry");
+            if bytes.rows.len() < before {
+                compacted_rows = compacted_rows.saturating_add(before);
+            }
+            journal.commit();
+        }
+
+        assert_eq!(bytes.rows.capacity(), historical_capacity);
+        assert!(bytes.rows.len() <= usize::try_from(SMALL).unwrap_or(usize::MAX) + 64);
+        assert!(
+            compacted_rows <= usize::try_from(LARGE + STEADY_APPENDS).unwrap_or(usize::MAX) * 8,
+            "large-to-small compaction work is amortized across expiries"
+        );
+        let first = LARGE.saturating_add(STEADY_APPENDS).saturating_sub(SMALL);
+        let expected = (first..LARGE + STEADY_APPENDS)
+            .map(|slot| (slot, slot.to_le_bytes().to_vec()))
+            .collect::<Vec<_>>();
+        let actual = bytes
+            .entries()
+            .map(|(slot, payload)| (slot, payload.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 
     /// FR-643-AC-29: a timestamp reorder changes the logical slot view while

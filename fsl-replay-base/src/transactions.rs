@@ -247,6 +247,54 @@ impl<T> VecJournal<T> {
         Ok(())
     }
 
+    /// Retain rows in place while recording the removed span for rollback.
+    /// Unlike [`Self::retain`], this keeps the vector's existing capacity and
+    /// does not allocate a replacement buffer. Removed rows and the undo
+    /// record are reserved before any value is moved.
+    #[implements("FR-643-AC-29")]
+    pub fn retain_in_place<F>(
+        &mut self,
+        values: &mut Vec<T>,
+        mut keep: F,
+    ) -> Result<(), JournalError>
+    where
+        T: Default,
+        F: FnMut(&T) -> bool,
+    {
+        let original_len = values.len();
+        let mut decisions = Vec::new();
+        reserve(&mut decisions, original_len)?;
+        let mut removed_count = 0;
+        for row in values.iter() {
+            let retained = keep(row);
+            decisions.push(retained);
+            removed_count += usize::from(!retained);
+        }
+        if removed_count == 0 {
+            return Ok(());
+        }
+        reserve(&mut self.undo, 1)?;
+        let mut removed = Vec::new();
+        reserve(&mut removed, removed_count)?;
+        for (index, retained) in decisions.iter().copied().enumerate() {
+            if !retained {
+                removed.push((index, std::mem::take(&mut values[index])));
+            }
+        }
+        let mut index = 0;
+        values.retain(|_| {
+            let retained = decisions[index];
+            index += 1;
+            retained
+        });
+        debug_assert_eq!(values.len().saturating_add(removed.len()), original_len);
+        self.undo.push(Undo::Filtered {
+            original_len,
+            rows: removed,
+        });
+        Ok(())
+    }
+
     /// Stable-sort a range without cloning rows or allocating sort scratch.
     /// The order index is a temporary scratch vector; the undo record retains
     /// only the swaps made by the permutation.
@@ -588,6 +636,25 @@ mod tests {
 
         journal.rollback(&mut values);
         assert_eq!(values, [(0, "zero"), (1, "one"), (2, "two"), (3, "three")]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn in_place_retention_reuses_capacity_and_rolls_back() {
+        let mut values = Vec::with_capacity(4_096);
+        values.extend((0..16_u64).map(|slot| (slot, Some(slot.to_string()))));
+        let original = values.clone();
+        let capacity = values.capacity();
+        let mut journal = VecJournal::new(&values);
+
+        journal
+            .retain_in_place(&mut values, |(slot, _)| *slot % 2 == 0)
+            .expect("in-place retention fits");
+        assert_eq!(values.len(), 8);
+        assert_eq!(values.capacity(), capacity);
+        journal.rollback(&mut values);
+        assert_eq!(values, original);
+        assert_eq!(values.capacity(), capacity);
     }
 
     #[test]
