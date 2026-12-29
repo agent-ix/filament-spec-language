@@ -7389,13 +7389,22 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut observed = Vec::new();
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
-    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (2, 7), (300_000, 4)]
+    for (index, (stamp, value)) in [
+        (0_u64, 6),
+        (2, 6),
+        (2, 7),
+        (1, 1),
+        (300_000, 4),
+    ]
         .into_iter()
         .enumerate()
     {
         let text = qsl_2750_response(value);
-        let entries = if index == 0 {
-            vec![spine::TimestampedMissingValuation { position: 0, atom }]
+        let entries = if index == 3 {
+            vec![spine::TimestampedMissingValuation {
+                position: index as u64,
+                atom,
+            }]
         } else {
             Vec::new()
         };
