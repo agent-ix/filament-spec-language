@@ -368,7 +368,7 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
 
 #[trace("FR-1074-AC-4")]
 #[test]
-fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
+fn guided_selected_winner_replays_beyond_same_closed_denominator() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
@@ -446,7 +446,7 @@ fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
         .iter()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(selected_edges.is_subset(&replayed.observed_edges));
+    assert_eq!(selected_edges, replayed.observed_edges);
     assert!(replayed.observed_edges.is_subset(&replayed.feasible_edges));
 }
 
@@ -485,7 +485,7 @@ fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
 
 #[trace("FR-1074-AC-4")]
 #[test]
-fn guided_replay_stop_precedes_candidate_score_refusal() {
+fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
     use std::num::{NonZeroU64, NonZeroUsize};
 
     let mut fixture = scalar_counter(&["inc"], INC);
@@ -538,5 +538,153 @@ fn guided_replay_stop_precedes_candidate_score_refusal() {
         observed.map(|(_, ordinal)| ordinal),
         Some(0),
         "the replay's typed stop must precede the score's inconsistent-case refusal"
+    );
+}
+
+#[trace("FR-1074-AC-4")]
+#[test]
+fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let mut coverage = limits();
+    coverage.horizon = 3;
+    coverage.max_path_steps = 3;
+    coverage.max_contexts = 512;
+    coverage.max_transition_visits = 4_096;
+    coverage.max_suite_paths = 4;
+    coverage.max_suite_steps = 4 * 3;
+    let request = |seed| GuidedSuiteRequest {
+        sampler: &profile,
+        seed,
+        candidate_cases: 4,
+        window_cases: NonZeroUsize::new(4).unwrap(),
+        walk_horizon: 3,
+        coverage,
+        proposals: None,
+    };
+
+    let winner = (1..=64).find_map(|seed| {
+        let suite =
+            run_guided_model_suite(&system, request(seed), &mut route::root(&route::bounds()))
+                .ok()?;
+        if suite.stopped.is_some() {
+            return None;
+        }
+        let selected = suite.selected.first()?;
+        Some((seed, selected.initial.clone(), selected.steps.clone()))
+    });
+    let (seed, winner_initial, winner_steps) =
+        winner.expect("one deterministic seed must select a replayed winner");
+    use fsl_eval::simulation::SimulationTraceStep;
+    let replay_steps = winner_steps
+        .iter()
+        .map(|edge| SimulationTraceStep {
+            transition: edge.transition.clone(),
+            ordinal: edge.ordinal,
+            key: edge.target.clone(),
+        })
+        .collect::<Vec<_>>();
+    let replay_paths = [CoverageReplayPath {
+        initial: &winner_initial,
+        steps: &replay_steps,
+    }];
+
+    let mut paired = None;
+    for stop_step in 1..=1_024 {
+        let bounds = route::bounds();
+        let mut eager_ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
+            step: NonZeroU64::new(stop_step).unwrap(),
+            cause: CancelCause::Requested,
+        });
+        let Ok(eager) = run_guided_model_suite(&system, request(seed), &mut eager_ctx) else {
+            continue;
+        };
+        if !matches!(
+            eager.stopped,
+            Some(GuidedSuiteStop::Replay { ordinal: 0, ref cause })
+                if matches!(
+                    cause.as_ref(),
+                    fsl_eval::simulation::model::ModelSampleError::Replay(
+                        fsl_eval::simulation::ReplayError::Stopped { .. }
+                    )
+                )
+        ) {
+            continue;
+        }
+
+        // Counterfactual deferred settlement: use the same denominator and
+        // stop, draw all four candidates, and replay only the eager winner.
+        let bounds = route::bounds();
+        let mut pruned_ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
+            step: NonZeroU64::new(stop_step).unwrap(),
+            cause: CancelCause::Requested,
+        });
+        let denominator = assess_bounded_model_coverage(&system, &[], coverage, &mut pruned_ctx)
+            .expect("the bounded denominator is admitted before candidate draws");
+        if denominator.closure != BoundedCoverageClosure::ClosedWithinBound {
+            continue;
+        }
+        let mut draw_stop = None;
+        let mut draw_failed = false;
+        for ordinal in 0..4_u64 {
+            match sample_model_walk(
+                &system,
+                0,
+                coverage.position_limit,
+                &profile,
+                seed,
+                ordinal,
+                3,
+                None,
+                |_| false,
+                &mut pruned_ctx,
+            ) {
+                Ok(_) => {}
+                Err(fsl_eval::simulation::NotSimulated::Stopped(_)) => {
+                    draw_stop = Some(ordinal);
+                    break;
+                }
+                Err(_) => {
+                    draw_failed = true;
+                    break;
+                }
+            }
+        }
+        if draw_failed {
+            continue;
+        }
+        if let Some(ordinal) = draw_stop.filter(|ordinal| *ordinal > 0) {
+            paired = Some((stop_step, ordinal));
+            break;
+        }
+        match assess_bounded_model_coverage(&system, &replay_paths, coverage, &mut pruned_ctx) {
+            Err(BoundedCoverageError::Replay { cause, .. })
+                if matches!(
+                    cause.as_ref(),
+                    fsl_eval::simulation::model::ModelShrinkError::Replay(
+                        fsl_eval::simulation::ReplayError::Stopped { .. }
+                    )
+                ) =>
+            {
+                paired = Some((stop_step, 4));
+                break;
+            }
+            Ok(report) if report.closure == BoundedCoverageClosure::ClosedWithinBound => {
+                assert_eq!(report.feasible_edges, denominator.feasible_edges);
+                assert_eq!(report.feasible_pairs, denominator.feasible_pairs);
+                assert!(report.observed_edges.contains(&winner_steps[0]));
+                paired = Some((stop_step, 4));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        paired.is_some_and(|(_, pruned_stage)| pruned_stage > 0),
+        "the same StopAtStep must distinguish eager candidate-0 replay from draw-then-winner-only settlement"
     );
 }
