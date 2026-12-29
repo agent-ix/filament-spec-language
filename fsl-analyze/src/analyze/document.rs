@@ -8905,6 +8905,14 @@ fn item_document(
     }
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
+    if record
+        .get("basis")
+        .and_then(|basis| basis["type"].as_str())
+        == Some("finite-induction")
+        && record.get("cause").is_some_and(Value::is_null)
+    {
+        record.remove("cause");
+    }
     let counterexample = record.remove("counterexample");
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");

@@ -3,6 +3,7 @@
 use super::{fixture, write_safety_request, Family, Variant};
 use crate::{external_examples::Supported, world::Model};
 use filament_exact::Cancel;
+use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -21,8 +22,52 @@ fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
         documents.push((file, serde_json::to_vec(&snapshot).unwrap()));
     }
     let path = write_safety_request(dir.path(), model, request, documents).unwrap();
-    let result = fsl_command::command::analyze(&path, &mut Supported, &Cancel::new()).unwrap();
-    result.value.as_value()["items"][0].clone()
+    let limits = AnalyzeReadLimits {
+        bytes: 16_777_216,
+        items: 1,
+        replay_cases: 0,
+    };
+    let (item, stored) = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut Supported,
+        Vec::new(),
+        &Default::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, compute) = execution.into_parts();
+            let (result, _) = compute.execute_with_facts().unwrap();
+            let item = result.value.as_value()["items"][0].clone();
+            let stored = (item["record"]["basis"]["type"] == "finite-induction"
+                || item["record"]["cause"]["basis"]["type"] == "finite-induction")
+                .then(|| {
+                    reader
+                        .encode(&result, limits)
+                        .expect("encode native induction")
+                });
+            (item, stored)
+        },
+    )
+    .unwrap();
+    if let Some(stored) = stored {
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut Supported,
+            Vec::new(),
+            &Default::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, _) = execution.into_parts();
+                let loaded = reader.read(&stored, limits).expect("read native induction");
+                assert_eq!(loaded.document().items()[0], item);
+            },
+        )
+        .unwrap();
+    }
+    item
 }
 
 fn request(claim: &str) -> Value {
@@ -38,6 +83,7 @@ fn assert_induction(item: &Value) {
     );
     assert_eq!(item["record"]["certification"], "uncertified", "{item}");
     assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item["record"].get("cause").is_none(), "{item}");
     for field in ["certificate", "counterexample", "exploration", "replay"] {
         assert!(item.get(field).is_none(), "{field}: {item}");
     }
@@ -61,10 +107,12 @@ fn public_commit_finite_induction_and_fallback_controls() {
     certified["require_certified"] = json!(true);
     let withheld = analyze(&model, &[None], certified);
     assert_eq!(withheld["record"]["result"], "inconclusive", "{withheld}");
-    assert_eq!(withheld["record"]["cause"]["kind"], "proof-not-certified", "{withheld}");
     assert_eq!(
-        withheld["record"]["cause"]["basis"]["type"],
-        "finite-induction",
+        withheld["record"]["cause"]["kind"], "proof-not-certified",
+        "{withheld}"
+    );
+    assert_eq!(
+        withheld["record"]["cause"]["basis"]["type"], "finite-induction",
         "{withheld}"
     );
     assert_eq!(withheld["checking"], "not-checked", "{withheld}");
@@ -125,9 +173,14 @@ fn public_commit_finite_induction_and_fallback_controls() {
     let undefined = analyze(&undefined, &[None], division);
     assert_explored(&undefined);
     assert_eq!(
-        undefined["counterexample"]["kind"], "undefined-evaluation",
+        undefined["counterexample"]["kind"]["type"], "undefined-evaluation",
         "{undefined}"
     );
+    assert_eq!(
+        undefined["counterexample"]["kind"]["cause"], "division-by-zero",
+        "{undefined}"
+    );
+    assert_eq!(undefined["record"]["result"], "refuted", "{undefined}");
 
     let mut unsupported = split_commit();
     unsupported.body.push_str(

@@ -1654,22 +1654,30 @@ impl<'a> AnalyzeReadContext<'a> {
                 .record
                 .as_object_mut()
                 .and_then(|members| members.remove("cross_check"));
-            let entry = read_analyze_record(
-                &read.record,
-                read.request_index,
-                kind,
-                party,
-                read.counterexample.is_some(),
-                ctx.route(),
-            )??;
-            let search =
-                AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
+            let index = usize::try_from(read.request_index)
+                .map(fsl_foundation::RequestIndex::new)
+                .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
+            let search = self.selection().is_state_search(index);
+            let (record, reached) = if let Some(record) =
+                self.read_native_finite_induction(&read, kind, index, provider, cross_check.is_some())?
+            {
+                (record, None)
+            } else {
+                let entry = read_analyze_record(
+                    &read.record,
+                    read.request_index,
+                    kind,
+                    party,
+                    read.counterexample.is_some(),
+                    ctx.route(),
+                )??;
+                (entry.record, entry.stop)
+            };
             // A deadline or cancellation names no configured limit.
-            if let Some(reached) = entry.stop.as_ref().filter(|stop| stop.setting.is_some()) {
+            if let Some(reached) = reached.as_ref().filter(|stop| stop.setting.is_some()) {
                 self.inputs
                     .validate_reached_limit(expected, reached, provider, search)?;
             }
-            let record = entry.record;
             validate_search_accounting(
                 self.inputs.limits.effective_model_check_search(),
                 search,
@@ -1827,6 +1835,90 @@ impl<'a> AnalyzeReadContext<'a> {
                 contains_wall_time: false,
             },
         })
+    }
+
+    /// Bind an ordinary native result to the original source invariant selection.
+    /// Provider intake still refuses this proof basis.
+    fn read_native_finite_induction(
+        &self,
+        read: &ReadItem,
+        kind: &str,
+        index: fsl_foundation::RequestIndex,
+        provider: &BackendDescriptor,
+        cross_check: bool,
+    ) -> Result<Option<ObservedTerminalRecord>, AnalyzeReadError> {
+        use fsl_replay::{InconclusiveCause, ProofBasis};
+        use serde_json::json;
+
+        if read.record["basis"]["type"] != "finite-induction"
+            && read.record["cause"]["basis"]["type"] != "finite-induction"
+        {
+            return Ok(None);
+        }
+        let requested = self.inputs.selections.get(index.get());
+        let temporal = requested.and_then(|selection| selection.temporal.as_ref());
+        let explicit_search = temporal.is_some_and(|temporal| {
+            temporal.max_depth.is_some()
+                || temporal.seed.is_some()
+                || temporal.witness_samples.is_some()
+                || temporal.limits.as_ref().is_some_and(|limits| {
+                    limits.max_states.is_some()
+                        || limits.max_transitions.is_some()
+                        || limits.max_automaton_states.is_some()
+                        || limits.max_witness_set.is_some()
+                        || limits.max_relation_tuples.is_some()
+                        || limits.max_candidates.is_some()
+                })
+        });
+        if !matches!(self.inputs.package, Package::Source(_))
+            || self.inputs.evidence_mode.is_checked()
+            || self.selection().route(index) != Some(fsl_analyze::analyze::ItemRoute::InProcess)
+            || !self.selection().is_state_search(index)
+            || kind != "operation-contract"
+            || provider.id().as_str() != "en-1"
+            || !self.inputs.limits.permits_finite_induction()
+            || explicit_search
+            || read.checking != Some(Checking::NotChecked)
+            || read.certificate.is_some()
+            || read.counterexample.is_some()
+            || read.replay.is_some()
+            || read.exploration.is_some()
+            || cross_check
+        {
+            return Err(AnalyzeReadError::Context("/items/record/basis"));
+        }
+        let basis = json!({"type": "finite-induction"});
+        let (expected, value) = if self
+            .inputs
+            .effective_certification
+            .withholds(Certification::Uncertified)
+        {
+            (
+                json!({"settled_by": "result", "backend": "en-1", "result": "inconclusive",
+                    "cause": {"kind": "proof-not-certified", "basis": basis, "certification": "uncertified"}}),
+                TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                    basis: Some(Box::new(ProofBasis::FiniteInduction)),
+                    certification: Certification::Uncertified,
+                }),
+            )
+        } else {
+            (
+                json!({"settled_by": "result", "backend": "en-1", "result": "proved",
+                    "basis": basis, "certification": "uncertified"}),
+                TerminalValue::Proved {
+                    basis: ProofBasis::FiniteInduction,
+                    certification: Certification::Uncertified,
+                },
+            )
+        };
+        if read.record != expected {
+            return Err(AnalyzeReadError::Context("/items/record"));
+        }
+        Ok(Some(ObservedTerminalRecord::decoded_observation(
+            index,
+            provider.id().clone(),
+            value,
+        )))
     }
 
     #[ix_trace_rs::string_edge]

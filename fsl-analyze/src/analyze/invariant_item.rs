@@ -158,17 +158,7 @@ pub(super) fn invariant_item<'a>(
         && form.reductions.is_empty()
         && form.seed.is_none()
         && form.witness_samples.is_none()
-        && search.fingerprint.is_none()
-        && search.spill_memory_ceiling_bytes.is_none()
-        && [
-            fsl_foundation::Setting::ModelCheckMaxStates,
-            fsl_foundation::Setting::ModelCheckMaxTransitions,
-            fsl_foundation::Setting::ModelCheckMaxAutomatonStates,
-            fsl_foundation::Setting::ExpansionMaxCandidates,
-            fsl_foundation::Setting::AnalysisRetainedBytes,
-        ]
-        .into_iter()
-        .all(|setting| limits.engines.get(setting).is_none());
+        && limits.permits_finite_induction();
     Ok(Some(
         run_model_item_with_finite_induction(
             index,

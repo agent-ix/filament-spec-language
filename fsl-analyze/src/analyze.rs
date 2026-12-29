@@ -1864,6 +1864,23 @@ impl AnalyzeLimits {
         }
     }
 
+    /// Whether caller-level search settings permit ordinary finite induction.
+    #[must_use]
+    pub fn permits_finite_induction(&self) -> bool {
+        let search = self.effective_model_check_search();
+        search.fingerprint.is_none()
+            && search.spill_memory_ceiling_bytes.is_none()
+            && [
+                Setting::ModelCheckMaxStates,
+                Setting::ModelCheckMaxTransitions,
+                Setting::ModelCheckMaxAutomatonStates,
+                Setting::ExpansionMaxCandidates,
+                Setting::AnalysisRetainedBytes,
+            ]
+            .into_iter()
+            .all(|setting| self.engines.get(setting).is_none())
+    }
+
     /// The `stage_limits` a replay request carries so the replay re-read of
     /// the package runs under the caller's `i2.*` limits and not the published
     /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
