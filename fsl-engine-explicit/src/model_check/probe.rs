@@ -33,7 +33,8 @@ pub struct ModelCheckProbe {
     liveness_state_id_reused_occurrences: AtomicU64,
     liveness_memoized_state_ids: AtomicU64,
     liveness_product_ref_capacity_slots: AtomicU64,
-    liveness_component_handoff_peak_net_live_bytes: AtomicU64,
+    liveness_component_build_peak_net_live_bytes: AtomicU64,
+    liveness_certificate_assembly_peak_net_live_bytes: AtomicU64,
     liveness_component_handoff_retained_vec_capacity_slots: AtomicU64,
     safety_certificate_handoff_peak_net_live_bytes: AtomicU64,
     safety_certificate_handoff_retained_vec_capacity_slots: AtomicU64,
@@ -105,11 +106,15 @@ pub struct ModelCheckProbeSnapshot {
     pub liveness_memoized_state_ids: u64,
     /// Capacity slots of the ProductStateRef vectors handed to certificate assembly.
     pub liveness_product_ref_capacity_slots: u64,
-    /// Maximum per-handoff allocation-counter `bytes_max` for component
-    /// assembly. This is peak positive net live growth above each measurement
-    /// entry, not the absolute live heap or process peak. Populated only with
-    /// the `handoff-allocation` feature.
-    pub liveness_component_handoff_peak_net_live_bytes: u64,
+    /// Peak positive net live growth during production graph, product-reference
+    /// and component construction, measured relative to that phase's entry.
+    /// This is not absolute or continuous live heap. Populated only with the
+    /// `handoff-allocation` feature.
+    pub liveness_component_build_peak_net_live_bytes: u64,
+    /// Peak positive net live growth during final certificate assembly,
+    /// measured relative to its separate phase entry. This is not absolute or
+    /// continuous live heap. Populated only with `handoff-allocation`.
+    pub liveness_certificate_assembly_peak_net_live_bytes: u64,
     /// Cumulative retained Vec capacities across component handoffs: closure
     /// states, the outer components vector, every component's states vector,
     /// every nested sub-components vector and states vector, and witness
@@ -207,8 +212,11 @@ impl ModelCheckProbe {
             liveness_product_ref_capacity_slots: self
                 .liveness_product_ref_capacity_slots
                 .load(Ordering::Relaxed),
-            liveness_component_handoff_peak_net_live_bytes: self
-                .liveness_component_handoff_peak_net_live_bytes
+            liveness_component_build_peak_net_live_bytes: self
+                .liveness_component_build_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            liveness_certificate_assembly_peak_net_live_bytes: self
+                .liveness_certificate_assembly_peak_net_live_bytes
                 .load(Ordering::Relaxed),
             liveness_component_handoff_retained_vec_capacity_slots: self
                 .liveness_component_handoff_retained_vec_capacity_slots
@@ -347,11 +355,16 @@ impl ModelCheckProbe {
 
     pub(super) fn liveness_component_handoff(
         &self,
-        peak_net_live_bytes: Option<u64>,
+        component_build_peak_net_live_bytes: Option<u64>,
+        certificate_assembly_peak_net_live_bytes: Option<u64>,
         retained_capacity_slots: usize,
     ) {
-        if let Some(peak_net_live_bytes) = peak_net_live_bytes {
-            self.liveness_component_handoff_peak_net_live_bytes
+        if let Some(peak_net_live_bytes) = component_build_peak_net_live_bytes {
+            self.liveness_component_build_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        if let Some(peak_net_live_bytes) = certificate_assembly_peak_net_live_bytes {
+            self.liveness_certificate_assembly_peak_net_live_bytes
                 .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
         }
         saturating_add(
@@ -424,16 +437,20 @@ mod tests {
     #[test]
     fn certificate_handoff_counters_keep_phase_local_allocation_and_capacity_values() {
         let probe = ModelCheckProbe::default();
-        probe.liveness_component_handoff(Some(31), 7);
-        probe.liveness_component_handoff(Some(11), 3);
-        probe.liveness_component_handoff(None, 5);
+        probe.liveness_component_handoff(Some(31), Some(17), 7);
+        probe.liveness_component_handoff(Some(11), Some(29), 3);
+        probe.liveness_component_handoff(None, None, 5);
         probe.liveness_automaton_memo(12, 4, 100, 16, 6, 7, 3);
         probe.safety_certificate_handoff(Some(37), 19);
         probe.safety_certificate_handoff(None, 2);
         probe.refinement_certificate_transfer(Some(47), 4, 13);
 
         let snapshot = probe.snapshot();
-        assert_eq!(snapshot.liveness_component_handoff_peak_net_live_bytes, 31);
+        assert_eq!(snapshot.liveness_component_build_peak_net_live_bytes, 31);
+        assert_eq!(
+            snapshot.liveness_certificate_assembly_peak_net_live_bytes,
+            29
+        );
         assert_eq!(
             snapshot.liveness_component_handoff_retained_vec_capacity_slots,
             15

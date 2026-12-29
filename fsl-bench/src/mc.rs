@@ -1360,7 +1360,6 @@ mod tests {
 
     #[cfg(feature = "handoff-allocation")]
     #[test]
-    #[trace("NFR-141-AC-31", "FR-126-AC-18")]
     fn qsl_5067_named_probe_suite_requests_the_five_recorded_ring_cases() {
         assert_eq!(
             QSL_5067_NAMED_PROBE_SUITE,
@@ -1523,7 +1522,8 @@ mod tests {
         assert!(liveness_probe.product_states > 0);
         assert!(liveness_probe.raw_liveness_expansions > 0);
         assert!(liveness_probe.liveness_atom_evaluations > 0);
-        assert!(liveness_probe.liveness_component_handoff_peak_net_live_bytes > 0);
+        assert!(liveness_probe.liveness_component_build_peak_net_live_bytes > 0);
+        assert!(liveness_probe.liveness_certificate_assembly_peak_net_live_bytes > 0);
         assert!(liveness_probe.liveness_component_handoff_retained_vec_capacity_slots > 0);
         assert!(liveness_probe.liveness_state_id_reused_occurrences > 0);
         assert!(liveness_probe.liveness_memoized_state_ids > 0);

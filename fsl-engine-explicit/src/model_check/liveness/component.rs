@@ -332,12 +332,9 @@ impl<S: LiveSubject> Run<'_, S> {
 
             let emitted_keys = emitted_automaton_keys(&certificate);
             probe.liveness_emitted_automaton_keys(&emitted_keys);
-            let peak = match (build_peak, assembly_peak) {
-                (Some(build), Some(assembly)) => Some(build.max(assembly)),
-                _ => None,
-            };
             probe.liveness_component_handoff(
-                peak,
+                build_peak,
+                assembly_peak,
                 component_certificate_vec_capacity_slots(&certificate),
             );
             return Ok(Ok(certificate));
