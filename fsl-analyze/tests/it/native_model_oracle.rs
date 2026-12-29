@@ -5,7 +5,13 @@ use filament_checked::model::temporal::FormulaNodeId;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::{model::ModelSimState, ExplorationLimits};
+use fsl_eval::simulation::{
+    model::{
+        ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+        NativeParentOrdinal, NativeRowOrdinal,
+    },
+    ExplorationLimits,
+};
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
@@ -124,6 +130,215 @@ fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop(
             );
         }
     }
+}
+
+struct PreparationMeter;
+
+impl NativeKernelPreparationMeter for PreparationMeter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+
+    fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+}
+
+type CandidateIdentity = (
+    u128,
+    u32,
+    u32,
+    Vec<u128>,
+    fsl_eval::simulation::NativeExpansionCandidateDisposition,
+    Option<Vec<u8>>,
+    Vec<(u32, u32)>,
+);
+
+fn candidate_identity(
+    candidate: fsl_eval::simulation::NativeExpansionCandidate,
+) -> CandidateIdentity {
+    (
+        candidate.ordinal.0,
+        candidate.operation,
+        candidate.receiver,
+        candidate.argument_ranks,
+        candidate.disposition,
+        candidate.post_state,
+        candidate
+            .writes
+            .into_iter()
+            .map(|write| (write.object, write.field))
+            .collect(),
+    )
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
+    let model = Model {
+        package: "test/native-cursor-splits",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+    );
+    let cells: [Object<'_>; 2] = [("x", &[("f0", 0)]), ("y", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cells]);
+    let mut subject = world.subject(&["x", "y"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
+        .expect("the checked finite model admits");
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .expect("the complete native provider prepares"));
+
+    let layout = system
+        .native_state_layout(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the native packed layout exports");
+    let mut predecessor = vec![0; layout.bit_len.div_ceil(8)];
+    let receiver = layout
+        .objects
+        .iter()
+        .find(|object| object.identity.key == b"x")
+        .expect("receiver x is in the model");
+    predecessor[receiver.presence_bit / 8] |= 1 << (receiver.presence_bit % 8);
+    let inactive = layout
+        .objects
+        .iter()
+        .find(|object| object.identity.key == b"y")
+        .expect("inactive object y is in the model");
+    let inactive_field = &inactive.variants[0].fields[0];
+    assert_ne!(
+        inactive_field.bit_width, 0,
+        "fixture has a packed field bit"
+    );
+    predecessor[inactive_field.bit_offset / 8] |= 1 << (inactive_field.bit_offset % 8);
+    let inactive_field_bit = inactive_field.bit_offset;
+
+    let mut sync_ctx = root.exec();
+    let mut expected = Vec::new();
+    let charged = system
+        .native_expand_live(
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut sync_ctx,
+            &mut |candidate, _ctx| {
+                expected.push(candidate_identity(candidate));
+                Ok(())
+            },
+        )
+        .expect("the actual prepared provider supports the synchronous path")
+        .expect("the synchronous walk completes");
+    assert_eq!(u64::try_from(expected.len()).unwrap(), charged);
+    assert!(!expected.is_empty(), "the fixture has candidate events");
+    assert_eq!(
+        expected[0].4,
+        fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+    );
+    assert!(expected.iter().any(|row| {
+        row.4 == fsl_eval::simulation::NativeExpansionCandidateDisposition::PostconditionRejected
+    }));
+    assert!(expected.iter().any(|row| {
+        row.4 == fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor
+    }));
+    assert!(expected
+        .iter()
+        .filter_map(|row| row.5.as_ref())
+        .all(|post| { post[inactive_field_bit / 8] & (1 << (inactive_field_bit % 8)) == 0 }));
+
+    for split in 0..=expected.len() {
+        let mut cursor_ctx = root.exec();
+        let mut cursor = system
+            .native_expansion_cursor(
+                NativeParentOrdinal(17),
+                NativeRowOrdinal(0),
+                fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+                &mut cursor_ctx,
+            )
+            .expect("the actual prepared provider supports the retained cursor")
+            .expect("the retained cursor starts");
+        let mut actual = Vec::new();
+        for _ in 0..split {
+            let candidate = cursor
+                .next_candidate()
+                .expect("the prefix has no provider stop")
+                .expect("the prefix candidate exists");
+            assert_eq!(candidate.parent, NativeParentOrdinal(17));
+            assert_eq!(
+                candidate.global_ordinal,
+                NativeRowOrdinal(candidate.ordinal.0)
+            );
+            actual.push(candidate_identity(candidate));
+        }
+        while let Some(candidate) = cursor
+            .next_candidate()
+            .expect("the suffix has no provider stop")
+        {
+            assert_eq!(candidate.parent, NativeParentOrdinal(17));
+            assert_eq!(
+                candidate.global_ordinal,
+                NativeRowOrdinal(candidate.ordinal.0)
+            );
+            actual.push(candidate_identity(candidate));
+        }
+        assert_eq!(actual, expected, "cursor split after candidate {split}");
+    }
+
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let stopped_root = TestRoot::with_cancel(&cancel);
+    let mut sync_stop_ctx = stopped_root.exec();
+    let synchronous_stop = system
+        .native_expand_live(
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut sync_stop_ctx,
+            &mut |_candidate, _ctx| Ok(()),
+        )
+        .expect("the prepared provider supports the synchronous path")
+        .expect_err("the deterministic route cancellation stops the walk");
+    let synchronous_ordinal = match synchronous_stop {
+        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => stop.ordinal,
+        other => panic!("cancellation remains semantic: {other:?}"),
+    };
+
+    let mut cursor_stop_ctx = stopped_root.exec();
+    let mut cursor = system
+        .native_expansion_cursor(
+            NativeParentOrdinal(17),
+            NativeRowOrdinal(90),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut cursor_stop_ctx,
+        )
+        .expect("the prepared provider supports the retained cursor")
+        .expect("cursor setup itself does not charge candidates");
+    let cursor_stop = match cursor.next_candidate() {
+        Err(stop) => stop,
+        Ok(_) => panic!("the deterministic route cancellation stops the cursor"),
+    };
+    assert_eq!(
+        synchronous_ordinal.0, 0,
+        "first denied candidate is ordinal zero"
+    );
+    assert_eq!(cursor_stop.parent, NativeParentOrdinal(17));
+    assert_eq!(cursor_stop.ordinal, synchronous_ordinal);
+    assert_eq!(cursor_stop.global_ordinal, Some(NativeRowOrdinal(90)));
 }
 
 #[trace("FR-1070-AC-4")]

@@ -77,6 +77,10 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
 }
 
 impl NativeSuccessorKernel for PreparedNativeModel {
+    fn supports_candidate_cursor(&self) -> bool {
+        true
+    }
+
     #[implements("FR-1070-AC-1", "FR-120-AC-29")]
     fn expand_live(
         &self,
@@ -280,10 +284,8 @@ impl PreparedNativeModel {
                     .map(|(position, ranks)| ranks.encoding(position))
                     .collect::<Result<Vec<_>, _>>()?;
                 let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
+                *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
                 meter.charge(ctx)?;
-                *ordinal = NativeExpansionOrdinal(u128::from(
-                    meter.used().checked_sub(1).ok_or_else(broken)?,
-                ));
                 let enabled = self.preconditions_hold(
                     operation_index,
                     operation,
@@ -424,7 +426,8 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
                 | NativeExpansionCandidateDisposition::PreconditionRejected,
                 None,
             ) => (disposition, None, Vec::new()),
-            (_, Some(trial)) => {
+            (_, Some(mut trial)) => {
+                canonicalize_inactive_bits(&self.prepared.ir.layout, &mut trial.post)?;
                 let operation = self
                     .prepared
                     .ir
@@ -644,8 +647,8 @@ fn charge_candidate(
     ctx: &mut EvalContext<'_>,
     ordinal: &mut NativeExpansionOrdinal,
 ) -> Result<NativeExpansionOrdinal, RunError> {
+    *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
     meter.charge(ctx)?;
-    *ordinal = NativeExpansionOrdinal(u128::from(meter.used().checked_sub(1).ok_or_else(broken)?));
     Ok(*ordinal)
 }
 

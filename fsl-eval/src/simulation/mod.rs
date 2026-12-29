@@ -53,8 +53,9 @@ pub use model::native_ir::{
     NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
 };
 pub use model::{
-    NativeCandidateMeter, NativeExpansionCandidate, NativeExpansionCandidateDisposition,
-    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeCandidateCursor, NativeCandidateMeter, NativeExpansionCandidate,
+    NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
     NativeExpansionPageVisitor, NativeExpansionParent, NativeExpansionProviderStop,
     NativeExpansionRangeError, NativeExpansionRangeStop, NativeExpansionRangeSummary,
     NativeExpansionStop,

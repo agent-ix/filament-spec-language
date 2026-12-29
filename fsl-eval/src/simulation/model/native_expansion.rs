@@ -314,7 +314,10 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
         visitor: &mut NativeExpansionPageVisitor<'a, E>,
     ) -> Option<Result<NativeExpansionRangeSummary, NativeExpansionRangeError<E>>> {
-        let _kernel = self.native_successors.get()?;
+        let kernel = self.native_successors.get()?;
+        if !kernel.supports_candidate_cursor() {
+            return None;
+        }
         let limit = range.row_limit().get();
         let mut summary = NativeExpansionRangeSummary {
             parents: 0,
@@ -1277,9 +1280,10 @@ mod range_tests {
             NativeParentOrdinal(12),
             NativeRowOrdinal(70),
         );
-        let stop = cursor
-            .next_candidate()
-            .expect_err("provider stop is retained");
+        let stop = match cursor.next_candidate() {
+            Err(stop) => stop,
+            Ok(_) => panic!("provider stop is retained"),
+        };
         assert_eq!(stop.parent, NativeParentOrdinal(12));
         assert_eq!(stop.ordinal, NativeExpansionOrdinal(2));
         assert_eq!(stop.global_ordinal, Some(NativeRowOrdinal(72)));

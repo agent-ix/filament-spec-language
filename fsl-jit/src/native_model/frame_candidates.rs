@@ -196,9 +196,8 @@ pub(super) fn for_each_candidate(
 ) -> Result<(), RunError> {
     let mut frame = FrameCursor::new(&input, arguments, ctx)?;
     while frame.advance(&input)? {
+        *next_charge = NativeExpansionOrdinal(u128::from(meter.used()));
         meter.charge(ctx)?;
-        *next_charge =
-            NativeExpansionOrdinal(u128::from(meter.used().checked_sub(1).ok_or_else(broken)?));
         visit(frame.apply(&input)?, *next_charge, ctx)?;
     }
     Ok(())

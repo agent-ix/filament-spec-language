@@ -1763,6 +1763,13 @@ pub trait NativeSuccessorKernel: Send + Sync {
     ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
         None
     }
+
+    /// Whether this provider implements the retained candidate cursor.
+    /// Providers that only implement the synchronous visitor keep their
+    /// existing `None` capability result for range APIs.
+    fn supports_candidate_cursor(&self) -> bool {
+        false
+    }
 }
 
 /// Retained CPU-owned cursor over one parent's canonical charged candidate
@@ -2835,13 +2842,13 @@ impl<'a> ModelSystem<'a> {
     /// exact charging and cancellation state across calls.
     /// Invariant outcomes remain a separate prelude through
     /// [`ModelSystem::native_invariant_outcomes`].
-    pub fn native_expansion_cursor<'a>(
-        &'a self,
+    pub fn native_expansion_cursor<'cursor>(
+        &'cursor self,
         parent_ordinal: native_ir::NativeParentOrdinal,
         global_base: native_ir::NativeRowOrdinal,
         parent: NativeExpansionParent<'_>,
-        ctx: &'a mut EvalContext<'_>,
-    ) -> Option<Result<NativeExpansionCursor<'a>, NativeExpansionError>> {
+        ctx: &'cursor mut EvalContext<'_>,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
         let provider = self
             .native_successors
             .get()?
