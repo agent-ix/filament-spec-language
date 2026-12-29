@@ -423,6 +423,12 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Logical byte length of a packed state, excluding row-arena alignment.
+    #[must_use]
+    pub fn logical_byte_len(&self) -> usize {
+        self.schema.bit_len.div_ceil(8)
+    }
+
     /// Admit canonical native-layout bytes into this layout's owner-checked
     /// row arena. The native view omits the arena's zero-padded final words;
     /// those bytes are restored here before ordinary `unpack` is used.

@@ -227,7 +227,7 @@ fn packed_parent<'a>(
         NativeExpansionParent::State(state) => {
             let packed = system.pack_state(state, ctx)?.ok_or_else(broken)?;
             let layout = system.packed_layout(ctx)?.ok_or_else(broken)?;
-            let logical_len = layout.view().map_err(|_| broken())?.byte_len;
+            let logical_len = layout.logical_byte_len();
             let bytes = packed
                 .with_row_bytes(|row| row.get(..logical_len).map(<[u8]>::to_vec))
                 .map_err(|_| broken())?
@@ -772,11 +772,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                 self.done = true;
                 return Ok(NativeCandidateAdvance::Complete);
             }
-            if self.frame.is_none()
-                && (self.charged_invocation.is_some()
-                    || self.pending_frame.is_some()
-                    || self.operation.is_none())
-            {
+            if self.frame.is_none() {
                 let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
                 if required_output_bytes > allowance.output_bytes
                     || required_scratch_bytes > allowance.scratch_bytes
@@ -871,6 +867,16 @@ impl PreparedCandidateCursor<'_, '_, '_> {
             }
 
             if let Some((invocation, mut frame)) = self.frame.take() {
+                let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
+                if required_output_bytes > allowance.output_bytes
+                    || required_scratch_bytes > allowance.scratch_bytes
+                {
+                    self.frame = Some((invocation, frame));
+                    return Ok(NativeCandidateAdvance::Paused {
+                        required_output_bytes,
+                        required_scratch_bytes,
+                    });
+                }
                 let operation = self
                     .prepared
                     .ir
@@ -896,16 +902,6 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     self.charged_frame = Some(ordinal);
                     ordinal
                 };
-                let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
-                if required_output_bytes > allowance.output_bytes
-                    || required_scratch_bytes > allowance.scratch_bytes
-                {
-                    self.frame = Some((invocation, frame));
-                    return Ok(NativeCandidateAdvance::Paused {
-                        required_output_bytes,
-                        required_scratch_bytes,
-                    });
-                }
                 let trial = frame.apply(&input)?;
                 let disposition = if trial.is_some() {
                     NativeExpansionCandidateDisposition::Successor

@@ -2874,7 +2874,9 @@ impl<'a> ModelSystem<'a> {
 
     /// Start a retained native candidate walk for one parent. The cursor
     /// holds `ctx` exclusively until it is dropped, preserving one route's
-    /// exact charging and cancellation state across calls.
+    /// exact charging and cancellation state across calls. A bounded Ready
+    /// preflight token for this parent is required before the provider may
+    /// retain a packed parent copy or cursor state.
     /// Invariant outcomes remain a separate prelude through
     /// [`ModelSystem::native_invariant_outcomes`].
     pub fn native_expansion_cursor<'cursor>(
@@ -2882,13 +2884,32 @@ impl<'a> ModelSystem<'a> {
         parent_ordinal: native_ir::NativeParentOrdinal,
         global_base: native_ir::NativeRowOrdinal,
         parent: NativeExpansionParent<'_>,
+        preflight: &NativeParentPreflight,
         ctx: &'cursor mut EvalContext<'_>,
     ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let parent_bytes = match &parent {
+            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
+            NativeExpansionParent::State(_) => self
+                .packed_layout(ctx)
+                .ok()??
+                .logical_byte_len()
+                .saturating_mul(2) as u64,
+        };
+        if preflight.parent != parent_ordinal || preflight.pinned_parent_bytes != parent_bytes {
+            return Some(Err(NativeExpansionError::Provider(
+                NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                },
+            )));
+        }
         let provider = self
             .native_successors
             .get()?
             .candidate_cursor(self, parent, ctx)?;
-        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
+        Some(provider.map(|cursor| {
+            NativeExpansionCursor::new(cursor, parent_ordinal, global_base, parent_bytes)
+        }))
     }
 
     /// Start a retained ordered expansion session with a bounded phase hook.
@@ -2903,9 +2924,26 @@ impl<'a> ModelSystem<'a> {
         parent_ordinal: native_ir::NativeParentOrdinal,
         global_base: native_ir::NativeRowOrdinal,
         parent: NativeExpansionParent<'_>,
+        preflight: &NativeParentPreflight,
         ctx: &'cursor mut EvalContext<'_>,
         observer: &'cursor mut dyn native_ir::NativeCandidatePhaseObserver,
     ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let parent_bytes = match &parent {
+            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
+            NativeExpansionParent::State(_) => self
+                .packed_layout(ctx)
+                .ok()??
+                .logical_byte_len()
+                .saturating_mul(2) as u64,
+        };
+        if preflight.parent != parent_ordinal || preflight.pinned_parent_bytes != parent_bytes {
+            return Some(Err(NativeExpansionError::Provider(
+                NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                },
+            )));
+        }
         let provider = self
             .native_successors
             .get()?
@@ -2917,7 +2955,9 @@ impl<'a> ModelSystem<'a> {
                 global_base,
                 observer,
             )?;
-        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
+        Some(provider.map(|cursor| {
+            NativeExpansionCursor::new(cursor, parent_ordinal, global_base, parent_bytes)
+        }))
     }
 
     /// Evaluate ordered invariants through the installed compiled provider.
@@ -2949,21 +2989,11 @@ impl<'a> ModelSystem<'a> {
         let parent_bytes = match &parent {
             NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
             NativeExpansionParent::State(_) => match self.packed_layout(ctx) {
-                Ok(Some(layout)) => match layout.view() {
+                Ok(Some(layout)) => {
                     // Packing owns a row and the prepared provider then retains
                     // an Arc copy; both are live at cursor construction.
-                    Ok(view) => (view.byte_len as u64).saturating_mul(2),
-                    Err(_) => {
-                        return Some(Err(native_expansion::range_stop(
-                            parent_ordinal,
-                            global_base.0,
-                            NativeExpansionError::Provider(NativeExpansionProviderStop {
-                                ordinal: NativeExpansionOrdinal(0),
-                                failure: NativeKernelProviderFailure::MalformedOutput,
-                            }),
-                        )));
-                    }
-                },
+                    (layout.logical_byte_len() as u64).saturating_mul(2)
+                }
                 Ok(None) => 0,
                 Err(failure) => {
                     return Some(Err(native_expansion::range_stop(
@@ -3018,6 +3048,7 @@ impl<'a> ModelSystem<'a> {
         Some(Ok(NativeParentPreflightResult::Ready(
             native_expansion::NativeParentPreflight::new(
                 parent_ordinal,
+                parent_bytes,
                 findings.outcomes,
                 output_bytes,
                 scratch_bytes,

@@ -220,6 +220,32 @@ fn candidate_identity(
     )
 }
 
+fn preflight_cursor(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    parent: NativeParentOrdinal,
+    global: NativeRowOrdinal,
+    packed: &[u8],
+    ctx: &mut EvalContext<'_>,
+) -> fsl_eval::simulation::NativeParentPreflight {
+    match system
+        .native_parent_preflight(
+            parent,
+            global,
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(packed),
+            ctx,
+            u64::MAX,
+            u64::MAX,
+        )
+        .expect("the prepared provider exposes parent preflight")
+        .expect("the fixture parent preflights")
+    {
+        fsl_eval::simulation::NativeParentPreflightResult::Ready(preflight) => preflight,
+        fsl_eval::simulation::NativeParentPreflightResult::Paused { .. } => {
+            panic!("unbounded fixture preflight does not pause")
+        }
+    }
+}
+
 #[test]
 #[trace("FR-1070-AC-1")]
 fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
@@ -229,20 +255,29 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         object: "Cell",
         population: "Cells",
         symmetric: false,
-        fields: vec![Field {
-            name: "f0",
-            range: Some((0, 1)),
-        }],
+        fields: vec![
+            Field {
+                name: "f0",
+                range: Some((0, 1)),
+            },
+            Field {
+                name: "f1",
+                range: Some((0, 1)),
+            },
+        ],
         operations: vec![Operation {
             name: "step",
-            modifies: &["f0"],
+            modifies: &["f0", "f1"],
         }],
     };
     let body = concat!(
         "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
         "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
     );
-    let cells: [Object<'_>; 2] = [("x", &[("f0", 0)]), ("y", &[("f0", 0)])];
+    let cells: [Object<'_>; 2] = [
+        ("x", &[("f0", 0), ("f1", 0)]),
+        ("y", &[("f0", 0), ("f1", 0)]),
+    ];
     let world = World::new(model, body, &[&cells]);
     let mut subject = world.subject(&["x", "y"]);
     subject.simulation.input = subject
@@ -312,11 +347,39 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .all(|post| { post[inactive_field_bit / 8] & (1 << (inactive_field_bit % 8)) == 0 }));
 
     let mut bounded_ctx = root.exec();
+    let bounded_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(19),
+        NativeRowOrdinal(0),
+        &predecessor,
+        &mut bounded_ctx,
+    );
+    let mismatched_parent = vec![0; predecessor.len().saturating_add(1)];
+    let mut mismatch_ctx = root.exec();
+    let mismatch = system
+        .native_expansion_cursor(
+            NativeParentOrdinal(19),
+            NativeRowOrdinal(0),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&mismatched_parent),
+            &bounded_preflight,
+            &mut mismatch_ctx,
+        )
+        .expect("the prepared provider supports cursor setup");
+    assert!(matches!(
+        mismatch,
+        Err(fsl_eval::simulation::NativeExpansionError::Provider(
+            fsl_eval::simulation::NativeExpansionProviderStop {
+                failure: NativeKernelProviderFailure::MalformedOutput,
+                ..
+            }
+        ))
+    ));
     let mut bounded = system
         .native_expansion_cursor(
             NativeParentOrdinal(19),
             NativeRowOrdinal(0),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &bounded_preflight,
             &mut bounded_ctx,
         )
         .expect("the bounded cursor is available")
@@ -334,15 +397,36 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         } => (required_output_bytes, required_scratch_bytes),
         other => panic!("zero allowance must pause before the first row: {other:?}"),
     };
+    let repeated_initial = bounded
+        .advance_bounded(fsl_eval::simulation::NativeCandidateAdvanceAllowance {
+            output_bytes: 0,
+            scratch_bytes: 0,
+        })
+        .expect("repeated operation preflight pause stays resumable");
+    assert!(matches!(
+        repeated_initial,
+        fsl_eval::simulation::NativeCandidateAdvance::Paused {
+            required_output_bytes,
+            required_scratch_bytes,
+        } if required_output_bytes == initial_output && required_scratch_bytes == initial_scratch
+    ));
     assert!(initial_output > 0 && initial_scratch > 0);
     drop(bounded);
 
     let mut charged_ctx = root.exec();
+    let charged_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(19),
+        NativeRowOrdinal(0),
+        &predecessor,
+        &mut charged_ctx,
+    );
     let mut charged = system
         .native_expansion_cursor(
             NativeParentOrdinal(19),
             NativeRowOrdinal(0),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &charged_preflight,
             &mut charged_ctx,
         )
         .expect("the charged cursor is available")
@@ -356,6 +440,17 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         first.disposition,
         fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
     );
+    let second = charged
+        .advance_bounded(fsl_eval::simulation::NativeCandidateAdvanceAllowance {
+            output_bytes: u64::MAX,
+            scratch_bytes: u64::MAX,
+        })
+        .expect("the first frame continuation succeeds");
+    assert!(matches!(
+        second,
+        fsl_eval::simulation::NativeCandidateAdvance::Candidate { candidate, .. }
+            if candidate.ordinal.0 == 1
+    ));
     let pause = fsl_eval::simulation::NativeCandidateAdvanceAllowance {
         output_bytes: 0,
         scratch_bytes: 0,
@@ -392,15 +487,23 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     assert!(matches!(
         resumed,
         fsl_eval::simulation::NativeCandidateAdvance::Candidate { candidate, .. }
-            if candidate.ordinal.0 == 1
+            if candidate.ordinal.0 == 2
     ));
 
     let mut key_ctx = root.exec();
+    let key_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(20),
+        NativeRowOrdinal(0),
+        &predecessor,
+        &mut key_ctx,
+    );
     let mut key_cursor = system
         .native_expansion_cursor(
             NativeParentOrdinal(20),
             NativeRowOrdinal(0),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &key_preflight,
             &mut key_ctx,
         )
         .expect("the key cursor is available")
@@ -431,11 +534,19 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
 
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
+        let cursor_preflight = preflight_cursor(
+            &system,
+            NativeParentOrdinal(17),
+            NativeRowOrdinal(0),
+            &predecessor,
+            &mut cursor_ctx,
+        );
         let mut cursor = system
             .native_expansion_cursor(
                 NativeParentOrdinal(17),
                 NativeRowOrdinal(0),
                 fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+                &cursor_preflight,
                 &mut cursor_ctx,
             )
             .expect("the actual prepared provider supports the retained cursor")
@@ -510,11 +621,19 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     );
 
     let mut cursor_budget_ctx = root.exec();
+    let limited_preflight = preflight_cursor(
+        &limited_system,
+        NativeParentOrdinal(23),
+        NativeRowOrdinal(100),
+        &predecessor,
+        &mut cursor_budget_ctx,
+    );
     let mut limited_cursor = limited_system
         .native_expansion_cursor(
             NativeParentOrdinal(23),
             NativeRowOrdinal(100),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &limited_preflight,
             &mut cursor_budget_ctx,
         )
         .expect("the limited prepared provider supports the cursor")
@@ -566,11 +685,19 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
     };
 
     let mut cursor_stop_ctx = stopped_root.exec();
+    let stop_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(17),
+        NativeRowOrdinal(90),
+        &predecessor,
+        &mut cursor_stop_ctx,
+    );
     let mut cursor = system
         .native_expansion_cursor(
             NativeParentOrdinal(17),
             NativeRowOrdinal(90),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &stop_preflight,
             &mut cursor_stop_ctx,
         )
         .expect("the prepared provider supports the retained cursor")
@@ -938,11 +1065,19 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         }
     }
     let mut cursor_ctx = root.exec();
+    let observed_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(41),
+        NativeRowOrdinal(100),
+        &predecessor,
+        &mut cursor_ctx,
+    );
     let mut cursor = system
         .native_expansion_cursor_with_observer(
             NativeParentOrdinal(41),
             NativeRowOrdinal(100),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &observed_preflight,
             &mut cursor_ctx,
             &mut observer,
         )
@@ -1019,11 +1154,19 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         .clone();
     let mut failing_observer = FailingPhaseObserver { binding };
     let mut failure_ctx = root.exec();
+    let failure_preflight = preflight_cursor(
+        &system,
+        NativeParentOrdinal(41),
+        NativeRowOrdinal(100),
+        &predecessor,
+        &mut failure_ctx,
+    );
     let mut failing_cursor = system
         .native_expansion_cursor_with_observer(
             NativeParentOrdinal(41),
             NativeRowOrdinal(100),
             fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &failure_preflight,
             &mut failure_ctx,
             &mut failing_observer,
         )

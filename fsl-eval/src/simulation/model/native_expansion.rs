@@ -249,6 +249,7 @@ pub struct NativeExpansionSessionPage {
     pub output_bytes: u64,
     /// Peak scratch bytes reserved while producing this page.
     pub scratch_bytes: u64,
+    completion_token: Option<NativeParentCommitToken>,
 }
 
 /// Caller-owned resumable cursor for one parent. The pinned parent and the
@@ -267,6 +268,7 @@ pub struct NativeExpansionSession<'a> {
     pending_scratch_bytes: u64,
     deferred_key_error: Option<NativeTransitionKeyOutcome>,
     terminal: Option<NativeExpansionPageState>,
+    session_id: u64,
 }
 
 /// Ordered parent-range coordinator. It advances across empty parents and
@@ -276,6 +278,15 @@ pub struct NativeExpansionRangeSession<'a> {
     parent_index: usize,
     global_base: NativeRowOrdinal,
     active_parent: Option<NativeParentOrdinal>,
+    active_session: Option<u64>,
+}
+
+static NEXT_NATIVE_SESSION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct NativeParentCommitToken {
+    session_id: u64,
+    parent: NativeParentOrdinal,
 }
 
 /// Starting the next parent may pause before invariants are evaluated.
@@ -302,6 +313,7 @@ impl<'a> NativeExpansionRangeSession<'a> {
             parent_index: 0,
             global_base,
             active_parent: None,
+            active_session: None,
         }
     }
 
@@ -332,6 +344,7 @@ impl<'a> NativeExpansionRangeSession<'a> {
                 parent.ordinal,
                 self.global_base,
                 NativeExpansionParent::Packed(&parent.packed_state),
+                &preflight,
                 ctx,
                 invariant_output_bytes,
                 invariant_scratch_bytes,
@@ -363,6 +376,7 @@ impl<'a> NativeExpansionRangeSession<'a> {
                 parent.ordinal,
                 self.global_base,
                 NativeExpansionParent::Packed(&parent.packed_state),
+                &preflight,
                 ctx,
             )
             .ok_or_else(|| {
@@ -387,6 +401,7 @@ impl<'a> NativeExpansionRangeSession<'a> {
                 }),
             ));
         };
+        self.active_session = Some(session.session_id);
         Ok(NativeExpansionSessionStart::Ready(session))
     }
 
@@ -395,12 +410,20 @@ impl<'a> NativeExpansionRangeSession<'a> {
     pub fn commit_complete_parent(&mut self, page: &NativeExpansionSessionPage) -> bool {
         if !matches!(page.state, NativeExpansionPageState::Complete)
             || self.active_parent != Some(page.parent)
+            || page.completion_token
+                != self
+                    .active_session
+                    .map(|session_id| NativeParentCommitToken {
+                        session_id,
+                        parent: page.parent,
+                    })
         {
             return false;
         }
         self.global_base = page.next_global_ordinal;
         self.parent_index += 1;
         self.active_parent = None;
+        self.active_session = None;
         true
     }
 }
@@ -413,7 +436,8 @@ impl<'a> NativeExpansionSession<'a> {
         preflight: NativeParentPreflight,
     ) -> Option<Self> {
         let parent = cursor.parent;
-        if parent != preflight.parent {
+        if parent != preflight.parent || cursor.pinned_parent_bytes != preflight.pinned_parent_bytes
+        {
             return None;
         }
         let next_global = cursor.global_base;
@@ -430,6 +454,7 @@ impl<'a> NativeExpansionSession<'a> {
             pending_scratch_bytes: 0,
             deferred_key_error: None,
             terminal: None,
+            session_id: NEXT_NATIVE_SESSION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
     }
 
@@ -446,56 +471,20 @@ impl<'a> NativeExpansionSession<'a> {
         }
         let mut events = Vec::new();
         let mut output_bytes = 0_u64;
-        let mut scratch_bytes = 0_u64;
+        let mut scratch_bytes = self.preflight.scratch_bytes;
         let mut rows = 0_usize;
-        let page_storage_bound = max_rows
-            .checked_mul(std::mem::size_of::<NativeExpansionPageEvent>())
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .unwrap_or(u64::MAX);
-        let required_base_scratch = page_storage_bound.saturating_add(self.preflight.scratch_bytes);
-        if required_base_scratch > max_scratch_bytes {
+        if self.preflight.scratch_bytes > max_scratch_bytes {
             return self.finish_page(
                 events,
                 NativeExpansionPageState::Paused {
                     required_rows: 1,
                     required_output_bytes: 0,
-                    required_scratch_bytes: required_base_scratch,
+                    required_scratch_bytes: self.preflight.scratch_bytes,
                 },
                 output_bytes,
                 scratch_bytes,
             );
         }
-        if events.try_reserve_exact(max_rows).is_err() {
-            return self.finish_page(
-                events,
-                NativeExpansionPageState::Stopped(range_stop(
-                    self.parent,
-                    self.next_global.0,
-                    NativeExpansionError::Provider(NativeExpansionProviderStop {
-                        ordinal: self.next_local,
-                        failure: NativeKernelProviderFailure::Allocation,
-                    }),
-                )),
-                output_bytes,
-                scratch_bytes,
-            );
-        }
-        let page_storage_bytes =
-            (events.capacity() * std::mem::size_of::<NativeExpansionPageEvent>()) as u64;
-        let page_and_preflight = page_storage_bytes.saturating_add(self.preflight.scratch_bytes);
-        if page_and_preflight > max_scratch_bytes {
-            return self.finish_page(
-                events,
-                NativeExpansionPageState::Paused {
-                    required_rows: 1,
-                    required_output_bytes: 0,
-                    required_scratch_bytes: page_and_preflight,
-                },
-                output_bytes,
-                scratch_bytes,
-            );
-        }
-        scratch_bytes = page_and_preflight;
         let state = loop {
             if rows >= max_rows {
                 break if events.is_empty() {
@@ -510,33 +499,61 @@ impl<'a> NativeExpansionSession<'a> {
             }
             if let Some(outcome) = self.preflight.outcomes.get(self.preflight_index) {
                 let invariant_bytes = std::mem::size_of::<NativeInvariantOutcome>() as u64;
+                let required_page_capacity = page_capacity_bytes(&events, 1);
+                let required_scratch = self
+                    .preflight
+                    .scratch_bytes
+                    .saturating_add(required_page_capacity);
                 if output_bytes.saturating_add(invariant_bytes) > max_output_bytes {
                     break NativeExpansionPageState::Paused {
                         required_rows: 1,
                         required_output_bytes: output_bytes.saturating_add(invariant_bytes),
-                        required_scratch_bytes: page_and_preflight,
+                        required_scratch_bytes: required_scratch,
                     };
+                }
+                if required_scratch > max_scratch_bytes {
+                    break NativeExpansionPageState::Paused {
+                        required_rows: 1,
+                        required_output_bytes: output_bytes.saturating_add(invariant_bytes),
+                        required_scratch_bytes: required_scratch,
+                    };
+                }
+                if events.try_reserve_exact(1).is_err() {
+                    break NativeExpansionPageState::Stopped(range_stop(
+                        self.parent,
+                        self.next_global.0,
+                        NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: self.next_local,
+                            failure: NativeKernelProviderFailure::Allocation,
+                        }),
+                    ));
                 }
                 events.push(NativeExpansionPageEvent::Invariant(outcome.clone()));
                 self.preflight_index += 1;
                 rows += 1;
                 output_bytes = output_bytes.saturating_add(invariant_bytes);
+                scratch_bytes = self.preflight.scratch_bytes.saturating_add(
+                    (events.capacity() * std::mem::size_of::<NativeExpansionPageEvent>()) as u64,
+                );
                 continue;
             }
             let available_output = max_output_bytes.saturating_sub(output_bytes);
+            let next_page_base = self
+                .preflight
+                .scratch_bytes
+                .saturating_add(page_capacity_bytes(&events, 1));
             let advance = if let Some(candidate) = self.pending.take() {
                 let required_output_bytes = self.pending_output_bytes;
                 let required_scratch_bytes = self.pending_scratch_bytes;
-                let available_scratch = max_scratch_bytes.saturating_sub(page_and_preflight);
+                let required_total_scratch = next_page_base.saturating_add(required_scratch_bytes);
                 if required_output_bytes > available_output
-                    || required_scratch_bytes > available_scratch
+                    || required_total_scratch > max_scratch_bytes
                 {
                     self.pending = Some(candidate);
                     break NativeExpansionPageState::Paused {
                         required_rows: 1,
                         required_output_bytes: output_bytes.saturating_add(required_output_bytes),
-                        required_scratch_bytes: page_and_preflight
-                            .saturating_add(required_scratch_bytes),
+                        required_scratch_bytes: required_total_scratch,
                     };
                 }
                 NativeCandidateAdvance::Candidate {
@@ -549,7 +566,7 @@ impl<'a> NativeExpansionSession<'a> {
                     .cursor
                     .advance_bounded(NativeCandidateAdvanceAllowance {
                         output_bytes: available_output,
-                        scratch_bytes: max_scratch_bytes.saturating_sub(page_and_preflight),
+                        scratch_bytes: max_scratch_bytes.saturating_sub(next_page_base),
                     }) {
                     Ok(advance) => advance,
                     Err(stop) => break NativeExpansionPageState::Stopped(stop),
@@ -571,17 +588,31 @@ impl<'a> NativeExpansionSession<'a> {
                             }),
                         ));
                     };
-                    let available_scratch = max_scratch_bytes.saturating_sub(page_and_preflight);
-                    if total > max_output_bytes || candidate_scratch > available_scratch {
+                    let page_capacity = page_capacity_bytes(&events, 1);
+                    let required_scratch = self
+                        .preflight
+                        .scratch_bytes
+                        .saturating_add(page_capacity)
+                        .saturating_add(candidate_scratch);
+                    if total > max_output_bytes || required_scratch > max_scratch_bytes {
                         self.pending = Some(candidate);
                         self.pending_output_bytes = candidate_output;
                         self.pending_scratch_bytes = candidate_scratch;
                         break NativeExpansionPageState::Paused {
                             required_rows: 1,
                             required_output_bytes: output_bytes.saturating_add(candidate_output),
-                            required_scratch_bytes: page_and_preflight
-                                .saturating_add(candidate_scratch),
+                            required_scratch_bytes: required_scratch,
                         };
+                    }
+                    if events.try_reserve_exact(1).is_err() {
+                        break NativeExpansionPageState::Stopped(range_stop(
+                            self.parent,
+                            self.next_global.0,
+                            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                                ordinal: candidate.ordinal,
+                                failure: NativeKernelProviderFailure::Allocation,
+                            }),
+                        ));
                     }
                     self.next_local = NativeExpansionOrdinal(candidate.ordinal.0.saturating_add(1));
                     self.next_global =
@@ -594,11 +625,7 @@ impl<'a> NativeExpansionSession<'a> {
                         self.deferred_key_error.get_or_insert(outcome);
                     }
                     output_bytes = total;
-                    scratch_bytes = page_and_preflight.saturating_add(
-                        scratch_bytes
-                            .saturating_sub(page_and_preflight)
-                            .max(candidate_scratch),
-                    );
+                    scratch_bytes = required_scratch;
                     rows += 1;
                     events.push(NativeExpansionPageEvent::Candidate(candidate));
                 }
@@ -616,7 +643,7 @@ impl<'a> NativeExpansionSession<'a> {
                     break NativeExpansionPageState::Paused {
                         required_rows: 1,
                         required_output_bytes: output_bytes.saturating_add(required_output_bytes),
-                        required_scratch_bytes: page_and_preflight
+                        required_scratch_bytes: next_page_base
                             .saturating_add(required_scratch_bytes),
                     };
                 }
@@ -642,6 +669,12 @@ impl<'a> NativeExpansionSession<'a> {
     ) -> NativeExpansionSessionPage {
         let page_index = self.page_index;
         self.page_index = self.page_index.saturating_add(1);
+        let completion_token = matches!(&state, NativeExpansionPageState::Complete).then_some(
+            NativeParentCommitToken {
+                session_id: self.session_id,
+                parent: self.parent,
+            },
+        );
         NativeExpansionSessionPage {
             parent: self.parent,
             page_index,
@@ -651,6 +684,7 @@ impl<'a> NativeExpansionSession<'a> {
             state,
             output_bytes,
             scratch_bytes,
+            completion_token,
         }
     }
 }
@@ -662,6 +696,7 @@ pub struct NativeExpansionCursor<'a> {
     provider: Box<dyn super::NativeCandidateCursor + 'a>,
     parent: NativeParentOrdinal,
     global_base: NativeRowOrdinal,
+    pinned_parent_bytes: u64,
     done: bool,
 }
 
@@ -670,11 +705,13 @@ impl<'a> NativeExpansionCursor<'a> {
         provider: Box<dyn super::NativeCandidateCursor + 'a>,
         parent: NativeParentOrdinal,
         global_base: NativeRowOrdinal,
+        pinned_parent_bytes: u64,
     ) -> Self {
         Self {
             provider,
             parent,
             global_base,
+            pinned_parent_bytes,
             done: false,
         }
     }
@@ -810,8 +847,10 @@ pub struct NativeParentFindings<'a> {
 
 /// Invariant outcomes evaluated and bounded before candidate enumeration.
 /// The session retains this vector and emits it before candidate rows.
+#[derive(Debug)]
 pub struct NativeParentPreflight {
     parent: NativeParentOrdinal,
+    pinned_parent_bytes: u64,
     outcomes: Vec<NativeInvariantOutcome>,
     output_bytes: u64,
     scratch_bytes: u64,
@@ -820,12 +859,14 @@ pub struct NativeParentPreflight {
 impl NativeParentPreflight {
     pub(super) fn new(
         parent: NativeParentOrdinal,
+        pinned_parent_bytes: u64,
         outcomes: Vec<NativeInvariantOutcome>,
         output_bytes: u64,
         scratch_bytes: u64,
     ) -> Self {
         Self {
             parent,
+            pinned_parent_bytes,
             outcomes,
             output_bytes,
             scratch_bytes,
@@ -1030,9 +1071,7 @@ impl ModelSystem<'_> {
             .zip(descriptor.argument_ranks)
         {
             let value = native_value_from_ordinal(value_type, &parameter.domain, rank, ctx)
-                .map_err(|error| {
-                    NativeTransitionKeyError::Stop(semantic(candidate.ordinal, error))
-                })?;
+                .map_err(|error| NativeTransitionKeyError::Stop(error.at(candidate.ordinal)))?;
             arguments.push(frames::text_of(&value, self.typing()).map_err(|error| {
                 NativeTransitionKeyError::Stop(semantic(candidate.ordinal, error))
             })?);
@@ -1100,71 +1139,73 @@ impl ModelSystem<'_> {
             let parent_base = global_base;
             let mut page_index = 0_usize;
             let mut events = Vec::new();
-            if events.try_reserve_exact(limit).is_err() {
-                return Some(Err(NativeExpansionRangeError::Stop(range_stop(
-                    parent.ordinal,
-                    parent_base,
-                    NativeExpansionError::Provider(NativeExpansionProviderStop {
-                        ordinal: NativeExpansionOrdinal(0),
-                        failure: NativeKernelProviderFailure::Allocation,
-                    }),
-                ))));
-            }
             let mut dispatch_failure: Option<(NativeExpansionOrdinal, PageDispatchError<E>)> = None;
-            let invariant_result = self.native_invariant_outcomes(
+            let preflight_result = self.native_parent_preflight(
+                parent.ordinal,
+                NativeRowOrdinal(global_base),
                 NativeExpansionParent::Packed(&parent.packed_state),
                 ctx,
+                u64::MAX,
+                u64::MAX,
             );
-            match invariant_result {
-                Some(Ok(findings)) => {
-                    for outcome in findings.outcomes {
-                        if let Err(failure) = push_expansion_page_event(
+            let preflight = match preflight_result {
+                Some(Ok(NativeParentPreflightResult::Ready(preflight))) => preflight,
+                Some(Ok(NativeParentPreflightResult::Paused { .. })) => {
+                    return Some(Err(NativeExpansionRangeError::Stop(range_stop(
+                        parent.ordinal,
+                        parent_base,
+                        NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure: NativeKernelProviderFailure::MalformedOutput,
+                        }),
+                    ))));
+                }
+                Some(Err(error)) => {
+                    let stop = NativeExpansionRangeError::Stop(error);
+                    if let NativeExpansionRangeError::Stop(stop) = &stop {
+                        if let Err(failure) = emit_terminal_page(
                             parent.ordinal,
-                            limit,
                             &mut page_index,
                             &mut events,
-                            NativeExpansionPageEvent::Invariant(outcome),
                             visitor,
                             &mut summary.pages,
                         ) {
                             return Some(Err(page_dispatch_error(
                                 parent.ordinal,
                                 parent_base,
-                                NativeExpansionOrdinal(0),
+                                stop.ordinal,
                                 failure,
                             )));
                         }
                     }
-                }
-                Some(Err(error)) => {
-                    let stop = NativeExpansionRangeError::Stop(range_stop(
-                        parent.ordinal,
-                        parent_base,
-                        error,
-                    ));
-                    if let Err(failure) = emit_terminal_page(
-                        parent.ordinal,
-                        &mut page_index,
-                        &mut events,
-                        visitor,
-                        &mut summary.pages,
-                    ) {
-                        return Some(Err(page_dispatch_error(
-                            parent.ordinal,
-                            parent_base,
-                            NativeExpansionOrdinal(0),
-                            failure,
-                        )));
-                    }
                     return Some(Err(stop));
                 }
                 None => return None,
+            };
+            for outcome in preflight.outcomes.iter().cloned() {
+                if let Err(failure) = push_expansion_page_event(
+                    parent.ordinal,
+                    limit,
+                    &mut page_index,
+                    &mut events,
+                    NativeExpansionPageEvent::Invariant(outcome),
+                    visitor,
+                    &mut summary.pages,
+                ) {
+                    return Some(Err(page_dispatch_error(
+                        parent.ordinal,
+                        parent_base,
+                        NativeExpansionOrdinal(0),
+                        failure,
+                    )));
+                }
             }
 
             let Some(cursor) = self.native_expansion_cursor(
                 parent.ordinal,
                 NativeRowOrdinal(global_base),
                 NativeExpansionParent::Packed(&parent.packed_state),
+                &preflight,
                 ctx,
             ) else {
                 return None;
@@ -1398,7 +1439,7 @@ impl ModelSystem<'_> {
             .packed_layout(ctx)
             .map_err(|stop| semantic(root, stop))?
             .ok_or_else(|| malformed().at(root))?;
-        let logical_len = layout.view().map_err(|_| malformed().at(root))?.byte_len;
+        let logical_len = layout.logical_byte_len();
         let packed_bytes = packed
             .with_row_bytes(|bytes| bytes.get(..logical_len).map(<[u8]>::to_vec))
             .map_err(|_| malformed().at(root))?
@@ -1682,9 +1723,6 @@ fn push_expansion_page_event<E>(
             .ok_or(PageDispatchError::Provider(
                 NativeKernelProviderFailure::MalformedOutput,
             ))?;
-        events
-            .try_reserve_exact(limit)
-            .map_err(|_| PageDispatchError::Provider(NativeKernelProviderFailure::Allocation))?;
     }
     Ok(())
 }
@@ -1749,6 +1787,15 @@ pub(super) fn range_stop(
         global_ordinal: global_base.checked_add(ordinal.0).map(NativeRowOrdinal),
         error,
     }
+}
+
+fn page_capacity_bytes(events: &[NativeExpansionPageEvent], additional: usize) -> u64 {
+    let required_len = events.len().saturating_add(additional);
+    let capacity = events.capacity().max(required_len);
+    capacity
+        .saturating_mul(std::mem::size_of::<NativeExpansionPageEvent>())
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 fn global_candidate_ordinal(
@@ -2220,6 +2267,7 @@ mod range_tests {
             Box::new(provider),
             NativeParentOrdinal(7),
             NativeRowOrdinal(41),
+            0,
         );
         let first = cursor
             .next_candidate()
@@ -2275,9 +2323,12 @@ mod range_tests {
             }),
             NativeParentOrdinal(4),
             NativeRowOrdinal(19),
+            0,
+            0,
         );
         let preflight = NativeParentPreflight {
             parent: NativeParentOrdinal(4),
+            pinned_parent_bytes: 0,
             outcomes: Vec::new(),
             output_bytes: 0,
             scratch_bytes: 0,
@@ -2316,11 +2367,14 @@ mod range_tests {
             }),
             NativeParentOrdinal(11),
             NativeRowOrdinal(90),
+            0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
                 parent: NativeParentOrdinal(11),
+                pinned_parent_bytes: 0,
                 outcomes: Vec::new(),
                 output_bytes: 0,
                 scratch_bytes: 0,
@@ -2347,11 +2401,13 @@ mod range_tests {
             Box::new(CandidateThenStop { row: Some(row) }),
             NativeParentOrdinal(7),
             NativeRowOrdinal(30),
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
                 parent: NativeParentOrdinal(7),
+                pinned_parent_bytes: 0,
                 outcomes: Vec::new(),
                 output_bytes: 0,
                 scratch_bytes: 0,
@@ -2389,11 +2445,13 @@ mod range_tests {
             Box::new(CandidateThenStop { row: Some(row) }),
             NativeParentOrdinal(8),
             NativeRowOrdinal(40),
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
                 parent: NativeParentOrdinal(8),
+                pinned_parent_bytes: 0,
                 outcomes: Vec::new(),
                 output_bytes: 0,
                 scratch_bytes: 0,
@@ -2427,11 +2485,13 @@ mod range_tests {
             Box::new(CandidateThenLimit { row: Some(row) }),
             NativeParentOrdinal(10),
             NativeRowOrdinal(80),
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
                 parent: NativeParentOrdinal(10),
+                pinned_parent_bytes: 0,
                 outcomes: Vec::new(),
                 output_bytes: 0,
                 scratch_bytes: 0,
@@ -2453,7 +2513,7 @@ mod range_tests {
     }
 
     #[test]
-    fn ordered_range_commits_an_empty_parent_between_active_parents() {
+    fn ordered_range_rejects_unbound_complete_page_commit() {
         let parents = NativeParentRange::new(vec![
             super::super::native_ir::NativePackedParentRow {
                 ordinal: NativeParentOrdinal(1),
@@ -2469,27 +2529,28 @@ mod range_tests {
             },
         ])
         .unwrap();
+        let cursor = NativeExpansionCursor::new(
+            Box::new(CandidateSequence {
+                rows: Vec::new(),
+                position: 0,
+            }),
+            NativeParentOrdinal(1),
+            NativeRowOrdinal(0),
+            0,
+        );
+        let session = NativeExpansionSession::new(
+            cursor,
+            NativeParentPreflight::new(NativeParentOrdinal(1), 0, Vec::new(), 0, 0),
+        )
+        .unwrap();
+        let page = session.next_page(1, 0, 0);
         let mut range = NativeExpansionRangeSession::new(&parents, NativeRowOrdinal(0));
-        for (parent, next_global) in [
-            (NativeParentOrdinal(1), NativeRowOrdinal(1)),
-            (NativeParentOrdinal(2), NativeRowOrdinal(1)),
-            (NativeParentOrdinal(3), NativeRowOrdinal(2)),
-        ] {
-            range.active_parent = Some(parent);
-            let page = NativeExpansionSessionPage {
-                parent,
-                page_index: 0,
-                next_local_ordinal: NativeExpansionOrdinal(0),
-                next_global_ordinal: next_global,
-                events: Vec::new(),
-                state: NativeExpansionPageState::Complete,
-                output_bytes: 0,
-                scratch_bytes: 0,
-            };
-            assert!(range.commit_complete_parent(&page));
-            assert_eq!(range.global_base, next_global);
-        }
-        assert_eq!(range.parent_index, 3);
+        range.active_parent = Some(page.parent);
+        range.active_session = Some(session.session_id.wrapping_add(1));
+        assert!(!range.commit_complete_parent(&page));
+        range.active_session = Some(session.session_id);
+        assert!(range.commit_complete_parent(&page));
+        assert_eq!(range.parent_index, 1);
     }
 
     #[test]
@@ -2508,11 +2569,13 @@ mod range_tests {
             Box::new(CandidateSequence { rows, position: 0 }),
             NativeParentOrdinal(9),
             NativeRowOrdinal(50),
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
                 parent: NativeParentOrdinal(9),
+                pinned_parent_bytes: 0,
                 outcomes: Vec::new(),
                 output_bytes: 0,
                 scratch_bytes: 0,
@@ -2641,6 +2704,7 @@ mod range_tests {
             Box::new(StoppedCandidateCursor),
             NativeParentOrdinal(12),
             NativeRowOrdinal(70),
+            0,
         );
         let stop = match cursor.next_candidate() {
             Err(stop) => stop,
