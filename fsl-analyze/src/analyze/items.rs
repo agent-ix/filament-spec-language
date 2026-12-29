@@ -219,13 +219,12 @@ pub(super) fn run_model_item_with_finite_induction(
                                 return Ok(EngineReport::Refused(native_construction(stop)))
                             }
                         },
-                        Err(AdmissionFailure::Stopped(stop)) => {
-                            return Ok(EngineReport::Refused(kernel_stop_refusal(stop)));
+                        Err(failure) => {
+                            return Ok(EngineReport::Refused(model_refusal(
+                                ModelCheckRefusal::Admission(Box::new(failure)),
+                                &exec,
+                            )));
                         }
-                        Err(AdmissionFailure::Recorded(stop)) => {
-                            return Ok(EngineReport::Refused(kernel_stop_refusal(stop)));
-                        }
-                        Err(_) => None,
                     };
                     if proof.is_some() {
                         let report = match fsl_replay::settle_model_check_unchecked(
@@ -235,7 +234,20 @@ pub(super) fn run_model_item_with_finite_induction(
                             &mut exec,
                         ) {
                             Ok(record) => match record.into_canonical() {
-                                Ok(record) => EngineReport::Model(Box::new(record)),
+                                Ok(record) => {
+                                    use fsl_replay::outcome::accounting::{
+                                        AccountingSettlement, ItemAccounting,
+                                    };
+                                    let mut accounting =
+                                        ItemAccounting::new(index, AccountingSettlement::Result);
+                                    super::accounting::update(&mut accounting, |core| {
+                                        super::settlement::accounting::model_parameters(
+                                            core, &record, owner, &exec,
+                                        )
+                                    });
+                                    EngineReport::Model(Box::new(record))
+                                        .with_accounting(accounting)
+                                }
                                 Err(error) => EngineReport::Refused(Refusal::Identity(error)),
                             },
                             Err(error) => EngineReport::Refused(model_settlement_refusal(error)?),
