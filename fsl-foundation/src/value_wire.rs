@@ -1169,7 +1169,28 @@ impl ScalarWire {
 /// Encode a native value using the canonical iterative value writer.
 pub fn encode_element(value: &Value, w: &WireLimits<'_>) -> Result<Box<RawValue>, ValueWireError> {
     let encode = ElementEncode {
-        value,
+        root: ElementRoot::Value(value),
+        limits: *w,
+        unsupported: Cell::new(false),
+        stopped: core::cell::RefCell::new(None),
+    };
+    match filament_canonical::to_vec(&encode, Limits::new(u64::MAX)) {
+        Ok(bytes) => {
+            let text =
+                String::from_utf8(bytes).map_err(|_| ValueWireError::Value("canonical text"))?;
+            Ok(RawValue::from_string(text)?)
+        }
+        Err(error) => Err(encode.failure(error)),
+    }
+}
+
+/// Encode one admitted type with the same iterative forms used by values.
+pub fn encode_type_element(
+    value_type: &ValueType,
+    w: &WireLimits<'_>,
+) -> Result<Box<RawValue>, ValueWireError> {
+    let encode = ElementEncode {
+        root: ElementRoot::Type(value_type),
         limits: *w,
         unsupported: Cell::new(false),
         stopped: core::cell::RefCell::new(None),
@@ -1197,7 +1218,7 @@ pub fn encoded_element_len(value: &Value, w: &WireLimits<'_>) -> Result<usize, V
     }
 
     let encode = ElementEncode {
-        value,
+        root: ElementRoot::Value(value),
         limits: *w,
         unsupported: Cell::new(false),
         stopped: core::cell::RefCell::new(None),
@@ -1213,12 +1234,17 @@ pub fn encoded_element_len(value: &Value, w: &WireLimits<'_>) -> Result<usize, V
 /// shape through their serde encoding, the forms that hold another value or
 /// type from an explicit heap stack of pending steps.
 struct ElementEncode<'v> {
-    value: &'v Value,
+    root: ElementRoot<'v>,
     limits: WireLimits<'v>,
     /// Set when the value holds a kind with no encoding.
     unsupported: Cell<bool>,
     /// The kernel stop that ended the walk, when one did.
     stopped: core::cell::RefCell<Option<Stop>>,
+}
+
+enum ElementRoot<'v> {
+    Value(&'v Value),
+    Type(&'v ValueType),
 }
 
 impl ElementEncode<'_> {
@@ -1286,7 +1312,10 @@ impl filament_canonical::Encode for ElementEncode<'_> {
         &self,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
-        let mut pending = vec![Emit::Value(self.value)];
+        let mut pending = vec![match self.root {
+            ElementRoot::Value(value) => Emit::Value(value),
+            ElementRoot::Type(value_type) => Emit::Type(value_type),
+        }];
         while let Some(step) = pending.pop() {
             match step {
                 Emit::Name(name) => writer.name(name)?,
@@ -1903,11 +1932,46 @@ pub fn decode_element(
     node: NodeRef<'_>,
     keys: ValueWireContext<'_>,
 ) -> Result<Value, ValueWireError> {
+    match decode_typed_element(node, keys, false)? {
+        DecodedElement::Value(value) => Ok(value),
+        DecodedElement::Type(_) => Err(ValueWireError::Shape("expected a value element")),
+    }
+}
+
+/// Decode one typed element as a `ValueType` against the admitted package.
+pub fn decode_type_element(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+) -> Result<ValueType, ValueWireError> {
+    match decode_typed_element(node, keys, true)? {
+        DecodedElement::Type(value_type) => Ok(value_type),
+        DecodedElement::Value(_) => Err(ValueWireError::Shape("expected a type element")),
+    }
+}
+
+enum DecodedElement {
+    Value(Value),
+    Type(ValueType),
+}
+
+fn decode_typed_element(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+    root_is_type: bool,
+) -> Result<DecodedElement, ValueWireError> {
     let limits = keys.limits();
     let w = &limits;
     let mut scratch = w.storage.reserve(0)?;
     let mut pending = Vec::new();
-    push_decode(&mut pending, Decode::Value(node), &mut scratch)?;
+    push_decode(
+        &mut pending,
+        if root_is_type {
+            Decode::Type(node)
+        } else {
+            Decode::Value(node)
+        },
+        &mut scratch,
+    )?;
     let mut values: Vec<Value> = Vec::new();
     let mut types: Vec<ValueType> = Vec::new();
     let mut collections: Vec<CollectionType> = Vec::new();
@@ -2224,9 +2288,16 @@ pub fn decode_element(
             }
         }
     }
-    match (values.pop(), values.is_empty()) {
-        (Some(value), true) => Ok(value),
-        _ => Err(underflow()),
+    if root_is_type {
+        match (types.pop(), types.is_empty(), values.is_empty(), collections.is_empty()) {
+            (Some(value_type), true, true, true) => Ok(DecodedElement::Type(value_type)),
+            _ => Err(underflow()),
+        }
+    } else {
+        match (values.pop(), values.is_empty(), types.is_empty(), collections.is_empty()) {
+            (Some(value), true, true, true) => Ok(DecodedElement::Value(value)),
+            _ => Err(underflow()),
+        }
     }
 }
 

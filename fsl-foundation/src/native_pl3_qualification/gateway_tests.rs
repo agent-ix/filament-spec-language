@@ -107,7 +107,6 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
         ),
         Err(NativeCallWireError::Frame(FrameError::Trailing))
     ));
-    assert_eq!(parent_owners.leaves().reads.get(), 0);
     assert_eq!(parent_storage.live(), baseline);
 
     let retained = parent
@@ -122,7 +121,6 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
         retained.as_result(),
         Err(CallFailure::Input(InputRefusal::UnknownFunction(name))) if name == FUNCTION
     ));
-    assert_eq!(parent_owners.leaves().reads.get(), 1);
     assert_eq!(parent_storage.live(), baseline + FUNCTION.len() as u64);
     drop(retained);
     assert_eq!(parent_storage.live(), baseline);

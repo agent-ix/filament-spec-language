@@ -161,20 +161,12 @@ pub struct FamilyResultOwner<'a> {
 /// invariant, and supplied-value definitions that produce the leaves. The
 /// family-result registry is kept separate because its dynamic producer types
 /// are erased behind semantic traits.
-pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<filament_exact::Value>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::ValueType>
-    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::loss::ValueLoss>
-    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::location::ExpressionLocation>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::Location>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::NodeKey>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::StopRecord>
-    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
-    + filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
+pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::supplied_stop::SuppliedStop>
     + filament_eval::result_wire::ResultLeaf<
         filament_semantic_value::supplied_stop::UnsupportedHelperStop,
-    > + filament_eval::result_wire::ResultLeaf<filament_eval::UnsupportedEntry>
+    >
 {
     /// Resolve one registered invariant's exact wire identity.
     fn fault_identity(
@@ -183,11 +175,6 @@ pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<fi
         invariant: &str,
     ) -> Option<filament_eval::result_wire::FaultIdentity>;
 
-    /// Resolve an exact operation name to the receiver's static operation catalog.
-    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
-        let _ = operation;
-        None
-    }
 }
 
 /// The single `ResultOwners` adapter shared by native call encoding and decoding.
@@ -259,20 +246,326 @@ macro_rules! forward_leaf {
 }
 
 forward_leaf!(
-    filament_exact::Value,
-    filament_exact::ValueType,
-    filament_semantic_value::loss::ValueLoss,
-    filament_semantic_value::location::ExpressionLocation,
-    filament_exact::Location,
-    filament_exact::NodeKey,
-    filament_exact::StopRecord,
-    filament_semantic_value::call::InputRefusal,
     filament_eval::CallAdmissionFailure,
     filament_semantic_value::declaration::EnvironmentFailure,
     filament_semantic_value::supplied_stop::SuppliedStop,
     filament_semantic_value::supplied_stop::UnsupportedHelperStop,
-    filament_eval::UnsupportedEntry,
 );
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_eval::UnsupportedEntry>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_eval::UnsupportedEntry,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        filament_eval::result_wire::write_unsupported_entry(value, self, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_eval::UnsupportedEntry, filament_eval::result_wire::ResultWireError>
+    {
+        filament_eval::result_wire::read_unsupported_entry(value, self, scope)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::call::InputRefusal,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        filament_eval::result_wire::write_input_refusal(value, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::call::InputRefusal, filament_eval::result_wire::ResultWireError>
+    {
+        filament_eval::result_wire::read_input_refusal(value, scope)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::loss::ValueLoss>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::loss::ValueLoss,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        filament_eval::result_wire::write_value_loss(value, writer, |loss, writer| {
+            let object = filament_exact::native_result_wire::encode_decimal_loss(
+                loss,
+                self.family.bounds,
+                self.family.storage,
+            )
+            .map_err(exact_result_wire_error)?;
+            write_exact_object(&object, self.family.bounds, writer)
+        })
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::loss::ValueLoss, filament_eval::result_wire::ResultWireError>
+    {
+        filament_eval::result_wire::read_value_loss(value, scope, |node, scope| {
+            let text = canonical_text(node, scope)?;
+            filament_exact::native_result_wire::decode_decimal_loss(
+                &text,
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map_err(exact_result_wire_error)
+        })
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_exact::NodeKey> for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::NodeKey,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let spelling = crate::identity_text::node_text(
+            value,
+            &WireLimits::new(self.family.bounds, self.family.storage),
+        )
+        .map_err(|stop| filament_eval::result_wire::ResultWireError::Stopped(stop))?;
+        writer.string(&spelling)?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::NodeKey, filament_eval::result_wire::ResultWireError> {
+        let spelling = node_text(value)?;
+        crate::identity_text::node_from_text(
+            spelling,
+            &WireLimits::new(scope.bounds(), scope.storage()),
+        )
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?
+        .ok_or(filament_eval::result_wire::ResultWireError::Invalid)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_exact::Location> for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::Location,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let limits = WireLimits::new(self.family.bounds, self.family.storage);
+        let node = crate::identity_text::node_text(value.node(), &limits)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+        writer.begin_array()?;
+        writer.string(&node)?;
+        writer.string(value.occurrence().role().as_str())?;
+        writer.string(&value.occurrence().ordinal().to_string())?;
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::Location, filament_eval::result_wire::ResultWireError> {
+        let [node, role, ordinal] = result_fields(value)?;
+        let limits = WireLimits::new(scope.bounds(), scope.storage());
+        let node = crate::identity_text::node_from_text(node_text(node)?, &limits)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)?
+            .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
+        let role = filament_exact::Role::construct(result_text(role)?.into(), limits.bounds, limits.storage)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+        let ordinal = result_count(ordinal)?;
+        let occurrence = filament_exact::Origin::construct(role, ordinal, limits.bounds, limits.storage)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+        filament_exact::Location::construct(node, occurrence, limits.bounds, limits.storage)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::location::ExpressionLocation>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::location::ExpressionLocation,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let wire = crate::expression_location_wire::ExpressionLocationWire::of(value);
+        let json = serde_json::to_string(&wire)
+            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        write_json_text(&json, self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::location::ExpressionLocation, filament_eval::result_wire::ResultWireError>
+    {
+        let json = canonical_text(value, scope)?;
+        let wire: crate::expression_location_wire::ExpressionLocationWire = serde_json::from_str(&json)
+            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        Ok(wire.read())
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct StopLocationWire {
+    node: String,
+    role: String,
+    ordinal: String,
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_exact::StopRecord>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::StopRecord,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let limits = WireLimits::new(self.family.bounds, self.family.storage);
+        let projected = value
+            .try_wire(|location| project_stop_location(location, &limits))?;
+        let json = serde_json::to_string(&projected)
+            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        write_json_text(&json, self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::StopRecord, filament_eval::result_wire::ResultWireError> {
+        let json = canonical_text(value, scope)?;
+        let mut deserializer = serde_json::Deserializer::from_str(&json);
+        let record = filament_exact::DecodedStopRecord::<StopLocationWire>::decode(
+            &mut deserializer,
+            crate::stop_record::portable_setting,
+            crate::stop_record::engine_position,
+        )
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        record.try_into_native(|location| resolve_stop_location(location, scope))
+    }
+}
+
+fn project_stop_location(
+    location: &filament_exact::Location,
+    limits: &WireLimits<'_>,
+) -> Result<StopLocationWire, filament_eval::result_wire::ResultWireError> {
+    let node = crate::identity_text::node_text(location.node(), limits)
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+    Ok(StopLocationWire {
+        node,
+        role: location.occurrence().role().as_str().to_owned(),
+        ordinal: location.occurrence().ordinal().to_string(),
+    })
+}
+
+fn resolve_stop_location(
+    location: StopLocationWire,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_exact::Location, filament_eval::result_wire::ResultWireError> {
+    let limits = WireLimits::new(scope.bounds(), scope.storage());
+    let node = crate::identity_text::node_from_text(&location.node, &limits)
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?
+        .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
+    let role = filament_exact::Role::construct(location.role, limits.bounds, limits.storage)
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+    let ordinal = location
+        .ordinal
+        .parse::<u64>()
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+    let origin = filament_exact::Origin::construct(role, ordinal, limits.bounds, limits.storage)
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+    filament_exact::Location::construct(node, origin, limits.bounds, limits.storage)
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)
+}
+
+impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<filament_exact::Value>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::Value,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let limits = WireLimits::new(self.family.bounds, self.family.storage);
+        let raw = crate::value_wire::encode_element(value, &limits).map_err(value_wire_error)?;
+        write_json_text(raw.get(), self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::Value, filament_eval::result_wire::ResultWireError> {
+        crate::value_wire::decode_element(
+            value,
+            crate::value_wire::ValueWireContext::new(
+                self.family.types,
+                WireLimits::new(scope.bounds(), scope.storage()),
+            ),
+        )
+        .map_err(value_wire_error)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_exact::ValueType>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::ValueType,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let limits = WireLimits::new(self.family.bounds, self.family.storage);
+        let raw = crate::value_wire::encode_type_element(value, &limits).map_err(value_wire_error)?;
+        write_json_text(raw.get(), self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::ValueType, filament_eval::result_wire::ResultWireError> {
+        crate::value_wire::decode_type_element(
+            value,
+            crate::value_wire::ValueWireContext::new(
+                self.family.types,
+                WireLimits::new(scope.bounds(), scope.storage()),
+            ),
+        )
+        .map_err(value_wire_error)
+    }
+}
 
 impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<filament_exact::Stop>
     for NativeResultOwners<'_, L>
@@ -352,20 +645,29 @@ fn exact_result_wire_error(
     }
 }
 
+fn write_json_text<S: Sink + ?Sized>(
+    json: &str,
+    bounds: &Bounds,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    bounds.poll()?;
+    let document = filament_canonical::read(
+        json.as_bytes(),
+        filament_exact::length_amount(json.len()),
+    )
+    .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+    use filament_canonical::Encode;
+    document.root().encode_into(writer)?;
+    Ok(())
+}
+
 fn write_exact_object<S: Sink + ?Sized>(
     object: &filament_exact::JsonObject,
     bounds: &Bounds,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), filament_eval::result_wire::ResultWireError> {
     bounds.poll()?;
-    let document = filament_canonical::read(
-        object.canonical_text().as_bytes(),
-        filament_exact::length_amount(object.canonical_text().len()),
-    )
-    .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-    use filament_canonical::Encode;
-    document.root().encode_into(writer)?;
-    Ok(())
+    write_json_text(object.canonical_text(), bounds, writer)
 }
 
 fn canonical_text(
@@ -389,9 +691,6 @@ impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
         self.leaves.fault_identity(stage, invariant)
     }
 
-    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
-        self.leaves.operation_identity(operation)
-    }
 }
 
 impl<'a> FamilyResultOwner<'a> {
@@ -1028,6 +1327,47 @@ fn node_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::Resu
         Node::String(text) => Ok(text),
         _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
     }
+}
+
+fn result_fields(
+    node: NodeRef<'_>,
+) -> Result<[NodeRef<'_>; 3], filament_eval::result_wire::ResultWireError> {
+    let Node::Array(mut fields) = node.node() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let Some(first) = fields.next() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let Some(second) = fields.next() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let Some(third) = fields.next() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    if fields.next().is_some() {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    Ok([first, second, third])
+}
+
+fn result_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::ResultWireError> {
+    match node.node() {
+        Node::String(value) => Ok(value),
+        _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+    }
+}
+
+fn result_count(node: NodeRef<'_>) -> Result<u64, filament_eval::result_wire::ResultWireError> {
+    let value = result_text(node)?;
+    if value.is_empty()
+        || (value.len() > 1 && value.starts_with('0'))
+        || !value.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    value
+        .parse()
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
 }
 
 fn write_optional_index<S: Sink + ?Sized>(
