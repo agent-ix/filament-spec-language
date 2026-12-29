@@ -102,7 +102,7 @@ impl NativeResultLeafAuthorities for LeafOwners {
     }
 
     fn operation_identity(&self, operation: &str) -> Option<&'static str> {
-        (operation == "filament.op.string.to_integer").then_some("filament.op.string.to_integer")
+        (operation == "filament.op.text.to_integer").then_some("filament.op.text.to_integer")
     }
 }
 
