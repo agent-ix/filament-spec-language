@@ -271,20 +271,21 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Observation, Strin
 fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Observation, String> {
     let start = Instant::now();
     let result = invoke(case);
-    let (returned_exit, encoded) = match &result {
+    let (returned_exit, encoded, request_wall_ns) = match &result {
         Ok(outcome) => {
             let returned_exit = i32::from(outcome.exit_code);
             let encoded = outcome.value.to_bytes();
-            (returned_exit, encoded)
+            let request_wall_ns = start.elapsed().as_nanos();
+            (returned_exit, encoded, request_wall_ns)
         }
         Err(error) => {
             let returned_exit = i32::from(error.category().exit_code());
             let document = error.outcome_document();
             let encoded = fsl_command::outcome_format::outcome_document_bytes(&document);
-            (returned_exit, encoded)
+            let request_wall_ns = start.elapsed().as_nanos();
+            (returned_exit, encoded, request_wall_ns)
         }
     };
-    let request_wall_ns = start.elapsed().as_nanos();
     let encoded =
         encoded.map_err(|error| format!("encode {system}/{id} native outcome: {error}"))?;
     let request_error = result.as_ref().err().map(|error| RequestError {
