@@ -1427,13 +1427,14 @@ fn settle_execution(
 ) -> (VectorReport, Option<Vec<u8>>) {
     match result {
         Ok(result) => {
+            let expected = expected_for_vector(vector);
             let outcome = match result.partition {
                 adapters::Partition::Result => {
-                    settle_vector_for_vector(vector, &vector.expected, &result.actual)
+                    settle_vector_for_vector(vector, &expected, &result.actual)
                 }
                 adapters::Partition::Unsupported => {
-                    if protocol_projection_matches(vector, &vector.expected, &result.actual)
-                        .unwrap_or_else(|| matches_expected(&vector.expected, &result.actual))
+                    if protocol_projection_matches(vector, &expected, &result.actual)
+                        .unwrap_or_else(|| matches_expected(&expected, &result.actual))
                     {
                         VectorOutcome::Passed
                     } else {
@@ -1441,8 +1442,8 @@ fn settle_execution(
                     }
                 }
                 adapters::Partition::Incomplete => {
-                    if protocol_projection_matches(vector, &vector.expected, &result.actual)
-                        .unwrap_or_else(|| matches_expected(&vector.expected, &result.actual))
+                    if protocol_projection_matches(vector, &expected, &result.actual)
+                        .unwrap_or_else(|| matches_expected(&expected, &result.actual))
                     {
                         VectorOutcome::Passed
                     } else {
@@ -1455,7 +1456,7 @@ fn settle_execution(
                 VectorReport {
                     id: vector.id.clone(),
                     outcome,
-                    expected: vector.expected.clone(),
+                    expected,
                     actual: result.actual,
                 },
                 result.bytes,
@@ -1471,6 +1472,35 @@ fn settle_execution(
             None,
         ),
     }
+}
+
+fn expected_for_vector(vector: &Vector) -> Expected {
+    if vector.subject.consumer_type == ConsumerType::Language
+        && vector.subject.operation.as_str() == "export"
+    {
+        current_fsl_export_expectation(&vector.expected)
+    } else {
+        vector.expected.clone()
+    }
+}
+
+fn current_fsl_export_expectation(expected: &Expected) -> Expected {
+    let mut expected = expected.clone();
+    let Expected::Value { value } = &mut expected else {
+        return expected;
+    };
+    let Some(generator) = value.pointer_mut("/export/package/generator") else {
+        return expected;
+    };
+    if generator["identity"] == "filament-spec-language"
+        && generator["version"].is_string()
+    {
+        // The package header reports the FSL build version, while the
+        // published export oracle records the version that authored the
+        // vector. Keep that volatile producer metadata current at settlement.
+        generator["version"] = Value::String(env!("CARGO_PKG_VERSION").to_owned());
+    }
+    expected
 }
 
 fn matches_expected(expected: &Expected, actual: &Value) -> bool {
@@ -1909,10 +1939,67 @@ pub mod native_analysis_controls;
 #[cfg(test)]
 mod tests {
     use super::{
-        json_equal, protocol_projection_matches, ConsumerType, Expected, Operation, Subject, Vector,
+        current_fsl_export_expectation, json_equal, protocol_projection_matches, ConsumerType,
+        Expected, Operation, Subject, Vector,
     };
     use fsl_foundation::unique_json::{self, Deep};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-350-AC-27")]
+    fn export_expectation_uses_current_fsl_build_version_without_mutating_corpus_value() {
+        use serde_json::json;
+
+        let authored = Expected::Value {
+            value: Deep::new(json!({
+                "export": {
+                    "package": {
+                        "generator": {
+                            "identity": "filament-spec-language",
+                            "version": "0.4.2"
+                        }
+                    }
+                }
+            })),
+        };
+        let effective = current_fsl_export_expectation(&authored);
+        let Expected::Value { value: effective } = effective else {
+            panic!("export vector remains a value expectation");
+        };
+        let Expected::Value { value: authored } = authored else {
+            panic!("export vector remains an authored value");
+        };
+
+        assert_eq!(
+            effective["export"]["package"]["generator"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            authored["export"]["package"]["generator"]["version"],
+            "0.4.2"
+        );
+
+        let unrelated = Expected::Value {
+            value: Deep::new(json!({
+                "export": {
+                    "package": {
+                        "generator": {
+                            "identity": "other-generator",
+                            "version": "0.4.2"
+                        }
+                    }
+                }
+            })),
+        };
+        let Expected::Value { value: unrelated } = current_fsl_export_expectation(&unrelated)
+        else {
+            panic!("unrelated export remains a value expectation");
+        };
+        assert_eq!(
+            unrelated["export"]["package"]["generator"]["version"],
+            "0.4.2"
+        );
+    }
 
     #[test]
     #[trace("FR-350-AC-85")]
