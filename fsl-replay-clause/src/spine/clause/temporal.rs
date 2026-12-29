@@ -968,10 +968,9 @@ fn admit_carried_progress(
                 .map(|(_, ordinal)| ordinal.saturating_add(1))
                 .max()
                 .unwrap_or(first);
+            let retained_end = usize::try_from(retained_end).unwrap_or(usize::MAX);
             if listed >= retained_end {
-                let candidate = base
-                    .max(usize::try_from(retained_end).unwrap_or(usize::MAX))
-                    .min(listed);
+                let candidate = base.max(retained_end).min(listed);
                 from = candidate;
                 for ((position, ordinal), order) in
                     entry.monitor_positions().zip(entry.monitor_order())
