@@ -2278,6 +2278,13 @@ impl std::fmt::Debug for DocumentGraphs {
 /// What an item's engine reported beside its terminal record (FR-621).
 #[derive(Debug)]
 pub struct ItemDetail {
+    /// Whether independently checked evidence was actually produced for this
+    /// item. This is derived from retained checker or replay results, never
+    /// from the request option.
+    pub checking: &'static str,
+    /// Whether the item's concrete counterexample replay actually completed.
+    /// An unchecked native finding is still a counterexample, but has no replay.
+    pub(crate) replay_completed: bool,
     readmission_entered: bool,
     pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
@@ -2352,7 +2359,23 @@ impl ItemDetail {
         let model = record.model_check.as_deref();
         let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
+        let checked = model.is_some_and(|model| model.evidence_checked())
+            || refinement.is_some_and(|refinement| {
+            refinement.checker().is_some() || refinement.counterexample().is_some()
+        }) || protocol.is_some_and(|protocol| protocol.evidence_checked())
+            || record.provider_checker.is_some()
+            || record.refinement_replay.is_some()
+            || record.probabilistic_counterexample.is_some()
+            || record.hybrid_counterexample.is_some()
+            || record.protocol_conformance_counterexample.is_some()
+            || record.task_product_counterexample.is_some()
+            || record.finite_hyper_counterexample.is_some()
+            || record.replayed_steps.is_some();
         Self {
+            checking: if checked { "checked" } else { "not-checked" },
+            replay_completed: model.is_some_and(|model| model.counterexample().is_some())
+                || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
+                || refinement.is_some_and(|refinement| refinement.counterexample().is_some()),
             authored_induction: record.authored_induction.take(),
             readmission_entered: record
                 .task_product
@@ -5960,7 +5983,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .model_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             return Some(Counterexample::Temporal {
                 counterexample: found,
@@ -5983,7 +6006,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .protocol_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             // Without a subject the item has no spelling; `spell` reports
             // that, and `split_records` settles the item `failed`.
@@ -6043,7 +6066,7 @@ impl AnalyzeRecord {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
         self.model_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample().or_else(|| record.finding()))
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -6065,7 +6088,7 @@ impl AnalyzeRecord {
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample().or_else(|| record.finding()))
     }
 
     /// The outcome item (FR-286) this record writes, with its counterexample

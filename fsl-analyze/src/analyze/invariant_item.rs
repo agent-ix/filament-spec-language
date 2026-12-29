@@ -42,6 +42,7 @@ pub(super) fn invariant_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -148,6 +149,7 @@ pub(super) fn invariant_item<'a>(
             Some(DeclarationFamily::StateModel),
             ModelItem {
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                evidence_mode,
                 request,
                 stutter_closure: false,
                 certificate,
@@ -261,6 +263,19 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
         index: RequestIndex,
         exec: &EvalContext<'_>,
     ) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
+        self.item_with_evidence_mode(
+            index,
+            exec,
+            fsl_foundation::evidence::EvidenceMode::Off,
+        )
+    }
+
+    pub(crate) fn item_with_evidence_mode(
+        self,
+        index: RequestIndex,
+        exec: &EvalContext<'_>,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
         let clause = fsl_replay::InvariantClause {
             name: &self.clause.name,
             node: &self.clause.identity,
@@ -308,6 +323,7 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
                 Some(DeclarationFamily::StateModel),
                 ModelItem {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                    evidence_mode,
                     request,
                     stutter_closure: false,
                     certificate,

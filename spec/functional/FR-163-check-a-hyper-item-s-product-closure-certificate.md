@@ -38,7 +38,8 @@ relationships:
 
 ## Description
 
-When EN-1 returns `Holds` for an HP-1, HP-2, HP-3 or HP-6 item, or
+When the caller opts into checking under ADR-029 and EN-1 returns
+`Holds` for an HP-1, HP-2, HP-3 or HP-6 item, or
 `Witnessed` for an HP-5 item (FR-181), the layer-A engine in `fsl-analyze` SHALL hand over a
 `ProductClosureCertificate`, and FSL's layer-6 crate `fsl-replay` SHALL hold
 `check_product_closure`, which accepts the certificate only when the
@@ -52,6 +53,9 @@ source route's own emission or the selected package, never source on the
 package route), recomputes successors through that route's evaluator and
 reads nothing from the engine's search but the certificate, so a certified hyper `proved`
 does not depend on the engine (ADR-029 CB-2, RU-2).
+
+Ordinary hyper analysis returns its findings and proof basis without
+building, retaining, checking or emitting a product-closure certificate.
 
 ## Use case
 

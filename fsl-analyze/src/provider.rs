@@ -257,6 +257,7 @@ pub fn run(
             limits,
             cancel,
             certification,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
             source_read: None,
             source_catalog: None,
             checkpoint: &|_| None,

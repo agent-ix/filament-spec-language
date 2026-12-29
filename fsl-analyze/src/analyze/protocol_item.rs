@@ -640,6 +640,7 @@ pub(super) fn protocol_clause_item<'a>(
                             max_live_instances: form.max_live_instances,
                             limits: form.limits,
                         },
+                        evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                         certificate,
                         engines: limits.engines,
                         value: limits.value,

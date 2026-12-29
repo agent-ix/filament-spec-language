@@ -112,6 +112,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_exact::{CancelCause, Stop};
 use fsl_eval::context::EvalContext;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::model_check::exec;
@@ -208,6 +209,7 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
+    evidence: EvidenceMode,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -346,6 +348,7 @@ pub(super) fn check<'a>(
                 },
             },
             RunRequest {
+                evidence,
                 max_depth: request.max_depth,
                 workers: request.workers,
                 fingerprint: request.fingerprint,
@@ -382,6 +385,7 @@ pub(super) fn check<'a>(
 /// [`ModelCheckRefusal`] as [`check`] returns it.
 #[derive(Clone, Copy)]
 pub(super) struct ProtocolLivenessOptions<'c> {
+    pub(super) evidence: EvidenceMode,
     pub(super) workers: usize,
     pub(super) limits: ModelCheckLimits,
     pub(super) fingerprint: Option<super::FingerprintOptions>,
@@ -560,6 +564,7 @@ where
             },
         },
         RunRequest {
+            evidence: options.evidence,
             max_depth,
             workers: options.workers,
             fingerprint: options.fingerprint,
@@ -1575,6 +1580,7 @@ impl Totals {
 
 /// What a run needs of the request beyond the subject and the item.
 struct RunRequest<'p> {
+    evidence: EvidenceMode,
     max_depth: Option<usize>,
     workers: usize,
     fingerprint: Option<super::FingerprintOptions>,
@@ -3516,7 +3522,7 @@ impl From<ModelCheckRefusal> for LoopStop {
 
 /// What the second phase found in one graph.
 enum Second<T: SubjectTransition> {
-    Lasso(Box<TemporalCounterexample<T>>),
+    Refuted(ModelCheckOutcome<T>),
     IgnoringConstraints,
     Cancelled(CancelCause),
     /// A limit stopped the annotated quotient's analysis or the lasso's
@@ -3531,7 +3537,10 @@ enum Second<T: SubjectTransition> {
 impl<T: SubjectTransition> From<Built<T>> for Second<T> {
     fn from(built: Built<T>) -> Self {
         match built {
-            Built::Counterexample(counterexample) => Self::Lasso(counterexample),
+            Built::Counterexample(counterexample) => Self::Refuted(ModelCheckOutcome::Violated {
+                counterexample,
+                stats: RunStats::default(),
+            }),
             Built::Stopped(stop) => Self::Stopped(stop),
             Built::Incomplete(cause) => Self::Incomplete(cause),
             Built::ConcretisationStopped(stop) => Self::ConcretisationStopped(stop),
@@ -3779,7 +3788,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
         let mut fold = fsl_engine_kernel::instance_records::InstanceFold::new(count);
         let mut explored = Vec::with_capacity(self.bindings.len());
-        let mut reduced_refutation: Option<Box<TemporalCounterexample<Tr<S>>>> = None;
+        let mut reduced_refutation = None;
         for binding in self.bindings {
             let mut concretisation_stopped = false;
             let verdict = self.decide_binding(
@@ -3791,12 +3800,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 ctx,
             )?;
             let verdict = match verdict {
-                InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
-                    counterexample,
-                    ..
-                })) if binding.applied.is_some() => {
+                InstanceVerdict::Refuted(Some(
+                    outcome @ (ModelCheckOutcome::Violated { .. }
+                    | ModelCheckOutcome::ViolatedUnchecked { .. }),
+                )) if binding.applied.is_some() => {
                     if reduced_refutation.is_none() {
-                        reduced_refutation = Some(counterexample);
+                        reduced_refutation = Some(outcome);
                     }
                     InstanceVerdict::Proved(None)
                 }
@@ -3809,13 +3818,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 InstanceVerdict::RunStop { cancel, .. }
                     if reduced_refutation.is_some() && !cancel && !concretisation_stopped =>
                 {
-                    let Some(counterexample) = reduced_refutation else {
+                    let Some(outcome) = reduced_refutation else {
                         return Err(fault("a-kept-reduced-refutation-is-held"));
                     };
-                    return Ok(ModelCheckOutcome::Violated {
-                        counterexample,
-                        stats: totals.stats(self.system),
-                    });
+                    return Ok(outcome.with_stats(totals.stats(self.system)));
                 }
                 InstanceVerdict::RunStop { outcome, .. }
                     if reduced_refutation.is_some() && concretisation_stopped =>
@@ -3831,11 +3837,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 break;
             }
         }
-        if let Some(counterexample) = reduced_refutation {
-            return Ok(ModelCheckOutcome::Violated {
-                counterexample,
-                stats: totals.stats(self.system),
-            });
+        if let Some(outcome) = reduced_refutation {
+            return Ok(outcome.with_stats(totals.stats(self.system)));
         }
         let combined = fold
             .finish()
@@ -3966,25 +3969,22 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     .iter()
                     .any(|finding| matches!(finding, Finding::HorizonCut))
             });
-        let mut reduced_refutation = None;
         let mut ignored_fairness_lasso = false;
-        match self.second_phase(&run, ctx)? {
-            Second::Lasso(counterexample) => {
+        let reduced_refutation = match self.second_phase(&run, ctx)? {
+            Second::Refuted(outcome) => {
                 if run.binding.applied.is_none() {
-                    return Ok(InstanceVerdict::Refuted(Some(
-                        ModelCheckOutcome::Violated {
-                            counterexample,
-                            stats: RunStats::default(),
-                        },
-                    )));
+                    return Ok(InstanceVerdict::Refuted(Some(outcome)));
                 }
                 // The reduced binding's own states may still settle it
                 // first (ADR-025 MB-4); charge the concrete steps of its
                 // lasso before the next binding uses the shared budget.
-                reduced_refutation = Some(counterexample);
                 self.charge_lifted(totals);
+                Some(outcome)
             }
-            Second::IgnoringConstraints => ignored_fairness_lasso = true,
+            Second::IgnoringConstraints => {
+                ignored_fairness_lasso = true;
+                None
+            }
             Second::Cancelled(source) => {
                 return Ok(stop_verdict(cancelled_stop(source)));
             }
@@ -4001,17 +4001,14 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 *concretisation_stopped = true;
                 return Ok(stop_verdict(stop));
             }
-            Second::NoneFair => {}
-        }
+            Second::NoneFair => None,
+        };
         let chain = self.binding_chain(&run, ignored_fairness_lasso, totals)?;
         explored.push(run);
         Ok(if let Some(outcome) = chain {
             InstanceVerdict::NotProved(Some(outcome))
-        } else if let Some(counterexample) = reduced_refutation {
-            InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
-                counterexample,
-                stats: RunStats::default(),
-            }))
+        } else if let Some(outcome) = reduced_refutation {
+            InstanceVerdict::Refuted(Some(outcome))
         } else {
             match (horizon, self.request.max_depth) {
                 // ADR-021 RV-5: a reduced graph does not keep short
@@ -4183,6 +4180,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         // component is a reduced proof, which no certificate covers.
         if !reductions.is_empty() {
             return Ok(ModelCheckOutcome::HoldsReduced { reductions, stats });
+        }
+        if !self.request.evidence.is_checked() {
+            return Ok(ModelCheckOutcome::HoldsUnchecked { stats });
         }
         Ok(match self.component_certificate(explored, ctx)? {
             Ok(certificate) => ModelCheckOutcome::Holds {

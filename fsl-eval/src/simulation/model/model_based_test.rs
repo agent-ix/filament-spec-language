@@ -792,7 +792,36 @@ pub fn run_model_based_test(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, None, admission, None, ctx)
+    run_model_based_test_with_evidence_mode(
+        package,
+        request,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+        admission,
+        ctx,
+    )
+}
+
+/// Run the native tester with request-controlled exportable contract detail.
+///
+/// The concrete trace finding and its settlement are always retained. `Off`
+/// skips only the additional contract execution detail.
+#[implements("FR-752-AC-27")]
+pub fn run_model_based_test_with_evidence_mode(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    admission: &dyn RootAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+    run_model_based_test_with_model(
+        package,
+        request,
+        None,
+        admission,
+        None,
+        evidence_mode.is_checked(),
+        ctx,
+    )
 }
 
 /// Run the native tester with opt-in CPU proposals for covered source subjects.
@@ -843,8 +872,15 @@ fn run_model_based_test_with_proposals(
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
     let proposals = std::sync::Arc::new(proposals);
-    let record =
-        run_model_based_test_with_model(package, request, None, admission, Some(&proposals), ctx)?;
+    let record = run_model_based_test_with_model(
+        package,
+        request,
+        None,
+        admission,
+        Some(&proposals),
+        true,
+        ctx,
+    )?;
     Ok((record, proposals.stats()))
 }
 
@@ -860,7 +896,7 @@ pub fn run_model_based_test_in_model(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, Some(model), admission, None, ctx)
+    run_model_based_test_with_model(package, request, Some(model), admission, None, true, ctx)
 }
 
 fn run_model_based_test_with_model(
@@ -869,6 +905,7 @@ fn run_model_based_test_with_model(
     model: Option<&str>,
     admission: &dyn RootAdmission,
     proposals: Option<&std::sync::Arc<ProposalRun>>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let mut record = match &package {
@@ -881,12 +918,18 @@ fn run_model_based_test_with_model(
                 model,
                 admission,
                 proposals,
+                include_contract_evidence,
                 ctx,
             )?
         }
-        ModelBasedTestInput::Package(input) => {
-            run_selected_package_clause(input, request, model, admission, ctx)?
-        }
+        ModelBasedTestInput::Package(input) => run_selected_package_clause(
+            input,
+            request,
+            model,
+            admission,
+            include_contract_evidence,
+            ctx,
+        )?,
     };
     record.clause_node.clone_from(&request.clause);
     let clause_node = record.clause_node.clone();
@@ -937,6 +980,7 @@ fn run_selected_package_clause(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let selected = preparation::select(package, request, ctx.bounds(), ctx.builder())?;
@@ -980,6 +1024,7 @@ fn run_selected_package_clause(
         model,
         admission,
         None,
+        include_contract_evidence,
         ctx,
     )
 }
@@ -992,6 +1037,7 @@ fn run_selected_clause(
     model: Option<&str>,
     admission: &dyn RootAdmission,
     proposals: Option<&std::sync::Arc<ProposalRun>>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let identity = request_identity(request).map_err(request_error)?;
@@ -1080,6 +1126,7 @@ fn run_selected_clause(
         model,
         admission,
         proposals,
+        include_contract_evidence,
         ctx,
     )
 }
@@ -1096,6 +1143,7 @@ fn run_model_subject(
     model: Option<&str>,
     admission: &dyn RootAdmission,
     proposals: Option<&std::sync::Arc<ProposalRun>>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let max_trace_length = request
@@ -1197,6 +1245,7 @@ fn run_model_subject(
         request.exploration,
         admission,
         step_cut,
+        include_contract_evidence,
         ctx,
     )
     .map_err(entry_error)?;
@@ -1669,6 +1718,7 @@ fn run_model_based_test_with_system_and_admission(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let outcome = dispatch_model_based_test(
@@ -1683,6 +1733,7 @@ fn run_model_based_test_with_system_and_admission(
         reachability_limits,
         admission,
         step_cut,
+        include_contract_evidence,
         ctx,
     );
     if outcome.is_err() {
@@ -1906,6 +1957,7 @@ fn dispatch_model_based_test(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     if let Some(checked) = system
@@ -1948,6 +2000,7 @@ fn dispatch_model_based_test(
             position_limit,
             reachability_limits,
             admission,
+            include_contract_evidence,
             ctx,
         );
     }
@@ -3021,6 +3074,7 @@ fn run_model_based_contract_clause(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let identity = clause.identity.clone();
@@ -3090,7 +3144,18 @@ fn run_model_based_contract_clause(
         None,
         &stops,
         &detail,
-        |trace, _, ctx| contract_result(system, clause, &identity, trace, &stops, &detail, ctx),
+        |trace, _, ctx| {
+            contract_result(
+                system,
+                clause,
+                &identity,
+                trace,
+                &stops,
+                &detail,
+                include_contract_evidence,
+                ctx,
+            )
+        },
         ctx,
     )
 }
@@ -3751,6 +3816,7 @@ fn contract_result(
     trace: &ModelTrace,
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
+    include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     detail.replace(None);
@@ -3798,20 +3864,25 @@ fn contract_result(
                 evaluated = true;
                 if case.undecided.is_some() {
                     if !undefined {
-                        detail.replace(Some(contract_evidence(
-                            system,
-                            ContractSite {
-                                identity,
-                                context: &clause.context,
-                                declaring,
-                                operation,
-                            },
-                            trace,
-                            &case.transition,
-                            state,
-                            None,
-                            ctx,
-                        )?));
+                        let evidence = if include_contract_evidence {
+                            contract_evidence(
+                                system,
+                                ContractSite {
+                                    identity,
+                                    context: &clause.context,
+                                    declaring,
+                                    operation,
+                                },
+                                trace,
+                                &case.transition,
+                                state,
+                                None,
+                                ctx,
+                            )?
+                        } else {
+                            minimal_trace_evidence(system, trace, ctx)?
+                        };
+                        detail.replace(Some(evidence));
                     }
                     undefined = true;
                 }
@@ -3952,20 +4023,25 @@ fn contract_result(
                 }
                 if undefined_here {
                     if failure.is_none() {
-                        detail.replace(Some(contract_evidence(
-                            system,
-                            ContractSite {
-                                identity,
-                                context: &clause.context,
-                                declaring,
-                                operation,
-                            },
-                            trace,
-                            &step.transition,
-                            &states[index],
-                            Some(&states[index + 1]),
-                            ctx,
-                        )?));
+                        let evidence = if include_contract_evidence {
+                            contract_evidence(
+                                system,
+                                ContractSite {
+                                    identity,
+                                    context: &clause.context,
+                                    declaring,
+                                    operation,
+                                },
+                                trace,
+                                &step.transition,
+                                &states[index],
+                                Some(&states[index + 1]),
+                                ctx,
+                            )?
+                        } else {
+                            minimal_trace_evidence(system, trace, ctx)?
+                        };
+                        detail.replace(Some(evidence));
                     }
                     failure.get_or_insert(CaseFailure::UndefinedPostcondition);
                 }
@@ -4010,6 +4086,19 @@ fn contract_state_failure(failure: super::ContractStateError) -> ModelBasedTestE
 /// `transition`: the states as FR-181 typed `record` values, the arguments
 /// beside their parameter declarations, and the typed result when a
 /// `post`-state was read.
+fn minimal_trace_evidence(
+    system: &ModelSystem<'_>,
+    trace: &ModelTrace,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    Ok(ModelBasedTraceEvidence {
+        initial_state: initial_state_index(system, trace, ctx)?,
+        over: None,
+        terminal_stutter: false,
+        contract: None,
+    })
+}
+
 fn contract_evidence(
     system: &ModelSystem<'_>,
     site: ContractSite<'_>,

@@ -31,6 +31,7 @@ use fsl_eval::simulation::model::{
     PendingClauseForm, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -107,7 +108,6 @@ fn item_instance(
     clippy::too_many_arguments,
     reason = "the item binds source provision, subject, request identity, method, and independent budgets"
 )]
-#[ix_trace_rs::string_edge]
 pub(super) fn state_graph_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -117,6 +117,23 @@ pub(super) fn state_graph_item<'a>(
     index: RequestIndex,
     form: &'a TemporalItem,
     method: Option<&str>,
+) -> Option<AnalyzeItem<'a>> {
+    state_graph_item_with_evidence(
+        analysis, binding, limits, provision, key, index, form, method, EvidenceMode::Checked,
+    )
+}
+
+#[ix_trace_rs::string_edge]
+pub(super) fn state_graph_item_with_evidence<'a>(
+    analysis: &super::RunInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    provision: &'a SourceProvision,
+    key: &OccurrenceKey,
+    index: RequestIndex,
+    form: &'a TemporalItem,
+    method: Option<&str>,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let claim = package
@@ -155,6 +172,7 @@ pub(super) fn state_graph_item<'a>(
                         form: &form,
                         timed: backend == crate::zone_check::manifest::BACKEND_ID,
                         digital,
+                        evidence_mode,
                         #[cfg(feature = "test-support")]
                         alter: None,
                     },
@@ -179,6 +197,7 @@ struct Run<'r, 'a> {
     form: &'r TemporalItem,
     timed: bool,
     digital: bool,
+    evidence_mode: EvidenceMode,
     /// Alters an instance's evidence before its replay, so that a test can
     /// make one instance's replay disagree.
     #[cfg(feature = "test-support")]
@@ -288,18 +307,6 @@ fn run_with_accounting(
             )));
         }
     };
-    let checked_proof_bounds = match copy_proof_bounds(&form.proof_bounds, exec) {
-        Ok(bounds) => bounds,
-        Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                stop,
-            )));
-        }
-    };
-    let checked = fsl_replay::checked_subject(&read.simulation(), checked_proof_bounds);
-    let Some(subject) = checked else {
-        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
-    };
     let request = StateGraphRequest {
         fingerprint: search.fingerprint,
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -323,19 +330,15 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let checked_proof_bounds = match request
-        .subject
-        .proof_bounds
-        .iter()
-        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(bounds) => bounds,
-        Err(stop) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                stop,
-            )))
+    let checked_proof_bounds = if read.evidence_mode.is_checked() {
+        match copy_proof_bounds(&request.subject.proof_bounds, exec) {
+            Ok(bounds) => Some(bounds),
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)));
+            }
         }
+    } else {
+        None
     };
     #[expect(
         clippy::result_large_err,
@@ -347,19 +350,35 @@ fn run_with_accounting(
             .map(u64::try_from)
             .transpose()
             .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
-        let subject =
-            fsl_replay::checked_subject(&request.subject.simulation, checked_proof_bounds)
+        let checked = checked_proof_bounds.map(|bounds| {
+            let subject = fsl_replay::checked_subject(&request.subject.simulation, bounds)
                 .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
-        let clocks = request.temporal_clock_selections.clone();
+            Ok::<_, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>(
+                (subject, request.temporal_clock_selections.clone()),
+            )
+        }).transpose()?;
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
-        let run = crate::model_check::check_state_graph_with_accounting(
+        let initial = request.subject.simulation.initial.len();
+        let run = fsl_engine_explicit::model_check::check_state_graph_with_evidence(
             request,
+            read.evidence_mode,
             Some(accounting),
             &mut *exec,
         )
         .map_err(StateGraphPipelineRefusal::Engine)?;
         *explored = Some(graph_counts(&run));
+        let method = fsl_replay::StateGraphMethod {
+            limits,
+            max_depth,
+            seed: run.seed,
+            state_constraint,
+        };
+        let Some((subject, clocks)) = checked else {
+            return crate::model_check::settle_state_graph_run_unchecked(
+                run, &method, initial, owner, exec, Some(accounting),
+            );
+        };
         let mut replay = Vec::new();
         for instances in &run.items {
             let mut acquired = Vec::new();
@@ -381,12 +400,6 @@ fn run_with_accounting(
             }
             replay.push(acquired);
         }
-        let method = fsl_replay::StateGraphMethod {
-            limits,
-            max_depth,
-            seed: run.seed,
-            state_constraint,
-        };
         crate::model_check::settle_state_graph_run(
             run,
             crate::model_check::GraphRunSettlementRequest {
@@ -491,6 +504,10 @@ fn run_with_accounting(
             instance.outcome,
             StateGraphOutcome::Witnessed { .. }
                 | StateGraphOutcome::HoldsReduced {
+                    witnesses: Some(_),
+                    ..
+                }
+                | StateGraphOutcome::HoldsUnchecked {
                     witnesses: Some(_),
                     ..
                 }
@@ -1522,6 +1539,10 @@ fn evidence_of(
         | StateGraphOutcome::HoldsReduced {
             witnesses: Some(paths),
             ..
+        }
+        | StateGraphOutcome::HoldsUnchecked {
+            witnesses: Some(paths),
+            ..
         } => Some(GraphEvidence::Witness {
             paths: paths
                 .iter()
@@ -1945,6 +1966,11 @@ impl<'a> PackageStateGraphSubject<'a> {
     /// The item that decides the claim as the source route's
     /// `state_graph_item` does.
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        self.item_with_evidence(index, EvidenceMode::Checked)
+    }
+
+    /// Decide this package subject under the selected independent-check policy.
+    pub fn item_with_evidence(self, index: RequestIndex, evidence_mode: EvidenceMode) -> AnalyzeItem<'a> {
         let key = self.occurrence.clone();
         let timed = !self.input.time_sources.is_empty();
         AnalyzeItem::new_with_output_admission(
@@ -1973,6 +1999,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                         form: &self.form,
                         timed,
                         digital: false,
+                        evidence_mode,
                         #[cfg(feature = "test-support")]
                         alter: self.alter,
                     },

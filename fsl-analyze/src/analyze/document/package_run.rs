@@ -335,6 +335,9 @@ pub struct PackageRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Whether this request authorizes independent evidence construction and
+    /// checking.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The caller-selected function invocation identity.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The caller-selected source observation identity for function replay.
@@ -829,6 +832,7 @@ fn with_package_settlement<R>(
         engines,
         limits,
         certification,
+        evidence_mode,
         invocation,
         source_observation,
     } = run;
@@ -1034,6 +1038,7 @@ fn with_package_settlement<R>(
                         },
                         binding: &binding,
                         limits,
+                        evidence_mode,
                         subject: &subject,
                         registry: &registry,
                         explicit_items,
@@ -1057,6 +1062,7 @@ fn with_package_settlement<R>(
         supply,
         binding: &binding,
         limits,
+        evidence_mode,
         subject: &subject,
         registry: &registry,
         explicit_items,
@@ -1493,6 +1499,7 @@ fn with_package_settlement<R>(
                 supply,
                 binding: &binding,
                 limits,
+                evidence_mode,
                 family: &family,
                 inputs: &premise_inputs,
                 operation_contract_type_aliases: &operation_contract_type_aliases,
@@ -2419,6 +2426,7 @@ struct ClaimReads<'e, 'r, 'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     binding: &'r SubjectBinding<'a>,
     limits: AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     subject: &'r SubjectSelection,
     registry: &'r Registry,
     explicit_items: bool,
@@ -4402,6 +4410,7 @@ struct WorkInputs<'w, 'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     binding: &'w SubjectBinding<'a>,
     limits: AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     family: &'w dyn Fn(ItemKind, &OccurrenceKey) -> Option<DeclarationFamily>,
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).

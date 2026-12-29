@@ -75,8 +75,9 @@ retains every product edge it explores (ADR-018 EN-1). A safety form needs the f
 phase only. A liveness form adds a second phase that decomposes the
 retained graph into strongly connected components (SCCs) and looks for a
 fair accepting cycle. The engine returns a `ModelCheckOutcome`
-(`fsl-replay`, ADR-018 LA-3) that FR-127 settles; a proof carries the
-certificate FR-338's or FR-339's core checker verifies (ADR-018 PC-3, PC-4).
+(`fsl-replay`, ADR-018 LA-3) that FR-127 settles. The engine constructs and
+retains a proof certificate for FR-338 or FR-339 only when independent
+checking is requested under ADR-029.
 
 This requirement also governs the state budget of the direct protocol
 reachable-state search, `ProtocolSystem::reachable`, in `fsl-eval`; that
@@ -243,13 +244,15 @@ refused before exploration.
 
 `ModelCheckOutcome` is one of:
 
-- `Holds { basis: ProofBasis::Exhaustive, certificate: ProofCertificate }`:
+- `Holds` with exhaustive basis:
   every reachable product state was examined and no violation or fair
-  accepting cycle exists (V-1). `ProofCertificate` is
+  accepting cycle exists (V-1). Checked execution also produces a
+  `ProofCertificate`, which is
   `Closure(ClosureCertificate)` for a safety item and
   `Component(ComponentCertificate)` for a TP-4 item (ADR-018 PC-3, PC-4);
 - `Violated(TemporalCounterexample)`: the canonical counterexample (§
-  "Counterexamples"), to be replayed before it counts (FR-128) (V-4),
+  "Counterexamples"), returned as the engine's concrete finding. Checked
+  execution independently replays it (FR-128) (V-4),
   including one whose `kind` is `UndefinedEvaluation{where, cause}`;
 - `BoundReached { depth }`: the run completed its search horizon
   `max_depth`, `depth` being that horizon, with no counterexample (V-5);
@@ -378,7 +381,8 @@ zero, the first distinct initial state causes the limit refusal.
   S4"), so the checker resolves the clause root in the recompiled package.
   A request whose clause root the recompiled package does not hold is
   refused by that checker and settles `failed`.
-- An infinite-trace TP-1 or TP-3 clause with an unguarded `on each` activation
+- In checked execution, an infinite-trace TP-1 or TP-3 clause with an
+  unguarded `on each` activation
   over a model subject SHALL carry the `ClosureCertificate` of every explored
   product state in its `Holds`, keyed as FR-338 "Unguarded `on each` TP-1 and
   TP-3 clause" states; FR-127 settles it `proved` when the checker accepts it.
@@ -634,11 +638,11 @@ outcomes, which precede every product, are the item's.
   SHALL hold a state of the activation set, as of every other acceptance
   set, before the fairness filter runs. A strong constraint is decided by
   FR-130.
-- A TP-4 item SHALL NOT settle `Holds` without the `ComponentCertificate`
-  that FR-339's checker accepts. When the first phase completed with an empty
-  frontier and the second phase finds no fair accepting cycle, the engine
-  SHALL return `Holds{basis: Exhaustive}` with that certificate. A run
-  stopped by `max_depth` is unaffected and returns `BoundReached`.
+- When the first phase completes with an empty frontier and the second
+  phase finds no fair accepting cycle, the engine SHALL return `Holds`
+  with exhaustive basis. In checked execution it SHALL produce a
+  `ComponentCertificate` for the FR-339 checker. A run stopped by
+  `max_depth` returns `BoundReached`.
 
 ### Counterexamples
 
@@ -698,7 +702,8 @@ outcomes, which precede every product, are the item's.
   its witness is the `UnfairStrong`, and the failing pairs that still load
   an edge among the remaining states are stated as one `UnfairVisibility`
   over those states, the only member of the `UnfairStrong`'s `sub`.
-- The certificate SHALL be a function of the subject, the item and the
+- When checking is requested, the certificate SHALL be a function of
+  the subject, the item and the
   limits, and SHALL list every sequence in the following order, so two runs
   over the same inputs produce equal certificates:
   - **Closure states.** The closure's `states` SHALL be ascending by

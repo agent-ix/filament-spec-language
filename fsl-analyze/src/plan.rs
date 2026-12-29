@@ -1182,6 +1182,7 @@ impl Execution<'_> {
                 limits,
                 cancel,
                 certification: inputs.certification,
+                evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                 source_read: None,
                 source_catalog: None,
                 checkpoint: &|_| None,

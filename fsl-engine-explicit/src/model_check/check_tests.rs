@@ -83,6 +83,7 @@ mod worker_determinism_tests {
         spill_memory_ceiling_bytes: Option<u64>,
         fingerprint: Option<FingerprintOptions>,
         allowance: u64,
+        evidence: fsl_foundation::evidence::EvidenceMode,
     ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, u64) {
         let document = counter::document(false);
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
@@ -108,6 +109,7 @@ mod worker_determinism_tests {
                 smt_run: Default::default(),
             },
             false,
+            evidence,
             &retained,
             None,
             super::NativePreparationLimits::default(),
@@ -127,26 +129,27 @@ mod worker_determinism_tests {
     #[test]
     #[trace("FR-126-AC-34", "FR-255-AC-40", "TC-3245")]
     fn retained_bytes_are_charged_the_same_with_spill_on_and_off() {
+        let evidence = fsl_foundation::evidence::EvidenceMode::Checked;
         let fingerprint = FingerprintOptions {
             bits: super::super::FingerprintBits::Bits64,
             seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32)).expect("fixed seed"),
         };
         for fingerprint in [None, Some(fingerprint)] {
-            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000);
+            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000, evidence);
             assert!(matches!(
                 reference.expect("the counter check settles"),
                 ModelCheckOutcome::Violated { .. }
             ));
             assert!(paid > 0);
             for ceiling in [None, Some(1024)] {
-                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid);
+                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid, evidence);
                 assert!(
                     matches!(exact, Ok(ModelCheckOutcome::Violated { .. })),
                     "the exact logical allowance suffices with ceiling {ceiling:?}"
                 );
                 assert_eq!(exact_paid, paid, "ceiling {ceiling:?} pays the same bytes");
 
-                let (short, _) = retained_counter(ceiling, fingerprint, paid - 1);
+                let (short, _) = retained_counter(ceiling, fingerprint, paid - 1, evidence);
                 assert!(
                     matches!(
                         short,
@@ -159,6 +162,23 @@ mod worker_determinism_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-1")]
+    fn unchecked_counter_preserves_the_native_deadlock() {
+        use fsl_foundation::evidence::EvidenceMode;
+
+        let checked = retained_counter(None, None, 1_000_000, EvidenceMode::Checked).0.unwrap();
+        let unchecked = retained_counter(None, None, 1_000_000, EvidenceMode::Off).0.unwrap();
+        let ModelCheckOutcome::Violated { counterexample, .. } = checked else {
+            panic!("the checked run finds a deadlock");
+        };
+        let ModelCheckOutcome::ViolatedUnchecked { counterexample: finding, .. } = unchecked else {
+            panic!("the unchecked run returns its concrete native counterexample");
+        };
+        assert_eq!(finding.kind, CounterexampleKind::Deadlock);
+        assert_eq!(finding, counterexample);
     }
 
     #[test]

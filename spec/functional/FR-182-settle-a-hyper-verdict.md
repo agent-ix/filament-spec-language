@@ -44,14 +44,14 @@ and `VacuousMatch`. An item whose claim evaluates undefined on a tuple
 settles `refuted` with cause `UndefinedEvaluation{where, cause}` naming the
 tuple (ADR-018 UE-1, UE-2). HP-5 items settle by the possible family's map
 through FR-169's `settle_existential` (FR-181), not through
-`settle_hyper_check`. Settlement is `fsl-replay`'s (ADR-029 CB-2): an EN-1 `proved`
-settles only after the product-closure certificate checker (FR-163)
-accepts its certificate, and a proof whose method has no certificate
-checker settles `proved` labelled `Uncertified` (ADR-023 HV-1, HX-7).
-When an exhaustive HP-1 result is closed and its certificate is absent or
-has not been checked in the core, settlement SHALL return `incomplete`
-with `IncompleteCause::CertificateUnchecked`, never `proved` labelled
-`Uncertified`.
+`settle_hyper_check`. Settlement is `fsl-replay`'s (ADR-029 CB-2).
+Ordinary execution settles the engine's result directly and marks its
+proofs uncertified. With the ADR-029 opt-in, EN-1's supported checked
+proofs require acceptance by the product-closure checker (FR-163).
+A closed exhaustive HP-1 result in the checked route whose certificate
+is absent or has not been checked settles `incomplete` with
+`IncompleteCause::CertificateUnchecked`. A proof whose method has no
+certificate checker settles as uncertified (ADR-023 HV-1, HX-7).
 
 ## Use case
 
@@ -159,8 +159,11 @@ FR-243 basis, O-16 category and method.
 
 ## Behavior
 
-- The map SHALL be FR-127's, exhaustive with no `_` arm, with these rows
-  for hyper items:
+- The map SHALL be FR-127's, exhaustive with no `_` arm. The rows below
+  that consume certificate or replay verdicts apply when checking is
+  requested. Ordinary search settles exhaustive and reduced proofs as
+  uncertified with their original basis, and returns refutations with the
+  actual native finding.
 
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
@@ -173,7 +176,7 @@ FR-243 basis, O-16 category and method.
 | V-6 | `Undecided(MatchUndetermined)`, `Undecided(VacuousMatch)`, `UndecidedSuccessor`, `NoInitialState`, `NoInstance` (an item with zero instances, FR-125), `ReductionNotPreserving` (wire cause `reduction-not-preserving`); `Holds` whose certificate check is `Rejected` (`CertificateRejected{rule, at}`, ADR-018 PC-2); SMT `InductionNotClosed{depth}`; SMT `Unknown{depth}` (`InductionNotClosed{depth}`); SMT `EncodingRefused` with `match-conjunct` (`MatchUndetermined`); SMT `k`-inductive for HP-2 with a non-empty `μ_U` and no `Accepted` `MatchWitnessCheck` for the outcome's instance (`VacuousMatch`); `Violated` or SMT `Violated` whose replay settles `inconclusive` (`ReplayParity`, wire cause `replay-parity`) or refuses (`ReplayRefused`) | `inconclusive` | `unsettled` | `Inconclusive(cause)` | inconclusive |
 | V-7 | `Stopped(ResourceExhausted, limit)`, including `MaxWitnessSet` and `MaxRelationTuples` (FR-184); SMT `LimitStopped{limit}` | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` (ADR-018 V-7, FR-127) | incomplete |
 | V-7 | `Stopped(Cancelled, None)`; SMT `Cancelled{source}` | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(Cancelled{source})`, written `cancelled{source}` (FR-127) | incomplete |
-| V-7 | HP-1 `Holds{Exhaustive}` with a closed reachable graph and no core certificate check performed | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(CertificateUnchecked)`, written `bounded-search-incomplete{reason: certificate-unchecked}` (FSpec FR-331) | incomplete |
+| V-7 | Checked HP-1 `Holds{Exhaustive}` with a closed reachable graph and no core certificate check completed | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(CertificateUnchecked)`, written `bounded-search-incomplete{reason: certificate-unchecked}` (FSpec FR-331) | incomplete |
 | — | SMT `BackendFault` | `failed` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
 | — | SMT `EncodingRefused` carrying `SmtEncodingRefusal::Fault`, or `HyperProductIdentity::of(item)` returning `Fault` (FR-315 "Internal faults") | `failed` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
 | V-7 | SMT `TimedOut` | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(TimedOut)`, written `timed-out` (FSpec FR-331) | incomplete |

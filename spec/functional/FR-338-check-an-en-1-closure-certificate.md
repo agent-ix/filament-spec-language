@@ -33,6 +33,10 @@ admitted violating lasso, recomputing every successor with the core's own code
 `proved`, `Certified` (FR-127); one it rejects settles `inconclusive`,
 `CertificateRejected`.
 
+ADR-029's checked execution and explicitly supplied-certificate checks
+invoke this checker. Ordinary execution uses the native search verdict
+without constructing or retaining a certificate.
+
 ## Use case
 
 A verification operator relies on a model-check proof of an invariant. The

@@ -377,21 +377,16 @@ SMT engines are IR's backend and run through the driver's `prove` (RU-3).
   certificate where it has one, and its accounting.
 - **Terminal records.** Exactly one per requested item (AD-016's
   terminal-disposition rule), with the FR-331 result vocabulary. An item no
-  FSL engine accepts settles `unsupported` with a typed cause. A `proved`
-  settles only after the layer-6 certificate checker for its engine accepts
-  the certificate; a rejected certificate settles `inconclusive` with cause
-  `CertificateRejected` (ADR-026 CF-4). A proof from an engine with no
-  certificate checker in the core settles `proved`, category success,
-  labelled `uncertified` and naming the engine (RU-6). A
-  counterexample settles `refuted` only after `analyze` replays it through
-  layer-6 `replay` and the replay reproduces it (ADR-011 FB-07). Otherwise
-  it settles `inconclusive` with cause `replay_parity` or `replay_refused`,
-  as ADR-013 O-16 states. An evaluation of the claim that is undefined at a
-  state or step, in any engine, settles the item `refuted` with cause
-  `UndefinedEvaluation{where, cause}`, once replay reproduces the undefined
-  value there; the item is category violation, exits 10 and carries no
-  `undefined` label. Budget exhaustion and cancellation settle
-  `incomplete` with the cause kept.
+  FSL engine accepts settles `unsupported` with a typed cause. Default
+  settlement reports the engine's typed verdict and basis. The caller can
+  request evidence and independent checking under OP-2a. In that mode the
+  layer-6 checker must accept a certificate for a `certified` proof, and a
+  rejected certificate settles `inconclusive` with cause
+  `CertificateRejected` (ADR-026 CF-4). Requested counterexample replay must
+  reproduce the finding for a checked refutation. Replay disagreement and
+  refusal settle with the existing typed causes. An undefined claim retains
+  its `UndefinedEvaluation{where, cause}` finding. Budget exhaustion and
+  cancellation settle `incomplete` with the cause kept.
 - **Who settles.** FSL settles the terminal records of its native engines,
   and of third-party plugins (PL-5), in layer 6 `fsl-replay`: the
   certificate check, the replay of a counterexample and the certification. CG
@@ -432,8 +427,8 @@ SMT engines are IR's backend and run through the driver's `prove` (RU-3).
   existing independent-replay requirement.
 - **One certification per proof.** Every `proved` carries exactly one
   certification (ADR-018 PC-1). A native-engine proof is `certified` once
-  its core checker accepts, or `uncertified` when no core checker exists
-  (RU-6). A plugin proof is `trusted` (RU-4). A positive-check Kani `proved`
+  its requested core check accepts. A native proof without this acceptance
+  is `uncertified` (RU-6). A plugin proof is `trusted` (RU-4). A positive-check Kani `proved`
   is `uncertified` with wire basis `bounded-proof`: although its prove path is
   part of the qualified core (CB-2), no independent checker verifies its
   proof. Zero-check, cover-unsatisfied and vacuous Kani outcomes settle as
@@ -441,6 +436,27 @@ SMT engines are IR's backend and run through the driver's `prove` (RU-3).
 - **Inside `prove`.** FSL publishes a provider manifest for each engine. When
   negotiation routes an item to one, the driver calls `analyze` in process as
   that provider, so the two paths produce the same record.
+
+**OP-2a Optional independent checking and evidence.** The ordinary
+`analyze`, `prove`, `monitor`, and `test` requests share one selection for
+independent checking. Absent selection means off. The
+engine constructs, retains, and writes proof evidence only for the checked
+route. Search state and the data needed to decide and report the engine's
+finding remain part of the engine algorithm. The ordinary result explicitly
+reports `not-checked` and carries the engine's typed verdict and basis. Only
+an actual completed independent check can produce the `checked` label.
+Certification and check status are distinct. Checked evidence follows the
+existing family checker and writer rules. A portable evidence export is a
+separate explicit action. Ordinary comparative clocks measure the complete
+external request through its printed result, with no evidence-writing or
+independent-checking interval. Checked runs have separate clocks.
+Constructing the original concrete counterexample remains part of reporting
+a finding. A separate semantic replay for cross-checking runs only on
+request.
+
+Value-size bounds, search bounds, the deadline and cancellation govern each
+route. Faster routes preserve values, errors, verdicts, findings, and canonical
+order where the result is ordered. Step counts, where available, are diagnostic.
 
 **OP-3 Offline `monitor`.** It applies the layer-5 trace evaluator to a
 trace the caller supplies. It is the same semantics replay uses (ADR-014
@@ -866,10 +882,10 @@ package means. Engines may search or sample through any selected backend
 checkers and counterexample replay evaluate only through S6a (FR-1055,
 ADR-011 FB-07). Backend selection changes no certification: an accepted
 core certificate retains Certified, and a first-party proof without a
-checker retains Uncertified under ADR-018 PC-1. Statistical EN-4 means
-ADR-024 ST-1: it interpreter-rechecks FR-1055's seeded sample subset and a
-difference is Fault, never a measured result. AOT and JIT are faster ways
-to get the same result.
+checker retains Uncertified under ADR-018 PC-1. When independent checking is
+requested for statistical EN-4, its interpreter rechecks FR-1055's seeded
+sample subset and any difference settles `Fault`. AOT and JIT are faster
+ways to get the same result.
 
 **EB-4 JIT semantics.** A JIT run returns the same semantic `Evaluation` as
 the interpreter for the same package, entry, arguments, environment and

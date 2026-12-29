@@ -274,6 +274,14 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        self.item_with_evidence_mode(index, fsl_foundation::evidence::EvidenceMode::Off)
+    }
+
+    pub(crate) fn item_with_evidence_mode(
+        self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
         let subject = self;
         let output_claim = claim.clone();
@@ -358,6 +366,7 @@ impl<'a> ClauseSubject<'a> {
                     index,
                     ModelItem {
                         clocks: subject.settlement_clocks(),
+                        evidence_mode,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -1795,6 +1804,14 @@ impl<'a> PackageClauseSubject<'a> {
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        self.item_with_evidence_mode(index, fsl_foundation::evidence::EvidenceMode::Off)
+    }
+
+    pub(crate) fn item_with_evidence_mode(
+        self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
         AnalyzeItem::new_with_observed_work(
@@ -1879,6 +1896,7 @@ impl<'a> PackageClauseSubject<'a> {
                     index,
                     ModelItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        evidence_mode,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -2579,6 +2597,7 @@ impl<'a> PackageProtocolWork<'a> {
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
+                        evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                         certificate,
                         engines: self.limits.engines,
                         value: self.limits.value,

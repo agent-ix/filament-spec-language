@@ -685,6 +685,7 @@ pub fn analyze(
             limits,
             cancel,
             certification: request.certification,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
             source_read: None,
             source_catalog: None,
             checkpoint: &|_| None,
@@ -800,6 +801,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         limits,
         cancel,
         certification,
+        evidence_mode,
         source_read,
         source_catalog,
         checkpoint,
@@ -1040,6 +1042,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 binding,
                 provision,
                 negotiated: item,
+                evidence_mode,
             };
             work(evidence, engines, limits, shared, cancel)
         })
@@ -1219,6 +1222,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    pub(crate) evidence_mode: fsl_foundation::evidence::EvidenceMode,
     pub(crate) checkpoint: super::ItemCheckpoint<'a>,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
@@ -1690,6 +1694,7 @@ struct WorkEvidence<'a> {
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,
     negotiated: &'a NegotiatedItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 }
 
 #[implements("FSpec-FR-348-AC-3")]
@@ -1715,6 +1720,7 @@ fn work<'a>(
         binding,
         provision,
         negotiated,
+        evidence_mode,
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
     let root = limits.route_root(cancel);
@@ -2021,6 +2027,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                        evidence_mode,
                     &exec,
                 ) {
                     Ok(Some(item)) => item,
@@ -2111,7 +2118,9 @@ fn work<'a>(
                         .unwrap_or_else(absent)
                     } else {
                         match form.checked_copy(exec.bounds(), exec.builder()) {
-                            Ok(form) => subject.configured(form).item(item.request_index),
+                            Ok(form) => subject
+                                .configured(form)
+                                .item_with_evidence_mode(item.request_index, evidence_mode),
                             Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
                         }
                     }
@@ -2305,6 +2314,7 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
+                evidence_mode,
                 &exec,
             ) {
                 Ok(Some(item)) => item,
@@ -3160,6 +3170,7 @@ mod tests {
                         binding: &binding,
                         provision: &sources,
                         negotiated: &negotiated,
+                        evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                     },
                     &engines,
                     &limits,

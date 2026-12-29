@@ -116,10 +116,20 @@ pub(super) fn deadlock_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+    let Some(mut item) = deadlock_model_item(
+        analysis,
+        binding,
+        limits,
+        provision,
+        claim,
+        form,
+        evidence_mode,
+        exec,
+    )? else {
         return Ok(None);
     };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
@@ -142,6 +152,7 @@ pub fn deadlock_model_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     form: &TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     exec: &EvalContext<'_>,
 ) -> Result<Option<ModelItem<'a>>, Stop> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -217,6 +228,7 @@ pub fn deadlock_model_item<'a>(
     );
     Ok(Some(ModelItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        evidence_mode,
         request,
         stutter_closure: false,
         certificate,
@@ -359,6 +371,7 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
         };
         ModelItem {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
             request,
             stutter_closure: false,
             certificate,

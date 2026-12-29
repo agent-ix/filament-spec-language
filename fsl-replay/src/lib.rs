@@ -1266,7 +1266,7 @@ pub use model_check::finite_hyper_replay::{
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{replay_model_graph_from_package, GraphReplayControls};
 pub use model_check::graph_settle::{
-    settle_state_graph, GraphReplayData, GraphSettlementRequest, StateGraphMethod,
+    settle_state_graph, settle_state_graph_unchecked, GraphReplayData, GraphSettlementRequest, StateGraphMethod,
     StateGraphRecord, StateGraphSettlementContext,
 };
 pub use model_check::hyper_counterexample::{
@@ -1358,6 +1358,7 @@ pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_global_conformance,
     settle_model_check, settle_model_check_observing, settle_model_check_over_stutter_closure,
+    settle_model_check_unchecked,
     settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
     smt_query_digest, try_map_model_diagnostics, GlobalConformanceRequest,

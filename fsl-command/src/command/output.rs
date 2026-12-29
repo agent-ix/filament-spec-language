@@ -293,6 +293,18 @@ impl NativeResult {
     pub fn as_value(&self) -> &Value {
         self.0.value()
     }
+
+    pub(super) fn into_value(mut self) -> Value {
+        match &mut self.0 {
+            NativeResultDocument::Ordinary(value) | NativeResultDocument::Bounded { value, .. } => {
+                std::mem::take(value)
+            }
+            NativeResultDocument::Original(document) => match std::rc::Rc::get_mut(document) {
+                Some(document) => std::mem::take(&mut document.value),
+                None => document.value().clone(),
+            },
+        }
+    }
 }
 
 impl std::fmt::Display for NativeResult {

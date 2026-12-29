@@ -434,6 +434,7 @@ fn settle_admitted_call(
     let subject = SubjectSelection::default_over(&documents);
     fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             package: &bare,
             package_bytes: read.canonical_bytes(),
             supply: fsl_replay::HandoffSupply {
@@ -580,6 +581,7 @@ fn settle_source_call(
     let root = limits.route_root(settle.cancel);
     let mut owner = root.exec();
     let run = AnalyzeRun {
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         source_observation: None,
         selections: &[],
         package,

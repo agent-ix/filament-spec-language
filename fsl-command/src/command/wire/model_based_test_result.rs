@@ -47,6 +47,14 @@ pub struct ModelBasedTestDocument {
     pub model_based_test: ModelBasedTestResultRecord,
 }
 
+/// Whether the command independently checked optional evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckingStatus {
+    /// This model-test route does not expose an independent evidence checker.
+    NotChecked,
+}
+
 /// A bounded result-document projection failure. Kernel Stops stay typed
 /// across the wire boundary; JSON encoding failures remain distinct.
 #[derive(Debug, thiserror::Error)]
@@ -76,7 +84,8 @@ impl ModelBasedTestDocument {
         root.insert("format".to_owned(), json(&self.format)?);
         root.insert(
             "model_based_test".to_owned(),
-            self.model_based_test.to_json_bounded(bounds, output, storage)?,
+            self.model_based_test
+                .to_json_bounded(bounds, output, storage)?,
         );
         Ok(serde_json::Value::Object(root))
     }
@@ -102,8 +111,12 @@ impl ModelBasedTestResultRecord {
         );
         body.insert("profile".to_owned(), json(&record.profile)?);
         body.insert("result".to_owned(), json(&record.result)?);
+        body.insert("checking".to_owned(), json(&record.checking)?);
         if let Some(cause) = &record.cause {
-            body.insert("cause".to_owned(), cause_json(cause, bounds, output, storage)?);
+            body.insert(
+                "cause".to_owned(),
+                cause_json(cause, bounds, output, storage)?,
+            );
         }
         if let Some(diagnostic) = &record.diagnostic {
             body.insert("diagnostic".to_owned(), json(diagnostic)?);
@@ -925,8 +938,7 @@ impl<'de> Deserialize<'de> for Counterexample {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::{Error as _, IntoDeserializer as _};
         let value = serde_json::Value::deserialize(deserializer)?;
-        if value.get("type").and_then(serde_json::Value::as_str)
-            == Some("contract-counterexample")
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("contract-counterexample")
         {
             let wire: ContractCounterexampleWire =
                 serde_json::from_value(value).map_err(D::Error::custom)?;
@@ -987,7 +999,9 @@ fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Wir
     read_wire_node(&value).map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
 }
 
-fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
+fn document_locus<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<DocumentLocus, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Wire {
@@ -1030,6 +1044,8 @@ pub struct ModelBasedTestResultRecord {
     pub profile: Profile,
     /// The FR-331 result value.
     pub result: ModelBasedTestEvidence,
+    /// Whether the retained finding was independently checked.
+    pub checking: CheckingStatus,
     /// The settlement cause, by result.
     #[serde(
         default,
@@ -1189,8 +1205,9 @@ impl PresenceError {
 
 impl ModelBasedTestResultRecord {
     /// FSpec FR-190 "Result record" presence rules that span members: the
-    /// state-model members come together, `counterexample` and `retained`
-    /// come with `refuted`, and `cause` and `diagnostic` follow the result.
+    /// state-model members come together, `retained` comes with `refuted`,
+    /// and `cause` and `diagnostic` follow the result. A concrete
+    /// `counterexample` may be omitted while `checking` is `not-checked`.
     /// The refusal names the member.
     fn check_presence(&self) -> Result<(), PresenceError> {
         let state_model = self.limits.max_trace_length.is_some();
@@ -1229,8 +1246,10 @@ impl ModelBasedTestResultRecord {
             return Err(PresenceError::NullTogether);
         }
         let refuted = self.result == ModelBasedTestEvidence::Refuted;
-        present("counterexample", self.counterexample.is_some(), refuted)?;
         present("retained", self.retained.is_some(), refuted)?;
+        if !refuted {
+            present("counterexample", self.counterexample.is_some(), false)?;
+        }
         if let Some(counterexample) = &self.counterexample {
             let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
             if over_a_model != state_model {

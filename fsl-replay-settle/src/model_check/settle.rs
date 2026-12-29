@@ -413,16 +413,22 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
     }
 }
 
-/// The record of `value`. A `refuted` value comes only from a record whose
-/// counterexample the replay reproduced; the callers hold that gate.
+/// The record of `value`. The callers retain the native finding or enforce
+/// the independently reproduced counterexample gate for a refutation.
 #[implements("FR-289-AC-3")]
-fn record_of_value(
+fn record_of_value<T: SubjectTransition>(
     request_index: RequestIndex,
     backend: BackendId,
     value: TerminalValue,
+    finding: Option<&TemporalCounterexample<T>>,
 ) -> TerminalRecord {
     if matches!(value.native_value(), TerminalValue::Refuted) {
-        crate::settling::checked_record_value(request_index, backend, value)
+        match finding {
+            Some(finding) => crate::settling::engine_finding_record_value(
+                request_index, backend, finding, value,
+            ),
+            None => crate::settling::checked_record_value(request_index, backend, value),
+        }
     } else {
         settled_record(request_index, backend, value, SettledEvidence::default())
     }
@@ -503,6 +509,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
         depth,
         limits,
         counterexample,
+        finding,
         hints,
         warnings,
         load_buffering_diagnostics,
@@ -534,7 +541,8 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
             exploration,
             checker,
             transfer_context,
-        )),
+        )
+        .with_finding(finding)),
         Err((load_buffering_diagnostics, original)) => Err((
             model_record_from_parts(
                 retained_metadata,
@@ -557,7 +565,8 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
                 exploration,
                 checker,
                 transfer_context,
-            ),
+            )
+            .with_finding(finding),
             original,
         )),
     }
@@ -616,8 +625,9 @@ pub fn cancelled_model_terminal<T: SubjectTransition>(
 /// existing owned projection.
 ///
 /// # Errors
-/// Returns the original record and typed failure if its refuted value
-/// lacks reproduced evidence or the request owner refuses shared storage.
+/// Returns the original record and typed failure if its refuted value lacks
+/// both a reproduced counterexample and a native unchecked finding, or the
+/// request owner refuses shared storage.
 #[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
 #[allow(
     clippy::result_large_err,
@@ -636,6 +646,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 ) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>> {
     if matches!(record.value.native_value(), TerminalValue::Refuted)
         && record.counterexample.is_none()
+        && record.finding.is_none()
     {
         return Err(ModelCheckTerminalRetentionError::Terminal {
             original: record,
@@ -657,6 +668,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
         depth,
         limits,
         counterexample,
+        finding,
         hints,
         warnings,
         load_buffering_diagnostics,
@@ -692,14 +704,15 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
                         exploration,
                         checker,
                         transfer_context,
-                    ),
+                    )
+                    .with_finding(finding),
                     failure,
                 });
             }
         };
     let diagnostic_link = diagnostic_link(load_buffering_diagnostics.as_ref());
 
-    let terminal = record_of_value(request_index, backend, terminal_value);
+    let terminal = record_of_value(request_index, backend, terminal_value, finding.as_deref());
     let terminal = crate::settling::retain_transfer_context(terminal, transfer_context.clone());
     let terminal = record_provenance(
         terminal,
@@ -733,7 +746,8 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
             exploration,
             checker,
             transfer_context,
-        ),
+        )
+        .with_finding(finding),
     ))
 }
 
@@ -745,8 +759,8 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 /// # Errors
 ///
 /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-/// `refuted` value with no counterexample: the settlement keeps one only
-/// when replay reproduced it.
+/// `refuted` value with neither a reproduced counterexample nor a native
+/// unchecked finding.
 #[implements("FR-226-AC-6")]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
 #[implements("FR-1030-AC-13")]
@@ -761,14 +775,18 @@ pub fn model_terminal<T: SubjectTransition>(
         value,
         transfer_context,
         counterexample,
+        finding,
         load_buffering_diagnostics,
         warnings,
         ..
     } = record;
-    if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
+    if matches!(value.native_value(), TerminalValue::Refuted)
+        && counterexample.is_none()
+        && finding.is_none()
+    {
         return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
     }
-    let terminal = record_of_value(request_index, backend, value);
+    let terminal = record_of_value(request_index, backend, value, finding.as_deref());
     let terminal = attach_warnings(warnings, terminal);
     let terminal = crate::settling::retain_transfer_context(terminal, transfer_context);
     Ok(record_provenance(
@@ -803,7 +821,7 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
         }
     };
     record.value = record_value;
-    let terminal = record_of_value(request_index, backend, terminal_value);
+    let terminal = record_of_value(request_index, backend, terminal_value, record.finding());
     let terminal =
         crate::settling::retain_transfer_context(terminal, record.transfer_context.clone());
     Ok(record_provenance(
@@ -842,6 +860,40 @@ pub fn settle_model_check(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_observing(outcome, request, output_owner, ctx, None)
+}
+
+/// Settle an ordinary EN-1 run without preparing a certificate subject or
+/// opening a replay route. The producer supplies the concrete finding for
+/// a refutation and skips proof evidence construction.
+///
+/// # Errors
+/// Preserves typed native settlement failures and refuses checked-route
+/// outcomes that would require a verifier.
+#[implements("FR-127-AC-1")]
+pub fn settle_model_check_unchecked(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    let unexpected_check = || {
+        ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "model-check",
+            "unchecked-settlement-has-no-verifier",
+        ))
+    };
+    settle(
+        outcome,
+        limits,
+        output_owner,
+        ctx,
+        |_, _, _| {
+            Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                unexpected_check(),
+            )))
+        },
+        |_, _, _| Err(unexpected_check()),
+    )
 }
 
 /// Settle a model-check outcome while observing actual independent checker calls.
@@ -967,9 +1019,14 @@ fn settle_model_check_product(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
-    let transfer_storage = match reserve_temporal_transfer_context(certificate, ctx) {
-        Ok(storage) => storage,
-        Err(failure) => return Err(Box::new((outcome, failure))),
+    let transfer_storage = match &outcome {
+        ModelCheckOutcome::HoldsUnchecked { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
+            None
+        }
+        _ => match reserve_temporal_transfer_context(certificate, ctx) {
+            Ok(storage) => storage,
+            Err(failure) => return Err(Box::new((outcome, failure))),
+        },
     };
     let mut settled = settle_with_source(
         outcome,
@@ -1432,7 +1489,12 @@ pub fn settle_model_check_over_stutter_closure(
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     let limits = request.limits;
     let certificate = request.certificate;
-    let transfer_storage = reserve_temporal_transfer_context(certificate, ctx)?;
+    let transfer_storage = match &outcome {
+        ModelCheckOutcome::HoldsUnchecked { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
+            None
+        }
+        _ => reserve_temporal_transfer_context(certificate, ctx)?,
+    };
     let mut record = settle(
         outcome,
         limits,
@@ -1816,6 +1878,7 @@ fn settle_protocol_check_product(
                 // without the warnings it owes.
                 let failed = row_failed();
                 product.clear_counterexample();
+                product.record.finding = None;
                 product.record.value = failed.value;
                 product.record.label = failed.label;
                 product.record.basis = failed.basis;
@@ -1978,6 +2041,11 @@ fn settle_with_source<T: SubjectTransition>(
     let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
         Ok(match &outcome {
             ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner, ctx)?,
+            ModelCheckOutcome::HoldsUnchecked { .. } => row_proof(
+                ProofBasis::Exhaustive,
+                Certification::Uncertified,
+                SettlementBasis::ClosedScope,
+            ),
             ModelCheckOutcome::Incomplete { cause, .. } => copied_incomplete_row(cause),
             // ADR-021 RV-1: a reduced proof is its own technique, and a
             // constraint-only proof explored the subject without a certificate.
@@ -2072,6 +2140,9 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
                 row_inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
             }
+            ModelCheckOutcome::ViolatedUnchecked { .. } => {
+                row_refuted(SettlementBasis::EngineFinding)
+            }
             ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
                 unreachable!("stopped outcomes are moved above")
             }
@@ -2157,6 +2228,10 @@ fn settle_with_source<T: SubjectTransition>(
             counterexample,
             stats,
         },
+        ModelCheckOutcome::ViolatedUnchecked { counterexample, .. } => {
+            record.finding = Some(counterexample);
+            RetainedModelCheckSource::Unavailable
+        }
         _ => RetainedModelCheckSource::Unavailable,
     };
     Ok(SettlementProduct { record, source })
@@ -3127,6 +3202,67 @@ mod retained_terminal_tests {
     use fsl_replay_base::result::terminal_data::ExactRational;
     use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-1")]
+    fn unchecked_outcomes_settle_without_a_checker_or_replay() {
+        use fsl_replay_base::model_check::counterexample::CounterexampleKind;
+
+        let bounds = fixture_bounds();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            bounds,
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let mut settle_unchecked = |outcome: ModelCheckOutcome<ModelTransition>| {
+            settle(
+                outcome,
+                &ModelCheckLimits::default(),
+                &mut unlimited_test_output_owner(),
+                &mut context,
+                |_, _, _| panic!("unchecked settlement does not call the checker"),
+                |_, _, _| panic!("unchecked settlement does not call replay"),
+            )
+            .expect("unchecked settlement")
+        };
+        let proved = settle_unchecked(ModelCheckOutcome::HoldsUnchecked {
+            stats: RunStats::default(),
+        });
+        assert!(matches!(
+            proved.value().native_value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            }
+        ));
+        assert!(!proved.evidence_checked());
+
+        let refuted = settle_unchecked(ModelCheckOutcome::ViolatedUnchecked {
+            counterexample: Box::new(TemporalCounterexample {
+                initial_state: 0,
+                prefix: Vec::new(),
+                fairness: Vec::new(),
+                kind: CounterexampleKind::Deadlock,
+                over_binding: None,
+                lasso: None,
+                blocked: Vec::new(),
+                refinement: None,
+                final_delay: None,
+                closure_stutters: Vec::new(),
+            }),
+            stats: RunStats::default(),
+        });
+        assert_eq!(refuted.basis(), SettlementBasis::EngineFinding);
+        assert_eq!(refuted.finding().unwrap().kind, CounterexampleKind::Deadlock);
+        assert!(refuted.counterexample().is_none());
+        assert!(!refuted.evidence_checked());
+        let terminal = model_terminal(refuted, RequestIndex::new(0), BackendId::new("en-1"))
+            .expect("the native finding may settle its refutation");
+        assert!(matches!(terminal.value().native_value(), TerminalValue::Refuted));
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]

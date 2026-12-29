@@ -68,6 +68,17 @@ One `filament-outcome/1` document and its FR-285 exit code.
 
 ### Document members
 
+Each completed item reports in `checking` whether its result was
+independently checked.
+The label is `checked` when the route completed its independent check and
+`not-checked` when no check completed. The label describes work actually
+performed and is separate from the checker verdict and proof certification.
+An ordinary unchecked proof retains its semantic basis and is uncertified.
+An ordinary run emits no independent evidence artifacts or checking receipts.
+An ordinary native search refutation retains its concrete counterexample
+with its original binding and the `not-checked` label. It carries a replay
+receipt only when replay independently reproduced the counterexample.
+
 The document carries FR-286's members (`format`, `operation`, `last_stage`,
 `category`, `items`, `diagnostics`, `artifacts`, `result` `null`) and one
 analyze member:
@@ -754,6 +765,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-50 | Native result accounting exposes the exact alternate tool name and version when the selected linked SMT item starts a Z3 query. A checked proof, a disagreement, caller cancellation, caller deadline and backend expiry retain it when the alternate query started. A pre-launch refusal omits it. An otherwise supported stored result reads back with the same typed observation through the freshly admitted linked route with both executables unavailable, with the original basis, certification and primary evidence checks intact. Omitted older values remain absent. A null, positional array, extra or missing member, empty version, another tool, wrong request, process provider, or disposition attribution refuses. An invalid required primary certificate still refuses with the member present. | Test |
 | FR-621-AC-51 | Rational and exact Decimal authored induction select `authored-induction-smt/2` and bind the distinct SHA-256 identities of both original handoff sidecars. Matching scope and query bytes reach the existing checker in live settlement and offline readback. Unknown versions, integer evidence carried as `/2`, exact evidence carried as `/1`, and extra, duplicate or missing scope members refuse. Omitting either supplied sidecar, swapping the pair, or replacing either file with different bytes refuses before proof credit, including when replacement bytes decode to equivalent rows. A mismatched carried query refuses, and a paired proof with an unchecked command retains `Unverifiable`. Only two independently verified parts can authorize certification. One-below cumulative proof byte or edge limits and original sidecar-admission exhaustion retain their typed stop. The integer `/1` round-trip retains its byte encoding. | Test |
 | FR-621-AC-52 | When `emit.use_location_storage` denies the first source declaration node-text reservation while an item's held graph is being emitted, that item settles as a disposition with the original `stage_limit_exceeded` catalog/detail and an incomplete `stopped` cause carrying the full FR-286 stop plus `producer_locus: {type: "source_declaration", index: "0"}` for the first fact. The record carries `producer_stop: "source-use"`; on the 64-bit fixture, storage bound 63 refuses the first 64-byte render reservation with `needed` 64, and the record preserves the disposition settlement owner. The reader validates the producer identity, stop, locus kind and catalog as one typed pair: only `emit.use_location_storage` admits `source_declaration` or `composite_alias`, while `emit.use_location_steps` admits neither. It rejects the locus attached to `limit-reached` or an unrelated stop. Legacy source-use records without `producer_stop` are recognized only by the typed source-use setting and catalog fields, not the diagnostic reason string; a recognized legacy disposition with a missing cause is rejected. Producer-locus wire also admits `composite_alias` for a failed retained composite-alias declaration in its input order; it never labels that position as a root model alias. | Inspection; Readback |
+| FR-621-AC-55 | With evidence omitted, an exhaustive native proof keeps its verdict and Exhaustive basis, reports `not-checked`, is uncertified and carries no certificate, checking receipt or evidence artifact. An otherwise identical opt-in run reports `checked` after its checker completes and retains the original certification and evidence. An unavailable or interrupted check cannot earn the `checked` label merely because the caller requested it. | Test |
 
 ## Dependencies
 

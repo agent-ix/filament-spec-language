@@ -122,6 +122,8 @@ pub struct ModelItem<'a> {
     /// Whether this temporal liveness item is checked over the abstract
     /// subject's stutter closure (FR-380).
     pub stutter_closure: bool,
+    /// The request's evidence policy for this native EN-1 execution.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The closure checker's request over the same subject and item.
     pub certificate: CertificateRequest<'a>,
     /// Replays the run's counterexample.
@@ -302,6 +304,7 @@ fn settle_model_item_inner(
         clocks,
         request,
         stutter_closure,
+        evidence_mode,
         certificate,
         replay,
         engines,
@@ -332,6 +335,7 @@ fn settle_model_item_inner(
         check_model_retaining_system_with_accounting(
             request,
             stutter_closure,
+            evidence_mode,
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
@@ -342,6 +346,7 @@ fn settle_model_item_inner(
         check_model_with_stutter_closure_with_accounting(
             request,
             stutter_closure,
+            evidence_mode,
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
@@ -353,18 +358,32 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let settlement = fsl_replay::ModelSettlementRequest {
-                    clocks,
-                    reading: None,
-                    certificate: &certificate,
-                    limits: &limits,
-                    replay,
-                };
-                let record = if stutter_closure {
+                let record = if !evidence_mode.is_checked() {
+                    fsl_replay::settle_model_check_unchecked(
+                        outcome,
+                        &limits,
+                        owner,
+                        &mut exec,
+                    )
+                } else if stutter_closure {
+                    let settlement = fsl_replay::ModelSettlementRequest {
+                        clocks,
+                        reading: None,
+                        certificate: &certificate,
+                        limits: &limits,
+                        replay,
+                    };
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome, settlement, owner, &mut exec,
                     )
                 } else {
+                    let settlement = fsl_replay::ModelSettlementRequest {
+                        clocks,
+                        reading: None,
+                        certificate: &certificate,
+                        limits: &limits,
+                        replay,
+                    };
                     let observe = |elapsed| {
                         if let Some(observe) = phases {
                             observe(super::AnalyzePhaseObservation {
@@ -466,6 +485,8 @@ pub struct ProtocolItem<'a> {
     pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run over the protocol subject.
     pub request: ProtocolCheckRequest<'a>,
+    /// The request's evidence policy for this native EN-1 execution.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The protocol closure checker's request over the same subject and
     /// item.
     pub certificate: ProtocolCertificateRequest<'a>,
@@ -552,6 +573,7 @@ pub(super) fn settle_protocol_item(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let evidence_mode = item.evidence_mode;
     let spill = item.request.spill_memory_ceiling_bytes;
     let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
         item.request
@@ -581,8 +603,9 @@ pub(super) fn settle_protocol_item(
         finish: Some(finish),
         owner,
     };
-    let report = check_protocol_finalizing_with_accounting(
+    let report = fsl_engine_explicit::model_check::check_protocol_finalizing_with_evidence(
         request,
+        evidence_mode,
         constraint,
         reductions,
         &retained,
@@ -713,6 +736,7 @@ where
         replay,
         engines,
         value: _,
+        evidence_mode: _,
     } = item;
     let retained = engines.item_budget(cancel);
     let limits = request.limits;
@@ -901,6 +925,7 @@ pub(crate) fn settle_protocol_item_retaining_native_with<T>(
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let evidence_mode = item.evidence_mode;
     let ProtocolSettlementInputs {
         constraint,
         reductions,
@@ -952,8 +977,9 @@ where
         accounting_handed_off: false,
         transform,
     };
-    let mut record = check_protocol_finalizing_with_accounting(
+    let mut record = fsl_engine_explicit::model_check::check_protocol_finalizing_with_evidence(
         request,
+        evidence_mode,
         constraint,
         reductions,
         &retained,

@@ -24,20 +24,123 @@ fn analyze(name: &str, exit: u8) -> Value {
         stage.path().join("counter.json"),
     )
     .unwrap();
-    let result = command::analyze(&stage.path().join(request), &mut Fr290, &Cancel::new())
+    let request_path = stage.path().join(request);
+    let checked = matches!(name, "proved" | "refuted");
+    if checked {
+        let mut document: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
+        document["request"]["evidence"] = json!("checked");
+        fs::write(&request_path, serde_json::to_vec(&document).unwrap()).unwrap();
+    }
+    let result = command::analyze(&request_path, &mut Fr290, &Cancel::new())
         .expect("admitted temporal item");
     assert_eq!(result.exit_code, exit, "{name}");
     let bytes = result.value.to_bytes().expect("native outcome bytes");
+    let mut expected: Value =
+        serde_json::from_slice(&fs::read(cases.join(format!("{name}.out"))).unwrap()).unwrap();
+    expected["items"][0]["checking"] = if checked { json!("checked") } else { json!("not-checked") };
     // Canonical command-library bytes, without the CLI line terminator.
     assert_eq!(
-        std::str::from_utf8(&bytes).unwrap(),
-        fs::read_to_string(cases.join(format!("{name}.out"))).unwrap(),
+        bytes,
+        fsl_foundation::canonical_json::encode(&expected).unwrap(),
         "{name}"
     );
     fsl_replay::read_outcome_document(&bytes).expect("strict native outcome read");
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(output["items"].as_array().unwrap().len(), 1);
     output["items"][0].clone()
+}
+
+#[test]
+#[trace("FR-620-AC-25", "FR-621-AC-55")]
+fn ordinary_analyze_skips_independent_checking_until_requested() {
+    use command::{AnalyzePhase, CommandLimits, RunLimits};
+    use fsl_analyze::provider::ProviderOptions;
+    use std::cell::Cell;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let cases = fixtures.join("route_temp025");
+    let stage = tempfile::tempdir().unwrap();
+    for file in ["workflow.fsl", "start.json"] {
+        fs::copy(cases.join(file), stage.path().join(file)).unwrap();
+    }
+    fs::copy(
+        fixtures.join("cli-contract/counter.semantic-ir.json"),
+        stage.path().join("counter.json"),
+    )
+    .unwrap();
+    let request_path = stage.path().join("analyze.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(cases.join("proved.json")).unwrap())
+        .unwrap();
+
+    for (checking, certification) in [("not-checked", "uncertified"), ("checked", "certified")] {
+        let checked = checking == "checked";
+        if checked {
+            request["request"]["evidence"] = json!("checked");
+        }
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let observed_checking = Cell::new(false);
+        let observe = |event: command::AnalyzePhaseObservation| {
+            if event.phase == AnalyzePhase::IndependentChecking {
+                observed_checking.set(true);
+            }
+        };
+        let result = command::with_analyze_execution_observing_phases(
+            &request_path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            &observe,
+            |execution| execution.execute_observing_native_and_phases(&mut |_| {}, &observe),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(observed_checking.get(), checked);
+        let output = result.value.as_value();
+        let item = &output["items"][0];
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], certification, "{item}");
+        assert_eq!(item["checking"], checking, "{item}");
+        assert_eq!(item.get("certificate").is_some(), checked, "{item}");
+        assert_eq!(output["artifacts"], json!([]));
+    }
+
+    request["request"]["evidence"] = Value::Null;
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let refused = command::analyze(&request_path, &mut Fr290, &Cancel::new());
+    assert!(refused.is_err());
+
+    let mut request: Value =
+        serde_json::from_slice(&fs::read(cases.join("refuted.json")).unwrap()).unwrap();
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let refuted = command::analyze(&request_path, &mut Fr290, &Cancel::new()).unwrap();
+    assert_eq!(refuted.exit_code, 10);
+    let output = refuted.value.as_value();
+    let item = &output["items"][0];
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert_eq!(item["counterexample"]["kind"], "formula", "{item}");
+    assert!(item.get("replay").is_none());
+
+    request["format"] = json!("native-prove/1");
+    let members = request["request"].as_object_mut().unwrap();
+    members.remove("engine_set");
+    members.insert("items".to_owned(), json!([{"claim": "Bounded"}]));
+    for (checking, certification) in [("not-checked", "uncertified"), ("checked", "certified")] {
+        if checking == "checked" {
+            request["request"]["evidence"] = json!("checked");
+        }
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let proved = command::prove(&request_path, &mut Fr290, &Cancel::new()).unwrap();
+        assert_eq!(proved.exit_code, 0);
+        let item = &proved.outcome.items()[0];
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], certification, "{item}");
+        assert_eq!(item["checking"], checking, "{item}");
+    }
 }
 
 #[test]
