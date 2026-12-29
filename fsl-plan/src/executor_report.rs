@@ -47,6 +47,7 @@ pub trait ExecutorObserver {
     fn attribute_read(
         &mut self,
         location: &ExpressionLocation,
+        operand: &ExpressionLocation,
         receiver: &ObjectReference,
         field: &FieldRef,
         value: &Value,

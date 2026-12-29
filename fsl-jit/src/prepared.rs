@@ -47,6 +47,8 @@ struct JitClauseObserver<'p> {
     package: &'p CheckedPackage,
     observation: ObservationIdentity,
     claim_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    call_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     call_stack: Vec<ExpressionLocation>,
@@ -56,6 +58,8 @@ struct JitClauseObserver<'p> {
 
 struct ClauseLocations {
     claim: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    calls: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
 }
 
 impl ClauseLocations {
@@ -64,6 +68,17 @@ impl ClauseLocations {
         clause: &filament_checked::model::state_clause::CheckedStateClause,
     ) -> Self {
         let graph = package.checker_record().checked();
+        let mut calls = std::collections::BTreeSet::new();
+        let mut receiver_operands = std::collections::BTreeSet::new();
+        let mut pending = vec![clause.body().root()];
+        while let Some(node) = pending.pop() {
+            calls.insert(node.location().clone());
+            if matches!(node.kind(), filament_checked::node::NodeKind::Local(slot) if slot.index() == 0)
+            {
+                receiver_operands.insert(node.location().clone());
+            }
+            pending.extend(node.children());
+        }
         let mut claim = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
@@ -80,6 +95,8 @@ impl ClauseLocations {
         }
         Self {
             claim: Arc::new(claim),
+            calls: Arc::new(calls),
+            receiver_operands: Arc::new(receiver_operands),
         }
     }
 }
@@ -96,6 +113,8 @@ impl JitClauseObserver<'_> {
             package,
             observation,
             claim_locations: locations.claim.clone(),
+            call_locations: locations.calls.clone(),
+            receiver_operands: locations.receiver_operands.clone(),
             receiver,
             context_invocation,
             call_stack: Vec::new(),
@@ -154,7 +173,7 @@ fn copy_runtime_path(
 
 impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     fn call_enter(&mut self, location: &ExpressionLocation) -> Result<(), filament_exact::Stop> {
-        if self.visible_claim_event(location) {
+        if self.call_locations.contains(location) {
             self.call_stack.push(location.clone());
         }
         Ok(())
@@ -214,21 +233,37 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     fn attribute_read(
         &mut self,
         location: &ExpressionLocation,
+        operand: &ExpressionLocation,
         receiver: &filament_exact::ObjectReference,
         field: &filament_semantic_value::declaration::FieldRef,
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let path = match &self.context_invocation {
-            Some(invocation) if receiver == &self.receiver => RuntimeValuePath {
-                observation: self.observation.clone(),
-                subject: ValuePathSubject::Invocation {
-                    invocation: invocation.clone(),
-                    binding: InvocationBinding::Receiver,
-                },
-                steps: vec![ValuePathStep::Field(field.name.to_owned())],
-            },
-            _ => RuntimeValuePath {
+        let path = match self.source_paths.get(operand) {
+            Some(path) => {
+                let mut path = copy_runtime_path(path, exec)?;
+                let step = if matches!(path.subject, ValuePathSubject::Invocation { .. }) {
+                    ValuePathStep::Field(field.name.to_owned())
+                } else {
+                    ValuePathStep::Member(field.name.to_owned())
+                };
+                path.steps.push(step);
+                path
+            }
+            None if self.context_invocation.is_some()
+                && receiver == &self.receiver
+                && self.receiver_operands.contains(operand) =>
+            {
+                RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Invocation {
+                        invocation: self.context_invocation.clone().expect("checked above"),
+                        binding: InvocationBinding::Receiver,
+                    },
+                    steps: vec![ValuePathStep::Field(field.name.to_owned())],
+                }
+            }
+            None => RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Object(receiver.clone()),
                 steps: vec![ValuePathStep::Member(field.name.to_owned())],
@@ -284,23 +319,23 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let Some(source) = source_location else {
             return Ok(());
         };
-        let (Some(source_occurrence), Some(quantifier)) =
-            (self.occurrence(source), self.occurrence(location))
-        else {
+        let Some(quantifier) = self.occurrence(location) else {
             return Ok(());
         };
+        let source_occurrence = self.occurrence(source);
         let index = u64::try_from(index).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,
             })
         })?;
-        let mut value_path = match self.source_paths.get(source) {
-            Some(path) => copy_runtime_path(path, exec)?,
-            None => RuntimeValuePath {
+        let mut value_path = match (self.source_paths.get(source), source_occurrence) {
+            (Some(path), _) => copy_runtime_path(path, exec)?,
+            (None, Some(source_occurrence)) => RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Built(source_occurrence),
                 steps: Vec::new(),
             },
+            (None, None) => return Ok(()),
         };
         if matches!(value_path.subject, ValuePathSubject::Built(_)) {
             value_path.steps.push(ValuePathStep::Index(index));
@@ -911,12 +946,17 @@ impl PreparedEntries for PreparedJit<'_> {
             subject,
             steps: Vec::new(),
         });
-        let context_invocation = input.invocation.as_ref().map(|invocation| {
-            InvocationIdentity::Observation(ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
-            })
-        });
+        let context_invocation =
+            if input.self_kind == fsl_semantics::model::observation::SelfKind::Context {
+                input.invocation.as_ref().map(|invocation| {
+                    InvocationIdentity::Observation(ObservationIdentity {
+                        authority: invocation.authority.clone(),
+                        identity: invocation.identity.clone(),
+                    })
+                })
+            } else {
+                None
+            };
         let arguments: Vec<&Value> = owned_arguments;
         let mut observer = JitClauseObserver::for_clause(
             &self.package,
@@ -935,10 +975,13 @@ impl PreparedEntries for PreparedJit<'_> {
             Some(&mut observer),
             exec,
         )?;
-        let stopped_call = match &evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Stopped(_)) => observer.call_stack.last().cloned(),
-            _ => None,
-        };
+        let completed = matches!(
+            &evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(_))
+        );
+        let stopped_call = (!completed)
+            .then(|| observer.call_stack.last().cloned())
+            .flatten();
         observer.report.stopped_call = stopped_call;
         Ok(ClauseEvaluation::from_native(
             evaluation,

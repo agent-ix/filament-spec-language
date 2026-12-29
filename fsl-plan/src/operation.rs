@@ -70,6 +70,7 @@ pub enum KernelOp<'g> {
     },
     Attribute {
         field: &'g FieldRef,
+        operand: ExpressionLocation,
         optional: bool,
         value_type: &'g ValueType,
     },

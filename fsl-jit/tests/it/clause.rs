@@ -1516,7 +1516,7 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
 #[test]
 fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     let package = orders_package_with_population_bound(
-        "forall(x in seq(i in 0 .. 3: i): x < 1)",
+        "forall(x in seq(i in 0 .. 3: i): x < 1 and self.home.level > 0)",
         &["Pump", "Tank"],
         2,
     )
@@ -1584,16 +1584,25 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
         &actual_stop.value_path,
         &expected_stop.value_path
     ));
+    assert_eq!(actual.reads().len(), expected.reads().len());
+    for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+        assert_eq!(actual.location, expected.location);
+        match (&actual.path, &expected.path) {
+            (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+            (None, None) => {}
+            _ => panic!("query-body read paths differ"),
+        }
+    }
 }
 
 #[trace("FR-560-AC-7")]
 #[test]
 fn jit_clause_stop_inside_called_function_preserves_call_site() {
     let package = orders_package_with_population_bound_and_functions(
-        "fail() = 0",
+        "fail(2) = 0",
         &["Pump"],
         1,
-        "function fail using v(): Integer pure { 1 / 0 }\n",
+        "function fail using v(n: Int[0, 4]): Integer pure decreases(n) { if n = 0 then 0 else fail(n - 1) }\n",
     )
     .0;
     let observations = navigation_observations(&package);
@@ -1611,18 +1620,20 @@ fn jit_clause_stop_inside_called_function_preserves_call_site() {
         "{:?}",
         prepared.unsupported()
     );
+    let session = filament_eval::SessionLimits {
+        live_occurrences: 3,
+        ..filament_eval::SessionLimits::default()
+    };
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let expected = crate::common::with_ctx(&bounds, None, |ctx| {
-        package.evaluate_clause(&clause, &observations, ctx)
+        evaluate_clause_with_session_limits(&package, &clause, &observations, session, ctx)
     })
     .expect("the interpreter returns the stopped clause evaluation");
     let actual = crate::common::with_ctx(&bounds, None, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
-            &fsl_eval::execution::CallLimits {
-                session: filament_eval::SessionLimits::default(),
-            },
+            &fsl_eval::execution::CallLimits { session },
             ctx,
             bounds.cancel(),
         )

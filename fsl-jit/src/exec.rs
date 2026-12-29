@@ -377,9 +377,7 @@ typed_shim!(
     frame_start_shim,
     filament_exact::NodeKey,
     |state: &mut KernelState<'_, '_>, record: &OperandRecord<filament_exact::NodeKey>, _, _| {
-        let frame = state.run_frame_start(&record.data)?;
-        state.observe_call_enter(&record.meta.location)?;
-        Ok(frame)
+        state.run_frame_start(&record.data)
     }
 );
 typed_shim!(
@@ -391,10 +389,12 @@ typed_shim!(
      b| { state.run_frame_argument(record, a, b) }
 );
 typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
-                                   _,
+                                   record: &OperandRecord<()>,
                                    a,
                                    _| {
-    state.enter_frame(a)
+    state.enter_frame(a)?;
+    state.observe_call_enter(&record.meta.location)?;
+    Ok(0)
 });
 typed_shim!(
     frame_address_shim,

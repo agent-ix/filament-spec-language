@@ -1901,7 +1901,14 @@ impl Executor<'_, '_> {
         )?;
         if let Some(observer) = self.observer.as_deref_mut() {
             observer
-                .attribute_read(location, reference, data.field, &value, self.exec)
+                .attribute_read(
+                    location,
+                    &data.operand,
+                    reference,
+                    data.field,
+                    &value,
+                    self.exec,
+                )
                 .map_err(Halt::Stop)?;
         }
         match value {

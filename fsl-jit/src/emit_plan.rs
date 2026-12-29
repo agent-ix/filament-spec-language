@@ -2384,6 +2384,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             kind:
                 ShimOp::Kernel(fsl_plan::KernelOp::Attribute {
                     field,
+                    operand,
                     optional,
                     value_type,
                 }),
@@ -2394,6 +2395,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 self.attribute_shim,
                 crate::shim::AttributeData {
                     field: *field,
+                    operand: operand.clone(),
                     optional: *optional,
                     value_type: *value_type,
                 },

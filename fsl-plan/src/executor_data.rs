@@ -157,6 +157,8 @@ pub struct OptionSomeData<'p> {
 pub struct AttributeData<'p> {
     /// The checked field identity.
     pub field: &'p FieldRef,
+    /// The checked expression that supplies the receiver.
+    pub operand: ExpressionLocation,
     /// Whether the field read produces an optional value.
     pub optional: bool,
     /// The checked result type.
