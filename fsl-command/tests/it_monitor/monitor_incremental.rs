@@ -1000,7 +1000,7 @@ fn timestamped_adjacent_inversions_keep_carried_work_flat() {
         let step = session
             .step(stamped(&observed, stamp), &cancel)
             .expect("an adjacent inversion is admitted");
-        let usage = step.statuses[0]
+        let usage = &step.statuses[0]
             .1
             .record()
             .usage()
