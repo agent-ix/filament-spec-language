@@ -712,12 +712,10 @@ fn subject_read<'p>(
         .iter()
         .find(|entry| entry.node_id == *declaration && entry.role == CheckedOccurrenceRole::Claim)
         .ok_or(ViewRefusal::UnresolvedClause)?;
-    let (formula_graph, predicate_leaves, predicate_leaf_refs) = formula_reads_with(
-        graph,
-        formula_at,
-        visits,
-        &mut ExactFormula { bounds, storage },
-    )?;
+    let mut formula_work = ExactFormula { bounds, storage };
+    let (formula_graph, predicate_leaves, mut predicate_leaf_refs) =
+        formula_reads_with(graph, formula_at, visits, &mut formula_work)?;
+    formula_work.canonicalize_leaves(&mut predicate_leaf_refs)?;
     let formula = formula_graph
         .iter()
         .map(|node| OperatorUse {
@@ -1317,9 +1315,10 @@ trait FormulaWork {
     fn node(&mut self, id: &CheckedNodeId) -> Result<(), Self::Error>;
     fn canonicalize_leaves<'p>(
         &mut self,
-        graph: &Graph<'p>,
-        leaves: &mut Vec<&'p CheckedNodeId>,
-    ) -> Result<(), Self::Error>;
+        _leaves: &mut Vec<&'p CheckedNodeId>,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn text(&mut self, text: &str) -> Result<(), Self::Error>;
     fn interval(&mut self, interval: &CheckedOperationInterval) -> Result<(), Self::Error>;
 }
@@ -1334,15 +1333,13 @@ enum CanonicalLeafFailure {
 }
 
 fn canonicalize_leaf_ids<'p>(
-    graph: &Graph<'p>,
     leaves: &mut Vec<&'p CheckedNodeId>,
     budget: &mut NativeLedger<'_>,
 ) -> Result<(), CanonicalLeafFailure> {
-    let nodes = &graph.package().resolved_graph().nodes;
-    let count = nodes
-        .len()
-        .checked_add(leaves.len())
-        .ok_or(CanonicalLeafFailure::View(ViewRefusal::UnresolvedClause))?;
+    if leaves.is_empty() {
+        return Ok(());
+    }
+    let count = leaves.len();
     let identity_bytes = count
         .checked_mul(std::mem::size_of::<&CheckedNodeId>())
         .ok_or(CanonicalLeafFailure::View(ViewRefusal::UnresolvedClause))?;
@@ -1363,7 +1360,6 @@ fn canonicalize_leaf_ids<'p>(
             requested_bytes,
             source,
         })?;
-    identities.extend(nodes.iter().map(|node| &node.node_id));
     identities.extend(leaves.iter().copied());
 
     let ranks = crate::wire_id::rank_node_ids_native(&identities, budget).map_err(|error| {
@@ -1396,15 +1392,9 @@ fn canonicalize_leaf_ids<'p>(
             source,
         })?;
     canonical.resize(count, None);
-    for (position, node) in nodes.iter().enumerate() {
-        let rank = ranks
-            .rank_at(position)
-            .ok_or(CanonicalLeafFailure::View(ViewRefusal::UnresolvedClause))?;
-        canonical[rank] = Some(&node.node_id);
-    }
     for (position, leaf) in leaves.iter_mut().enumerate() {
         let rank = ranks
-            .rank_at(nodes.len() + position)
+            .rank_at(position)
             .ok_or(CanonicalLeafFailure::View(ViewRefusal::UnresolvedClause))?;
         if canonical[rank].is_none() {
             canonical[rank] = Some(*leaf);
@@ -1428,20 +1418,6 @@ impl FormulaWork for UnmeteredFormula {
         Ok(())
     }
     fn node(&mut self, _: &CheckedNodeId) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn canonicalize_leaves<'p>(
-        &mut self,
-        graph: &Graph<'p>,
-        leaves: &mut Vec<&'p CheckedNodeId>,
-    ) -> Result<(), Self::Error> {
-        for leaf in leaves {
-            let position = graph.position(leaf).ok_or(ViewRefusal::UnresolvedClause)?;
-            *leaf = &graph
-                .node(position)
-                .ok_or(ViewRefusal::UnresolvedClause)?
-                .node_id;
-        }
         Ok(())
     }
     fn text(&mut self, _: &str) -> Result<(), Self::Error> {
@@ -1512,12 +1488,11 @@ impl FormulaWork for ExactFormula<'_> {
     }
     fn canonicalize_leaves<'p>(
         &mut self,
-        graph: &Graph<'p>,
         leaves: &mut Vec<&'p CheckedNodeId>,
     ) -> Result<(), Self::Error> {
         let mut budget =
             NativeLedger::new(self.bounds, self.storage).map_err(SubjectFailure::Stopped)?;
-        canonicalize_leaf_ids(graph, leaves, &mut budget).map_err(|failure| match failure {
+        canonicalize_leaf_ids(leaves, &mut budget).map_err(|failure| match failure {
             CanonicalLeafFailure::Stopped(stop) => SubjectFailure::Stopped(stop),
             CanonicalLeafFailure::View(refusal) => SubjectFailure::View(refusal),
             CanonicalLeafFailure::Allocation {
@@ -1582,25 +1557,6 @@ impl FormulaWork for MeteredFormula<'_, '_> {
     }
     fn node(&mut self, id: &CheckedNodeId) -> Result<(), Self::Error> {
         Ok(native_row::node(self.budget, self.locus, id)?)
-    }
-    fn canonicalize_leaves<'p>(
-        &mut self,
-        graph: &Graph<'p>,
-        leaves: &mut Vec<&'p CheckedNodeId>,
-    ) -> Result<(), Self::Error> {
-        canonicalize_leaf_ids(graph, leaves, self.budget).map_err(|failure| match failure {
-            CanonicalLeafFailure::Stopped(stop) => {
-                ClauseBodyRefusal::Native(NativeRowError::stopped(stop, self.locus))
-            }
-            CanonicalLeafFailure::View(refusal) => ClauseBodyRefusal::View(refusal),
-            CanonicalLeafFailure::Allocation {
-                requested_bytes,
-                source,
-            } => ClauseBodyRefusal::NativeAllocation {
-                requested: requested_bytes,
-                source,
-            },
-        })
     }
     fn text(&mut self, text: &str) -> Result<(), Self::Error> {
         Ok(native_row::text(self.budget, self.locus, text)?)
@@ -1725,7 +1681,6 @@ fn formula_reads_with<'p, W: FormulaWork>(
             }
         }
     }
-    work.canonicalize_leaves(graph, &mut leaf_refs)?;
     Ok((uses, leaves, leaf_refs))
 }
 

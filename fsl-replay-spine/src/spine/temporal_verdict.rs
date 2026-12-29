@@ -609,12 +609,6 @@ pub fn trace_refusal(
                 "package-instance-mismatch",
             ))
         }
-        TemporalRefusal::PackageInstanceMismatch => {
-            TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "package-instance-mismatch",
-            ))
-        }
         TemporalRefusal::Stopped(record) => TemporalTraceRefusal::Stopped(record),
         // The observed letters keep every refused condition whole, and the
         // caller reports that stop before it reads this refusal.
