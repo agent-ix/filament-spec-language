@@ -504,7 +504,7 @@ impl ValueActivations {
 #[derive(Clone, Copy)]
 pub(crate) struct TapeInput<'a> {
     /// The letters read at admission, one per position.
-    pub(crate) tape: &'a fsl_eval::temporal::LetterTape,
+    pub(crate) tape: &'a dyn fsl_eval::temporal::TapeReadView,
     /// The samples the state holds by value, by position.
     pub(crate) values: &'a BTreeMap<u64, Value>,
     /// The captures fixed at the origin activation.

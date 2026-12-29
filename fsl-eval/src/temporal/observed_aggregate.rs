@@ -124,7 +124,7 @@ pub(super) fn magnitude(ctx: &EvalContext<'_>, value: Value) -> Result<Rational,
 #[derive(Clone, Copy)]
 pub(super) enum Held<'a> {
     Listed(&'a [Value]),
-    Tape(&'a super::tape::LetterTape),
+    Tape(&'a dyn super::tape::TapeReadView),
 }
 
 impl<'a> Held<'a> {

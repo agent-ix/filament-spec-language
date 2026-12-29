@@ -973,6 +973,41 @@ fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
     );
 }
 
+/// FR-501's repeated adjacent late arrivals preserve the carried work bound:
+/// each newly covered position is read once, while order lookup stays on the
+/// incremental pending index instead of rebuilding a tape permutation.
+#[test]
+#[trace("FR-501-AC-20", "FR-501-AC-21", "FR-643-AC-29")]
+fn timestamped_adjacent_inversions_keep_carried_work_flat() {
+    let world = world();
+    let mut session = world
+        .open(
+            &["T"],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .expect("opens");
+    let cancel = Cancel::new();
+    let mut work = Vec::new();
+    for index in 0_u64..200 {
+        let stamp = match index {
+            0 => 0,
+            value if value % 2 == 1 => value.saturating_add(1),
+            value => value.saturating_sub(1),
+        };
+        let observed = text(0);
+        let step = session
+            .step(stamped(&observed, stamp), &cancel)
+            .expect("an adjacent inversion is admitted");
+        let usage = &step.statuses[0].1.record().usage;
+        work.push(usage.temporal_visits.saturating_add(usage.trace_positions));
+    }
+    let early = work[1..11].iter().max().copied().unwrap_or(0);
+    let late = work[work.len() - 10..].iter().max().copied().unwrap_or(0);
+    assert!(late <= early.max(1) * 2, "per-step work grows: {work:?}");
+}
+
 #[test]
 #[trace("FSpec-FR-094-AC-14", "FR-643-AC-22")]
 fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie() {

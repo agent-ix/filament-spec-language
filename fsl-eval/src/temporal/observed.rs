@@ -740,7 +740,7 @@ pub enum ObservedPositions<'a> {
     /// tape holds by value is read as a sample.
     Tape {
         /// The tape.
-        tape: &'a super::tape::LetterTape,
+        tape: &'a dyn super::tape::TapeReadView,
         /// The captures the origin activation fixed when its position was
         /// read, which the letters were read with (FR-860). Empty when no
         /// letter reads a capture.

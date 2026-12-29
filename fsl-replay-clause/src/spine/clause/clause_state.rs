@@ -330,6 +330,56 @@ struct ProvisionalTraceCache {
     dirty_from: usize,
 }
 
+/// A read-only logical order over the stable tape. Provisional timestamped
+/// runs address the canonical tail through `pending_order` while checkpoints
+/// continue to serialize `seen` and the tape in arrival order.
+#[derive(Debug)]
+struct PendingTapeReadView<'a> {
+    tape: &'a LetterTape,
+    identity_base: u64,
+    pending_from: usize,
+    pending_order: &'a [usize],
+    ordered: bool,
+}
+
+impl PendingTapeReadView<'_> {
+    fn source_position(&self, position: u64) -> Option<u64> {
+        let offset = usize::try_from(position.checked_sub(self.identity_base)?).ok()?;
+        if self.ordered && offset >= self.pending_from {
+            return self
+                .pending_order
+                .get(offset - self.pending_from)
+                .and_then(|source| self.identity_base.checked_add(u64::try_from(*source).ok()?));
+        }
+        Some(position)
+    }
+}
+
+impl fsl_eval::temporal::TapeReadView for PendingTapeReadView<'_> {
+    fn entry(&self, position: u64) -> Option<&TapeEntry> {
+        self.tape.entry(self.source_position(position)?)
+    }
+
+    fn position_base(&self) -> usize {
+        self.tape.position_base()
+    }
+
+    fn len(&self) -> usize {
+        self.tape.len()
+    }
+
+    fn letter(&self, position: u64) -> Option<&TapeLetter> {
+        self.tape.letter(self.source_position(position)?)
+    }
+
+    fn object(
+        &self,
+        position: u64,
+    ) -> Option<&fsl_semantics::model::object_environment::ObjectEnvironment> {
+        self.tape.object(self.source_position(position)?)
+    }
+}
+
 /// FR-501 "Canonical order" of two positions, as the batch run orders a
 /// `Timestamped` trace: ascending stamp, then order authority and key (a
 /// keyed position before an unkeyed one), then identity.
@@ -3110,22 +3160,30 @@ impl<'a> ClauseState<'a> {
                 } else {
                     &self.tape
                 };
-                Some(TapeInput {
-                    tape,
-                    values: &self.values,
-                    captures: &self.captures,
-                    open_aggregates: open,
-                    window: Some(window),
-                    snapshot: None,
-                    admission: Some(admission),
-                    timed: Some(timed),
-                    listing_base: self.identity_base,
-                    origin_stamp: self.progress_origin.unwrap_or(0),
-                    evidence_base: self.evidence_base(),
-                    monitor_progress: self.monitor_progress,
-                })
+                Some(tape)
             }
         };
+        let tape_view = tape.map(|tape| PendingTapeReadView {
+            tape,
+            identity_base: self.identity_base,
+            pending_from: self.evaluated.map_or(0, |(seen, _)| seen),
+            pending_order: &self.pending_order,
+            ordered: self.snapshot_order_view,
+        });
+        let tape_input = tape_view.as_ref().map(|tape| TapeInput {
+            tape,
+            values: &self.values,
+            captures: &self.captures,
+            open_aggregates: open,
+            window: Some(window),
+            snapshot: None,
+            admission: Some(admission),
+            timed: Some(timed),
+            listing_base: self.identity_base,
+            origin_stamp: self.progress_origin.unwrap_or(0),
+            evidence_base: self.evidence_base(),
+            monitor_progress: self.monitor_progress,
+        });
         let values = (self.reading == Reading::Values).then(|| ValueReaders {
             window,
             admission,
@@ -3140,7 +3198,7 @@ impl<'a> ClauseState<'a> {
             closing,
             settled: self.stream_following,
         });
-        let mut report = run_package_temporal_with_readers(&request, tape, values, ctx);
+        let mut report = run_package_temporal_with_readers(&request, tape_input, values, ctx);
         if self.bounded_future_capture_samples() {
             self.publish_value_suffix(&mut report, value_base);
         } else {
@@ -4235,7 +4293,8 @@ impl<'a> ClauseState<'a> {
         let first = self
             .identity_base
             .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
-        self.snapshot_order_view = !canonicalize_samples && self.reading == Reading::Snapshot;
+        self.snapshot_order_view =
+            !canonicalize_samples && matches!(self.reading, Reading::Observed | Reading::Snapshot);
         let changed = !self.pending_identity;
         let mut replacements = Vec::new();
         if canonicalize_samples && self.reading == Reading::Observed {
@@ -4313,7 +4372,7 @@ impl<'a> ClauseState<'a> {
                     .apply_permutation(&mut self.seen, seen_permutation);
                 mark.tape_journal
                     .apply_permutation(&mut self.tape, tape_permutation);
-            } else if self.reading != Reading::Snapshot {
+            } else if self.reading != Reading::Snapshot && !self.snapshot_order_view {
                 if self.temporary_permutation.is_some() {
                     return Err(refusal::fault("one-temporary-order-per-provisional-read"));
                 }
@@ -6428,6 +6487,41 @@ mod tests {
 
         journal.rollback(&mut positions);
         assert_eq!(checkpoint(&positions), original);
+    }
+
+    /// FR-501's provisional canonical view reads late timestamped positions
+    /// through stable tape slots; the serialized tape remains in arrival order.
+    #[test]
+    fn pending_tape_view_maps_adjacent_inversions_without_mutating_arrival_order() {
+        let mut tape = LetterTape::new();
+        for _ in 0..5 {
+            tape.push(TapeEntry::Read(TapeLetter::default()));
+        }
+        let arrival = (0..5)
+            .map(|index| tape.entry(index).expect("the arrival tape holds each slot") as *const TapeEntry)
+            .collect::<Vec<_>>();
+        let pending_order = [0, 2, 1, 4, 3];
+        let view = PendingTapeReadView {
+            tape: &tape,
+            identity_base: 0,
+            pending_from: 0,
+            pending_order: &pending_order,
+            ordered: true,
+        };
+
+        for (logical, source) in pending_order.into_iter().enumerate() {
+            let entry = view
+                .entry(u64::try_from(logical).expect("a small index"))
+                .expect("the logical tape holds each slot");
+            assert!(std::ptr::eq(entry, arrival[source]));
+        }
+        for (position, expected) in arrival.into_iter().enumerate() {
+            assert!(std::ptr::eq(
+                tape.entry(u64::try_from(position).expect("a small index"))
+                    .expect("the arrival tape holds each slot"),
+                expected
+            ));
+        }
     }
 
     /// A late held sample's text follows its source slot when the visible
