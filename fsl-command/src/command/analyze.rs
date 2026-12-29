@@ -2144,6 +2144,7 @@ pub struct AnalyzeExecution<'a> {
 }
 
 pub(super) mod deadline;
+mod closure_artifact;
 mod execution;
 mod protocol_replay;
 pub use protocol_replay::{prepare_protocol_replay, PreparedProtocolReplay};
