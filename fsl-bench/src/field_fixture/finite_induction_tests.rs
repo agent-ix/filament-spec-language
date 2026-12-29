@@ -63,6 +63,12 @@ fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
                 let (reader, _) = execution.into_parts();
                 let loaded = reader.read(&stored, limits).expect("read native induction");
                 assert_eq!(loaded.document().items()[0], item);
+                let original: Value = serde_json::from_slice(&stored).unwrap();
+                for (field, value) in [("method", json!("exploration")), ("max_depth", json!(0))] {
+                    let mut altered = original.clone();
+                    altered["outcome"]["items"][0]["accounting"][field] = value;
+                    assert!(reader.read(&serde_json::to_vec(&altered).unwrap(), limits).is_err());
+                }
             },
         )
         .unwrap();

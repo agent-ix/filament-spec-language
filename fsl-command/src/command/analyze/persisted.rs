@@ -1664,6 +1664,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 if item["accounting"]["method"] != "induction" {
                     return Err(AnalyzeReadError::Context("/items/accounting/method"));
                 }
+                if item["accounting"].get("max_depth").is_some() {
+                    return Err(AnalyzeReadError::Context("/items/accounting/max_depth"));
+                }
                 (record, None)
             } else {
                 let entry = read_analyze_record(
