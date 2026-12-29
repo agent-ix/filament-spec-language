@@ -700,6 +700,11 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         }
         let source_occurrence = if computed {
             self.runtime_source_occurrence(indexed_source)
+        } else if self.call_sources.contains_key(source) {
+            // A function call is the checked source expression for its result.
+            // Keep its occurrence as the collection root even when the
+            // function body transparently returns the argument collection.
+            self.occurrence(source)
         } else if self.local_sources.contains_key(source) {
             self.runtime_source_occurrence(source)
         } else {
