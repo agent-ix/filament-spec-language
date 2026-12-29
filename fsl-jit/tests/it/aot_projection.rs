@@ -722,6 +722,7 @@ fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
 fn aot_reader_executes_a_bound_function_without_source_authority() {
     let package =
         package_of("function same using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a = b }");
+    let graph = package.checker_record();
     let original = original_read(&package);
     let read = original.admitted_read();
     let emitted = read.emission();
@@ -874,7 +875,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         },
         |writer| {
             writer
-                .integer(SessionLimits::default().live_occurrences)
+                .integer(i128::from(SessionLimits::default().live_occurrences))
                 .map_err(|error| error.to_string())
         },
         |writer| writer.null().map_err(|error| error.to_string()),
@@ -971,7 +972,6 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     )
     .expect("package-only runtime binds the admitted callable")
     .expect("native result is admitted");
-    let evaluated = retained.as_result().expect("result is an evaluation");
     let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
         .expect("interpreter call");
     let mut expected_result_bytes = Vec::new();
@@ -986,15 +986,21 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         .finish()
         .expect("complete interpreter result");
     let expected_bytes = expected_result_bytes;
-    let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
-        .expect("interpreter call for value assertion");
-    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = &expected.outcome else {
-        panic!("the interpreter completes");
-    };
-    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluated.outcome else {
-        panic!("the generated callable completes");
-    };
-    assert_eq!(value, expected_value);
+    let mut actual_result_bytes = Vec::new();
+    let mut actual_writer = filament_canonical::Writer::new(
+        &mut actual_result_bytes,
+        filament_canonical::Limits::new(1 << 20),
+    );
+    result_wire::write_result(
+        retained.as_result(),
+        &native_result_owners(&value_bounds, &storage, graph.scope().types()),
+        &mut actual_writer,
+    )
+    .expect("generated result uses the shared native result codec");
+    actual_writer
+        .finish()
+        .expect("complete generated result");
+    assert_eq!(actual_result_bytes, expected_bytes);
     let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
     assert!(matches!(
         NativeCallCodec::new(
