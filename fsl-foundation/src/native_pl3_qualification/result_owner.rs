@@ -161,13 +161,7 @@ pub struct FamilyResultOwner<'a> {
 /// invariant, and supplied-value definitions that produce the leaves. The
 /// family-result registry is kept separate because its dynamic producer types
 /// are erased behind semantic traits.
-pub trait NativeResultLeafAuthorities:
-    filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
-    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::supplied_stop::SuppliedStop>
-    + filament_eval::result_wire::ResultLeaf<
-        filament_semantic_value::supplied_stop::UnsupportedHelperStop,
-    >
-{
+pub trait NativeResultLeafAuthorities {
     /// Resolve one registered invariant's exact wire identity.
     fn fault_identity(
         &self,
@@ -331,11 +325,155 @@ impl<L: NativeResultLeafAuthorities>
     }
 }
 
-forward_leaf!(
-    filament_semantic_value::declaration::EnvironmentFailure,
-    filament_semantic_value::supplied_stop::SuppliedStop,
-    filament_semantic_value::supplied_stop::UnsupportedHelperStop,
-);
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::declaration::EnvironmentFailure,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        use filament_semantic_value::declaration::EnvironmentFailure;
+        writer.begin_array()?;
+        match value {
+            EnvironmentFailure::Limit(limit) => {
+                writer.string("limit")?;
+                writer.begin_array()?;
+                writer.string("ancestor-steps")?;
+                writer.string(&limit.configured_bound().to_string())?;
+                writer.string(&limit.actual().to_string())?;
+                writer.end_array()?;
+            }
+            EnvironmentFailure::Refused(invalid) => {
+                writer.string("refused")?;
+                writer.begin_array()?;
+                writer.string(&invalid.declaration)?;
+                write_declaration_cause(&invalid.cause, self, writer)?;
+                writer.end_array()?;
+            }
+        }
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::declaration::EnvironmentFailure, filament_eval::result_wire::ResultWireError>
+    {
+        use filament_eval::result_wire::ResultWireError;
+        use filament_semantic_value::declaration::{
+            EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, InvalidDeclaration,
+        };
+        let [tag, detail] = result_pair(value)?;
+        match node_text(tag)? {
+            "limit" => {
+                let [kind, configured, actual] = result_array::<3>(detail, scope)?;
+                let kind = match node_text(kind)? {
+                    "ancestor-steps" => EnvironmentLimitKind::AncestorSteps,
+                    _ => return Err(ResultWireError::Invalid),
+                };
+                let configured_bound = result_count(configured)?;
+                let actual = result_u128(actual)?;
+                Ok(EnvironmentFailure::Limit(EnvironmentLimit::new(
+                    kind,
+                    configured_bound,
+                    actual,
+                )))
+            }
+            "refused" => {
+                let [declaration, cause] = result_pair(detail)?;
+                Ok(EnvironmentFailure::Refused(InvalidDeclaration {
+                    declaration: retain_text(scope, node_text(declaration)?)?,
+                    cause: read_declaration_cause(cause, self, scope)?,
+                }))
+            }
+            _ => Err(ResultWireError::Invalid),
+        }
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::supplied_stop::SuppliedStop>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::supplied_stop::SuppliedStop,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        writer.begin_array()?;
+        write_supplied_context(&value.context, writer)?;
+        write_supplied_cause(&value.cause, self, writer)?;
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::supplied_stop::SuppliedStop, filament_eval::result_wire::ResultWireError>
+    {
+        let [context, cause] = result_pair(value)?;
+        Ok(filament_semantic_value::supplied_stop::SuppliedStop {
+            context: read_supplied_context(context, scope)?,
+            cause: read_supplied_cause(cause, scope)?,
+        })
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<
+        filament_semantic_value::supplied_stop::UnsupportedHelperStop,
+    > for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_semantic_value::supplied_stop::UnsupportedHelperStop,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        writer.begin_array()?;
+        write_supplied_context(&value.context, writer)?;
+        writer.string(match value.family {
+            filament_semantic_value::supplied_membership::UnsupportedHelperFamily::NumericDomain => {
+                "numeric-domain"
+            }
+            filament_semantic_value::supplied_membership::UnsupportedHelperFamily::DecimalDomain => {
+                "decimal-domain"
+            }
+            filament_semantic_value::supplied_membership::UnsupportedHelperFamily::UnionPayloadDescriptor => {
+                "union-payload-descriptor"
+            }
+        })?;
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_semantic_value::supplied_stop::UnsupportedHelperStop, filament_eval::result_wire::ResultWireError>
+    {
+        use filament_eval::result_wire::ResultWireError;
+        use filament_semantic_value::supplied_membership::UnsupportedHelperFamily;
+        let [context, family] = result_pair(value)?;
+        let family = match node_text(family)? {
+            "numeric-domain" => UnsupportedHelperFamily::NumericDomain,
+            "decimal-domain" => UnsupportedHelperFamily::DecimalDomain,
+            "union-payload-descriptor" => UnsupportedHelperFamily::UnionPayloadDescriptor,
+            _ => return Err(ResultWireError::Invalid),
+        };
+        Ok(filament_semantic_value::supplied_stop::UnsupportedHelperStop {
+            context: read_supplied_context(context, scope)?,
+            family,
+        })
+    }
+}
+
 
 impl<L: NativeResultLeafAuthorities>
     filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
@@ -1610,6 +1748,888 @@ fn read_admission_locus<L: NativeResultLeafAuthorities>(
     })
 }
 
+fn write_declaration_cause<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
+    cause: &filament_semantic_value::declaration::DeclarationCause,
+    owners: &NativeResultOwners<'_, L>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::declaration::DeclarationCause;
+    writer.begin_array()?;
+    match cause {
+        DeclarationCause::DuplicateKey => writer.string("duplicate-key")?,
+        DeclarationCause::DuplicateMember(name) => {
+            writer.string("duplicate-member")?;
+            writer.string(name)?;
+        }
+        DeclarationCause::RedefinitionTarget(field) => {
+            writer.string("redefinition-target")?;
+            write_field_ref(field, owners, writer)?;
+        }
+        DeclarationCause::RedefinitionConflict(field) => {
+            writer.string("redefinition-conflict")?;
+            write_field_ref(field, owners, writer)?;
+        }
+        DeclarationCause::RedefinitionWidens(field) => {
+            writer.string("redefinition-widens")?;
+            write_field_ref(field, owners, writer)?;
+        }
+        DeclarationCause::UnknownDeclaration(node) => {
+            writer.string("unknown-declaration")?;
+            filament_eval::result_wire::ResultLeaf::write(owners, node, writer)?;
+        }
+        DeclarationCause::UnknownObjectType(id) => {
+            writer.string("unknown-object-type")?;
+            write_effective_id(id, owners.family.bounds, writer)?;
+        }
+        DeclarationCause::Type(cause) => {
+            writer.string("type")?;
+            writer.string(ill_typed_tag(*cause))?;
+        }
+        DeclarationCause::Recursion { edges, cycle } => {
+            writer.string("recursion")?;
+            write_cycle_edges(*edges, cycle, writer)?;
+        }
+        DeclarationCause::GeneralizationCycle { cycle } => {
+            writer.string("generalization-cycle")?;
+            write_text_list(cycle, writer)?;
+        }
+        DeclarationCause::CompositeGeneralizationCycle { cycle } => {
+            writer.string("composite-generalization-cycle")?;
+            write_text_list(cycle, writer)?;
+        }
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_declaration_cause<L: NativeResultLeafAuthorities>(
+    value: NodeRef<'_>,
+    owners: &NativeResultOwners<'_, L>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_semantic_value::declaration::DeclarationCause, filament_eval::result_wire::ResultWireError>
+{
+    use filament_eval::result_wire::{ResultLeaf, ResultWireError};
+    use filament_semantic_value::declaration::{DeclarationCause, FieldRef, RecursionEdges};
+    let Node::Array(mut fields) = value.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let Some(tag) = fields.next() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let data = fields.next();
+    if fields.next().is_some() {
+        return Err(ResultWireError::Invalid);
+    }
+    match (node_text(tag)?, data) {
+        ("duplicate-key", None) => Ok(DeclarationCause::DuplicateKey),
+        ("duplicate-member", Some(name)) => {
+            Ok(DeclarationCause::DuplicateMember(retain_text(scope, node_text(name)?)?))
+        }
+        ("redefinition-target", Some(field)) => {
+            Ok(DeclarationCause::RedefinitionTarget(read_field_ref(field, owners, scope)?))
+        }
+        ("redefinition-conflict", Some(field)) => {
+            Ok(DeclarationCause::RedefinitionConflict(read_field_ref(field, owners, scope)?))
+        }
+        ("redefinition-widens", Some(field)) => {
+            Ok(DeclarationCause::RedefinitionWidens(read_field_ref(field, owners, scope)?))
+        }
+        ("unknown-declaration", Some(node)) => {
+            Ok(DeclarationCause::UnknownDeclaration(ResultLeaf::read(owners, node, scope)?))
+        }
+        ("unknown-object-type", Some(id)) => Ok(DeclarationCause::UnknownObjectType(
+            read_effective_id(id, scope)?,
+        )),
+        ("type", Some(cause)) => Ok(DeclarationCause::Type(read_ill_typed(node_text(cause)?)?)),
+        ("recursion", Some(cycle)) => {
+            let (edges, names) = read_cycle_edges(cycle, scope)?;
+            Ok(DeclarationCause::Recursion { edges, cycle: names })
+        }
+        ("generalization-cycle", Some(cycle)) => Ok(DeclarationCause::GeneralizationCycle {
+            cycle: read_text_list(cycle, scope)?,
+        }),
+        ("composite-generalization-cycle", Some(cycle)) => {
+            Ok(DeclarationCause::CompositeGeneralizationCycle {
+                cycle: read_text_list(cycle, scope)?,
+            })
+        }
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn write_field_ref<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
+    field: &filament_semantic_value::declaration::FieldRef,
+    owners: &NativeResultOwners<'_, L>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    write_effective_id(&field.owner, owners.family.bounds, writer)?;
+    writer.string(&field.name)?;
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_field_ref<L: NativeResultLeafAuthorities>(
+    value: NodeRef<'_>,
+    owners: &NativeResultOwners<'_, L>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_semantic_value::declaration::FieldRef, filament_eval::result_wire::ResultWireError>
+{
+    let [owner, name] = result_pair(value)?;
+    Ok(filament_semantic_value::declaration::FieldRef::new(
+        read_effective_id(owner, scope)?,
+        retain_text(scope, node_text(name)?)?,
+    ))
+}
+
+fn write_effective_id<S: Sink + ?Sized>(
+    id: &filament_exact::EffectiveId,
+    bounds: &Bounds,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    let text = crate::identity_text::effective_text(id)
+        .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
+    write_json_text(&text, bounds, writer)
+}
+
+fn write_supplied_context<S: Sink + ?Sized>(
+    context: &filament_semantic_value::supplied_stop::SuppliedContext,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::supplied_stop::{SuppliedEvent, SuppliedLocus, SuppliedPhase};
+    writer.begin_array()?;
+    writer.string(match context.phase {
+        SuppliedPhase::Admission => "admission",
+        SuppliedPhase::Conversion => "conversion",
+    })?;
+    write_optional_index(context.parameter, writer)?;
+    match context.event {
+        Some(event) => writer.string(match event {
+            SuppliedEvent::ValueVisit => "value-visit",
+            SuppliedEvent::TypeComparison => "type-comparison",
+            SuppliedEvent::ChildScheduling => "child-scheduling",
+            SuppliedEvent::DescriptorQuery => "descriptor-query",
+            SuppliedEvent::WitnessPreflight => "witness-preflight",
+            SuppliedEvent::WitnessMaterialization => "witness-materialization",
+            SuppliedEvent::ConvertedNode => "converted-node",
+            SuppliedEvent::ValueOccurrence => "value-occurrence",
+        })?,
+        None => writer.null()?,
+    }
+    match &context.locus {
+        Some(SuppliedLocus::Membership {
+            argument,
+            steps_from_leaf,
+            part,
+        }) => {
+            writer.begin_array()?;
+            writer.string("membership")?;
+            write_optional_index(Some(*argument), writer)?;
+            writer.begin_array()?;
+            for step in steps_from_leaf {
+                write_membership_step(*step, writer)?;
+            }
+            writer.end_array()?;
+            write_membership_part(*part, writer)?;
+            writer.end_array()?;
+        }
+        Some(SuppliedLocus::Witness { argument, position }) => {
+            writer.begin_array()?;
+            writer.string("witness")?;
+            write_optional_index(Some(*argument), writer)?;
+            writer.string(&position.to_string())?;
+            writer.end_array()?;
+        }
+        None => writer.null()?,
+    }
+    writer.string(&context.consumed.to_string())?;
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_supplied_context(
+    value: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<
+    filament_semantic_value::supplied_stop::SuppliedContext,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_stop::{
+        SuppliedContext, SuppliedEvent, SuppliedLocus, SuppliedPhase,
+    };
+    let [phase, parameter, event, locus, consumed] = result_array::<5>(value, scope)?;
+    let phase = match node_text(phase)? {
+        "admission" => SuppliedPhase::Admission,
+        "conversion" => SuppliedPhase::Conversion,
+        _ => return Err(ResultWireError::Invalid),
+    };
+    let parameter = read_optional_index(parameter)?;
+    let event = match event.node() {
+        Node::Null => None,
+        Node::String(tag) => Some(match tag {
+            "value-visit" => SuppliedEvent::ValueVisit,
+            "type-comparison" => SuppliedEvent::TypeComparison,
+            "child-scheduling" => SuppliedEvent::ChildScheduling,
+            "descriptor-query" => SuppliedEvent::DescriptorQuery,
+            "witness-preflight" => SuppliedEvent::WitnessPreflight,
+            "witness-materialization" => SuppliedEvent::WitnessMaterialization,
+            "converted-node" => SuppliedEvent::ConvertedNode,
+            "value-occurrence" => SuppliedEvent::ValueOccurrence,
+            _ => return Err(ResultWireError::Invalid),
+        }),
+        _ => return Err(ResultWireError::Invalid),
+    };
+    let locus = match locus.node() {
+        Node::Null => None,
+        Node::Array(mut fields) => {
+            let Some(tag) = fields.next() else {
+                return Err(ResultWireError::Invalid);
+            };
+            Some(match node_text(tag)? {
+                "membership" => {
+                    let (Some(argument), Some(steps), Some(part), None) = (
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                    ) else {
+                        return Err(ResultWireError::Invalid);
+                    };
+                    let argument = result_index(argument)?;
+                    let Node::Array(steps) = steps.node() else {
+                        return Err(ResultWireError::Invalid);
+                    };
+                    let step_bytes = core::mem::size_of::<
+                        filament_semantic_value::supplied_membership::PathStep,
+                    >()
+                    .checked_mul(steps.len())
+                    .ok_or(ResultWireError::Invalid)?;
+                    scope.retain_bytes(step_bytes)?;
+                    let mut steps_from_leaf = Vec::new();
+                    steps_from_leaf.try_reserve_exact(steps.len()).map_err(|_| {
+                        ResultWireError::Stopped(filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Allocation {
+                                requested_bytes: step_bytes,
+                            },
+                        ))
+                    })?;
+                    for step in steps {
+                        steps_from_leaf.push(read_membership_step(step)?);
+                    }
+                    SuppliedLocus::Membership {
+                        argument,
+                        steps_from_leaf,
+                        part: read_membership_part(part)?,
+                    }
+                }
+                "witness" => {
+                    let (Some(argument), Some(position), None) =
+                        (fields.next(), fields.next(), fields.next())
+                    else {
+                        return Err(ResultWireError::Invalid);
+                    };
+                    SuppliedLocus::Witness {
+                        argument: result_index(argument)?,
+                        position: result_count(position)?,
+                    }
+                }
+                _ => return Err(ResultWireError::Invalid),
+            })
+        }
+        _ => return Err(ResultWireError::Invalid),
+    };
+    Ok(SuppliedContext {
+        phase,
+        parameter,
+        event,
+        locus,
+        consumed: result_count(consumed)?,
+    })
+}
+
+fn write_membership_step<S: Sink + ?Sized>(
+    step: filament_semantic_value::supplied_membership::PathStep,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::supplied_membership::PathStep;
+    writer.begin_array()?;
+    match step {
+        PathStep::OptionPayload => writer.string("option")?,
+        PathStep::CollectionElement(index) => {
+            writer.string("collection-element")?;
+            write_optional_index(Some(index), writer)?;
+        }
+        PathStep::CompositeField(index) => {
+            writer.string("composite-field")?;
+            write_optional_index(Some(index), writer)?;
+        }
+        PathStep::TuplePosition(index) => {
+            writer.string("tuple-position")?;
+            write_optional_index(Some(index), writer)?;
+        }
+        PathStep::UnionPayload(index) => {
+            writer.string("union-payload")?;
+            write_optional_index(Some(index), writer)?;
+        }
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_membership_step(
+    value: NodeRef<'_>,
+) -> Result<
+    filament_semantic_value::supplied_membership::PathStep,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_membership::PathStep;
+    let Node::Array(mut fields) = value.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let (Some(tag), detail, None) = (fields.next(), fields.next(), fields.next()) else {
+        return Err(ResultWireError::Invalid);
+    };
+    match (node_text(tag)?, detail) {
+        ("option", None) => Ok(PathStep::OptionPayload),
+        ("collection-element", Some(index)) => Ok(PathStep::CollectionElement(result_index(index)?)),
+        ("composite-field", Some(index)) => Ok(PathStep::CompositeField(result_index(index)?)),
+        ("tuple-position", Some(index)) => Ok(PathStep::TuplePosition(result_index(index)?)),
+        ("union-payload", Some(index)) => Ok(PathStep::UnionPayload(result_index(index)?)),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn write_membership_part<S: Sink + ?Sized>(
+    part: filament_semantic_value::supplied_membership::MembershipPart,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::supplied_membership::MembershipPart;
+    writer.begin_array()?;
+    match part {
+        MembershipPart::Value => {
+            writer.string("value")?;
+            writer.null()?;
+        }
+        MembershipPart::TypeLink(index) => {
+            writer.string("type-link")?;
+            writer.string(&index.to_string())?;
+        }
+        MembershipPart::Child(step) => {
+            writer.string("child")?;
+            write_membership_step(step, writer)?;
+        }
+        MembershipPart::Descriptor(index) => {
+            writer.string("descriptor")?;
+            writer.string(&index.to_string())?;
+        }
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_membership_part(
+    value: NodeRef<'_>,
+) -> Result<
+    filament_semantic_value::supplied_membership::MembershipPart,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_membership::MembershipPart;
+    let [tag, detail] = result_pair(value)?;
+    match node_text(tag)? {
+        "value" if matches!(detail.node(), Node::Null) => Ok(MembershipPart::Value),
+        "type-link" => Ok(MembershipPart::TypeLink(result_count(detail)?)),
+        "child" => Ok(MembershipPart::Child(read_membership_step(detail)?)),
+        "descriptor" => Ok(MembershipPart::Descriptor(result_count(detail)?)),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn write_supplied_cause<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
+    cause: &filament_semantic_value::supplied_stop::SuppliedCause,
+    owners: &NativeResultOwners<'_, L>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::supplied_stop::SuppliedCause;
+    writer.begin_array()?;
+    match cause {
+        SuppliedCause::Limit(limit) => {
+            writer.string("limit")?;
+            write_supplied_limit(limit, writer)?;
+        }
+        SuppliedCause::Input { refusal, membership } => {
+            writer.string("input")?;
+            writer.begin_array()?;
+            filament_eval::result_wire::write_input_refusal(refusal, writer)?;
+            if let Some(membership) = membership {
+                writer.string(invalid_membership_tag(*membership))?;
+            } else {
+                writer.null()?;
+            }
+            writer.end_array()?;
+        }
+        SuppliedCause::Cancelled(cause) => {
+            writer.string("cancelled")?;
+            let object = filament_exact::native_result_wire::encode_stop(
+                &filament_exact::Stop::Cancelled { cause: *cause },
+                owners.family.bounds,
+                owners.family.storage,
+            )
+            .map_err(exact_result_wire_error)?;
+            write_exact_object(&object, owners.family.bounds, writer)?;
+        }
+        SuppliedCause::Storage(storage) => {
+            writer.string("storage")?;
+            write_supplied_storage(storage, writer)?;
+        }
+        SuppliedCause::Capacity(storage) => {
+            writer.string("capacity")?;
+            write_supplied_storage(storage, writer)?;
+        }
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_supplied_cause(
+    value: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<
+    filament_semantic_value::supplied_stop::SuppliedCause,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_stop::SuppliedCause;
+    let [tag, detail] = result_pair(value)?;
+    match node_text(tag)? {
+        "limit" => Ok(SuppliedCause::Limit(read_supplied_limit(detail)?)),
+        "input" => {
+            let [refusal, membership] = result_pair(detail)?;
+            let refusal = filament_eval::result_wire::read_input_refusal(refusal, scope)?;
+            let membership = match membership.node() {
+                Node::Null => None,
+                Node::String(tag) => Some(read_invalid_membership(tag)?),
+                _ => return Err(ResultWireError::Invalid),
+            };
+            Ok(SuppliedCause::Input { refusal, membership })
+        }
+        "cancelled" => {
+            let stop = filament_exact::native_result_wire::decode_stop(
+                &canonical_text(detail, scope)?,
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map_err(exact_result_wire_error)?;
+            match stop {
+                filament_exact::Stop::Cancelled { cause } => Ok(SuppliedCause::Cancelled(cause)),
+                _ => Err(ResultWireError::Invalid),
+            }
+        }
+        "storage" => Ok(SuppliedCause::Storage(read_supplied_storage(detail)?)),
+        "capacity" => Ok(SuppliedCause::Capacity(read_supplied_storage(detail)?)),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn invalid_membership_tag(
+    cause: filament_semantic_value::supplied_membership::InvalidMembershipCause,
+) -> &'static str {
+    use filament_semantic_value::supplied_membership::InvalidMembershipCause as Cause;
+    match cause {
+        Cause::Kind => "kind",
+        Cause::Type => "type",
+        Cause::Member => "member",
+        Cause::Payload => "payload",
+        Cause::ReferenceConformance => "reference-conformance",
+        Cause::CompositeConformance => "composite-conformance",
+        Cause::UnsupportedUnion => "unsupported-union",
+        Cause::ForeignPath => "foreign-path",
+    }
+}
+
+fn read_invalid_membership(
+    tag: &str,
+) -> Result<
+    filament_semantic_value::supplied_membership::InvalidMembershipCause,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_membership::InvalidMembershipCause as Cause;
+    match tag {
+        "kind" => Ok(Cause::Kind),
+        "type" => Ok(Cause::Type),
+        "member" => Ok(Cause::Member),
+        "payload" => Ok(Cause::Payload),
+        "reference-conformance" => Ok(Cause::ReferenceConformance),
+        "composite-conformance" => Ok(Cause::CompositeConformance),
+        "unsupported-union" => Ok(Cause::UnsupportedUnion),
+        "foreign-path" => Ok(Cause::ForeignPath),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn write_supplied_storage<S: Sink + ?Sized>(
+    storage: &filament_semantic_value::supplied_stop::SuppliedStorage,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    writer.string(&storage.requested.to_string())?;
+    writer.string(match storage.unit {
+        filament_semantic_value::supplied_stop::SuppliedStorageUnit::Bytes => "bytes",
+        filament_semantic_value::supplied_stop::SuppliedStorageUnit::ArenaIdentifiers => {
+            "arena-identifiers"
+        }
+    })?;
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_supplied_storage(
+    value: NodeRef<'_>,
+) -> Result<
+    filament_semantic_value::supplied_stop::SuppliedStorage,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_stop::{SuppliedStorage, SuppliedStorageUnit};
+    let [requested, unit] = result_pair(value)?;
+    let unit = match node_text(unit)? {
+        "bytes" => SuppliedStorageUnit::Bytes,
+        "arena-identifiers" => SuppliedStorageUnit::ArenaIdentifiers,
+        _ => return Err(ResultWireError::Invalid),
+    };
+    Ok(SuppliedStorage {
+        requested: result_count(requested)?,
+        unit,
+    })
+}
+
+fn write_supplied_limit<S: Sink + ?Sized>(
+    limit: &filament_semantic_value::supplied_stop::SuppliedLimit,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_semantic_value::supplied_stop::{AttemptedCount, SuppliedLimitKind};
+    writer.begin_array()?;
+    match limit.limit_kind {
+        SuppliedLimitKind::AdmissionWorkUnits => writer.string("admission-work-units")?,
+        SuppliedLimitKind::ConversionWorkUnits => writer.string("conversion-work-units")?,
+        SuppliedLimitKind::ValueOccurrences => writer.string("value-occurrences")?,
+        SuppliedLimitKind::ScaleExpansion => writer.string("scale-expansion")?,
+        SuppliedLimitKind::NumericMagnitudeBits => writer.string("numeric-magnitude-bits")?,
+        SuppliedLimitKind::Value(kind) => {
+            writer.begin_array()?;
+            writer.string("value")?;
+            writer.string(kind.as_str())?;
+            writer.end_array()?;
+        }
+    }
+    writer.string(&limit.limit.to_string())?;
+    writer.string(&limit.next_charge.to_string())?;
+    writer.begin_array()?;
+    match limit.counter {
+        AttemptedCount::Count(count) => {
+            writer.string("count")?;
+            writer.string(&count.to_string())?;
+        }
+        AttemptedCount::Overflow => {
+            writer.string("overflow")?;
+            writer.null()?;
+        }
+    }
+    writer.end_array()?;
+    if let Some(operand) = limit.operand {
+        writer.begin_array()?;
+        match operand {
+            filament_semantic_value::supplied_stop::SuppliedNumericOperand::Value(value) => {
+                writer.string("value")?;
+                writer.string(numeric_operand_tag(value))?;
+            }
+            filament_semantic_value::supplied_stop::SuppliedNumericOperand::Decimal(value) => {
+                writer.string("decimal")?;
+                writer.string(match value {
+                    filament_semantic_value::supplied_membership::DecimalMembershipOperand::Coefficient => "coefficient",
+                    filament_semantic_value::supplied_membership::DecimalMembershipOperand::Lower => "lower",
+                    filament_semantic_value::supplied_membership::DecimalMembershipOperand::Upper => "upper",
+                })?;
+            }
+            filament_semantic_value::supplied_stop::SuppliedNumericOperand::QuantityBound(value) => {
+                writer.string("quantity-bound")?;
+                writer.string(match value {
+                    filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ExpectedMinimum => "expected-minimum",
+                    filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ExpectedMaximum => "expected-maximum",
+                    filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ActualMinimum => "actual-minimum",
+                    filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ActualMaximum => "actual-maximum",
+                })?;
+            }
+        }
+        writer.end_array()?;
+    } else {
+        writer.null()?;
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_supplied_limit(
+    value: NodeRef<'_>,
+) -> Result<
+    filament_semantic_value::supplied_stop::SuppliedLimit,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_semantic_value::supplied_stop::{
+        AttemptedCount, SuppliedLimit, SuppliedLimitKind, SuppliedNumericOperand,
+    };
+    let [kind, limit, next_charge, counter, operand] = result_pair5(value)?;
+    let limit_kind = match kind.node() {
+        Node::String(tag) => match tag {
+            "admission-work-units" => SuppliedLimitKind::AdmissionWorkUnits,
+            "conversion-work-units" => SuppliedLimitKind::ConversionWorkUnits,
+            "value-occurrences" => SuppliedLimitKind::ValueOccurrences,
+            "scale-expansion" => SuppliedLimitKind::ScaleExpansion,
+            "numeric-magnitude-bits" => SuppliedLimitKind::NumericMagnitudeBits,
+            _ => return Err(ResultWireError::Invalid),
+        },
+        Node::Array(_) => {
+            let [tag, kind] = result_pair(kind)?;
+            if node_text(tag)? != "value" {
+                return Err(ResultWireError::Invalid);
+            }
+            SuppliedLimitKind::Value(
+                filament_exact::LimitKind::from_code(node_text(kind)?)
+                    .ok_or(ResultWireError::Invalid)?,
+            )
+        }
+        _ => return Err(ResultWireError::Invalid),
+    };
+    let [counter_tag, counter_value] = result_pair(counter)?;
+    let counter = match node_text(counter_tag)? {
+        "count" => AttemptedCount::Count(result_count(counter_value)?),
+        "overflow" if matches!(counter_value.node(), Node::Null) => AttemptedCount::Overflow,
+        _ => return Err(ResultWireError::Invalid),
+    };
+    let operand = match operand.node() {
+        Node::Null => None,
+        Node::Array(_) => {
+            let [family, name] = result_pair(operand)?;
+            let name = node_text(name)?;
+            Some(match node_text(family)? {
+                "value" => SuppliedNumericOperand::Value(read_numeric_operand(name)?),
+                "decimal" => SuppliedNumericOperand::Decimal(match name {
+                    "coefficient" => filament_semantic_value::supplied_membership::DecimalMembershipOperand::Coefficient,
+                    "lower" => filament_semantic_value::supplied_membership::DecimalMembershipOperand::Lower,
+                    "upper" => filament_semantic_value::supplied_membership::DecimalMembershipOperand::Upper,
+                    _ => return Err(ResultWireError::Invalid),
+                }),
+                "quantity-bound" => SuppliedNumericOperand::QuantityBound(match name {
+                    "expected-minimum" => filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ExpectedMinimum,
+                    "expected-maximum" => filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ExpectedMaximum,
+                    "actual-minimum" => filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ActualMinimum,
+                    "actual-maximum" => filament_semantic_value::supplied_membership::QuantityBoundEndpoint::ActualMaximum,
+                    _ => return Err(ResultWireError::Invalid),
+                }),
+                _ => return Err(ResultWireError::Invalid),
+            })
+        }
+        _ => return Err(ResultWireError::Invalid),
+    };
+    Ok(SuppliedLimit {
+        limit_kind,
+        limit: result_count(limit)?,
+        next_charge: result_count(next_charge)?,
+        counter,
+        operand,
+    })
+}
+
+fn result_pair5(
+    value: NodeRef<'_>,
+) -> Result<[NodeRef<'_>; 5], filament_eval::result_wire::ResultWireError> {
+    let Node::Array(mut fields) = value.node() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let (Some(a), Some(b), Some(c), Some(d), Some(e), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    Ok([a, b, c, d, e])
+}
+
+fn numeric_operand_tag(
+    value: filament_exact::NumericMembershipOperand,
+) -> &'static str {
+    use filament_exact::NumericMembershipOperand as Operand;
+    match value {
+        Operand::IntegerValue => "value",
+        Operand::IntegerLower => "lower",
+        Operand::IntegerUpper => "upper",
+        Operand::RationalNumerator => "value-numerator",
+        Operand::RationalDenominator => "value-denominator",
+        Operand::RationalNumeratorLower => "numerator-lower",
+        Operand::RationalNumeratorUpper => "numerator-upper",
+        Operand::RationalDenominatorLower => "denominator-lower",
+        Operand::RationalDenominatorUpper => "denominator-upper",
+    }
+}
+
+fn read_numeric_operand(
+    tag: &str,
+) -> Result<
+    filament_exact::NumericMembershipOperand,
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    use filament_exact::NumericMembershipOperand as Operand;
+    match tag {
+        "value" => Ok(Operand::IntegerValue),
+        "lower" => Ok(Operand::IntegerLower),
+        "upper" => Ok(Operand::IntegerUpper),
+        "value-numerator" => Ok(Operand::RationalNumerator),
+        "value-denominator" => Ok(Operand::RationalDenominator),
+        "numerator-lower" => Ok(Operand::RationalNumeratorLower),
+        "numerator-upper" => Ok(Operand::RationalNumeratorUpper),
+        "denominator-lower" => Ok(Operand::RationalDenominatorLower),
+        "denominator-upper" => Ok(Operand::RationalDenominatorUpper),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
+fn read_effective_id(
+    value: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_exact::EffectiveId, filament_eval::result_wire::ResultWireError> {
+    crate::identity_text::effective_from_text(
+        &canonical_text(value, scope)?,
+        &WireLimits::new(scope.bounds(), scope.storage()),
+    )
+    .map_err(filament_eval::result_wire::ResultWireError::Stopped)?
+    .ok_or(filament_eval::result_wire::ResultWireError::Invalid)
+}
+
+fn ill_typed_tag(cause: filament_exact::IllTypedCause) -> &'static str {
+    use filament_exact::IllTypedCause as Cause;
+    match cause {
+        Cause::DistinctTextProfiles => "distinct-text-profiles",
+        Cause::DistinctEnumDeclarations => "distinct-enum-declarations",
+        Cause::UnorderedEnumOrdering => "unordered-enum-ordering",
+        Cause::IncompatibleDimensions => "incompatible-dimensions",
+        Cause::AffineUnitArithmetic => "affine-unit-arithmetic",
+        Cause::DistinctUnits => "distinct-units",
+        Cause::MalformedDecimalType => "malformed-decimal-type",
+        Cause::MalformedBoundedQuantityType => "malformed-bounded-quantity-type",
+        Cause::DistinctIeeeWidths => "distinct-ieee-widths",
+        Cause::IeeeWithExactOperand => "ieee-with-exact-operand",
+        Cause::IeeeToNonRationalExact => "ieee-to-non-rational-exact",
+        Cause::TypeMismatch => "type-mismatch",
+        Cause::OperatorIneligible => "operator-ineligible",
+        Cause::AmbiguousLiteral => "ambiguous-literal",
+    }
+}
+
+fn read_ill_typed(
+    tag: &str,
+) -> Result<filament_exact::IllTypedCause, filament_eval::result_wire::ResultWireError> {
+    use filament_exact::IllTypedCause as Cause;
+    match tag {
+        "distinct-text-profiles" => Ok(Cause::DistinctTextProfiles),
+        "distinct-enum-declarations" => Ok(Cause::DistinctEnumDeclarations),
+        "unordered-enum-ordering" => Ok(Cause::UnorderedEnumOrdering),
+        "incompatible-dimensions" => Ok(Cause::IncompatibleDimensions),
+        "affine-unit-arithmetic" => Ok(Cause::AffineUnitArithmetic),
+        "distinct-units" => Ok(Cause::DistinctUnits),
+        "malformed-decimal-type" => Ok(Cause::MalformedDecimalType),
+        "malformed-bounded-quantity-type" => Ok(Cause::MalformedBoundedQuantityType),
+        "distinct-ieee-widths" => Ok(Cause::DistinctIeeeWidths),
+        "ieee-with-exact-operand" => Ok(Cause::IeeeWithExactOperand),
+        "ieee-to-non-rational-exact" => Ok(Cause::IeeeToNonRationalExact),
+        "type-mismatch" => Ok(Cause::TypeMismatch),
+        "operator-ineligible" => Ok(Cause::OperatorIneligible),
+        "ambiguous-literal" => Ok(Cause::AmbiguousLiteral),
+        _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+    }
+}
+
+fn write_cycle_edges<S: Sink + ?Sized>(
+    edges: filament_semantic_value::declaration::RecursionEdges,
+    cycle: &[String],
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    writer.string(match edges {
+        filament_semantic_value::declaration::RecursionEdges::Unnamed => "unnamed",
+        filament_semantic_value::declaration::RecursionEdges::NonEscaping => "non-escaping",
+    })?;
+    write_text_list(cycle, writer)?;
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_cycle_edges(
+    value: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<
+    (
+        filament_semantic_value::declaration::RecursionEdges,
+        Vec<String>,
+    ),
+    filament_eval::result_wire::ResultWireError,
+> {
+    use filament_eval::result_wire::ResultWireError;
+    let [edges, cycle] = result_pair(value)?;
+    let edges = match node_text(edges)? {
+        "unnamed" => filament_semantic_value::declaration::RecursionEdges::Unnamed,
+        "non-escaping" => filament_semantic_value::declaration::RecursionEdges::NonEscaping,
+        _ => return Err(ResultWireError::Invalid),
+    };
+    Ok((edges, read_text_list(cycle, scope)?))
+}
+
+fn write_text_list<S: Sink + ?Sized>(
+    values: &[String],
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    for value in values {
+        writer.string(value)?;
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_text_list(
+    node: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<Vec<String>, filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::ResultWireError;
+    let Node::Array(values) = node.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let bytes = core::mem::size_of::<String>()
+        .checked_mul(values.len())
+        .ok_or(ResultWireError::Invalid)?;
+    scope.retain_bytes(bytes)?;
+    let mut output = Vec::new();
+    output.try_reserve_exact(values.len()).map_err(|_| {
+        ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            },
+        ))
+    })?;
+    for value in values {
+        output.push(retain_text(scope, node_text(value)?)?);
+    }
+    Ok(output)
+}
+
 fn retain_projection_bytes(
     bytes: usize,
     leases: &mut Vec<StorageLease>,
@@ -1739,7 +2759,7 @@ fn result_array<'a, const N: usize>(
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
 ) -> Result<[NodeRef<'a>; N], filament_eval::result_wire::ResultWireError> {
     use filament_eval::result_wire::ResultWireError;
-    let Node::Array(mut fields) = node.node() else {
+    let Node::Array(fields) = node.node() else {
         return Err(ResultWireError::Invalid);
     };
     if fields.len() != N {
@@ -1772,6 +2792,19 @@ fn result_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::Re
 }
 
 fn result_count(node: NodeRef<'_>) -> Result<u64, filament_eval::result_wire::ResultWireError> {
+    let value = result_text(node)?;
+    if value.is_empty()
+        || (value.len() > 1 && value.starts_with('0'))
+        || !value.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    value
+        .parse()
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
+}
+
+fn result_u128(node: NodeRef<'_>) -> Result<u128, filament_eval::result_wire::ResultWireError> {
     let value = result_text(node)?;
     if value.is_empty()
         || (value.len() > 1 && value.starts_with('0'))
