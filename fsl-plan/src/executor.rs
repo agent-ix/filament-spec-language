@@ -3047,6 +3047,26 @@ mod backend_conformance {
         let mut executor = Executor::begin(&mut context, &types, None, None, 0, 16);
 
         let frame = executor.run_frame_start(&callee).expect("frame starts");
+        let argument = OperandRecord {
+            data: FrameArgumentData {
+                boolean: false,
+                integer: true,
+                target_boolean: false,
+                target_integer: true,
+                count_occurrence: true,
+            },
+            meta: OperandMeta {
+                operands: [Repr::Handle, Repr::Register],
+                location: ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+                sites: [None, None],
+            },
+        };
+        executor
+            .run_frame_argument(&argument, frame, 37)
+            .expect("frame argument is admitted");
         let expected = executor
             .run_frame_words(frame)
             .expect("frame words are live")
