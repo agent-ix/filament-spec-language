@@ -518,9 +518,12 @@ pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
         .enumerate()
         .map(|(index, state)| (state, format!("n{index}")))
         .collect();
+    // GraphWalker counts both vertex and edge visits in `length(n)`. A
+    // transition consumes two visits, followed by the destination vertex.
+    let visit_horizon = walk_horizon.saturating_mul(2).saturating_add(1);
     json!({"models": [{
         "name": MODEL_VERSION,
-        "generator": format!("random(length({walk_horizon}))"),
+        "generator": format!("random(length({visit_horizon}))"),
         // Every independently generated competitor trace starts at n0, the
         // frozen initial mutex state, matching each QSL selected walk restart.
         "startElementId": "n0",
@@ -915,8 +918,8 @@ fn operation_number(operation: &str) -> u8 {
 #[cfg(test)]
 mod qsl_5090_tests {
     use super::{
-        mutex_graph, require_quint_initial_state, restarted_seed, retain_tool_path,
-        validate_restart_seed_grid,
+        graphwalker_model, mutex_graph, require_quint_initial_state, restarted_seed,
+        retain_tool_path, validate_restart_seed_grid,
     };
     use ix_trace_rs::trace;
     use std::fs::File;
@@ -958,6 +961,15 @@ mod qsl_5090_tests {
         let refusal = require_quint_initial_state(&states, 4)
             .expect_err("a path from an arbitrary frozen state must not count");
         assert!(refusal.contains("starts outside the frozen initial state"));
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn graphwalker_length_counts_vertices_and_edges_for_requested_transitions() {
+        let graph = mutex_graph();
+        let model = graphwalker_model(&graph, 17);
+
+        assert_eq!(model["models"][0]["generator"], "random(length(35))");
     }
 
     #[test]
