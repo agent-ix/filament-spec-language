@@ -1217,6 +1217,17 @@ fn comparison_matches(
         && actual_result == expected.result
 }
 
+fn stop_matches(
+    actual: &fsl_eval::value::StopReport,
+    expected: &fsl_eval::value::StopReport,
+    actual_index: u64,
+) -> bool {
+    actual.quantifier == expected.quantifier
+        && actual_index == expected.index
+        && crate::common::same_value(&actual.element, &expected.element)
+        && same_runtime_path(&actual.value_path, &expected.value_path)
+}
+
 fn compare_population_clause(body: &str, complete: bool) {
     compare_population_rows(body, complete, 1);
 }
@@ -1771,6 +1782,14 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             "{name} JIT path {:?}, interpreter path {:?}",
             actual_stop.value_path,
             expected_stop.value_path
+        );
+        assert!(
+            stop_matches(actual_stop, expected_stop, actual_stop.index),
+            "{name} complete stop detail matches the interpreter"
+        );
+        assert!(
+            !stop_matches(actual_stop, expected_stop, actual_stop.index + 1),
+            "{name} deliberate source-index detail mutation must fail parity"
         );
         assert_eq!(
             actual.reads().len(),
