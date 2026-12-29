@@ -8570,6 +8570,7 @@ fn execute_lowering(
         ..
     } = prepared;
     let accounting = request.accounting;
+    let source_limits = request.limits.source;
     let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (report, selection) = match &behaviours {
@@ -8618,7 +8619,7 @@ fn execute_lowering(
             );
         }
     };
-    let record = tl::lower(valuation, &source, &lowering, &exec)?;
+    let record = tl::lower(valuation, &source, &lowering, &exec, source_limits)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,

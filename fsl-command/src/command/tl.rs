@@ -281,6 +281,11 @@ fn tl_cause_with_context(
         TlLoweringError::Atom(fsl_replay::canonical_atom::CanonicalAtomError::Stopped(stop)) => {
             super::ctx_stop(context, stop)
         }
+        TlLoweringError::StageLimit(limit) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Compile(Box::new(
+                fsl_replay::spine::CompileRefusal::Limit(limit),
+            ))))
+        }
         other => tl_cause(other),
     }
 }
@@ -300,6 +305,7 @@ pub(super) fn lower(
     _source: &str,
     lowering: &TlLowering,
     ctx: &fsl_eval::context::EvalContext<'_>,
+    source_limits: fsl_cst::SyntaxLimits,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
@@ -308,6 +314,7 @@ pub(super) fn lower(
         trace_form(lowering),
         ctx.bounds(),
         ctx.builder(),
+        source_limits,
     )
     .map_err(|error| tl_cause_with_context(error, ctx))
 }
@@ -405,6 +412,7 @@ pub(super) fn lower_over_package(
             form: trace_form(lowering),
             bounds: run.context.bounds(),
             storage: run.context.builder(),
+            source_limits: fsl_cst::SyntaxLimits::default(),
         },
     )
     .map_err(|error| tl_cause_with_context(error, run.context))

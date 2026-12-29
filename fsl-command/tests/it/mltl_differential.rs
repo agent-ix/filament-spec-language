@@ -40,6 +40,7 @@ fn lower_record(
         form,
         context.bounds(),
         context.storage(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the clause lowers")
 }
@@ -208,7 +209,7 @@ fn the_pre_origin_reading_is_one_reading() {
 #[ignore = "manual end-to-end performance evidence"]
 #[trace("FR-044-AC-10")]
 fn native_and_prepared_temporal_end_to_end_scaling() {
-    let body = "always[0,8] true";
+    let body = "always[0,8] holds(c.level = 1)";
     eprintln!("route,word,first_request_ms,warm_request_median_ms");
     for length in [32, 128, 512] {
         let values = vec![1; length];
