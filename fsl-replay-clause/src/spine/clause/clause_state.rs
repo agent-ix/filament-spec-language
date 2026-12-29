@@ -1336,7 +1336,7 @@ impl<'a> ClauseState<'a> {
             Some((index, value)) => Some((*index, copy_value(ctx, value)?)),
             None => None,
         };
-        Ok(ClauseMark {
+        let mark = ClauseMark {
             seen: self.seen.len(),
             newest_stamp: self.newest_stamp,
             streamed_identities: self.streamed_identities.len(),
@@ -1403,7 +1403,8 @@ impl<'a> ClauseState<'a> {
             open_admission: self.open_admission.borrow().mark(),
             timed: self.timed.borrow().mark(),
             open_timed: self.open_timed.borrow().mark(),
-        })
+        };
+        Ok(mark)
     }
 
     /// FR-820 "No partial state": put back the state `mark` was taken of,
@@ -1815,6 +1816,12 @@ impl<'a> ClauseState<'a> {
             self.pending_order.sort_unstable_by(|left, right| {
                 canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
             });
+            #[cfg(feature = "test-support")]
+            fsl_replay_base::transactions::record_scratch_capacity(
+                self.pending_order
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            );
             self.pending_identity = self
                 .pending_order
                 .iter()
@@ -1899,6 +1906,17 @@ impl<'a> ClauseState<'a> {
             .map_err(|_| allocation_refusal(requested))?;
         self.pending_swaps.clear();
         self.pending_swaps.extend_from_slice(swaps);
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::record_scratch_capacity(
+            self.pending_order
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>())
+                .saturating_add(
+                    self.pending_swaps
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+                ),
+        );
         self.pending_swaps_dirty = false;
         Ok(())
     }
@@ -2790,6 +2808,12 @@ impl<'a> ClauseState<'a> {
             self.pending_order.sort_unstable_by(|left, right| {
                 canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
             });
+            #[cfg(feature = "test-support")]
+            fsl_replay_base::transactions::record_scratch_capacity(
+                self.pending_order
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            );
             self.pending_identity = self
                 .pending_order
                 .iter()
@@ -2846,6 +2870,27 @@ impl<'a> ClauseState<'a> {
                     .saturating_mul(std::mem::size_of::<TimestampedMissingValuation>()),
             )
         })?;
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::record_scratch_capacity(
+            self.pending_order
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>())
+                .saturating_add(
+                    self.pending_swaps
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+                )
+                .saturating_add(
+                    observations
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<TimestampedObservation>()),
+                )
+                .saturating_add(
+                    missing
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<TimestampedMissingValuation>()),
+                ),
+        );
 
         for offset in dirty..seen {
             let source = self.provisional_source_index(from, offset);

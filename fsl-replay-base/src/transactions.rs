@@ -3,7 +3,88 @@
 
 use std::ops::Range;
 
+#[cfg(feature = "test-support")]
+use std::cell::Cell;
+
 use ix_trace_rs::implements;
+
+/// High-water capacities observed by one test-support thread.
+///
+/// These values profile transaction vectors, not allocator metadata or other
+/// process allocations. Residual capacity is the sum of owned undo buffers at
+/// a clause mark; scratch capacity is the largest sum of simultaneously live
+/// sort/permutation scratch buffers at one reservation site.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransactionCapacityProfile {
+    /// Sum of owned undo-vector capacities at the largest marked state,
+    /// measured as `capacity * size_of::<undo row>()` (including nested undo
+    /// row buffers where the journal can inspect their element type).
+    pub residual_mark_capacity_bytes: u64,
+    /// Current sum of live owned journal capacity, useful for verifying that
+    /// completed calls release their residual marks.
+    pub current_residual_mark_capacity_bytes: u64,
+    /// Largest simultaneous capacity of explicitly profiled undo, sort and
+    /// permutation scratch vectors, measured with the same formula.
+    pub scratch_capacity_bytes: u64,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static TRANSACTION_CAPACITY_PROFILE: Cell<TransactionCapacityProfile> =
+        const { Cell::new(TransactionCapacityProfile {
+            residual_mark_capacity_bytes: 0,
+            current_residual_mark_capacity_bytes: 0,
+            scratch_capacity_bytes: 0,
+        }) };
+}
+
+/// Reset transaction capacity profiling on the current test thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn reset_capacity_profile() {
+    TRANSACTION_CAPACITY_PROFILE.with(|profile| profile.set(TransactionCapacityProfile::default()));
+}
+
+/// Return the transaction capacity high-water profile for the current test
+/// thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn capacity_profile() -> TransactionCapacityProfile {
+    TRANSACTION_CAPACITY_PROFILE.with(Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn adjust_live_residual_mark_capacity(old_bytes: usize, new_bytes: usize) {
+    TRANSACTION_CAPACITY_PROFILE.with(|profile| {
+        let mut current = profile.get();
+        let live =
+            usize::try_from(current.current_residual_mark_capacity_bytes).unwrap_or(usize::MAX);
+        let live = if new_bytes >= old_bytes {
+            live.saturating_add(new_bytes - old_bytes)
+        } else {
+            live.saturating_sub(old_bytes - new_bytes)
+        };
+        current.current_residual_mark_capacity_bytes = u64::try_from(live).unwrap_or(u64::MAX);
+        current.residual_mark_capacity_bytes = current
+            .residual_mark_capacity_bytes
+            .max(current.current_residual_mark_capacity_bytes);
+        profile.set(current);
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn record_scratch_capacity(bytes: usize) {
+    TRANSACTION_CAPACITY_PROFILE.with(|profile| {
+        let mut current = profile.get();
+        current.scratch_capacity_bytes = current
+            .scratch_capacity_bytes
+            .max(u64::try_from(bytes).unwrap_or(u64::MAX));
+        profile.set(current);
+    });
+}
 
 /// Why a vector transaction edit could not be applied.
 #[derive(Debug)]
@@ -39,6 +120,18 @@ pub enum JournalPushError<E> {
 pub struct VecJournal<T> {
     original_len: usize,
     undo: Vec<Undo<T>>,
+    #[cfg(feature = "test-support")]
+    profiled_capacity_bytes: usize,
+}
+
+#[cfg(feature = "test-support")]
+fn vector_capacity_bytes<T>(values: &Vec<T>) -> usize {
+    values.capacity().saturating_mul(std::mem::size_of::<T>())
+}
+
+#[cfg(feature = "test-support")]
+fn record_scratch_vectors(vectors: &[usize]) {
+    record_scratch_capacity(vectors.iter().copied().fold(0_usize, usize::saturating_add));
 }
 
 enum Undo<T> {
@@ -116,6 +209,8 @@ impl<T> VecJournal<T> {
         Self {
             original_len: values.len(),
             undo: Vec::new(),
+            #[cfg(feature = "test-support")]
+            profiled_capacity_bytes: 0,
         }
     }
 
@@ -126,10 +221,42 @@ impl<T> VecJournal<T> {
         self.undo.len()
     }
 
+    #[cfg(feature = "test-support")]
+    fn update_capacity_profile(&mut self) {
+        let current = self.capacity_bytes();
+        adjust_live_residual_mark_capacity(self.profiled_capacity_bytes, current);
+        self.profiled_capacity_bytes = current;
+    }
+
+    /// Capacity owned by this undo journal, including nested undo row
+    /// buffers. The formula is the sum of vector capacities times their
+    /// element sizes; allocator metadata and payload-owned allocations within
+    /// `T` are excluded.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn capacity_bytes(&self) -> usize {
+        vector_capacity_bytes(&self.undo).saturating_add(
+            self.undo
+                .iter()
+                .map(|undo| match undo {
+                    Undo::Removed { rows, .. } => vector_capacity_bytes(rows),
+                    Undo::Filtered { rows, .. } | Undo::FilteredInPlace { rows, .. } => {
+                        vector_capacity_bytes(rows)
+                    }
+                    Undo::Sorted { swaps, .. } => vector_capacity_bytes(swaps),
+                    Undo::Inserted { .. } | Undo::Replaced { .. } => 0,
+                })
+                .fold(0_usize, usize::saturating_add),
+        )
+    }
+
     /// Reserve journal entries before applying a multi-row mutation.
     #[implements("FR-643-AC-29")]
     pub fn reserve_edits(&mut self, additional: usize) -> Result<(), JournalError> {
-        reserve(&mut self.undo, additional)
+        reserve(&mut self.undo, additional)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
+        Ok(())
     }
 
     /// Append one row, recording only the transaction's original length.
@@ -169,6 +296,8 @@ impl<T> VecJournal<T> {
         reserve_geometric(values, 1)?;
         values.insert(at, row);
         self.undo.push(Undo::Inserted { at });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -187,6 +316,8 @@ impl<T> VecJournal<T> {
         reserve(&mut self.undo, 1)?;
         let old = std::mem::replace(current, row);
         self.undo.push(Undo::Replaced { at, row: old });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -204,6 +335,8 @@ impl<T> VecJournal<T> {
             at: range.start,
             rows,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -218,6 +351,8 @@ impl<T> VecJournal<T> {
         let original_len = values.len();
         let mut decisions = Vec::new();
         reserve(&mut decisions, original_len)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[vector_capacity_bytes(&decisions)]);
         let mut removed_count = 0;
         for row in values.iter() {
             let retained = keep(row);
@@ -225,6 +360,8 @@ impl<T> VecJournal<T> {
             removed_count += usize::from(!retained);
         }
         if removed_count == 0 {
+            #[cfg(feature = "test-support")]
+            self.update_capacity_profile();
             return Ok(());
         }
         reserve(&mut self.undo, 1)?;
@@ -235,6 +372,12 @@ impl<T> VecJournal<T> {
         // need to put back more rows than this retention keeps, and rollback
         // must not need a new reservation.
         reserve(&mut retained, values.capacity())?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[
+            vector_capacity_bytes(&decisions),
+            vector_capacity_bytes(&removed),
+            vector_capacity_bytes(&retained),
+        ]);
         for (index, (row, retained_row)) in values.drain(..).zip(decisions).enumerate() {
             if retained_row {
                 retained.push(row);
@@ -249,6 +392,8 @@ impl<T> VecJournal<T> {
             original_len,
             rows: removed,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -269,6 +414,8 @@ impl<T> VecJournal<T> {
         let original_len = values.len();
         let mut decisions = Vec::new();
         reserve(&mut decisions, original_len)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[vector_capacity_bytes(&decisions)]);
         let mut removed_count = 0;
         for row in values.iter() {
             let retained = keep(row);
@@ -276,11 +423,18 @@ impl<T> VecJournal<T> {
             removed_count += usize::from(!retained);
         }
         if removed_count == 0 {
+            #[cfg(feature = "test-support")]
+            self.update_capacity_profile();
             return Ok(());
         }
         reserve(&mut self.undo, 1)?;
         let mut removed = Vec::new();
         reserve(&mut removed, removed_count)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[
+            vector_capacity_bytes(&decisions),
+            vector_capacity_bytes(&removed),
+        ]);
         for (index, retained) in decisions.iter().copied().enumerate() {
             if !retained {
                 removed.push((index, std::mem::take(&mut values[index])));
@@ -298,6 +452,8 @@ impl<T> VecJournal<T> {
             rows: removed,
             make_default: T::default,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -336,6 +492,8 @@ impl<T> VecJournal<T> {
             return Err(JournalError::InvalidRange);
         }
         reserve(&mut self.undo, 1)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let length = range.len();
         let mut order = Vec::new();
         reserve(&mut order, length)?;
@@ -345,6 +503,12 @@ impl<T> VecJournal<T> {
         inverse.resize(length, 0);
         let mut swaps = Vec::new();
         reserve(&mut swaps, length)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[
+            vector_capacity_bytes(&order),
+            vector_capacity_bytes(&inverse),
+            vector_capacity_bytes(&swaps),
+        ]);
         order.sort_unstable_by(|left, right| {
             compare(&values[range.start + *left], &values[range.start + *right])
                 .then_with(|| left.cmp(right))
@@ -376,12 +540,19 @@ impl<T> VecJournal<T> {
             return Err(JournalError::InvalidRange);
         }
         reserve(&mut self.undo, 1)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let length = range.len();
         let mut inverse = Vec::new();
         reserve(&mut inverse, length)?;
         inverse.resize(length, usize::MAX);
         let mut swaps = Vec::new();
         reserve(&mut swaps, length)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[
+            vector_capacity_bytes(&inverse),
+            vector_capacity_bytes(&swaps),
+        ]);
         for (new, old) in order.iter().copied().enumerate() {
             let Some(old) = old.checked_sub(range.start) else {
                 return Err(JournalError::InvalidRange);
@@ -425,9 +596,13 @@ impl<T> VecJournal<T> {
             return Err(JournalError::InvalidRange);
         }
         reserve(&mut self.undo, 1)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let distance = source.abs_diff(destination);
         let mut swaps = Vec::new();
         reserve(&mut swaps, distance)?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[vector_capacity_bytes(&swaps)]);
         if source > destination {
             for left in (destination..source).rev() {
                 swaps.push((left, left + 1));
@@ -458,8 +633,12 @@ impl<T> VecJournal<T> {
             return Err(JournalError::InvalidRange);
         }
         reserve(&mut self.undo, 1)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let mut owned = Vec::new();
         reserve(&mut owned, swaps.len())?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[vector_capacity_bytes(&owned)]);
         owned.extend_from_slice(swaps);
         Ok(PreparedVecPermutation {
             range,
@@ -478,6 +657,8 @@ impl<T> VecJournal<T> {
             range: prepared.range,
             swaps: prepared.swaps,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
     }
 
     /// Stable-sort a range and remove a prefix as one failure-atomic edit.
@@ -502,6 +683,8 @@ impl<T> VecJournal<T> {
         }
         let mut order = Vec::new();
         reserve(&mut order, values.len())?;
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[vector_capacity_bytes(&order)]);
         order.extend(0..values.len());
         order[sort_range.clone()].sort_unstable_by(|left, right| {
             compare(&values[*left], &values[*right]).then_with(|| left.cmp(right))
@@ -538,6 +721,14 @@ impl<T> VecJournal<T> {
         let mut removed = Vec::new();
         reserve(&mut removed, remove_range.len())?;
         reserve(&mut self.undo, 2)?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
+        #[cfg(feature = "test-support")]
+        record_scratch_vectors(&[
+            vector_capacity_bytes(&inverse),
+            vector_capacity_bytes(&swaps),
+            vector_capacity_bytes(&removed),
+        ]);
         for (new_position, old_position) in order[sort_range.clone()].iter().copied().enumerate() {
             let Some(old_offset) = old_position.checked_sub(sort_range.start) else {
                 return Err(JournalError::InvalidRange);
@@ -567,6 +758,8 @@ impl<T> VecJournal<T> {
             at: remove_range.start,
             rows: removed,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -623,6 +816,8 @@ impl<T> VecJournal<T> {
                 }
             };
         }
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
     }
 
     /// Restore every edit in reverse order and discard appended rows.
@@ -634,6 +829,13 @@ impl<T> VecJournal<T> {
 
     /// Forget the undo spans after the surrounding operation commits.
     pub fn commit(self) {}
+}
+
+#[cfg(feature = "test-support")]
+impl<T> Drop for VecJournal<T> {
+    fn drop(&mut self) {
+        adjust_live_residual_mark_capacity(self.profiled_capacity_bytes, 0);
+    }
 }
 
 #[cfg(test)]

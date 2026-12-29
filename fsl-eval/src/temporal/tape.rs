@@ -240,6 +240,8 @@ enum TapeUndo {
 pub struct TapeJournal {
     original_len: usize,
     undo: Vec<TapeUndo>,
+    #[cfg(feature = "test-support")]
+    profiled_capacity_bytes: usize,
 }
 
 /// A permutation whose scratch and undo capacity are reserved before it is
@@ -256,6 +258,8 @@ impl TapeJournal {
         Self {
             original_len: tape.entries.len(),
             undo: Vec::new(),
+            #[cfg(feature = "test-support")]
+            profiled_capacity_bytes: 0,
         }
     }
 
@@ -263,6 +267,38 @@ impl TapeJournal {
     #[implements("FR-643-AC-29")]
     pub fn checkpoint(&self) -> usize {
         self.undo.len()
+    }
+
+    #[cfg(feature = "test-support")]
+    fn update_capacity_profile(&mut self) {
+        let current = self.capacity_bytes();
+        fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+            self.profiled_capacity_bytes,
+            current,
+        );
+        self.profiled_capacity_bytes = current;
+    }
+
+    /// Capacity owned by this tape journal, including retained inverse swaps.
+    /// The profile uses `capacity * size_of::<T>()`; allocator metadata and
+    /// allocations reachable through tape entries are excluded.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn capacity_bytes(&self) -> usize {
+        self.undo
+            .capacity()
+            .saturating_mul(std::mem::size_of::<TapeUndo>())
+            .saturating_add(
+                self.undo
+                    .iter()
+                    .map(|undo| match undo {
+                        TapeUndo::Sorted { swaps, .. } => swaps
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+                        TapeUndo::Replaced { .. } => 0,
+                    })
+                    .fold(0_usize, usize::saturating_add),
+            )
     }
 
     /// Reserve undo entries before a multi-position tape read starts.
@@ -276,7 +312,10 @@ impl TapeJournal {
             .unwrap_or(usize::MAX);
         self.undo
             .try_reserve_exact(additional)
-            .map_err(|_| TapeJournalError::Allocation { requested_bytes })
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
+        Ok(())
     }
 
     /// Reserve space for appended tape entries before the surrounding state
@@ -359,6 +398,17 @@ impl TapeJournal {
             .map_err(|_| TapeJournalError::Allocation {
                 requested_bytes: swaps_bytes,
             })?;
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::record_scratch_capacity(
+            inverse
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>())
+                .saturating_add(
+                    swaps
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+                ),
+        );
         self.undo
             .try_reserve(1)
             .map_err(|_| TapeJournalError::Allocation {
@@ -368,6 +418,8 @@ impl TapeJournal {
                     .saturating_add(1)
                     .saturating_mul(std::mem::size_of::<TapeUndo>()),
             })?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         for (new, old) in order.iter().copied().enumerate() {
             let Some(old) = old.checked_sub(from) else {
                 return Err(TapeJournalError::InvalidRange);
@@ -425,6 +477,8 @@ impl TapeJournal {
                     .saturating_add(1)
                     .saturating_mul(std::mem::size_of::<TapeUndo>()),
             })?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let requested_bytes = swaps
             .len()
             .checked_mul(std::mem::size_of::<(usize, usize)>())
@@ -433,6 +487,12 @@ impl TapeJournal {
         copied
             .try_reserve_exact(swaps.len())
             .map_err(|_| TapeJournalError::Allocation { requested_bytes })?;
+        #[cfg(feature = "test-support")]
+        fsl_replay_base::transactions::record_scratch_capacity(
+            copied
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(usize, usize)>()),
+        );
         copied.extend_from_slice(swaps);
         Ok(PreparedTapePermutation {
             from: offset,
@@ -451,6 +511,8 @@ impl TapeJournal {
             from: prepared.from,
             swaps: prepared.swaps,
         });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
     }
 
     /// Replace one entry, keeping the old entry for rollback.
@@ -473,10 +535,14 @@ impl TapeJournal {
                     .saturating_add(1)
                     .saturating_mul(std::mem::size_of::<TapeUndo>()),
             })?;
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         let old = tape
             .replace_and_return(at, entry)
             .ok_or(TapeJournalError::InvalidRange)?;
         self.undo.push(TapeUndo::Replaced { at, entry: old });
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
         Ok(())
     }
 
@@ -495,6 +561,8 @@ impl TapeJournal {
                 }
             }
         }
+        #[cfg(feature = "test-support")]
+        self.update_capacity_profile();
     }
 
     /// Restore the tape to its original length and undo every edit.
@@ -507,6 +575,16 @@ impl TapeJournal {
     /// Discard undo spans after the surrounding operation commits.
     #[implements("FR-643-AC-29")]
     pub fn commit(self) {}
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for TapeJournal {
+    fn drop(&mut self) {
+        fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
+            self.profiled_capacity_bytes,
+            0,
+        );
+    }
 }
 
 impl LetterTape {

@@ -68,6 +68,7 @@ fn release_monitor_session_retention() {
         ),
         _ => panic!("unknown monitor scenario {scenario}"),
     };
+    fsl_replay_base::transactions::reset_capacity_profile();
     let world = world_source(&source);
     let cancel = Cancel::new();
     let healthy = text(0);
@@ -223,6 +224,21 @@ fn release_monitor_session_retention() {
         &mut net_residual_delta_peak_bytes,
     );
     let outcome = outcome.expect("session finishes");
+    let journal_profile = fsl_replay_base::transactions::capacity_profile();
+    assert_eq!(
+        journal_profile.current_residual_mark_capacity_bytes, 0,
+        "all owned journal residual capacity is released when each call commits"
+    );
+    if scenario.starts_with("timestamp-") {
+        assert!(
+            journal_profile.residual_mark_capacity_bytes > 0,
+            "timestamped calls reserve owned journal residual capacity"
+        );
+        assert!(
+            journal_profile.scratch_capacity_bytes > 0,
+            "timestamped calls reserve undo, ordering or projection scratch"
+        );
+    }
     assert!(outcome
         .records
         .iter()
@@ -231,10 +247,12 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} journal_residual_mark_capacity_peak_bytes={} journal_scratch_capacity_peak_bytes={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
         wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
+        journal_profile.residual_mark_capacity_bytes,
+        journal_profile.scratch_capacity_bytes,
         peak_rss_kib(),
         outcome.records.iter().map(|record| record.category).collect::<Vec<_>>(),
     );
