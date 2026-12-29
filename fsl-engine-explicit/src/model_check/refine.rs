@@ -3276,16 +3276,15 @@ impl Run<'_, '_> {
         Ok(at)
     }
 
-    /// FR-149's fallible certificate work: every stored product state as the
-    /// state keys of its states, in original node order.
+    /// FR-149's fallible certificate work for each stored product state, in
+    /// original node order. Concrete keys remain in the run for transfer
+    /// after all abstract-key and history encodings have succeeded.
     #[implements("FR-149-AC-1")]
     #[implements("FR-141-AC-18")]
     fn certificate_positions(&self, ctx: &EvalContext<'_>) -> Result<Vec<CertifiedPosition>, End> {
         let mut positions = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             Self::poll(ctx)?;
-            let concrete_bytes = node.key.clone();
-            let concrete = fsl_eval::simulation::StateKey::from_canonical_bytes(concrete_bytes);
             let abstract_states = node
                 .position
                 .abstract_states
@@ -3299,7 +3298,9 @@ impl Run<'_, '_> {
                 .collect::<Result<Vec<_>, _>>()?;
             let history = Self::encoding(node.position.history.key(self.concrete))?;
             positions.push(CertifiedPosition {
-                concrete,
+                // This empty key is filled by move after all fallible
+                // certificate work has succeeded.
+                concrete: fsl_eval::simulation::StateKey::from_canonical_bytes(Vec::new()),
                 history,
                 abstract_states,
                 candidate_blocks: None,
@@ -3312,7 +3313,16 @@ impl Run<'_, '_> {
     /// Finish the certificate after all fallible position work and liveness
     /// checks. Ordered edge vectors transfer from the retained graph directly.
     #[implements("FR-149-AC-1")]
-    fn certificate(&mut self, positions: Vec<CertifiedPosition>) -> SimulationCertificate {
+    fn certificate(&mut self, mut positions: Vec<CertifiedPosition>) -> SimulationCertificate {
+        assert_eq!(
+            positions.len(),
+            self.nodes.len(),
+            "prepared certificate positions match retained nodes",
+        );
+        for (position, node) in positions.iter_mut().zip(self.nodes.iter_mut()) {
+            position.concrete =
+                fsl_eval::simulation::StateKey::from_canonical_bytes(std::mem::take(&mut node.key));
+        }
         let successors = self
             .nodes
             .iter_mut()
