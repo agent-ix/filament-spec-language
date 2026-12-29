@@ -563,14 +563,14 @@ fn jit_returns_a_clause_report_from_its_single_execution() {
     crate::common::with_ctx(&bounds, None, |ctx| {
         let actual = prepared
             .evaluate_clause(
-            &name,
-            &input,
-            &fsl_eval::execution::CallLimits {
-                session: filament_eval::SessionLimits::default(),
-            },
-            ctx,
-            bounds.cancel(),
-        )
+                &name,
+                &input,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
             .expect("the clause report returns");
         assert!(matches!(
             actual.evaluation.outcome,
@@ -1232,7 +1232,7 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
         )
     })
     .expect("the JIT evaluates the clause");
-    match (&actual.outcome, &expected.evaluation.outcome) {
+    match (&actual.evaluation.outcome, &expected.evaluation.outcome) {
         (
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(actual)),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(expected)),
@@ -1249,8 +1249,8 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
             ) if *actual && actual == expected
         )),
     }
-    assert_eq!(actual.location, expected.evaluation.location);
-    assert_eq!(actual.losses, expected.evaluation.losses);
+    assert_eq!(actual.evaluation.location, expected.evaluation.location);
+    assert_eq!(actual.evaluation.losses, expected.evaluation.losses);
 
     let corpus = tempfile::tempdir().expect("a corpus directory");
     std::fs::write(corpus.path().join("complete-v1.json"), br#"{"vectors":[]}"#)
@@ -1377,7 +1377,7 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
     })
     .expect("the interpreter evaluates the navigation clause");
     let actual = crate::common::with_ctx(&bounds, None, |ctx| {
-        prepared.evaluate(
+        prepared.evaluate_clause(
             &crate::common::name("TankLevel"),
             &observations,
             &fsl_eval::execution::CallLimits {
