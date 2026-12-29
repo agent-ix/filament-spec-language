@@ -36,13 +36,32 @@ uses a stable order to choose proposals against a committed coverage snapshot.
 Sampled or bounded observations do not establish global unreachability.
 Unfinished closure remains undetermined outside any explicitly closed bound.
 
-The first proposal prototype does not accelerate coverage-directed
-coordination, exact coverage closure or bounded exhaustive enumeration.
-Those require separate qualification. Cap device output counts and buffer
-lengths at admission. Validate returned lengths, case indices and typed
-transition ordinals before native replay or evidence commitment. Device
-failure or malformed results follow typed failure handling and produce no
-unverified coverage or witness.
+The scratch-only proposal prototype does not itself accelerate
+coverage-directed coordination, exact coverage closure or bounded exhaustive
+enumeration. A native guided coverage suite SHALL score candidates in one
+committed window against that window's frozen coverage snapshot, by newly
+observed consecutive transition pairs, then newly observed concrete edges,
+then earliest ordinal. The score uses exact feasible edges and pairs from the
+same declared finite closure and bound.
+
+Every candidate draw in a window is considered in canonical ordinal order.
+Request-local expansion reuse may share only exact ordered expansion facts
+under the same subject, context and budget, preserving dispatch charges,
+cancellation and typed stops. A candidate that cannot beat the current best
+under the exact score may omit replay and effect construction only after its
+complete seeded native walk has been drawn and its score is known. That
+omission cannot alter the feasible denominator, an oracle result, an earlier
+candidate's score, or a draw stop. The selected path SHALL replay natively
+before any edge or pair is committed to observed coverage; a stopped or
+disagreeing replay contributes no coverage and returns its original typed
+failure. Ties retain the earliest ordinal. The scorer is separate from
+`run_model_based_test`: it does not suppress, reorder or replace that route's
+clause evaluations, first failure or native shrinking.
+
+Cap device output counts and buffer lengths at admission. Validate returned
+lengths, case indices and typed transition ordinals before native replay or
+evidence commitment. Device failure or malformed results follow typed failure
+handling and produce no unverified coverage or witness.
 
 ## Dependencies
 
@@ -57,3 +76,4 @@ unverified coverage or witness.
 | FR-1074-AC-1 | For the same bounded model, profile and seed, reversing two accelerator completions preserves case order after boundary partitions, invocation identity, native oracle outcomes and first failure. Changing the recorded initial root or transition ordinal fails replay. | Test |
 | FR-1074-AC-2 | A suite that observes all edges but omits one feasible consecutive pair reports that pair uncovered. With a one-step bound, a pair whose edges can each occur separately within that bound is outside the exact bounded pair denominator. A disabled edge is outside the reachable-edge denominator, and a stopped exact search leaves unresolved denominator items undetermined. | Test |
 | FR-1074-AC-3 | A candidate ending at a truncated expansion follows native settlement. With no decisive counterexample and truncation that leaves the oracle undecided, the case remains incomplete. A malformed device result contributes no coverage. A replayed failing candidate is shrunk on CPU, and the minimized candidate satisfies the original setup and enabledness conditions and fails the same clause. | Test |
+| FR-1074-AC-4 | On a closed finite model, each guided window scores every fully drawn candidate against its one committed coverage snapshot by new consecutive pairs, new concrete edges and earliest ordinal. For a fixed seed, window size, candidate range and bound, pruning effects/replay from a lower-scoring loser preserves the selected ordinal, feasible denominator, all candidate draw stops and the separately run model-based-test oracle/failure/shrink result. A selected trace is replayed before its edges or pairs enter coverage. Reversing ties keeps the lower ordinal. | Test |

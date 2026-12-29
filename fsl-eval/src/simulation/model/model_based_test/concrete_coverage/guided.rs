@@ -17,7 +17,10 @@ use super::super::super::prepared_walk::guided::{
 pub use super::super::super::prepared_walk::guided::{
     GuidedWalkProbeFailure, GuidedWalkProbeLimits,
 };
-use super::super::super::{sample_model, ModelSampleError, ModelTrace, SampledRuns};
+use super::super::super::{
+    draw_model_sample_with_memo, finish_drawn_model_sample, ModelFinding, ModelSampleError,
+    ModelTrace, ModelTransition, SampledRuns, WalkMemo,
+};
 use super::super::proposals::{
     supports_explicit_snapshots, ProposalCursor, ProposalRun, SeededProposalLimits,
     SeededProposalStats,
@@ -162,6 +165,10 @@ pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
 }
 
 trait WindowVerification {
+    fn needs_replayed_trace(&self) -> bool {
+        false
+    }
+
     fn start(
         &mut self,
         _system: &ModelSystem<'_>,
@@ -198,6 +205,10 @@ struct VerifyWalk<'a, B: SampledWalkBackend + ?Sized> {
 }
 
 impl<B: SampledWalkBackend + ?Sized> WindowVerification for VerifyWalk<'_, B> {
+    fn needs_replayed_trace(&self) -> bool {
+        true
+    }
+
     fn start(
         &mut self,
         system: &ModelSystem<'_>,
@@ -306,6 +317,7 @@ fn run_guided(
         None,
         run.as_ref(),
     );
+    let memo = WalkMemo::new();
     let mut start = 0_u64;
     let runs = SampledRuns {
         seed: request.seed,
@@ -323,6 +335,7 @@ fn run_guided(
             count,
             &suite.coverage,
             (&mut proposals, verification),
+            &memo,
             ctx,
         );
         if selected.is_ok() && !verification.accept() {
@@ -353,6 +366,7 @@ fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
         .map_or(Ok(()), |cause| Err(GuidedSuiteStop::Cancelled(cause)))
 }
 
+#[implements("FR-1074-AC-2", "FR-1074-AC-4")]
 fn select_window(
     system: &ModelSystem<'_>,
     request: &GuidedSuiteRequest<'_>,
@@ -360,59 +374,101 @@ fn select_window(
     count: u64,
     snapshot: &BoundedCoverageReport,
     (proposals, verification): (&mut ProposalCursor<'_, '_>, &mut impl WindowVerification),
+    memo: &WalkMemo,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
-    let mut best = None::<ReplayedCandidate>;
+    let mut best_replayed = None::<ReplayedCandidate>;
+    let mut best_raw = None::<(
+        CandidateScore,
+        super::super::super::DrawnModelSample<'_, '_>,
+    )>;
+    let require_replay = verification.needs_replayed_trace();
     for ordinal in range {
         check_cancel(ctx)?;
         let proposal = proposals.next(ordinal, count, ctx);
         check_cancel(ctx)?;
-        let trace = sample_model(
+        let (view, trace) = draw_model_sample_with_memo(
             system,
             request.coverage.position_limit,
             request.sampler,
-            request.seed,
-            ordinal,
+            (request.seed, ordinal),
             request.coverage.horizon,
+            None,
+            Some(memo),
             ctx,
-        );
-        check_cancel(ctx)?;
-        let trace = trace.map_err(|cause| GuidedSuiteStop::Replay {
+        )
+        .map_err(|cause| GuidedSuiteStop::Replay {
             ordinal,
             cause: Box::new(cause),
         })?;
-        proposals.confirm(proposal, &trace.trace);
-        verification.observe(ordinal, &trace);
-        let candidate = ReplayedCandidate::over(ordinal, trace, snapshot)?;
+        check_cancel(ctx)?;
+        proposals.confirm(proposal, &trace);
+        let score = CandidateScore::over(ordinal, &trace, snapshot)?;
+        if require_replay {
+            let replayed =
+                finish_drawn_model_sample(system, view, trace, None, ctx).map_err(|cause| {
+                    GuidedSuiteStop::Replay {
+                        ordinal,
+                        cause: Box::new(cause),
+                    }
+                })?;
+            verification.observe(ordinal, &replayed);
+            let candidate = ReplayedCandidate::from_score(score, replayed)?;
+            if candidate.gain() > (0, 0)
+                && best_replayed
+                    .as_ref()
+                    .is_none_or(|prior| candidate.gain() > prior.gain())
+            {
+                best_replayed = Some(candidate);
+            }
+            continue;
+        }
         // The entire window borrows the same committed coverage. Walks enter
         // in ordinal order, so a tie keeps the earlier candidate.
-        if candidate.gain() > (0, 0)
-            && best
+        if score.gain() > (0, 0)
+            && best_raw
                 .as_ref()
-                .is_none_or(|prior| candidate.gain() > prior.gain())
+                .is_none_or(|(prior, _)| score.gain() > prior.gain())
         {
-            best = Some(candidate);
+            best_raw = Some((score, (view, trace)));
         }
     }
     check_cancel(ctx)?;
-    Ok(best)
+    if require_replay {
+        return Ok(best_replayed);
+    }
+    match best_raw {
+        Some((score, (view, trace))) => {
+            let replayed =
+                finish_drawn_model_sample(system, view, trace, None, ctx).map_err(|cause| {
+                    GuidedSuiteStop::Replay {
+                        ordinal: score.ordinal,
+                        cause: Box::new(cause),
+                    }
+                })?;
+            ReplayedCandidate::from_score(score, replayed).map(Some)
+        }
+        None => Ok(None),
+    }
 }
 
-struct ReplayedCandidate {
+struct CandidateScore {
+    ordinal: u64,
     case: GuidedCoverageCase,
     new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     new_pairs: BTreeSet<ConcreteModelPair>,
 }
 
-impl ReplayedCandidate {
+impl CandidateScore {
+    #[implements("FR-1074-AC-4")]
     fn over(
         ordinal: u64,
-        model: ModelTrace,
+        trace: &crate::simulation::Trace<ModelTransition, ModelFinding>,
         snapshot: &BoundedCoverageReport,
     ) -> Result<Self, GuidedSuiteStop> {
-        let trace = model.trace;
         let stopped = trace
             .provenance
+            .as_ref()
             .filter(|provenance| provenance.trace == ordinal)
             .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?
             .stopped;
@@ -426,16 +482,16 @@ impl ReplayedCandidate {
         let mut steps = Vec::<Arc<ConcreteModelEdge>>::with_capacity(trace.steps.len());
         let mut new_edges = BTreeSet::new();
         let mut new_pairs = BTreeSet::new();
-        for step in trace.steps {
+        for step in &trace.steps {
             let source = steps
                 .last()
                 .map_or(&trace.initial, |edge| &edge.target)
                 .clone();
             let edge = ConcreteModelEdge {
                 source,
-                transition: step.transition,
+                transition: step.transition.clone(),
                 ordinal: step.ordinal,
-                target: step.key,
+                target: step.key.clone(),
             };
             let edge = snapshot
                 .feasible_edges
@@ -459,14 +515,54 @@ impl ReplayedCandidate {
             steps.push(edge.clone());
         }
         Ok(Self {
+            ordinal,
             case: GuidedCoverageCase {
                 ordinal,
-                initial: trace.initial,
+                initial: trace.initial.clone(),
                 steps,
                 stopped,
             },
             new_edges,
             new_pairs,
+        })
+    }
+
+    fn gain(&self) -> (usize, usize) {
+        (self.new_pairs.len(), self.new_edges.len())
+    }
+}
+
+struct ReplayedCandidate {
+    case: GuidedCoverageCase,
+    new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    new_pairs: BTreeSet<ConcreteModelPair>,
+}
+
+impl ReplayedCandidate {
+    #[implements("FR-1074-AC-4")]
+    fn from_score(score: CandidateScore, model: ModelTrace) -> Result<Self, GuidedSuiteStop> {
+        if model.trace.initial != score.case.initial
+            || model.trace.steps.len() != score.case.steps.len()
+            || model
+                .trace
+                .steps
+                .iter()
+                .zip(&score.case.steps)
+                .any(|(actual, expected)| {
+                    actual.transition != expected.transition
+                        || actual.ordinal != expected.ordinal
+                        || actual.key != expected.target
+                })
+            || model.trace.provenance.as_ref().is_none_or(|provenance| {
+                provenance.trace != score.ordinal || provenance.stopped != score.case.stopped
+            })
+        {
+            return Err(GuidedSuiteStop::InconsistentCase(score.ordinal));
+        }
+        Ok(Self {
+            case: score.case,
+            new_edges: score.new_edges,
+            new_pairs: score.new_pairs,
         })
     }
 

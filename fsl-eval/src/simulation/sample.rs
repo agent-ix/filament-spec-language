@@ -635,6 +635,31 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     )
 }
 
+/// [`sample_request_from_initial_domain`] with a caller-supplied exact
+/// expansion source, preserving the same uniform initial draw and transition
+/// coordinates.
+#[implements("FR-1074-AC-4")]
+pub(crate) fn sample_request_from_initial_domain_using<
+    S: TransitionSystem,
+    R: Root,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
+    sample_request_using_initial(
+        system,
+        request,
+        InitialSelection::Uniform,
+        |_, _| false,
+        expansion,
+        |_, _| ObserverDecision::Continue,
+        ctx,
+    )
+}
+
 #[implements("FR-752-AC-12", "FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 fn sample_request_using_initial<
     S: TransitionSystem,

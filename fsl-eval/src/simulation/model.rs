@@ -248,8 +248,9 @@ use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
-    ObserverDecision, SampleObservation, SampleRequest,
+    sample_request, sample_request_from_initial_domain_using, sample_request_observed_using,
+    sample_request_until, sample_request_using, ObservedSample, ObserverDecision,
+    SampleObservation, SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -7297,6 +7298,17 @@ pub(super) fn sample_model_with_omitted_clause(
         omitted_clause.clone(),
         ctx,
     )?;
+    finish_drawn_model_sample(system, view, trace, omitted_clause, ctx)
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn finish_drawn_model_sample(
+    system: &ModelSystem<'_>,
+    view: ModelRunView<'_, '_>,
+    trace: Trace<ModelTransition, ModelFinding>,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelTrace, ModelSampleError> {
     replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelSampleError::NotSimulated(refusal)
@@ -7337,7 +7349,8 @@ pub(super) fn sample_model_with_omitted_clause(
     })
 }
 
-type DrawnModelSample<'s, 'a> = (ModelRunView<'s, 'a>, Trace<ModelTransition, ModelFinding>);
+pub(super) type DrawnModelSample<'s, 'a> =
+    (ModelRunView<'s, 'a>, Trace<ModelTransition, ModelFinding>);
 
 #[implements("FR-1074-AC-1", "FR-1074-AC-3")]
 fn draw_model_sample<'s, 'a>(
@@ -7347,6 +7360,29 @@ fn draw_model_sample<'s, 'a>(
     (seed, trace): (u64, u64),
     max_steps: usize,
     omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
+    draw_model_sample_with_memo(
+        system,
+        position_limit,
+        sampler,
+        (seed, trace),
+        max_steps,
+        omitted_clause,
+        None,
+        ctx,
+    )
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn draw_model_sample_with_memo<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    (seed, trace): (u64, u64),
+    max_steps: usize,
+    omitted_clause: Option<NodeKey>,
+    memo: Option<&WalkMemo>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     check_model_bounds(system, position_limit, ctx)?;
@@ -7378,23 +7414,34 @@ fn draw_model_sample<'s, 'a>(
             .ok_or(NotSimulated::EmptyInitial)?,
         );
     }
-    let trace = if system.initial_domain {
-        crate::simulation::sample::sample_request_from_initial_domain(
+    let request = SampleRequest {
+        domains: &roots,
+        types: system.types,
+        position_limit,
+        sampler,
+        seed,
+        trace,
+        max_steps,
+        identity: identity_limits(),
+    };
+    let trace = match (system.initial_domain, memo) {
+        (true, Some(memo)) => sample_request_from_initial_domain_using(
             &view,
-            SampleRequest {
-                domains: &roots,
-                types: system.types,
-                position_limit,
-                sampler,
-                seed,
-                trace,
-                max_steps,
-                identity: identity_limits(),
-            },
+            request,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
-        )
-    } else {
-        sample_request(
+        ),
+        (true, None) => {
+            crate::simulation::sample::sample_request_from_initial_domain(&view, request, &mut *ctx)
+        }
+        (false, Some(memo)) => sample_request_using(
+            &view,
+            request,
+            |_, _| false,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+            &mut *ctx,
+        ),
+        (false, None) => sample_request(
             &view,
             &roots,
             system.types,
@@ -7405,7 +7452,7 @@ fn draw_model_sample<'s, 'a>(
             max_steps,
             identity_limits(),
             &mut *ctx,
-        )
+        ),
     }?;
     Ok((view, trace))
 }
