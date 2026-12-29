@@ -1,0 +1,12 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model M = "test/qsl-5100-sparse-chain";
+
+pre CanAdvance using v on M::Node::advance { self.at < 10000 }
+post AdvanceOne using v on M::Node::advance { self.at = pre(self.at) + 1 }
+workload Walk on M { weight Node::advance = 1; }
+
+probabilistic Healthy using inf on M over (n: M::Node) under Walk on origin {
+  probability >= rational(9,10) [ always holds(n.at >= 0) ]
+}

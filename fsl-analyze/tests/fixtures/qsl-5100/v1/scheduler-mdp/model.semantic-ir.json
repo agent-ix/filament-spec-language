@@ -1,0 +1,287 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {
+    "algorithm": "rfc8785-v1"
+  },
+  "source": {
+    "identity": "ix://test/qsl-5100-scheduler-mdp/spec",
+    "version": "1.0.0",
+    "dialect": "spec-bundle"
+  },
+  "package": {
+    "identity": "test/qsl-5100-scheduler-mdp",
+    "version": "1.0.0",
+    "mappingVersions": [],
+    "profileVersions": []
+  },
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "object_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.object-type/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "population"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.population/v1"
+      }
+    },
+    {
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "value_type"
+      },
+      "moduleVersion": "1.0.0",
+      "construct": {
+        "identity": "none",
+        "shape": "record",
+        "members": {},
+        "meaning": "filament.meaning.model.value-type/v1"
+      }
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/qsl-5100-scheduler-mdp/At",
+      "displayName": "ix://test/qsl-5100-scheduler-mdp/At",
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "value_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/At",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-scheduler-mdp/At"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "identity": "ix://test/qsl-5100-scheduler-mdp/At/constraints/min",
+          "keyword": "min",
+          "operands": {
+            "value": "0"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.min",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/At/constraints/min",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-scheduler-mdp/At/constraints/min"
+              ]
+            }
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-scheduler-mdp/At/constraints/max",
+          "keyword": "max",
+          "operands": {
+            "value": "3"
+          },
+          "appliesTo": "ix://filament/native/Integer",
+          "diagnosticCode": "bound.max",
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/At/constraints/max",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-scheduler-mdp/At/constraints/max"
+              ]
+            }
+          }
+        }
+      ],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "scalar": "integer"
+    },
+    {
+      "identity": "ix://test/qsl-5100-scheduler-mdp/Node",
+      "displayName": "ix://test/qsl-5100-scheduler-mdp/Node",
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "object_type"
+      },
+      "roles": [],
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/Node",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-scheduler-mdp/Node"
+          ]
+        }
+      },
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/qsl-5100-scheduler-mdp/Node/at",
+          "name": "at",
+          "typeRef": "ix://test/qsl-5100-scheduler-mdp/At",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {
+            "lower": 1,
+            "upper": 1,
+            "ordered": false,
+            "unique": true
+          },
+          "origin": {
+            "generated": {
+              "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/Node/at",
+              "generatorVersion": "1.0.0",
+              "inputIdentities": [
+                "ix://test/qsl-5100-scheduler-mdp/Node/at"
+              ]
+            }
+          }
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/qsl-5100-scheduler-mdp/Node/safe",
+          "name": "safe",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-scheduler-mdp/Node/safe/dest",
+              "name": "dest",
+              "typeRef": "ix://test/qsl-5100-scheduler-mdp/At",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/Node/safe/dest",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-scheduler-mdp/Node/safe/dest"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-scheduler-mdp/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-scheduler-mdp/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        },
+        {
+          "identity": "ix://test/qsl-5100-scheduler-mdp/Node/risky",
+          "name": "risky",
+          "params": [
+            {
+              "identity": "ix://test/qsl-5100-scheduler-mdp/Node/risky/dest",
+              "name": "dest",
+              "typeRef": "ix://test/qsl-5100-scheduler-mdp/At",
+              "presence": "required",
+              "nullable": false,
+              "defaultKind": "none",
+              "multiplicity": {
+                "lower": 1,
+                "upper": 1,
+                "ordered": false,
+                "unique": true
+              },
+              "origin": {
+                "generated": {
+                  "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/Node/risky/dest",
+                  "generatorVersion": "1.0.0",
+                  "inputIdentities": [
+                    "ix://test/qsl-5100-scheduler-mdp/Node/risky/dest"
+                  ]
+                }
+              }
+            }
+          ],
+          "pre": [],
+          "post": [],
+          "origin": {
+            "source": {
+              "sourceIdentity": "ix://test/qsl-5100-scheduler-mdp/spec",
+              "path": "model.native",
+              "startLine": 1,
+              "startColumn": 1
+            }
+          },
+          "frame": {
+            "modifies": [
+              "ix://test/qsl-5100-scheduler-mdp/Node/at"
+            ],
+            "creates": [],
+            "deletes": []
+          }
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/qsl-5100-scheduler-mdp/nodes",
+      "displayName": "ix://test/qsl-5100-scheduler-mdp/nodes",
+      "kind": {
+        "module": "test/qsl-5100-scheduler-mdp",
+        "name": "population"
+      },
+      "members": [
+        "ix://test/qsl-5100-scheduler-mdp/Node"
+      ],
+      "extent": "closed",
+      "symmetric": false,
+      "origin": {
+        "generated": {
+          "generatorIdentity": "ix://test/qsl-5100-scheduler-mdp/nodes",
+          "generatorVersion": "1.0.0",
+          "inputIdentities": [
+            "ix://test/qsl-5100-scheduler-mdp/nodes"
+          ]
+        }
+      }
+    }
+  ]
+}
