@@ -45,7 +45,7 @@ impl PartialEq for PackedLayout {
 
 impl Eq for PackedLayout {}
 
-/// A packed model state. Its bytes are private to the model checker.
+/// A model state stored as a canonical little-endian packed row.
 #[derive(Clone, Debug)]
 pub struct PackedModelState {
     _rows: ModelRowArena,
@@ -82,6 +82,142 @@ impl PartialEq for PackedModelState {
 }
 
 impl Eq for PackedModelState {}
+
+/// Read-only layout metadata for consumers that need to interpret packed
+/// states without rebuilding the checked model's packer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackedLayoutView {
+    /// Number of meaningful bits in each packed state.
+    pub bit_len: usize,
+    /// Number of bytes in each packed state, including final-byte padding.
+    pub byte_len: usize,
+    /// Packed words are 64 bits wide.
+    pub word_width_bits: u8,
+    /// Number of 64-bit words needed to hold the logical state.
+    pub word_count: usize,
+    /// Bytes are encoded least-significant byte first.
+    pub byte_order: PackedByteOrder,
+    /// Bits within each byte are encoded least-significant bit first.
+    pub bit_order: PackedBitOrder,
+    /// Bits are grouped into 64-bit words from least-significant to most.
+    pub word_order: PackedWordOrder,
+    /// The final word is zero-padded when `bit_len` is not a multiple of 64.
+    pub partial_word_padding: PackedPadding,
+    /// Objects in the exact order used by the packer.
+    pub objects: Vec<PackedObjectView>,
+}
+
+/// Byte ordering of the canonical packed state byte stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackedByteOrder {
+    /// Byte zero carries the least-significant packed bits.
+    LittleEndian,
+}
+
+/// Bit ordering within each packed state byte.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackedBitOrder {
+    /// The least-significant bit of each byte is the earlier packed bit.
+    LeastSignificantBitFirst,
+}
+
+/// Ordering of fixed-width words in the packed state stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackedWordOrder {
+    /// Word zero contains packed bits zero through 63, then later ranges follow.
+    LeastSignificantChunkFirst,
+}
+
+/// Policy for bits left unused in the final packed word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackedPadding {
+    /// Unused bits are always zero.
+    Zero,
+}
+
+/// One object row in a [`PackedLayoutView`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackedObjectView {
+    /// Population declaration owning this fixed object row.
+    pub population: DeclarationKey,
+    /// Canonical object key in the population.
+    pub key: String,
+    /// Offset of the object's runtime membership bit.
+    pub presence_bit_offset: usize,
+    /// Offset of the runtime variant tag.
+    pub type_tag_bit_offset: usize,
+    /// Width of the runtime variant tag in bits.
+    pub type_tag_width: u8,
+    /// Offset of the variant payload area.
+    pub payload_bit_offset: usize,
+    /// Width of the largest variant payload area.
+    pub payload_bit_width: usize,
+    /// Variants in the exact order used by the packer.
+    pub variants: Vec<PackedVariantView>,
+}
+
+/// One variant row in a [`PackedLayoutView`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackedVariantView {
+    /// Checked variant declaration identity.
+    pub identity: DeclarationKey,
+    /// Fields in the exact order used by the packer.
+    pub fields: Vec<PackedFieldView>,
+}
+
+/// One field's fixed packed range and finite value code.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackedFieldView {
+    /// Checked field declaration identity.
+    pub identity: DeclarationKey,
+    /// Offset of the field's optional-presence tag or value within the state.
+    pub bit_offset: usize,
+    /// Number of bits in the full field region, including optional presence.
+    pub bit_width: usize,
+    /// Whether the field has a separate presence bit before its value code.
+    pub optional: bool,
+    /// Injective finite code for the field payload.
+    pub code: PackedValueCode,
+}
+
+/// Finite value-code family used by one packed field payload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PackedValueCode {
+    /// Boolean values are encoded as zero and one.
+    Boolean,
+    /// Binary64 values retain their exact 64-bit representation.
+    Binary64,
+    /// Bounded integers are encoded as an offset from the bound model's lower value.
+    Integer {
+        /// Number of bits used by the integer offset.
+        width: u8,
+    },
+    /// Enumerations are encoded by checked declaration ordinal.
+    Enum {
+        /// Checked enumeration declaration.
+        declaration: filament_exact::NodeKey,
+        /// Enumerators in checked declaration order.
+        variants: Vec<filament_exact::VariantId>,
+        /// Whether declaration order defines ordering semantics.
+        ordered: bool,
+        /// Number of bits used by the enumeration ordinal.
+        width: u8,
+    },
+    /// References are encoded by ordinal in a canonical identity list.
+    Reference {
+        /// Declared target identity.
+        target: EffectiveId,
+        /// Valid reference identities in canonical order.
+        references: Vec<ObjectReference>,
+        /// Number of bits used by the reference ordinal.
+        width: u8,
+    },
+    /// Optional values reserve a tag followed by the full payload code.
+    Option {
+        /// Finite code for the optional payload.
+        payload: Box<PackedValueCode>,
+    },
+}
 
 /// A packed model payload with the provenance needed to restore its simulator
 /// state exactly.
@@ -209,6 +345,33 @@ struct PackedField {
     value: PackedValueType,
 }
 
+pub(crate) enum PackedLayoutBuildError<E> {
+    Meter(E),
+    Model(Stop),
+}
+
+pub(crate) enum PackedLayoutProjectionError<E> {
+    Meter(E),
+    Model(Stop),
+    InvalidDimensions,
+    Unsupported {
+        field: DeclarationKey,
+        kind: super::native_ir::NativeIrUnsupported,
+    },
+}
+
+impl<E> From<Stop> for PackedLayoutBuildError<E> {
+    fn from(stop: Stop) -> Self {
+        Self::Model(stop)
+    }
+}
+
+impl<E> From<Stop> for PackedLayoutProjectionError<E> {
+    fn from(stop: Stop) -> Self {
+        Self::Model(stop)
+    }
+}
+
 impl PackedField {
     fn bit_len(&self) -> Option<usize> {
         self.value
@@ -227,10 +390,13 @@ enum PackedValueType {
         bits: u8,
     },
     Enum {
+        declaration: filament_exact::NodeKey,
         variants: Vec<filament_exact::VariantId>,
+        ordered: bool,
         bits: u8,
     },
     Reference {
+        target: EffectiveId,
         references: Vec<ObjectReference>,
         bits: u8,
     },
@@ -294,12 +460,142 @@ impl PackedLayout {
     #[must_use]
     #[implements("FR-101-AC-21")]
     pub fn packed_row_bytes(&self) -> usize {
-        self.schema
-            .bit_len
-            .saturating_add(63)
-            .checked_div(64)
+        packed_word_count(self.schema.bit_len)
+            .and_then(|words| words.checked_mul(8))
             .unwrap_or(usize::MAX)
-            .saturating_mul(8)
+    }
+
+    /// Return the authoritative field offsets and finite codes for this
+    /// layout, preserving the packer's object, variant, and field order.
+    pub fn view(&self) -> Result<PackedLayoutView, super::native_ir::NativePackedLayoutViewError> {
+        match self.view_metered(&mut || Ok::<(), std::convert::Infallible>(())) {
+            Ok(view) => Ok(view),
+            Err(PackedLayoutProjectionError::Meter(never)) => match never {},
+            Err(PackedLayoutProjectionError::Model(_)) => {
+                Err(super::native_ir::NativePackedLayoutViewError::OwnerAllocation)
+            }
+            Err(PackedLayoutProjectionError::InvalidDimensions) => {
+                Err(super::native_ir::NativePackedLayoutViewError::InvalidDimensions)
+            }
+            Err(PackedLayoutProjectionError::Unsupported { .. }) => {
+                Err(super::native_ir::NativePackedLayoutViewError::UnsupportedOwnerField)
+            }
+        }
+    }
+
+    pub(crate) fn view_metered<E>(
+        &self,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<PackedLayoutView, PackedLayoutProjectionError<E>> {
+        let word_count = packed_word_count(self.schema.bit_len)
+            .ok_or(PackedLayoutProjectionError::InvalidDimensions)?;
+        let mut objects = Vec::new();
+        let mut object_offset = 0usize;
+        for population in &self.schema.populations {
+            meter().map_err(PackedLayoutProjectionError::Meter)?;
+            for object in &population.objects {
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                let presence_bit_offset = object_offset;
+                let type_tag_bit_offset = presence_bit_offset + 1;
+                let payload_bit_offset = type_tag_bit_offset + usize::from(object.type_bits);
+                let mut variants = fallible_vec(object.variants.len())?;
+                for variant in &object.variants {
+                    meter().map_err(PackedLayoutProjectionError::Meter)?;
+                    let mut field_offset = payload_bit_offset;
+                    let mut fields = fallible_vec(variant.fields.len())?;
+                    for field in &variant.fields {
+                        meter().map_err(PackedLayoutProjectionError::Meter)?;
+                        let bit_width = field.bit_len().expect("validated packed field");
+                        fields.push(PackedFieldView {
+                            identity: field.key.clone(),
+                            bit_offset: field_offset,
+                            bit_width,
+                            optional: field.optional,
+                            code: field.value.view_code_metered(&field.key, meter)?,
+                        });
+                        field_offset += bit_width;
+                    }
+                    variants.push(PackedVariantView {
+                        identity: variant.identity.clone(),
+                        fields,
+                    });
+                }
+                objects.try_reserve(1).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: objects
+                            .len()
+                            .saturating_add(1)
+                            .saturating_mul(std::mem::size_of::<PackedObjectView>()),
+                    })
+                })?;
+                objects.push(PackedObjectView {
+                    population: population.key.clone(),
+                    key: object.key.clone(),
+                    presence_bit_offset,
+                    type_tag_bit_offset,
+                    type_tag_width: object.type_bits,
+                    payload_bit_offset,
+                    payload_bit_width: object.payload_bits,
+                    variants,
+                });
+                object_offset = payload_bit_offset + object.payload_bits;
+            }
+        }
+        Ok(PackedLayoutView {
+            bit_len: self.schema.bit_len,
+            byte_len: self.schema.bit_len.div_ceil(8),
+            word_width_bits: 64,
+            word_count,
+            byte_order: PackedByteOrder::LittleEndian,
+            bit_order: PackedBitOrder::LeastSignificantBitFirst,
+            word_order: PackedWordOrder::LeastSignificantChunkFirst,
+            partial_word_padding: PackedPadding::Zero,
+            objects,
+        })
+    }
+
+    /// Project the exact packer layout into the shared native v1 descriptor.
+    /// The projection reads this layout's metadata and does not re-pack state.
+    pub fn native_view(
+        &self,
+        checked_layout: &super::native_ir::NativeStateLayout,
+    ) -> Result<
+        super::native_ir::NativePackedLayoutView,
+        super::native_ir::NativePackedLayoutViewError,
+    > {
+        super::native_ir::NativePackedLayoutView::from_packed_owner(&self.view()?, checked_layout)
+    }
+
+    /// Return the exact finite domains retained by this packer, once per
+    /// checked field declaration. Integer text and copies use the caller's
+    /// owner budgets; enum/reference list items are charged before cloning.
+    pub(crate) fn native_domains<E>(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<
+        BTreeMap<DeclarationKey, super::native_ir::NativeValueDomain>,
+        PackedLayoutProjectionError<E>,
+    > {
+        let mut domains = BTreeMap::new();
+        for population in &self.schema.populations {
+            for object in &population.objects {
+                for variant in &object.variants {
+                    for field in &variant.fields {
+                        if domains.contains_key(&field.key) {
+                            continue;
+                        }
+                        meter().map_err(PackedLayoutProjectionError::Meter)?;
+                        let domain = field
+                            .value
+                            .native_domain(&field.key, bounds, storage, 0, meter)?;
+                        domains.insert(field.key.clone(), domain);
+                    }
+                }
+            }
+        }
+        Ok(domains)
     }
 
     /// Derive the fixed layout from checked population and field declarations;
@@ -318,29 +614,65 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
+        match Self::build(
+            populations,
+            universes,
+            fields,
+            references,
+            binary64,
+            bounds,
+            storage,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+        ) {
+            Ok(layout) => Ok(layout),
+            Err(PackedLayoutBuildError::Model(stop)) => Err(stop),
+            Err(PackedLayoutBuildError::Meter(never)) => match never {},
+        }
+    }
+
+    fn build<E>(
+        populations: &[StatePopulation],
+        universes: &BTreeMap<DeclarationKey, Vec<String>>,
+        fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
+        for values in references.values() {
+            for _ in values {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+            }
+        }
         let mut packed_populations = fallible_vec(populations.len())?;
         let mut bit_len = 0usize;
         for population in populations {
+            meter().map_err(PackedLayoutBuildError::Meter)?;
             let Some(object_keys) = universes.get(&population.key) else {
                 return Ok(None);
             };
             let mut objects = fallible_vec(object_keys.len())?;
             for object_key in object_keys {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
                 let mut variants = fallible_vec(population.member_types.len())?;
                 for type_identity in &population.member_types {
+                    meter().map_err(PackedLayoutBuildError::Meter)?;
                     let Some(declared) = fields.get(type_identity) else {
                         return Ok(None);
                     };
                     let mut packed_fields = fallible_vec(declared.len())?;
                     let mut variant_bits = 0usize;
                     for field in declared.iter() {
-                        let Some(value) = PackedValueType::new(
+                        meter().map_err(PackedLayoutBuildError::Meter)?;
+                        let Some(value) = PackedValueType::new_metered(
                             &field.value_type,
                             references,
                             binary64,
                             0,
                             bounds,
                             storage,
+                            meter,
                         )?
                         else {
                             return Ok(None);
@@ -408,6 +740,31 @@ impl PackedLayout {
         Ok(Some(Self { schema, rows }))
     }
 
+    /// Derive the same authoritative layout while charging each checked
+    /// population, object, variant, field, and reference occurrence before it
+    /// is visited. The bounded layout constructor remains the sole packer.
+    pub(crate) fn new_metered<E>(
+        populations: &[StatePopulation],
+        universes: &BTreeMap<DeclarationKey, Vec<String>>,
+        fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
+        Self::build(
+            populations,
+            universes,
+            fields,
+            references,
+            binary64,
+            bounds,
+            storage,
+            meter,
+        )
+    }
+
     /// Pack a state in this layout, or return `None` when it lies outside it.
     ///
     /// # Errors
@@ -423,11 +780,8 @@ impl PackedLayout {
         if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
-        let byte_len = self
-            .schema
-            .bit_len
-            .checked_add(63)
-            .and_then(|bits| (bits / 64).checked_mul(8))
+        let byte_len = packed_word_count(self.schema.bit_len)
+            .and_then(|words| words.checked_mul(8))
             .ok_or_else(|| {
                 Stop::Physical(filament_exact::PhysicalStop::Allocation {
                     requested_bytes: usize::MAX,
@@ -495,7 +849,10 @@ impl PackedLayout {
                                 Err(_) => return Ok(None),
                             }
                         }
-                        None if field.optional => writer.write_bit(false),
+                        None if field.optional => {
+                            writer.write_bit(false);
+                            writer.write_zeroes(field.value.bit_len().expect("validated field"));
+                        }
                         None => return Ok(None),
                     }
                 }
@@ -621,6 +978,11 @@ impl PackedLayout {
                             field.key.clone(),
                             StorageBox::admitted(value, bounds, storage)?,
                         );
+                    } else if reader
+                        .skip(field.value.bit_len().expect("validated field"))
+                        .is_none()
+                    {
+                        return Ok(None);
                     }
                 }
                 if object
@@ -718,6 +1080,26 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     }
 }
 
+fn unsupported_native_field<E>(
+    value: &PackedValueType,
+    field: &DeclarationKey,
+) -> PackedLayoutProjectionError<E> {
+    use super::native_ir::NativeIrUnsupported;
+    let kind = match value {
+        PackedValueType::Collection {
+            kind: CollectionKind::Sequence,
+            ..
+        } => NativeIrUnsupported::Sequence,
+        PackedValueType::Collection { .. } => NativeIrUnsupported::Set,
+        PackedValueType::Map { .. } => NativeIrUnsupported::Map,
+        _ => NativeIrUnsupported::ValueShape,
+    };
+    PackedLayoutProjectionError::Unsupported {
+        field: field.clone(),
+        kind,
+    }
+}
+
 impl PackedValueType {
     #[implements("FR-101-AC-21")]
     fn try_shared(value: Self) -> Result<SharedArc<Self>, Stop> {
@@ -783,7 +1165,149 @@ impl PackedValueType {
             .saturating_sub(std::mem::size_of::<Self>())
     }
 
-    #[implements("FR-101-AC-21")]
+    fn view_code_metered<E>(
+        &self,
+        field: &DeclarationKey,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<PackedValueCode, PackedLayoutProjectionError<E>> {
+        match self {
+            Self::Boolean => Ok(PackedValueCode::Boolean),
+            Self::Binary64 => Ok(PackedValueCode::Binary64),
+            Self::Integer { bits, .. } => Ok(PackedValueCode::Integer { width: *bits }),
+            Self::Enum {
+                variants,
+                bits,
+                declaration,
+                ordered,
+            } => {
+                let mut copied = fallible_vec(variants.len())?;
+                for variant in variants {
+                    meter().map_err(PackedLayoutProjectionError::Meter)?;
+                    copied.push(variant.clone());
+                }
+                Ok(PackedValueCode::Enum {
+                    declaration: declaration.clone(),
+                    variants: copied,
+                    width: *bits,
+                    ordered: *ordered,
+                })
+            }
+            Self::Reference {
+                target,
+                references,
+                bits,
+            } => {
+                let mut copied = fallible_vec(references.len())?;
+                for reference in references {
+                    meter().map_err(PackedLayoutProjectionError::Meter)?;
+                    copied.push(reference.clone());
+                }
+                Ok(PackedValueCode::Reference {
+                    target: target.clone(),
+                    references: copied,
+                    width: *bits,
+                })
+            }
+            Self::Option { payload, .. } => {
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                Ok(PackedValueCode::Option {
+                    payload: Box::new(payload.view_code_metered(field, meter)?),
+                })
+            }
+            Self::Collection { .. } | Self::Map { .. } => {
+                Err(unsupported_native_field(self, field))
+            }
+        }
+    }
+
+    fn native_domain<E>(
+        &self,
+        field: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        depth: u8,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<super::native_ir::NativeValueDomain, PackedLayoutProjectionError<E>> {
+        use super::native_ir::{NativeReferenceIdentity as Ref, NativeValueDomain as Domain};
+        Ok(match self {
+            Self::Boolean => Domain::Boolean,
+            Self::Binary64 => Domain::Binary64,
+            Self::Integer { lower, upper, .. } => {
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                let lower_text = lower
+                    .to_decimal_text(bounds, storage)
+                    .map_err(PackedLayoutProjectionError::Model)?;
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                let lower_value = lower
+                    .checked_copy(bounds, storage)
+                    .map_err(PackedLayoutProjectionError::Model)?;
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                let upper_text = upper
+                    .to_decimal_text(bounds, storage)
+                    .map_err(PackedLayoutProjectionError::Model)?;
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                let upper_value = upper
+                    .checked_copy(bounds, storage)
+                    .map_err(PackedLayoutProjectionError::Model)?;
+                Domain::Integer {
+                    lower: lower_text.as_str().to_owned(),
+                    upper: upper_text.as_str().to_owned(),
+                    lower_value: Arc::new(lower_value),
+                    upper_value: Arc::new(upper_value),
+                }
+            }
+            Self::Enum {
+                declaration,
+                variants,
+                ordered,
+                ..
+            } => {
+                let mut copied = Vec::with_capacity(variants.len());
+                for variant in variants {
+                    meter().map_err(PackedLayoutProjectionError::Meter)?;
+                    copied.push(variant.clone());
+                }
+                Domain::Enumeration {
+                    declaration: declaration.clone(),
+                    variants: copied,
+                    ordered: *ordered,
+                }
+            }
+            Self::Reference {
+                target, references, ..
+            } => {
+                let mut copied = Vec::with_capacity(references.len());
+                for reference in references {
+                    meter().map_err(PackedLayoutProjectionError::Meter)?;
+                    copied.push(Ref {
+                        reference: reference.clone(),
+                    });
+                }
+                Domain::Reference {
+                    target: target.clone(),
+                    identities: copied,
+                }
+            }
+            Self::Option { payload, .. } => {
+                meter().map_err(PackedLayoutProjectionError::Meter)?;
+                Domain::Optional {
+                    inner: Box::new(payload.native_domain(
+                        field,
+                        bounds,
+                        storage,
+                        depth.saturating_add(1),
+                        meter,
+                    )?),
+                    depth: depth.saturating_add(1),
+                }
+            }
+            Self::Collection { .. } | Self::Map { .. } => {
+                return Err(unsupported_native_field(self, field));
+            }
+        })
+    }
+
+    #[cfg(test)]
     fn new(
         value_type: &ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
@@ -792,6 +1316,31 @@ impl PackedValueType {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
+        match Self::new_metered(
+            value_type,
+            references,
+            binary64,
+            depth,
+            bounds,
+            storage,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+        ) {
+            Ok(value) => Ok(value),
+            Err(PackedLayoutBuildError::Model(stop)) => Err(stop),
+            Err(PackedLayoutBuildError::Meter(never)) => match never {},
+        }
+    }
+
+    fn new_metered<E>(
+        value_type: &ValueType,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
+        depth: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
+        meter().map_err(PackedLayoutBuildError::Meter)?;
         if depth > 16 {
             return Ok(None);
         }
@@ -801,12 +1350,14 @@ impl PackedValueType {
                 Some(Self::Binary64)
             }
             ValueType::Int(interval) => {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
                 let distance = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
                     None,
                     bounds,
                     storage,
-                ))?;
+                ))
+                .map_err(PackedLayoutBuildError::Model)?;
                 let Some(bits) = distance
                     .to_u64()
                     .and_then(|distance| distance.checked_add(1))
@@ -814,50 +1365,90 @@ impl PackedValueType {
                 else {
                     return Ok(None);
                 };
+                meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Integer {
                     lower: StorageBox::admitted(
-                        interval.lower().checked_copy(bounds, storage)?,
+                        interval
+                            .lower()
+                            .checked_copy(bounds, storage)
+                            .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
-                    )?,
-                    upper: StorageBox::admitted(
-                        interval.upper().checked_copy(bounds, storage)?,
-                        bounds,
-                        storage,
-                    )?,
+                    )
+                    .map_err(PackedLayoutBuildError::Model)?,
+                    // The upper endpoint is a separate retained domain value.
+                    // Charge it before the owner-bounded copy.
+                    upper: {
+                        meter().map_err(PackedLayoutBuildError::Meter)?;
+                        StorageBox::admitted(
+                            interval
+                                .upper()
+                                .checked_copy(bounds, storage)
+                                .map_err(PackedLayoutBuildError::Model)?,
+                            bounds,
+                            storage,
+                        )
+                        .map_err(PackedLayoutBuildError::Model)?
+                    },
                     bits,
                 })
             }
             ValueType::Enum(shape) => {
                 let mut variants = fallible_vec(shape.variants().count())?;
-                variants.extend(shape.variants().cloned());
-                bits_for_count(variants.len()).map(|bits| Self::Enum { bits, variants })
+                for variant in shape.variants() {
+                    meter().map_err(PackedLayoutBuildError::Meter)?;
+                    variants.push(variant.clone());
+                }
+                let ordered = shape.is_ordered();
+                let declaration = variants.first().map(|variant| variant.owner().clone());
+                bits_for_count(variants.len()).and_then(|bits| {
+                    declaration.map(|declaration| Self::Enum {
+                        bits,
+                        variants,
+                        ordered,
+                        declaration,
+                    })
+                })
             }
             ValueType::Reference(target) => {
-                if let Some(references) = references.get(target) {
-                    let mut owned = fallible_vec(references.len())?;
-                    owned.extend(references.iter().cloned());
-                    bits_for_count(owned.len()).map(|bits| Self::Reference {
-                        bits,
-                        references: owned,
-                    })
-                } else {
-                    None
+                let Some(source) = references.get(target) else {
+                    return Ok(None);
+                };
+                let mut copied = fallible_vec(source.len())?;
+                for reference in source {
+                    meter().map_err(PackedLayoutBuildError::Meter)?;
+                    copied.push(reference.clone());
                 }
+                bits_for_count(copied.len()).map(|bits| Self::Reference {
+                    bits,
+                    target: target.clone(),
+                    references: copied,
+                })
             }
             ValueType::Option(payload) => {
-                let Some(inner) =
-                    Self::new(payload, references, binary64, depth + 1, bounds, storage)?
+                let Some(inner) = Self::new_metered(
+                    payload,
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                    meter,
+                )?
                 else {
                     return Ok(None);
                 };
+                meter().map_err(PackedLayoutBuildError::Meter)?;
                 Some(Self::Option {
                     payload: Self::try_shared(inner)?,
                     payload_type: StorageBox::admitted(
-                        payload.checked_copy(bounds, storage)?,
+                        payload
+                            .checked_copy(bounds, storage)
+                            .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
-                    )?,
+                    )
+                    .map_err(PackedLayoutBuildError::Model)?,
                 })
             }
             ValueType::Collection(collection) => {
@@ -868,13 +1459,14 @@ impl PackedValueType {
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
                     return Ok(None);
                 };
-                let Some(element) = Self::new(
+                let Some(element) = Self::new_metered(
                     collection.element(),
                     references,
                     binary64,
                     depth + 1,
                     bounds,
                     storage,
+                    meter,
                 )?
                 else {
                     return Ok(None);
@@ -900,18 +1492,26 @@ impl PackedValueType {
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
                     return Ok(None);
                 };
-                let Some(key) =
-                    Self::new(map.key(), references, binary64, depth + 1, bounds, storage)?
+                let Some(key) = Self::new_metered(
+                    map.key(),
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                    meter,
+                )?
                 else {
                     return Ok(None);
                 };
-                let Some(value) = Self::new(
+                let Some(value) = Self::new_metered(
                     map.values(),
                     references,
                     binary64,
                     depth + 1,
                     bounds,
                     storage,
+                    meter,
                 )?
                 else {
                     return Ok(None);
@@ -991,7 +1591,7 @@ impl PackedValueType {
                 };
                 writer.write(offset, *bits);
             }
-            (Self::Enum { variants, bits }, Value::Enum(value)) => {
+            (Self::Enum { variants, bits, .. }, Value::Enum(value)) => {
                 let Some(rank) = variants
                     .iter()
                     .position(|variant| *variant == *value.variant())
@@ -1001,7 +1601,12 @@ impl PackedValueType {
                 };
                 writer.write(rank as u64, *bits);
             }
-            (Self::Reference { references, bits }, Value::Reference(value)) => {
+            (
+                Self::Reference {
+                    references, bits, ..
+                },
+                Value::Reference(value),
+            ) => {
                 let Some(rank) = references.iter().position(|reference| reference == value) else {
                     return Ok(None);
                 };
@@ -1012,7 +1617,10 @@ impl PackedValueType {
                     writer.write_bit(true);
                     return payload.pack(value, writer, bounds, storage);
                 }
-                None => writer.write_bit(false),
+                None => {
+                    writer.write_bit(false);
+                    writer.write_zeroes(payload.bit_len().expect("validated option payload"));
+                }
             },
             (
                 Self::Collection {
@@ -1166,7 +1774,7 @@ impl PackedValueType {
                 }
                 Some(Value::Integer(value))
             }
-            Self::Enum { variants, bits } => {
+            Self::Enum { variants, bits, .. } => {
                 let Some(rank) = reader.read(*bits).and_then(|rank| u32::try_from(rank).ok())
                 else {
                     return Ok(None);
@@ -1184,7 +1792,9 @@ impl PackedValueType {
                     storage,
                 )?))
             }
-            Self::Reference { references, bits } => reader
+            Self::Reference {
+                references, bits, ..
+            } => reader
                 .read(*bits)
                 .and_then(|rank| usize::try_from(rank).ok())
                 .and_then(|rank| references.get(rank))
@@ -1202,6 +1812,12 @@ impl PackedValueType {
                     };
                     Some(value)
                 } else {
+                    if reader
+                        .skip(payload.bit_len().expect("validated option payload"))
+                        .is_none()
+                    {
+                        return Ok(None);
+                    }
                     None
                 };
                 Some(completed(OptionValue::construct(
@@ -1365,6 +1981,12 @@ fn compare_packed_map_keys(
     filament_exact::compare_keys(left, right, bounds, storage)
 }
 
+/// Count full words needed by a row whose padded bit length fits the owner.
+#[implements("FR-101-AC-21")]
+pub(super) fn packed_word_count(bit_len: usize) -> Option<usize> {
+    bit_len.checked_add(63).map(|rounded| rounded / 64)
+}
+
 fn bits_for_count(count: usize) -> Option<u8> {
     if count == 0 {
         return None;
@@ -1398,9 +2020,8 @@ struct BitWriter {
 impl BitWriter {
     #[implements("FR-101-AC-21")]
     fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
-        let byte_len = bit_capacity
-            .checked_add(63)
-            .and_then(|bits| (bits / 64).checked_mul(8))
+        let byte_len = packed_word_count(bit_capacity)
+            .and_then(|words| words.checked_mul(8))
             .ok_or(())?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| ())?;
@@ -1490,7 +2111,7 @@ struct BitReader<'a> {
 impl<'a> BitReader<'a> {
     #[implements("FR-101-AC-21")]
     fn new(bytes: &'a [u8], bit_len: usize) -> Option<Self> {
-        let byte_len = bit_len.checked_add(63)?.checked_div(64)?.checked_mul(8)?;
+        let byte_len = packed_word_count(bit_len)?.checked_mul(8)?;
         (bytes.len() == byte_len).then_some(Self {
             bytes,
             bit_len,
@@ -1542,6 +2163,7 @@ impl<'a> BitReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::native_ir::NativeFiniteCode;
     use super::*;
     use filament_exact::FloatType;
     use ix_trace_rs::trace;
@@ -1550,6 +2172,132 @@ mod tests {
     fn roomy<R>(run: impl FnOnce(&Bounds, &StorageBudget) -> R) -> R {
         let (bounds, storage) = crate::test_support::context();
         run(&bounds, &storage)
+    }
+
+    fn checked_native_layout(layout: &PackedLayout) -> super::super::native_ir::NativeStateLayout {
+        use super::super::native_ir::{
+            NativeFieldLayout, NativeObjectIdentity, NativeObjectLayout, NativeReferenceIdentity,
+            NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+        };
+
+        fn domain(code: &PackedValueCode) -> NativeValueDomain {
+            match code {
+                PackedValueCode::Boolean => NativeValueDomain::Boolean,
+                PackedValueCode::Binary64 => NativeValueDomain::Binary64,
+                PackedValueCode::Integer { .. } => NativeValueDomain::Integer {
+                    lower: "0".into(),
+                    upper: "0".into(),
+                    lower_value: Arc::new(Integer::zero()),
+                    upper_value: Arc::new(Integer::zero()),
+                },
+                PackedValueCode::Enum {
+                    declaration,
+                    variants,
+                    ordered,
+                    ..
+                } => NativeValueDomain::Enumeration {
+                    declaration: declaration.clone(),
+                    variants: variants.clone(),
+                    ordered: *ordered,
+                },
+                PackedValueCode::Reference {
+                    target, references, ..
+                } => NativeValueDomain::Reference {
+                    target: target.clone(),
+                    identities: references
+                        .iter()
+                        .cloned()
+                        .map(|reference| NativeReferenceIdentity { reference })
+                        .collect(),
+                },
+                PackedValueCode::Option { payload } => NativeValueDomain::Optional {
+                    inner: Box::new(domain(payload)),
+                    depth: 1,
+                },
+            }
+        }
+
+        let owner = layout.view().expect("native layout projects");
+        let references = owner
+            .objects
+            .iter()
+            .flat_map(|object| object.variants.iter())
+            .flat_map(|variant| variant.fields.iter())
+            .flat_map(|field| {
+                fn refs(code: &PackedValueCode) -> Vec<filament_exact::ObjectReference> {
+                    match code {
+                        PackedValueCode::Reference { references, .. } => references.clone(),
+                        PackedValueCode::Option { payload } => refs(payload),
+                        _ => Vec::new(),
+                    }
+                }
+                refs(&field.code)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|reference| NativeReferenceIdentity { reference })
+            .collect::<Vec<_>>();
+        let mut slots = std::collections::BTreeMap::new();
+        let objects = owner
+            .objects
+            .iter()
+            .map(|object| {
+                let variants = object
+                    .variants
+                    .iter()
+                    .map(|variant| {
+                        let fields = variant
+                            .fields
+                            .iter()
+                            .map(|field| {
+                                let next = u32::try_from(slots.len())
+                                    .expect("fixture field count fits u32");
+                                let index = *slots.entry(field.identity.clone()).or_insert(next);
+                                NativeFieldLayout {
+                                    index,
+                                    owner: None,
+                                    declaration: field.identity.clone(),
+                                    name: "field".into(),
+                                    domain: domain(&field.code),
+                                    optional: field.optional,
+                                    bit_offset: field.bit_offset,
+                                    bit_width: u8::try_from(field.bit_width)
+                                        .expect("fixture field width fits"),
+                                }
+                            })
+                            .collect();
+                        NativeVariantLayout {
+                            declaration: variant.identity.clone(),
+                            effective: None,
+                            conforms_to: Vec::new(),
+                            fields,
+                        }
+                    })
+                    .collect();
+                NativeObjectLayout {
+                    identity: NativeObjectIdentity {
+                        population: object.population.clone(),
+                        key: object.key.as_bytes().to_vec(),
+                        universe: references
+                            .iter()
+                            .find(|reference| {
+                                reference.reference.object().as_str().as_bytes()
+                                    == object.key.as_bytes()
+                            })
+                            .map(|reference| reference.reference.universe().clone()),
+                    },
+                    variants,
+                    presence_bit: object.presence_bit_offset,
+                    variant_bit: object.type_tag_bit_offset,
+                    variant_width: object.type_tag_width,
+                }
+            })
+            .collect();
+        NativeStateLayout {
+            objects,
+            references,
+            bit_len: owner.bit_len,
+        }
     }
 
     fn integer_type(lower: i64, upper: i64) -> ValueType {
@@ -1912,6 +2660,65 @@ mod tests {
         .expect("bounded scalar types have a packed layout")
     }
 
+    fn two_field_layout(first_type: ValueType, first_optional: bool) -> PackedLayout {
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([(
+            declaration("object-type"),
+            Arc::new(vec![
+                StateField {
+                    key: declaration("first"),
+                    name: "first".to_owned(),
+                    value_type: admitted(first_type),
+                    optional: first_optional,
+                },
+                StateField {
+                    key: declaration("second"),
+                    name: "second".to_owned(),
+                    value_type: admitted(ValueType::Boolean),
+                    optional: false,
+                },
+            ]),
+        )]);
+        roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        })
+        .expect("finite fields have a packed layout")
+    }
+
+    fn two_field_state(first: Option<Value>, second: bool) -> ModelState {
+        let mut fields = BTreeMap::new();
+        if let Some(first) = first {
+            fields.insert(declaration("first"), admitted(first));
+        }
+        fields.insert(declaration("second"), admitted(Value::Boolean(second)));
+        ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
+                        type_identity: declaration("object-type"),
+                        fields,
+                    }),
+                )])),
+            )]),
+            extents: Vec::new(),
+        }
+    }
+
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn bounded_integer_layout_round_trips_and_is_injective() {
@@ -2221,5 +3028,337 @@ mod tests {
             panic!("unpacked reference keeps its type");
         };
         assert_eq!(actual, &reference);
+    }
+
+    fn assert_optional_row(packed: &PackedModelState) {
+        packed
+            .with_row_bytes(|row| assert_eq!(row, &[0x09, 0, 0, 0, 0, 0, 0, 0]))
+            .expect("packed row is live");
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn absent_optional_field_reserves_its_payload_before_following_fields() {
+        let layout = two_field_layout(ValueType::Boolean, true);
+        let packed = pack(&layout, &two_field_state(None, true)).expect("state packs");
+
+        // Object-present bit, absent tag, zeroed Boolean payload, then true.
+        assert_optional_row(&packed);
+        assert_eq!(layout.view().expect("native layout projects").bit_len, 4);
+        assert_eq!(layout.view().expect("native layout projects").byte_len, 1);
+        let unpacked = unpack(&layout, &packed).expect("state unpacks");
+        let object = &unpacked.populations[&declaration("population")]["member"];
+        assert!(!object.fields.contains_key(&declaration("first")));
+        assert!(matches!(
+            &*object.fields[&declaration("second")],
+            Value::Boolean(true)
+        ));
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn nested_none_reserves_its_payload_before_following_fields() {
+        let inner_type = ValueType::Boolean;
+        let nested_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("roomy bounds")
+        });
+        let layout = two_field_layout(nested_type, false);
+        let nested_none = option_value(&inner_type, None);
+        let packed = pack(&layout, &two_field_state(Some(nested_none), true)).expect("state packs");
+
+        // Object-present bit, nested None tag, zeroed Boolean payload, true.
+        assert_optional_row(&packed);
+        assert_eq!(
+            layout.view().expect("native layout projects").objects[0].variants[0].fields[0]
+                .bit_offset,
+            1
+        );
+        let unpacked = unpack(&layout, &packed).expect("state unpacks");
+        let object = &unpacked.populations[&declaration("population")]["member"];
+        assert!(matches!(
+            &*object.fields[&declaration("first")],
+            Value::Option(value) if value.payload().is_none()
+        ));
+        assert!(matches!(
+            &*object.fields[&declaration("second")],
+            Value::Boolean(true)
+        ));
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn native_view_tracks_optional_none_bytes_and_padded_row() {
+        let layout = two_field_layout(ValueType::Boolean, true);
+        let packed = pack(&layout, &two_field_state(None, true)).expect("state packs");
+        let owner = layout.view().expect("native layout projects");
+        let native = layout
+            .native_view(&checked_native_layout(&layout))
+            .expect("format-v1 view fits");
+        let field = &native.objects[0].variants[0].fields[0];
+
+        assert_eq!(native.bit_len, owner.bit_len);
+        assert_eq!(native.logical_byte_len, owner.byte_len);
+        assert_eq!(
+            field.bit_offset,
+            owner.objects[0].variants[0].fields[0].bit_offset
+        );
+        assert_eq!(field.bit_width, 2);
+        assert_eq!(field.value_bit_offset, field.bit_offset + 1);
+        assert!(field.optional);
+        assert_optional_row(&packed);
+        packed
+            .with_row_bytes(|row| native.validate_padded_row(row))
+            .expect("packed row is live")
+            .expect("owner row obeys the padded view");
+
+        let inner_type = ValueType::Boolean;
+        let nested_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("roomy bounds")
+        });
+        let nested_layout = two_field_layout(nested_type, false);
+        let nested_none = option_value(&inner_type, None);
+        let nested_packed = pack(&nested_layout, &two_field_state(Some(nested_none), true))
+            .expect("nested-none state packs");
+        let nested_native = nested_layout
+            .native_view(&checked_native_layout(&nested_layout))
+            .expect("format-v1 view fits");
+        let nested_field = &nested_native.objects[0].variants[0].fields[0];
+        assert_eq!(
+            nested_field.bit_offset,
+            nested_layout
+                .view()
+                .expect("native layout projects")
+                .objects[0]
+                .variants[0]
+                .fields[0]
+                .bit_offset
+        );
+        assert_eq!(nested_field.bit_width, 2);
+        assert!(!nested_field.optional);
+        assert!(matches!(
+            &nested_field.finite_code,
+            NativeFiniteCode::OptionalNoneThenPayloadPlusOne { .. }
+        ));
+        assert_optional_row(&nested_packed);
+        nested_packed
+            .with_row_bytes(|row| nested_native.validate_padded_row(row))
+            .expect("packed row is live")
+            .expect("nested owner row obeys the padded view");
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn native_view_keeps_owner_object_order_and_offsets() {
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let fields = vec![StateField {
+            key: declaration("flag"),
+            name: "flag".into(),
+            value_type: admitted(ValueType::Boolean),
+            optional: false,
+        }];
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(
+                    declaration("population"),
+                    vec!["zeta".into(), "alpha".into()],
+                )]),
+                &BTreeMap::from([(declaration("object-type"), Arc::new(fields))]),
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("two bounded identities have a packed layout")
+        })
+        .expect("finite fields have a packed layout");
+        let owner = layout.view().expect("native layout projects");
+        let checked = checked_native_layout(&layout);
+        let native = layout
+            .native_view(&checked)
+            .expect("owner matches checked rows");
+
+        // The layout uses the admitted universe order, even for unsorted keys.
+        assert_eq!(
+            owner
+                .objects
+                .iter()
+                .map(|row| row.key.as_str())
+                .collect::<Vec<_>>(),
+            ["zeta", "alpha"]
+        );
+        assert_eq!(
+            native
+                .objects
+                .iter()
+                .map(|row| row.identity.key.as_slice())
+                .collect::<Vec<_>>(),
+            [b"zeta".as_slice(), b"alpha".as_slice()]
+        );
+        assert_eq!(
+            native
+                .objects
+                .iter()
+                .map(|row| row.variants[0].fields[0].bit_offset)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert_eq!(
+            native
+                .objects
+                .iter()
+                .map(|row| row.variants[0].fields[0].finite_code.clone())
+                .collect::<Vec<_>>(),
+            [
+                NativeFiniteCode::BooleanZeroOne,
+                NativeFiniteCode::BooleanZeroOne
+            ]
+        );
+        let mut mismatched_owner = owner;
+        mismatched_owner.objects[0].variants[0].fields[0].bit_offset += 1;
+        assert_eq!(
+            super::super::native_ir::NativePackedLayoutView::from_packed_owner(
+                &mismatched_owner,
+                &checked,
+            )
+            .err(),
+            Some(super::super::native_ir::NativePackedLayoutViewError::OwnerMismatch)
+        );
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn native_view_preserves_a_field_crossing_a_word_boundary() {
+        let mut state_fields = Vec::new();
+        for index in 0..62 {
+            state_fields.push(StateField {
+                key: declaration(&format!("boolean-{index}")),
+                name: format!("boolean-{index}"),
+                value_type: admitted(ValueType::Boolean),
+                optional: false,
+            });
+        }
+        state_fields.push(StateField {
+            key: declaration("crossing-integer"),
+            name: "crossing-integer".to_owned(),
+            value_type: admitted(integer_type(0, 7)),
+            optional: false,
+        });
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &BTreeMap::from([(declaration("object-type"), Arc::new(state_fields))]),
+                &BTreeMap::new(),
+                true,
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        })
+        .expect("finite fields have a packed layout");
+
+        let owner = layout.view().expect("native layout projects");
+        let native = layout
+            .native_view(&checked_native_layout(&layout))
+            .expect("format-v1 view fits");
+        let owner_field = owner.objects[0].variants[0]
+            .fields
+            .last()
+            .expect("crossing field exists");
+        let native_field = native.objects[0].variants[0]
+            .fields
+            .last()
+            .expect("crossing field exists");
+        assert_eq!(native_field.bit_offset, owner_field.bit_offset);
+        assert_eq!(native_field.bit_width, owner_field.bit_width as u8);
+        assert_eq!(native_field.bit_offset % 64, 63);
+        assert_eq!(native_field.bit_width, 3);
+        assert_eq!(
+            native.bit_len,
+            native_field.bit_offset + usize::from(native_field.bit_width)
+        );
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn native_view_preserves_enum_and_reference_identity_codes() {
+        let red = crate::test_ids::variant_id("native-view-red");
+        let blue = crate::test_ids::variant_id("native-view-blue");
+        let enum_type = roomy(|bounds, storage| {
+            ValueType::Enum(
+                filament_exact::EnumShape::construct(
+                    true,
+                    vec![red.clone(), blue.clone()],
+                    bounds,
+                    storage,
+                )
+                .expect("roomy bounds"),
+            )
+        });
+        let enum_layout = layout(enum_type);
+        let enum_view = enum_layout
+            .native_view(&checked_native_layout(&enum_layout))
+            .expect("enum view fits");
+        let NativeFiniteCode::EnumerationOrdinal {
+            declaration: enum_declaration,
+            variants,
+        } = &enum_view.objects[0].variants[0].fields[0].finite_code
+        else {
+            panic!("enum field retains its checked declaration-order code");
+        };
+        assert_eq!(variants, &[red.clone(), blue.clone()]);
+        assert_eq!(enum_declaration, red.owner());
+
+        let target = crate::test_ids::effective_id("native-view-target");
+        let reference = roomy(|bounds, storage| {
+            ObjectReference::construct(
+                crate::test_ids::universe_id("native-view-universe"),
+                target.clone(),
+                filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
+                    .expect("valid object id"),
+                bounds,
+                storage,
+            )
+            .expect("roomy bounds")
+        });
+        let reference_layout = layout_with_references(
+            ValueType::Reference(target.clone()),
+            &BTreeMap::from([(target.clone(), vec![reference.clone()])]),
+        );
+        let checked_reference_layout = checked_native_layout(&reference_layout);
+        assert_eq!(
+            checked_reference_layout.objects[0]
+                .identity
+                .universe
+                .as_ref(),
+            Some(reference.universe())
+        );
+        let reference_view = reference_layout
+            .native_view(&checked_reference_layout)
+            .expect("reference view fits");
+        let NativeFiniteCode::ReferenceOrdinal {
+            target: actual_target,
+            identities,
+        } = &reference_view.objects[0].variants[0].fields[0].finite_code
+        else {
+            panic!("reference field retains its exact identity code");
+        };
+        assert_eq!(actual_target, &target);
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].reference, reference);
+        assert_eq!(
+            reference_view.objects[0].identity.universe.as_ref(),
+            Some(reference_view.references[0].reference.universe())
+        );
     }
 }

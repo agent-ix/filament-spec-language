@@ -55,6 +55,8 @@ pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
 mod input;
+mod native_export;
+pub mod native_ir;
 mod nested_shape;
 mod plan_native;
 mod prepared_walk;
@@ -92,7 +94,11 @@ pub use operation_coverage::{
     ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
 use packed::CanonicalModelSnapshot;
-pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
+pub use packed::{
+    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutView,
+    PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding, PackedValueCode,
+    PackedVariantView, PackedWordOrder,
+};
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
     begin_product_observation, observe_first_backed_product_decline, observe_product_boundaries,
@@ -3828,6 +3834,348 @@ impl<'a> ModelSystem<'a> {
             },
             None => Ok(None),
         }
+    }
+
+    /// Export the evaluator's checked finite state layout for native
+    /// consumers. Packed offsets come from the existing `PackedLayout` owner.
+    pub fn native_state_layout<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeStateLayout, native_ir::NativeIrExportError<E>> {
+        use native_ir::{
+            NativeIrExportError as Error, NativeIrNodeIdentity, NativeIrUnsupported,
+            NativeReferenceIdentity, NativeSourceLocus,
+        };
+        let locus = |declaration: DeclarationKey| NativeSourceLocus {
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            declaration,
+            artifact_id: None,
+            coordinates: None,
+        };
+        fn clone_domain_metered<E>(
+            domain: &native_ir::NativeValueDomain,
+            meter: &mut impl FnMut() -> Result<(), E>,
+        ) -> Result<native_ir::NativeValueDomain, native_ir::NativeIrExportError<E>> {
+            use native_ir::NativeValueDomain as Domain;
+            Ok(match domain {
+                Domain::Boolean => Domain::Boolean,
+                Domain::Binary64 => Domain::Binary64,
+                Domain::Integer {
+                    lower,
+                    upper,
+                    lower_value,
+                    upper_value,
+                } => {
+                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
+                    Domain::Integer {
+                        lower: lower.clone(),
+                        upper: upper.clone(),
+                        lower_value: lower_value.clone(),
+                        upper_value: upper_value.clone(),
+                    }
+                }
+                Domain::Enumeration {
+                    declaration,
+                    variants,
+                    ordered,
+                } => {
+                    let mut copied = Vec::with_capacity(variants.len());
+                    for variant in variants {
+                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
+                        copied.push(variant.clone());
+                    }
+                    Domain::Enumeration {
+                        declaration: declaration.clone(),
+                        variants: copied,
+                        ordered: *ordered,
+                    }
+                }
+                Domain::Reference { target, identities } => {
+                    let mut copied = Vec::with_capacity(identities.len());
+                    for identity in identities {
+                        meter().map_err(native_ir::NativeIrExportError::Meter)?;
+                        copied.push(identity.clone());
+                    }
+                    Domain::Reference {
+                        target: target.clone(),
+                        identities: copied,
+                    }
+                }
+                Domain::Optional { inner, depth } => {
+                    meter().map_err(native_ir::NativeIrExportError::Meter)?;
+                    Domain::Optional {
+                        inner: Box::new(clone_domain_metered(inner, meter)?),
+                        depth: *depth,
+                    }
+                }
+            })
+        }
+        let mut references = Vec::<NativeReferenceIdentity>::new();
+        for population in &self.populations {
+            meter().map_err(Error::Meter)?;
+            let objects =
+                self.universes
+                    .get(&population.key)
+                    .ok_or_else(|| Error::Unsupported {
+                        kind: NativeIrUnsupported::RequiresExplicitBound,
+                        locus: locus(population.key.clone()),
+                    })?;
+            for type_key in &population.member_types {
+                meter().map_err(Error::Meter)?;
+                let Some(target) = self.model.type_identity(type_key) else {
+                    return Err(Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(type_key.clone()),
+                    });
+                };
+                for key in objects {
+                    meter().map_err(Error::Meter)?;
+                    let reference = self
+                        .model
+                        .object_reference(type_key, key, ctx.bounds(), ctx.builder())
+                        .map_err(Error::Admission)?;
+                    if reference.object_type() != &target {
+                        return Err(Error::UnrepresentableLayout);
+                    }
+                    references.push(NativeReferenceIdentity { reference });
+                }
+            }
+        }
+        let mut reference_domains =
+            BTreeMap::<EffectiveId, Vec<filament_exact::ObjectReference>>::new();
+        // Match the packed owner: the first occurrence fixes each reference
+        // rank. The IR's independent reference table is sorted separately.
+        let mut seen = std::collections::BTreeSet::new();
+        for reference in &references {
+            meter().map_err(Error::Meter)?;
+            if seen.insert(&reference.reference) {
+                reference_domains
+                    .entry(reference.reference.object_type().clone())
+                    .or_default()
+                    .push(reference.reference.clone());
+            }
+        }
+        references.sort();
+        references.dedup();
+        let layout = packed::PackedLayout::new_metered(
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            &reference_domains,
+            true,
+            ctx.bounds(),
+            ctx.builder(),
+            meter,
+        )
+        .map_err(|error| match error {
+            packed::PackedLayoutBuildError::Meter(error) => Error::Meter(error),
+            packed::PackedLayoutBuildError::Model(stop) => {
+                Error::Model(ExpansionFailure::from_stop(stop))
+            }
+        })?;
+        let Some(layout) = layout else {
+            let mut refusal_references = Vec::with_capacity(references.len());
+            for reference in &references {
+                meter().map_err(Error::Meter)?;
+                refusal_references.push(reference.clone());
+            }
+            let domain_layout = native_ir::NativeStateLayout {
+                objects: Vec::new(),
+                references: refusal_references,
+                bit_len: 0,
+            };
+            for population in &self.populations {
+                meter().map_err(Error::Meter)?;
+                for type_key in &population.member_types {
+                    if let Some(fields) = self.fields.get(type_key) {
+                        for field in fields.iter() {
+                            meter().map_err(Error::Meter)?;
+                            match native_ir::native_value_domain_metered(
+                                &field.value_type,
+                                &domain_layout,
+                                &mut |integer| {
+                                    let text = integer
+                                        .to_decimal_text(ctx.bounds(), ctx.builder())
+                                        .map_err(|stop| {
+                                            Error::Model(ExpansionFailure::from_stop(stop))
+                                        })?;
+                                    let copy =
+                                        integer.checked_copy(ctx.bounds(), ctx.builder()).map_err(
+                                            |stop| Error::Model(ExpansionFailure::from_stop(stop)),
+                                        )?;
+                                    Ok((text.as_str().to_owned(), Arc::new(copy)))
+                                },
+                                meter,
+                            ) {
+                                Ok(_) => {}
+                                Err(native_ir::NativeDomainFailure::Unsupported(kind)) => {
+                                    return Err(Error::Unsupported {
+                                        kind,
+                                        locus: locus(field.key.clone()),
+                                    })
+                                }
+                                Err(native_ir::NativeDomainFailure::Export(error)) => {
+                                    return Err(error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let declaration = self
+                .populations
+                .first()
+                .map(|population| population.key.clone())
+                .ok_or(Error::UnrepresentableLayout)?;
+            return Err(Error::Unsupported {
+                kind: NativeIrUnsupported::RequiresExplicitBound,
+                locus: locus(declaration),
+            });
+        };
+        let project_error = |error| match error {
+            packed::PackedLayoutProjectionError::Meter(error) => Error::Meter(error),
+            packed::PackedLayoutProjectionError::Model(stop) => {
+                Error::Model(ExpansionFailure::from_stop(stop))
+            }
+            packed::PackedLayoutProjectionError::InvalidDimensions => Error::UnrepresentableLayout,
+            packed::PackedLayoutProjectionError::Unsupported { field, kind } => {
+                Error::Unsupported {
+                    kind,
+                    locus: locus(field),
+                }
+            }
+        };
+        let field_domains = layout
+            .native_domains(ctx.bounds(), ctx.builder(), meter)
+            .map_err(project_error)?;
+        let packed_view = layout.view_metered(meter).map_err(project_error)?;
+        let mut field_slots = BTreeMap::<(EffectiveId, String), u32>::new();
+        let mut objects = Vec::with_capacity(packed_view.objects.len());
+        for packed_object in &packed_view.objects {
+            meter().map_err(Error::Meter)?;
+            let Some(first_variant) = packed_object.variants.first() else {
+                return Err(Error::UnrepresentableLayout);
+            };
+            let object_reference = self
+                .model
+                .object_reference(
+                    &first_variant.identity,
+                    &packed_object.key,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(Error::Admission)?;
+            let mut variants = Vec::with_capacity(packed_object.variants.len());
+            for packed_variant in &packed_object.variants {
+                meter().map_err(Error::Meter)?;
+                let Some(effective) = self.model.type_identity(&packed_variant.identity) else {
+                    return Err(Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(packed_variant.identity.clone()),
+                    });
+                };
+                let attributes =
+                    self.types
+                        .attributes(effective.clone())
+                        .ok_or_else(|| Error::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus: locus(packed_variant.identity.clone()),
+                        })?;
+                let declared = self.fields.get(&packed_variant.identity).ok_or_else(|| {
+                    Error::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: locus(packed_variant.identity.clone()),
+                    }
+                })?;
+                let mut fields = Vec::with_capacity(packed_variant.fields.len());
+                for packed_field in &packed_variant.fields {
+                    meter().map_err(Error::Meter)?;
+                    let source = declared
+                        .iter()
+                        .find(|field| field.key == packed_field.identity)
+                        .ok_or(Error::UnrepresentableLayout)?;
+                    let attribute = attributes
+                        .iter()
+                        .find(|attribute| attribute.field().name() == source.name)
+                        .ok_or_else(|| Error::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus: locus(source.key.clone()),
+                        })?;
+                    let owner = attribute.owner();
+                    let next = u32::try_from(field_slots.len())
+                        .map_err(|_| Error::UnrepresentableLayout)?;
+                    let index = *field_slots
+                        .entry((owner.clone(), source.name.clone()))
+                        .or_insert(next);
+                    let domain = field_domains
+                        .get(&source.key)
+                        .ok_or(Error::UnrepresentableLayout)
+                        .and_then(|domain| clone_domain_metered(domain, meter))?;
+                    fields.push(native_ir::NativeFieldLayout {
+                        index,
+                        owner: Some(owner),
+                        declaration: source.key.clone(),
+                        name: source.name.clone(),
+                        domain,
+                        optional: source.optional,
+                        bit_offset: packed_field.bit_offset,
+                        bit_width: u8::try_from(packed_field.bit_width)
+                            .map_err(|_| Error::UnrepresentableLayout)?,
+                    });
+                }
+                variants.push(native_ir::NativeVariantLayout {
+                    declaration: packed_variant.identity.clone(),
+                    effective: Some(effective),
+                    conforms_to: Vec::new(),
+                    fields,
+                });
+            }
+            objects.push(native_ir::NativeObjectLayout {
+                identity: native_ir::NativeObjectIdentity {
+                    population: packed_object.population.clone(),
+                    key: packed_object.key.as_bytes().to_vec(),
+                    universe: Some(object_reference.universe().clone()),
+                },
+                variants,
+                presence_bit: packed_object.presence_bit_offset,
+                variant_bit: packed_object.type_tag_bit_offset,
+                variant_width: packed_object.type_tag_width,
+            });
+        }
+        let mut declarations = std::collections::BTreeSet::new();
+        for population in &self.populations {
+            for declaration in &population.member_types {
+                meter().map_err(Error::Meter)?;
+                declarations.insert(declaration.clone());
+            }
+        }
+        for object in &mut objects {
+            for variant in &mut object.variants {
+                meter().map_err(Error::Meter)?;
+                let Some(effective) = variant.effective.as_ref() else {
+                    return Err(Error::UnrepresentableLayout);
+                };
+                for declaration in &declarations {
+                    meter().map_err(Error::Meter)?;
+                    let Some(target) = self.model.type_identity(declaration) else {
+                        continue;
+                    };
+                    if self
+                        .types
+                        .conforms(effective, &target, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| Error::Model(ExpansionFailure::from_stop(stop)))?
+                    {
+                        variant.conforms_to.push(declaration.clone());
+                    }
+                }
+            }
+        }
+        Ok(native_ir::NativeStateLayout {
+            objects,
+            references,
+            bit_len: packed_view.bit_len,
+        })
     }
 
     /// Reconstruct the canonical RFC 8785 state key from a packed state.

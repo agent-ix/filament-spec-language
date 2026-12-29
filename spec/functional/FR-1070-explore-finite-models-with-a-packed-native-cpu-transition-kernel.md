@@ -346,6 +346,17 @@ event count and match the declared disposition. A malformed or incomplete
 admitted receipt is a typed operational failure and SHALL NOT become a model
 verdict, finding, or fallback retry.
 
+An optional phase verifier checks an immutable CPU-prepared batch before
+EN-1 admits any of its provider outcomes. The verifier SHALL return either
+one ordered decision per input row or an operational provider error.
+Exhausted device memory, device loss, host allocation failure, and reply
+validation failure SHALL leave the entire batch unadmitted. The caller SHALL
+either evaluate the complete original batch on the CPU or propagate the
+operational failure. Only CPU evaluation or enumeration may classify an
+outcome as an EN-1 semantic stop. A provider error stays operational for
+every payload type. This batch check precedes admission and is separate
+from the resident receipt boundary above.
+
 The serial contract runner SHALL split at every candidate boundary, including
 rejected candidates and high-fanout parents, concatenate `StepEventV1` values
 in reference order, and reproduce the unsplit reference's ordered charges,
@@ -444,6 +455,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 | FR-1070-AC-14 | Vary one parent's candidate fanout and the number of empty parents independently, including a single heavy parent and a reversed diamond. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits, including pinned parents, variable keys, diagnostics, and continuation bytes. A bounded producer may suspend while output drains and resumes without a stop, duplicate event, repeated logical charge, or changed candidate position. Record physical execution work. With candidate spill unavailable and each resource's minimum tile/page/merge/descriptor capacity available, a fanout larger than both one tile and total staged-output capacity completes without exceeding any resident limit; no case requires all successors resident at once. | Test (TC-1169) |
 | FR-1070-AC-15 | Force later parents to complete physically before the canonical head while all later output slots are occupied; the earliest unfinished parent still progresses with each resource its next tile/merge/output/descriptor needs reserved. A zero bound with no demand after empty/horizon handling produces no stop; at first actual use it stops before retention. At matched canonical checkpoints, cancellation during preparation, private bounded-page work, and admission preserves the same charge prefix, FR-286 stop record, frontier, open/closed status, and evidence as the one-worker reference. At a fixed preflight where multiple required capacities fail, the first field in `NativeExecutionLimitsV1` order wins. At one candidate sub-event, a fixed-resource denial precedes evaluation and its charge; a value-dependent denial follows reached semantic charges and loses to a logical charge denial at that point. When one candidate simultaneously requires an output slot and bytes and both bounds are insufficient, the slot denial wins. After stop publication, no new candidate begins and in-flight work publishes no effects. | Test (TC-1169) |
+| FR-1070-AC-16 | An optional phase verifier reports allocation and device failures as operational `Provider(E)` errors. A verifier implementation that classifies its return as a CPU `SemanticStop` fails to compile. An implementation that carries the same payload, including a CPU stop value, as `Provider(E)` compiles and its error stays operational. | Test |
 
 ## Dependencies
 

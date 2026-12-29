@@ -30,6 +30,28 @@ mod frontier;
 mod key;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
+pub use model::native_ir::{
+    NativeCandidateBatchError, NativeCandidateBindingError, NativeCandidatePhase,
+    NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome, NativeCandidatePhaseReply,
+    NativeCandidatePhaseStop, NativeCandidatePhaseVerifier, NativeCandidateRange,
+    NativeCandidateResult, NativeCandidateStep, NativeCandidateValue, NativeCandidateValueError,
+    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeCandidateWrite,
+    NativeClause, NativeClausePhase, NativeCreateField, NativeCreateVariant, NativeExpression,
+    NativeExpressionNode, NativeFieldLayout, NativeFiniteCode, NativeFiniteValue,
+    NativeFrameAction, NativeFrameCandidateIdentityOrder, NativeFrameObject,
+    NativeFrameValueIdentity, NativeInitialStates, NativeInvariantOutcome, NativeIrExportError,
+    NativeIrNodeIdentity, NativeIrUnsupported, NativeLiteral, NativeModelIr, NativeObjectIdentity,
+    NativeObjectLayout, NativeObservation, NativeOperation, NativeOperationIdentityOrder,
+    NativeOptionalValue, NativePackedBitOrder, NativePackedByteOrder, NativePackedFieldCode,
+    NativePackedLayoutView, NativePackedLayoutViewError, NativePackedObjectRow,
+    NativePackedParentRow, NativePackedRowError, NativePackedVariantRow, NativePackedWordOrder,
+    NativeParameter, NativeParameterIdentityOrder, NativeParentOrdinal, NativeParentRange,
+    NativeParentRangeError, NativePostconditionBatch, NativePostconditionIdentity,
+    NativePostconditionVisitor, NativePreparedCandidateBatch, NativePreparedCandidateRow,
+    NativeRank, NativeReceiverIdentityOrder, NativeReferenceIdentity, NativeRowOrdinal,
+    NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
+    NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
+};
 mod not_simulated;
 mod order;
 mod parallel;

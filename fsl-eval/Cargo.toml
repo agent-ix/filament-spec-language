@@ -130,6 +130,10 @@ path = "tests/it/model.rs"
 required-features = ["test-support"]
 
 [[test]]
+name = "it_native_provider_failure"
+path = "tests/it/native_provider_failure.rs"
+
+[[test]]
 name = "it_protocol"
 path = "tests/it/protocol.rs"
 required-features = ["test-support"]
