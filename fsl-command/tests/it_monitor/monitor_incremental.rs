@@ -2207,24 +2207,19 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     let names = ["First", "Second"];
     let cancel = Cancel::new();
     let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let request = || MonitorOpen {
+        clauses: clauses(&names),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
     let open = || {
-        MonitorSession::open(
-            world.unit.package(),
-            MonitorOpen {
-                clauses: clauses(&names),
-                kind: MonitorTraceKind::Timestamped,
-                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-                binding: Some(stamped_binding()),
-                cover: None,
-                ledger: None,
-                packages: &world.packages,
-                sources: &world.sources,
-                temporal_selections: &world.selections,
-            },
-            &base,
-            &cancel,
-        )
-        .expect("opens")
+        MonitorSession::open(world.unit.package(), request(), &base, &cancel).expect("opens")
     };
     let zero = text(0);
     let two = text(2);
@@ -2288,7 +2283,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     let mut resumed = MonitorSession::resume(
         world.unit.package(),
         &before,
-        open(),
+        request(),
         &base,
         &retry_cancel,
     )
