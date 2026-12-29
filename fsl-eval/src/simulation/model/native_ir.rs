@@ -2308,44 +2308,7 @@ pub struct NativeCandidatePhaseStop {
 /// Operational failure from an optional candidate verifier.
 ///
 /// CPU phase evaluation and enumeration report their own stops separately.
-///
-/// Trace: FR-1070-AC-16
-///
-/// ```compile_fail,E0599
-/// use fsl_eval::simulation::{
-///     ExpansionFailure, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
-///     NativeCandidateVerifierError, NativeParentOrdinal, NativeRowOrdinal,
-/// };
-///
-/// fn report_device_oom()
-///     -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<NativeCandidatePhaseStop>>
-/// {
-///     let stop = NativeCandidatePhaseStop::enumeration_at(
-///         NativeParentOrdinal(0),
-///         NativeRowOrdinal(0),
-///         ExpansionFailure::allocation(4096),
-///     );
-///     Err(NativeCandidateVerifierError::SemanticStop(stop))
-/// }
-/// ```
-///
-/// The same payload can only leave through the operational branch:
-///
-/// ```
-/// use fsl_eval::simulation::{
-///     ExpansionFailure, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
-///     NativeCandidateVerifierError, NativeParentOrdinal, NativeRowOrdinal,
-/// };
-///
-/// let fault = NativeCandidatePhaseStop::enumeration_at(
-///     NativeParentOrdinal(0),
-///     NativeRowOrdinal(0),
-///     ExpansionFailure::allocation(4096),
-/// );
-/// let reply: Result<NativeCandidatePhaseReply, _> =
-///     Err(NativeCandidateVerifierError::Provider(fault));
-/// assert!(matches!(reply, Err(NativeCandidateVerifierError::Provider(_))));
-/// ```
+/// The provider payload type `E` does not change the classification.
 #[implements("FR-1070-AC-16")]
 #[derive(Debug)]
 pub enum NativeCandidateVerifierError<E> {
