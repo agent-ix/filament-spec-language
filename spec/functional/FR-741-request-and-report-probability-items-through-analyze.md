@@ -224,6 +224,8 @@ bindings, each with its own test row or entry.
 | FR-741-AC-14 | Altering only the second action's loss weight to 2/10000000 refuses the required stationary form before any power calculation, without a second traversal or proof. | Test |
 | FR-741-AC-15 | For a stationary four-edge source with a wide immutable key, an uncertain builder storage bound resumes the original queue. At the explicit builder's peak and one byte below, the required route respectively completes that traversal or preserves its first storage stop, then releases all work storage. | Test |
 | FR-741-AC-16 | The NoFault-1000 root fits 23254 bits, but its first survival half-term needs 23255. The bounded prefix and ordered arithmetic must preserve the complete first denial at 23254 bits and produce the same exact root at 23255 bits. | Test |
+| FR-741-AC-17 | At horizon zero unequal unused distributions do not affect the healthy root. At one, an enabled continuation beyond a failed endpoint is irrelevant. At two, that same continuation precludes closure. For the admitted longer source a reached failed state has one unit stutter and the monitor rejects. | Test |
+| FR-741-AC-19 | The isolated two-action arithmetic control computes the reduced components of (9999999/10000000)^n at 0, 1, 10 and 1000. Its result is experimental and gives no public route or certification credit. | Test |
 
 ## Dependencies
 

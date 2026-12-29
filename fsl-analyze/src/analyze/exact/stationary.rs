@@ -12,6 +12,7 @@ use filament_exact::{Integer, IntegerArithmetic};
 thread_local! {
     static COUNTS: std::cell::Cell<StationaryCounts> = std::cell::Cell::new(StationaryCounts::default());
     static ANSWER: std::cell::Cell<Option<Option<Q>>> = const { std::cell::Cell::new(None) };
+    static UNQUALIFIED_EXPERIMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Work actually consumed by the stationary candidate on the calling thread.
@@ -42,20 +43,36 @@ pub struct StationaryCounts {
 
 #[cfg(feature = "test-support")]
 impl StationaryCounts {
+    /// Observe the actual producer root without selecting a different route.
+    /// An ordered calculation is never a stationary answer.
+    pub fn observe_public_root<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
+        Self::capture(run, false)
+    }
+
     /// Explicitly run the unqualified one-layer experiment instead of the
     /// ordered accounting control. Never available to the public command.
     pub fn with_unqualified_experiment<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
+        Self::capture(run, true)
+    }
+
+    fn capture<T>(run: impl FnOnce() -> T, experiment: bool) -> (T, Option<Q>) {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
+                UNQUALIFIED_EXPERIMENT.set(false);
                 ANSWER.set(None);
             }
         }
-        assert!(
-            ANSWER.replace(Some(None)).is_none(),
-            "nested answer observer"
-        );
+        ANSWER.with(|answer| {
+            let active = answer.take();
+            if active.is_some() {
+                answer.set(active);
+                panic!("an experiment cannot override an active observation");
+            }
+            answer.set(Some(None));
+        });
         let _reset = Reset;
+        UNQUALIFIED_EXPERIMENT.set(experiment);
         let result = run();
         (result, ANSWER.take().flatten())
     }
@@ -249,17 +266,12 @@ pub(super) fn build<'a>(
     let request = accounting::product(accounting, request);
     let build = build_stationary_layer::<candidate::NativeProbabilityOperations>;
     #[cfg(feature = "test-support")]
-    let build = {
-        let observing = ANSWER.take();
-        let experiment = observing.is_some();
-        ANSWER.set(observing);
-        if experiment {
-            crate::exact_probabilistic::build_stationary_experiment::<
-                candidate::NativeProbabilityOperations,
-            >
-        } else {
-            build
-        }
+    let build = if UNQUALIFIED_EXPERIMENT.get() {
+        crate::exact_probabilistic::build_stationary_experiment::<
+            candidate::NativeProbabilityOperations,
+        >
+    } else {
+        build
     };
     match build(
         request,
@@ -377,7 +389,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-741-AC-12")]
+    #[trace("FR-741-AC-19")]
     fn stationary_power_matches_exact_components_across_the_ladder() {
         let bounds = ItemBounds::new(&ExactProbLimits::default(), &Cancel::new());
         let item = bounds.exec();

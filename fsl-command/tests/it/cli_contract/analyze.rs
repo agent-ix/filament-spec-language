@@ -833,7 +833,28 @@ fn exact_probability_stationary_ordered_completion_never_publishes() {
     item["backend"] = json!("en-5");
     item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
     let path = case.json("ordered.json", &request);
-    let (outcome, counts, source) = run_stationary_case(&path);
+    let started = std::time::Instant::now();
+    let ((outcome, counts, source), root) =
+        fsl_analyze::analyze::StationaryCounts::observe_public_root(|| run_stationary_case(&path));
+    let writer = std::time::Instant::now();
+    let mut destination = tempfile::tempfile().expect("create result destination");
+    outcome
+        .value
+        .write_to(&mut destination)
+        .expect("publish native result");
+    let finished = std::time::Instant::now();
+    let mut published = Vec::new();
+    use std::io::{Read, Seek};
+    destination.rewind().expect("rewind native output");
+    destination
+        .read_to_end(&mut published)
+        .expect("read native output");
+    assert_eq!(published, outcome.value.to_bytes().unwrap());
+    eprintln!("QSL-5088 public ordered control n=10 wall_ns={} writer_ns={} counts={counts:?} source={source:?}",
+        finished.duration_since(started).as_nanos(), finished.duration_since(writer).as_nanos());
+    // This is a negative control for AC-18. A successful ordered solve
+    // cannot satisfy AC-12 or supply its observed producer root.
+    assert!(root.is_none());
     assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
     assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
     assert_eq!((counts.ordered, counts.answers, counts.admitted), (1, 0, 0));
@@ -911,8 +932,8 @@ fn exact_probability_stationary_preserves_first_transition_denial() {
 }
 
 #[test]
-#[trace("FR-741-AC-12")]
-fn exact_probability_stationary_uses_one_source_layer() {
+#[trace("FR-741-AC-19")]
+fn exact_probability_stationary_experiment_uses_one_source_layer() {
     for (horizon, products) in [(0, 0), (1, 0), (10, 8), (1000, 28)] {
         let (case, path) = no_fault_probability_case(horizon);
         let mut request: Value =

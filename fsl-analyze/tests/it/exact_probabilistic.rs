@@ -7690,9 +7690,14 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
         )
         .unwrap()
     );
-    // Two topology visits per state and edge, one per value, and two per
-    // edge for mass validation and the ordered prefix, including zero terms.
-    assert!(visits >= 3 * 12 + 4 * 40);
+    // The zero-time refinement visits its candidate once. Its first scan
+    // drops both terminal states. Every surviving row reaches the rejected
+    // terminal, so the second scan drops all ten. Each healthy row charges
+    // its state, single choice and four edges on each scan. Topology visits
+    // each state and edge twice. The pass visits each state once, plus a
+    // mass check and a prefix visit for each edge, including zero terms.
+    let refinement = 1 + 2 + 2 * 10 * (1 + 1 + 4);
+    assert_eq!(visits, refinement + 3 * 12 + 4 * 40);
     let mut power_limits = ExactProbLimits::default();
     power_limits.max_state_edge_visits = 0;
     let root_bits = answer.as_ref().unwrap().denominator().magnitude_bits();
