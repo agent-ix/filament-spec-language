@@ -15,6 +15,7 @@ description = "The committed performance benchmarks (parser, checker, CST identi
 # Every model-intake call goes through `src/model.rs` so an intake change is one
 # edit there.
 [dependencies]
+allocation-counter = { version = "0.8.1", optional = true }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-forms = { path = "../fsl-forms" }
@@ -66,6 +67,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 [features]
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
+heap-probe = ["dep:allocation-counter"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 packed-row-memory = ["dep:allocation-counter"]
 # Test and fuzz-only harnesses: the grammar generator (`src/grammar_generator.rs`)

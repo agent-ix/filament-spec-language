@@ -830,6 +830,52 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
     }
 }
 
+/// `mc-heap <safety|liveness> <objects> <values>` (requires `heap-probe`):
+/// measure only the model-check operation, excluding construction of its
+/// world. The allocator peak covers the whole check; it does not isolate a
+/// handoff.
+#[cfg(feature = "heap-probe")]
+#[string_edge]
+fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
+    let world = match axis {
+        "safety" => mc::ring_safety(objects, values, parser),
+        "liveness" => mc::ring_liveness(objects, values, parser),
+        _ => {
+            eprintln!("unknown allocation probe axis: {axis}");
+            return ExitCode::from(2);
+        }
+    };
+    let world = match world {
+        Ok(world) => world,
+        Err(error) => {
+            eprintln!("allocation probe world refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut result = None;
+    let allocation = allocation_counter::measure(|| {
+        result = Some(match axis {
+            "safety" => mc::run_safety(&world, false),
+            "liveness" => mc::run_liveness(&world),
+            _ => unreachable!("axis was validated before measuring"),
+        });
+    });
+    match result.expect("the measured operation always stores its result") {
+        Ok((work, _atoms)) => {
+            println!(
+                "mc_heap axis={axis} objects={objects} values={values} states={} edges={} whole_check_peak_live_heap_bytes={} whole_check_allocated_bytes_total={}",
+                work.states, work.edges, allocation.bytes_max, allocation.bytes_total
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("allocation probe check refused: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(feature = "engine-probe")]
 #[string_edge]
 fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
@@ -1219,6 +1265,17 @@ fn main() -> ExitCode {
                 }
             },
             None => usage(),
+        },
+        #[cfg(feature = "heap-probe")]
+        Some("mc-heap") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+                probe_mc_heap(axis, objects, values, parser.context())
+            }
+            _ => usage(),
         },
         Some("mc-identity-probe") => match (
             arguments.get(1).map(String::as_str),
