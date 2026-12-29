@@ -120,24 +120,6 @@ impl ExpressionLocationWire {
         }
     }
 
-    /// Conservative retained metadata for reconstructing this location.
-    #[must_use]
-    pub fn retained_bytes(&self) -> usize {
-        use core::mem::size_of;
-        let owner_text = match &self.declaration {
-            DeclarationWire::Body { function, .. }
-            | DeclarationWire::Measure { function, .. } => function.len(),
-            DeclarationWire::Expression => 0,
-            DeclarationWire::TypeDeclaration { name } => name.len(),
-            DeclarationWire::StateClause { clause, .. } => clause.len(),
-            DeclarationWire::ProtocolAttempt { .. } => 0,
-            DeclarationWire::ModelOperationClause { operation, .. } => operation.len(),
-        };
-        owner_text
-            .saturating_add(size_of::<usize>().saturating_mul(self.path.len()))
-            .saturating_add(size_of::<Self>())
-    }
-
     /// Reconstruct the original semantic expression location.
     pub fn read(self) -> Location {
         Location::at(
