@@ -4,8 +4,8 @@
 
 use super::tlc_runtime::run_tlc_with_trace;
 use super::{
-    download_tlc_jar, fixture, measure_tlc_output, parse_tlc_measurement, run_tlc_config,
-    tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
+    action_count, download_tlc_jar, fixture, measure_tlc_output, parse_tlc_measurement,
+    run_tlc_config, tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
 };
 #[path = "tlc_witness.rs"]
 mod tlc_witness;
@@ -143,7 +143,7 @@ fn replay_prefix(
     clause: &str,
     payload: &TemporalCounterexample,
     limits: ModelCheckLimits,
-    terminal: bool,
+    terminal_no_op: Option<(&str, &str)>,
 ) -> Result<Value, String> {
     if payload.lasso.is_some() || !matches!(payload.kind, CounterexampleKind::Formula) {
         return Err("expected a finite invariant witness".into());
@@ -199,19 +199,28 @@ fn replay_prefix(
         return Err("replayed final state does not violate the selected invariant".into());
     }
     let mut stutters = None;
-    if terminal {
+    if let Some((expected_package, expected_node)) = terminal_no_op {
         let (_, terminal_key) = system
             .state_key(&state, limits.identity, &context)
             .map_err(|error| format!("QSL terminal key: {error:?}"))?;
         let expansion = system
             .successors(&state, &mut context)
             .map_err(|error| format!("QSL terminal expansion: {error:?}"))?;
-        let [(_, next)] = expansion.successors.as_slice() else {
+        let [(transition, next)] = expansion.successors.as_slice() else {
             return Err(format!(
                 "expected one explicit terminal no-op, got {}",
                 expansion.successors.len()
             ));
         };
+        let operation: Value = serde_json::from_str(transition.operation())
+            .map_err(|error| format!("decode QSL terminal operation identity: {error}"))?;
+        if operation["package"].as_str() != Some(expected_package)
+            || operation["node"].as_str() != Some(expected_node)
+        {
+            return Err(format!(
+                "terminal successor does not use authored no-op {expected_node}: {operation}"
+            ));
+        }
         let (_, key) = system
             .state_key(next, limits.identity, &context)
             .map_err(|error| format!("QSL terminal successor key: {error:?}"))?;
@@ -238,6 +247,7 @@ fn replay_prefix(
         "depth": payload.prefix.len(), "initial_state": payload.initial_state,
         "prefix": prefix, "native_replay": "first_false_reproduced",
         "terminal_stutter_edges": stutters,
+        "terminal_no_op_node": terminal_no_op.map(|(_, node)| node),
     }))
 }
 
@@ -358,13 +368,15 @@ fn qsl_inner(
         ModelCheckOutcome::Violated { counterexample, .. } => {
             record["status"] = json!("violated");
             record["proof_strength"] = json!("concrete_replayed_counterexample");
-            record["witness"] = replay_prefix(
-                &world,
-                name,
-                &counterexample,
-                limits,
-                matches!(case, Case::TerminalStutter { .. }),
-            )?;
+            let no_op_node = model.ident(&format!(
+                "{}/step{}",
+                model.object,
+                action_count(family, size)
+            ));
+            let terminal_no_op = matches!(case, Case::TerminalStutter { .. })
+                .then_some((model.package.as_str(), no_op_node.as_str()));
+            record["witness"] =
+                replay_prefix(&world, name, &counterexample, limits, terminal_no_op)?;
         }
         other => {
             record["status"] = json!("unmatched");
