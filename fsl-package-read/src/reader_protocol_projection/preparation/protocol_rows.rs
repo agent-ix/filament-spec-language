@@ -21,25 +21,24 @@ use filament_contract_model::{
 type ApplicationRows<'a> = Vec<(usize, &'a CheckedProtocolSemanticLocation)>;
 
 pub(in crate::reader_protocol_projection) struct OriginRows<'a> {
-    rows: Vec<OriginGroup<'a>>,
+    rows: Vec<(&'a str, NodeMap<ApplicationRows<'a>>)>,
+    plain_caches: std::collections::BTreeMap<&'a str, LocationPathCache<'a>>,
+    #[cfg(test)]
+    legacy: bool,
 }
 
-struct OriginGroup<'a> {
-    name: &'a str,
-    applications: NodeMap<ApplicationRows<'a>>,
-    locations: LocationPathCache<'a>,
-}
-
-/// Shared links for one exact type-declaration origin. The previous path is
-/// kept as a stack; links that leave that stack enter a bounded index so a
-/// later nonadjacent repeat can reuse the same validated parent chain.
+/// The previous row's admitted parent chain is the last-path stack. A wire
+/// prefix is reused only after each of its ordinals passes original admission.
+/// Paths popped from the stack can enter the bounded nonadjacent index.
 struct LocationPathCache<'a> {
     name: &'a str,
     #[cfg(test)]
     legacy: bool,
-    ordinals: Vec<usize>,
-    locations: Vec<Location>,
+    last: Option<(&'a CheckedProtocolLocation, Location)>,
     links: ParentOrdinalIndex,
+    /// Link payloads already admitted for shared ordinals with no
+    /// corresponding allocation. This funds only the index's metadata.
+    index_credit: usize,
 }
 
 struct CachedLocation {
@@ -49,13 +48,25 @@ struct CachedLocation {
 }
 
 struct ParentOrdinalIndex {
+    inline: [Option<CachedLocation>; PATH_INDEX_INITIAL_BUCKETS],
     slots: Vec<Option<CachedLocation>>,
     len: usize,
 }
 
 const PATH_INDEX_MAX_ENTRIES: usize = 4_096;
-const PATH_INDEX_INITIAL_BUCKETS: usize = 8;
+const PATH_INDEX_INITIAL_BUCKETS: usize = 4;
 const PATH_INDEX_MAX_BUCKETS: usize = PATH_INDEX_MAX_ENTRIES * 2;
+
+#[cfg(test)]
+thread_local! {
+    static CREATED_LINKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn new_child(parent: &Location, ordinal: usize) -> Location {
+    #[cfg(test)]
+    CREATED_LINKS.update(|links| links + 1);
+    parent.child(ordinal)
+}
 
 impl<'a> LocationPathCache<'a> {
     fn new(name: &'a str) -> Self {
@@ -63,48 +74,61 @@ impl<'a> LocationPathCache<'a> {
             name,
             #[cfg(test)]
             legacy: false,
-            ordinals: Vec::new(),
-            locations: Vec::new(),
+            last: None,
             links: ParentOrdinalIndex {
+                inline: std::array::from_fn(|_| None),
                 slots: Vec::new(),
                 len: 0,
             },
+            index_credit: 0,
         }
     }
 
     #[cfg(test)]
     fn legacy(name: &'a str) -> Self {
-        Self {
-            name,
-            legacy: true,
-            ordinals: Vec::new(),
-            locations: Vec::new(),
-            links: ParentOrdinalIndex {
-                slots: Vec::new(),
-                len: 0,
-            },
-        }
+        let mut cache = Self::new(name);
+        cache.legacy = true;
+        cache
     }
 
-    fn remember_suffix(
-        &mut self,
-        from: usize,
-        admission: &Admission<'_>,
-    ) -> Result<(), BuildError> {
-        for depth in from..self.ordinals.len() {
-            admission.work(1)?;
+    fn reuse_link(&mut self) {
+        self.index_credit = self
+            .index_credit
+            .saturating_add(LocationAdmission::CHILD_LINK_BYTES);
+    }
+
+    fn pop_to(&mut self, mut last: Location, depth: usize, funded: bool) -> Location {
+        while last.depth() > depth {
+            let parent = last.parent().expect("each link has its original parent");
             self.links.remember(
-                self.locations[depth].chain_address(),
-                self.ordinals[depth],
-                &self.locations[depth + 1],
-                admission,
-            )?;
+                parent.chain_address(),
+                last.last_index().expect("a nonroot link has an index"),
+                last,
+                funded.then_some(self.index_credit),
+            );
+            last = parent;
         }
-        Ok(())
+        last
     }
 }
 
 impl ParentOrdinalIndex {
+    fn slots(&self) -> &[Option<CachedLocation>] {
+        if self.slots.is_empty() {
+            &self.inline
+        } else {
+            &self.slots
+        }
+    }
+
+    fn slots_mut(&mut self) -> &mut [Option<CachedLocation>] {
+        if self.slots.is_empty() {
+            &mut self.inline
+        } else {
+            &mut self.slots
+        }
+    }
+
     fn hash(parent: Option<usize>, ordinal: usize) -> u64 {
         let mut value = parent.map_or(0x9e37_79b9_7f4a_7c15_u64, |address| address as u64);
         value ^= (ordinal as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -115,104 +139,69 @@ impl ParentOrdinalIndex {
         value ^ (value >> 31)
     }
 
-    fn probe(
-        &self,
-        parent: Option<usize>,
-        ordinal: usize,
-        admission: &Admission<'_>,
-    ) -> Result<(usize, bool), BuildError> {
-        if self.slots.is_empty() {
-            return Ok((0, false));
-        }
-        let mask = self.slots.len() - 1;
+    fn probe(&self, parent: Option<usize>, ordinal: usize) -> (usize, bool) {
+        let slots = self.slots();
+        let mask = slots.len() - 1;
         let mut slot = Self::hash(parent, ordinal) as usize & mask;
         loop {
-            admission.work(1)?;
-            match &self.slots[slot] {
-                None => return Ok((slot, false)),
+            match &slots[slot] {
+                None => return (slot, false),
                 Some(entry) if entry.parent == parent && entry.ordinal == ordinal => {
-                    return Ok((slot, true));
+                    return (slot, true);
                 }
                 Some(_) => slot = (slot + 1) & mask,
             }
         }
     }
 
-    fn get(
-        &self,
-        parent: Option<usize>,
-        ordinal: usize,
-        admission: &Admission<'_>,
-    ) -> Result<Option<&Location>, BuildError> {
-        let (slot, found) = self.probe(parent, ordinal, admission)?;
-        if !found {
-            return Ok(None);
-        }
-        match self.slots.get(slot).and_then(Option::as_ref) {
-            Some(entry) => Ok(Some(&entry.location)),
-            None => Err(fault("reader-path-index-hit-has-entry").into()),
-        }
+    fn get(&self, parent: Option<usize>, ordinal: usize) -> Option<&Location> {
+        let (slot, _) = self.probe(parent, ordinal);
+        self.slots()[slot].as_ref().map(|entry| &entry.location)
     }
 
-    fn grow(&mut self, admission: &Admission<'_>) -> Result<(), BuildError> {
-        let old = self.slots.len();
-        let next = if old == 0 {
-            PATH_INDEX_INITIAL_BUCKETS
-        } else {
-            old.saturating_mul(2).min(PATH_INDEX_MAX_BUCKETS)
-        };
+    fn grow(&mut self, credit: Option<usize>) -> bool {
+        let next = (self.slots().len() * 2).min(PATH_INDEX_MAX_BUCKETS);
+        // The new allocation overlaps the old heap allocation during rehash.
+        let bytes = (self.slots.capacity() + next) * std::mem::size_of::<Option<CachedLocation>>();
+        if credit.is_some_and(|admitted| bytes > admitted) {
+            return false;
+        }
         let mut slots = Vec::new();
-        let bytes = next
-            .checked_sub(old)
-            .and_then(|added| added.checked_mul(std::mem::size_of::<Option<CachedLocation>>()))
-            .unwrap_or(usize::MAX);
-        if let Some(caller) = admission.0 {
-            caller.work(next).map_err(BuildError::from)?;
-            caller.storage(bytes).map_err(BuildError::from)?;
-            caller
-                .allocation(slots.try_reserve_exact(next))
-                .map_err(BuildError::from)?;
-        } else {
-            slots
-                .try_reserve_exact(next)
-                .map_err(|_| BuildError::Fault(fault("reader-path-index-reserves")))?;
+        if slots.try_reserve_exact(next).is_err() {
+            return false;
         }
         slots.resize_with(next, || None);
         let previous = std::mem::replace(&mut self.slots, slots);
-        for entry in previous.into_iter().flatten() {
-            let (slot, found) = self.probe(entry.parent, entry.ordinal, admission)?;
+        let inline = std::mem::replace(&mut self.inline, std::array::from_fn(|_| None));
+        for entry in inline.into_iter().chain(previous).flatten() {
+            let (slot, found) = self.probe(entry.parent, entry.ordinal);
             debug_assert!(!found, "rehash retains unique parent/ordinal keys");
             self.slots[slot] = Some(entry);
         }
-        Ok(())
+        true
     }
 
     fn remember(
         &mut self,
         parent: Option<usize>,
         ordinal: usize,
-        location: &Location,
-        admission: &Admission<'_>,
-    ) -> Result<(), BuildError> {
-        if self.len >= PATH_INDEX_MAX_ENTRIES {
-            return Ok(());
+        location: Location,
+        credit: Option<usize>,
+    ) {
+        if self.len >= PATH_INDEX_MAX_ENTRIES || self.probe(parent, ordinal).1 {
+            return;
         }
-        if !self.slots.is_empty() && self.probe(parent, ordinal, admission)?.1 {
-            return Ok(());
+        if self.len + 1 > self.slots().len() / 2 && !self.grow(credit) {
+            return;
         }
-        if self.slots.is_empty() || self.len + 1 > self.slots.len() / 2 {
-            self.grow(admission)?;
-        }
-        let location = admission.copy_location(location)?;
-        let (slot, found) = self.probe(parent, ordinal, admission)?;
+        let (slot, found) = self.probe(parent, ordinal);
         debug_assert!(!found, "the key was absent before insertion");
-        self.slots[slot] = Some(CachedLocation {
+        self.slots_mut()[slot] = Some(CachedLocation {
             parent,
             ordinal,
             location,
         });
         self.len += 1;
-        Ok(())
     }
 }
 
@@ -235,12 +224,11 @@ mod tests {
         }
     }
 
-    fn admitted_location(
-        cache: &mut LocationPathCache<'_>,
-        name: &str,
-        path: &[usize],
+    fn admitted_location<'a>(
+        cache: &mut LocationPathCache<'a>,
+        row: &'a CheckedProtocolLocation,
     ) -> Location {
-        match Admission(None).location(&protocol_location(name, path), cache) {
+        match Admission(None).location(row, cache) {
             Ok(location) => location,
             Err(_) => panic!("valid test protocol location admits"),
         }
@@ -250,10 +238,12 @@ mod tests {
     #[trace("FR-383-AC-35")]
     #[test]
     fn nonadjacent_protocol_paths_reuse_their_exact_parent_chain() {
+        let first_row = protocol_location("Claim", &[1, 2, 3]);
+        let sibling_row = protocol_location("Claim", &[1, 2, 4]);
         let mut cache = LocationPathCache::new("Claim");
-        let first = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
-        let sibling = admitted_location(&mut cache, "Claim", &[1, 2, 4]);
-        let repeated = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
+        let first = admitted_location(&mut cache, &first_row);
+        let sibling = admitted_location(&mut cache, &sibling_row);
+        let repeated = admitted_location(&mut cache, &first_row);
 
         assert_eq!(first.path(), [1, 2, 3]);
         assert_eq!(sibling.path(), [1, 2, 4]);
@@ -263,14 +253,71 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-35")]
+    #[test]
+    fn shared_prefix_preserves_exact_storage_denial_and_cancellation() {
+        use super::super::caller::PreparationCaller;
+        use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass};
+
+        const NAME: &str = "Claim";
+        let first = protocol_location(NAME, &[1, 2, 3, 4]);
+        let second = protocol_location(NAME, &[1, 2, 3, 5]);
+        let third = protocol_location(NAME, &[1, 2, 3, 4]);
+        // Each row admits its root text, one 256-byte link, an 8-byte output
+        // reference, another 8-byte reference when the parent is not the root,
+        // and the owner text for each child. Hits must follow this sequence.
+        let row_bytes = (NAME.len() + 4 * (256 + 8 + NAME.len()) + 3 * 8) as u64;
+        let exercise = |legacy, capacity, cancel_after_first| {
+            let cancel = Cancel::new();
+            let (bounds, _) =
+                fsl_package_base::V2ReadLimits::bounded(1 << 30).execution_resources(&cancel);
+            let storage = StorageBudget::new(StorageClass::Workspace, capacity);
+            let caller = PreparationCaller::borrowing(&bounds, &storage);
+            let admission = Admission(Some(&caller));
+            let mut cache = if legacy {
+                LocationPathCache::legacy(NAME)
+            } else {
+                LocationPathCache::new(NAME)
+            };
+            let mut accepted = 0;
+            for row in [&first, &second, &third] {
+                if admission.location(row, &mut cache).is_err() {
+                    let stop = caller
+                        .take_failure()
+                        .expect("the first original denial is retained");
+                    return (accepted, Some(format!("{stop:?}")));
+                }
+                accepted += 1;
+                if cancel_after_first && accepted == 1 {
+                    cancel.cancel(CancelCause::Requested);
+                }
+            }
+            (accepted, None)
+        };
+        assert_eq!(exercise(false, 3 * row_bytes, false), (3, None));
+        for (capacity, cancel, accepted) in [
+            (row_bytes - 1, false, 0),
+            (2 * row_bytes - 1, false, 1),
+            (3 * row_bytes - 1, false, 2),
+            (3 * row_bytes, true, 1),
+        ] {
+            let cached = exercise(false, capacity, cancel);
+            assert_eq!(cached.0, accepted);
+            assert!(cached.1.is_some());
+            assert_eq!(cached, exercise(true, capacity, cancel));
+        }
+    }
+
+    #[trace("FR-226-AC-13")]
     #[trace("FR-383-AC-39")]
     #[test]
     fn path_cache_roots_remain_separate_for_each_exact_origin() {
+        let row = protocol_location("Claim", &[1, 2]);
         let mut left_cache = LocationPathCache::new("Claim");
         let mut right_cache = LocationPathCache::new("Claim");
 
-        let left = admitted_location(&mut left_cache, "Claim", &[1, 2]);
-        let right = admitted_location(&mut right_cache, "Claim", &[1, 2]);
+        let left = admitted_location(&mut left_cache, &row);
+        let right = admitted_location(&mut right_cache, &row);
 
         assert_eq!(left.path(), right.path());
         assert!(!left.shares_chain_with(&right));
@@ -280,9 +327,11 @@ mod tests {
     #[trace("FR-383-AC-58")]
     #[test]
     fn swapped_path_rows_keep_their_original_path_identity() {
+        let prior = protocol_location("Claim", &[1, 2, 4]);
+        let next = protocol_location("Claim", &[1, 2, 3]);
         let mut cache = LocationPathCache::new("Claim");
-        let later = admitted_location(&mut cache, "Claim", &[1, 2, 4]);
-        let earlier = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
+        let later = admitted_location(&mut cache, &prior);
+        let earlier = admitted_location(&mut cache, &next);
 
         assert_eq!(later.path(), [1, 2, 4]);
         assert_eq!(earlier.path(), [1, 2, 3]);
@@ -296,8 +345,9 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let path = vec![1; 20_000];
+                let row = protocol_location("Claim", &path);
                 let mut cache = LocationPathCache::new("Claim");
-                let location = admitted_location(&mut cache, "Claim", &path);
+                let location = admitted_location(&mut cache, &row);
                 assert_eq!(location.depth(), path.len());
             })
             .expect("small-stack test thread starts")
@@ -332,7 +382,7 @@ mod tests {
                         .unwrap_or_else(|_| panic!("valid protocol path admits"));
                     drop(location);
                 }
-                let links = cache.links.len + cache.ordinals.len();
+                let links = cache.links.len + cache.last.as_ref().unwrap().1.depth();
                 result = Some((count + 1, links, decode));
             });
             let total = started.elapsed();
@@ -412,29 +462,27 @@ mod tests {
         .unwrap_or_else(|error| panic!("protocol package assembles: {error:?}"))
         .check(
             CheckMode::Linked,
-            CheckingLimits::default(),
+            CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|error| panic!("protocol package checks: {error:?}"));
         fsl_package_base::CheckedPackage::link(graph)
     }
 
-    fn package_with_protocol_captures(
+    fn package_with_deep_protocol_capture(
         count: usize,
     ) -> (
         fsl_package_base::CheckedPackage,
         std::sync::Arc<fsl_package_base::Emission>,
     ) {
-        let captures = (0..count)
-            .map(|ordinal| format!("capture capture_{ordinal}: Integer = input.code;\n"))
-            .collect::<String>();
+        let additions = "1 + ".repeat(count);
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
              profile m = \"filament.model.complete/v1\";\n\
              model M = \"acme/orders\";\n\
              protocol P using p over (input: M::Widget) on origin {{\n\
-             {captures}\
+             capture chain: Integer = {additions}input.code;\n\
              role R on M::Widget;\n\
              run sequence Main {{ }}\n\
              finish Done as (answer: Boolean) {{ true }};\n\
@@ -581,8 +629,13 @@ mod tests {
     #[test]
     fn full_reader_reports_first_protocol_owner_refusal() {
         let refusal = protocol_row_read_refusal(|value| {
-            let row = &mut protocol_rows_mutated(value)[0];
-            row["location"]["origin"]["name"] = serde_json::json!("Other");
+            let rows = protocol_rows_mutated(value);
+            let other = rows
+                .iter()
+                .position(|row| row["application"] != rows[0]["application"])
+                .expect("fixture provides a second independent owner refusal");
+            rows[0]["location"]["origin"]["name"] = serde_json::json!("Other");
+            rows[other]["location"]["origin"]["name"] = serde_json::json!("Another");
         });
         assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
         assert!(
@@ -599,20 +652,27 @@ mod tests {
         use std::time::Instant;
 
         for count in [1_000, 2_000, 4_000] {
-            let (package, emission) = package_with_protocol_captures(count);
+            let (package, emission) = package_with_deep_protocol_capture(count);
             let domain_packages = model_input();
             let measure = |legacy_paths: bool| {
-                let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
+                let read_limits = fsl_package_base::V2ReadLimits {
+                    artifact_bytes: emission.package().bytes().len(),
+                    nodes: u64::MAX,
+                    edges: u64::MAX,
+                    occurrences: u64::MAX,
+                    diagnostics: u64::MAX,
+                    storage: 1 << 30,
+                    read_storage_bytes: u64::MAX,
+                };
                 let cancel = filament_exact::Cancel::new();
-                let (view_bounds, view_storage) =
-                    read_limits.execution_resources(&filament_exact::Cancel::new());
+                let (view_bounds, view_storage) = read_limits.execution_resources(&cancel);
                 let identity = fsl_semantics::library::LibraryName::new("scale")
                     .expect("the library name is valid");
                 let mut measurements = None;
                 let mut slots = None;
+                CREATED_LINKS.set(0);
                 let measured = allocation_counter::measure(|| {
-                    let total_started = Instant::now();
-                    let decode_started = Instant::now();
+                    let started = Instant::now();
                     let read = crate::source_read::read_evaluation_emission(
                         &package,
                         &emission,
@@ -624,50 +684,66 @@ mod tests {
                         &cancel,
                     )
                     .unwrap_or_else(|_| panic!("full checked package read succeeds"));
-                    let decode = decode_started.elapsed();
-                    let rows = read
-                        .admitted()
-                        .checked_term_data()
-                        .map_or(0, |data| data.protocol_locations.len());
-                    assert!(rows >= count, "the generator emits a row for every capture");
+                    let decode = started.elapsed();
                     let view = if legacy_paths {
                         read.evaluation_view_with_legacy_paths(&view_bounds, &view_storage)
                     } else {
                         read.evaluation_view(&view_bounds, &view_storage)
                     }
-                    .unwrap_or_else(|_| panic!("reader view projects every capture"));
-                    slots = Some(
-                        view.test_reader_slots()
-                            .expect("reader-backed view retains its projected slots"),
+                    .unwrap_or_else(|_| panic!("reader view projects the deep capture"));
+                    let total = started.elapsed();
+                    let rows = &read
+                        .admitted()
+                        .checked_term_data()
+                        .expect("deep capture carries checked location rows")
+                        .protocol_locations;
+                    let deepest = &rows
+                        .iter()
+                        .max_by_key(|row| row.location.path.len())
+                        .expect("deep capture carries a chain")
+                        .location;
+                    assert!(deepest.path.len() >= count);
+                    assert_eq!(
+                        rows.len(),
+                        count + 1,
+                        "every addition and the field read emit"
                     );
-                    std::hint::black_box(&view);
-                    measurements = Some((rows, decode, total_started.elapsed()));
+                    assert!(
+                        rows.iter().all(|row| {
+                            row.location.origin == deepest.origin
+                                && deepest.path.starts_with(&row.location.path)
+                        }),
+                        "the checked wire rows are one exact origin and a single prefix chain"
+                    );
+                    slots = view.test_reader_slots();
+                    measurements = Some((rows.len(), deepest.path.len(), decode, total));
                 });
-                let (rows, decode, total) = measurements.expect("full read metrics are captured");
-                let signature = slots
-                    .expect("reader slots are retained beyond allocation measurement")
-                    .test_signature();
+                let (rows, prefixes, decode, total) =
+                    measurements.expect("full read metrics are captured");
                 (
                     rows,
+                    prefixes,
+                    CREATED_LINKS.get(),
                     measured.bytes_max,
                     decode.as_micros(),
                     total.as_micros(),
-                    signature,
+                    slots.expect("reader-backed view retains its projected slots"),
                 )
             };
             let cached = measure(false);
             let legacy = measure(true);
-            assert_eq!(cached.0, legacy.0, "both strategies see the same rows");
-            assert_eq!(cached.4, legacy.4, "both strategies produce equal views");
+            assert_eq!((cached.0, cached.1), (legacy.0, legacy.1));
+            cached.6.assert_same_protocol_slots(&legacy.6);
             eprintln!(
-                "protocol_package_read rows={} cached_peak_bytes={} cached_decode_us={} cached_total_us={} legacy_peak_bytes={} legacy_decode_us={} legacy_total_us={}",
-                cached.0,
-                cached.1,
-                cached.2,
-                cached.3,
-                legacy.1,
-                legacy.2,
-                legacy.3,
+                "protocol_package_read rows={} distinct_prefixes={} cached_links={} cached_peak_bytes={} cached_decode_us={} cached_total_us={} legacy_links={} legacy_peak_bytes={} legacy_decode_us={} legacy_total_us={}",
+                cached.0, cached.1, cached.2, cached.3, cached.4, cached.5,
+                legacy.2, legacy.3, legacy.4, legacy.5,
+            );
+            assert_eq!(cached.2, cached.1, "a chain needs one link per prefix");
+            assert!(legacy.2 > cached.2 * 100, "legacy rebuilds each prefix");
+            assert!(
+                cached.3 < legacy.3,
+                "peak bytes must fall in the full reader"
             );
         }
     }
@@ -676,12 +752,11 @@ mod tests {
     #[trace("FR-383-AC-39")]
     #[test]
     fn path_cache_rejects_a_row_from_another_origin() {
+        let row = protocol_location("Other", &[1]);
         let mut cache = LocationPathCache::new("Claim");
 
-        assert!(Admission(None)
-            .location(&protocol_location("Other", &[1]), &mut cache)
-            .is_err());
-        assert!(cache.locations.is_empty());
+        assert!(Admission(None).location(&row, &mut cache).is_err());
+        assert!(cache.last.is_none());
         assert!(cache.links.slots.is_empty());
     }
 }
@@ -807,7 +882,7 @@ impl Admission<'_> {
         Ok(output.text)
     }
     #[implements("FR-226-AC-13")]
-    fn copy_location(&self, location: &Location) -> Result<Location, BuildError> {
+    fn admit_child(&self, owner: &Origin, depth: usize) -> Result<(), BuildError> {
         LocationAdmission {
             caller: None,
             held: None,
@@ -815,26 +890,7 @@ impl Admission<'_> {
             native: None,
             failure: None,
         }
-        .copy(location)
-        .map_err(|original| match (self.0, original) {
-            (Some(_), super::LocationError::Retained) => BuildError::Preparation,
-            (Some(caller), super::LocationError::Wire(original)) => {
-                caller.fail(original.into());
-                BuildError::Preparation
-            }
-            (None, _) => BuildError::Fault(fault("reader-location-copy-is-admitted")),
-        })
-    }
-
-    fn child_location(&self, parent: &Location, ordinal: usize) -> Result<Location, BuildError> {
-        LocationAdmission {
-            caller: None,
-            held: None,
-            provision: self.0,
-            native: None,
-            failure: None,
-        }
-        .child(parent, ordinal)
+        .admit_child(owner, depth != 0)
         .map_err(|original| match (self.0, original) {
             (Some(_), super::LocationError::Retained) => BuildError::Preparation,
             (Some(caller), super::LocationError::Wire(original)) => {
@@ -845,102 +901,84 @@ impl Admission<'_> {
         })
     }
 
-    fn location(
+    fn ordinal(
         &self,
-        original: &CheckedProtocolLocation,
-        cache: &mut LocationPathCache<'_>,
+        ordinal: &filament_contract_model::CheckedKeyOrdinal,
+    ) -> Result<usize, BuildError> {
+        self.work(1)?;
+        match ordinal {
+            filament_contract_model::CheckedKeyOrdinal::Safe(value) => usize::try_from(*value).ok(),
+            filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
+                self.work(text.len())?;
+                text.parse().ok()
+            }
+        }
+        .ok_or_else(|| fault("reader-location-ordinal-fits").into())
+    }
+
+    fn location<'a>(
+        &self,
+        original: &'a CheckedProtocolLocation,
+        cache: &mut LocationPathCache<'a>,
     ) -> Result<Location, BuildError> {
         let CheckedProtocolLocationOrigin::TypeDeclaration { name } = &original.origin else {
             return Err(fault("protocol-location-cache-holds-type-origin").into());
         };
-        self.work(name.len())?;
         if name.as_ref() != cache.name {
             return Err(fault("protocol-location-cache-matches-exact-origin").into());
         }
+        let owner = Origin::TypeDeclaration {
+            name: self.text(name)?,
+        };
         #[cfg(test)]
         if cache.legacy {
-            let owner = Origin::TypeDeclaration {
-                name: self.text(name)?,
-            };
             let mut location = Location::root(owner);
             for ordinal in &original.path {
-                self.work(1)?;
-                let ordinal = match ordinal {
-                    filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
-                        usize::try_from(*value).ok()
-                    }
-                    filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
-                        self.work(text.len())?;
-                        text.parse().ok()
-                    }
-                }
-                .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
-                location = self.child_location(&location, ordinal)?;
+                let at = self.ordinal(ordinal)?;
+                self.admit_child(&location.origin, location.depth())?;
+                location = new_child(&location, at);
             }
-            return self.copy_location(&location);
-        }
-        if cache.locations.is_empty() {
-            let owner = Origin::TypeDeclaration {
-                name: self.text(name)?,
-            };
-            self.push(&mut cache.locations, Location::root(owner))?;
+            return Ok(location);
         }
 
-        let previous_len = cache.ordinals.len();
-        let mut diverged = false;
-        let mut depth = 0;
-        for ordinal in &original.path {
-            self.work(1)?;
-            let at = match ordinal {
-                filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
-                    usize::try_from(*value).ok()
-                }
-                filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
-                    self.work(text.len())?;
-                    text.parse().ok()
-                }
-            }
-            .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
+        let funded = self.0.is_some();
+        let mut previous = cache.last.take();
+        let mut location = Location::root(Origin::Expression);
+        for (depth, ordinal) in original.path.iter().enumerate() {
+            let at = self.ordinal(ordinal)?;
+            self.admit_child(&owner, depth)?;
 
-            if !diverged && depth < previous_len && cache.ordinals[depth] == at {
-                self.work(1)?;
-                depth += 1;
+            if previous
+                .as_ref()
+                .is_some_and(|(row, _)| row.path.get(depth) == Some(ordinal))
+            {
+                cache.reuse_link();
                 continue;
             }
-            if !diverged {
-                cache.remember_suffix(depth, self)?;
-                cache.ordinals.truncate(depth);
-                cache.locations.truncate(depth + 1);
-                diverged = true;
+            if let Some((_, last)) = previous.take() {
+                location = cache.pop_to(last, depth, funded);
             }
-            let parent = cache
-                .locations
-                .last()
-                .expect("a type origin keeps a root location");
-            let location = match cache.links.get(parent.chain_address(), at, self)? {
-                Some(location) => {
-                    self.work(1)?;
-                    self.copy_location(location)?
+            location = match cache.links.get(location.chain_address(), at) {
+                Some(link) => {
+                    cache.reuse_link();
+                    link.clone()
                 }
-                None => self.child_location(parent, at)?,
+                None => new_child(&location, at),
             };
-            self.push(&mut cache.ordinals, at)?;
-            self.push(&mut cache.locations, location)?;
-            depth += 1;
+        }
+        if let Some((_, last)) = previous {
+            location = cache.pop_to(last, original.path.len(), funded);
         }
 
-        if !diverged && depth < previous_len {
-            cache.remember_suffix(depth, self)?;
-            cache.ordinals.truncate(depth);
-            cache.locations.truncate(depth + 1);
+        // The cached handles never carry owner text. Only this returned
+        // location receives the exact owner admitted at the start of the row.
+        if location.depth() != 0 {
+            cache.last = Some((original, location.clone()));
         }
-        self.copy_location(
-            cache
-                .locations
-                .get(depth)
-                .expect("each checked ordinal has one path-stack location"),
-        )
+        location.origin = owner;
+        Ok(location)
     }
+
     #[implements("FR-226-AC-13")]
     #[expect(
         clippy::too_many_arguments,
@@ -1010,23 +1048,18 @@ impl<'a> OriginRows<'a> {
     pub(in crate::reader_protocol_projection) fn new_legacy(
         admitted: &'a CheckedPackageV2,
     ) -> Self {
-        Self::new_using_with_cache(admitted, None, LocationPathCache::legacy)
-            .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
+        let mut rows = Self::new(admitted);
+        rows.legacy = true;
+        rows
     }
+
+    #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn new_using(
         admitted: &'a CheckedPackageV2,
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Self, BuildError> {
-        Self::new_using_with_cache(admitted, caller, LocationPathCache::new)
-    }
-
-    fn new_using_with_cache(
-        admitted: &'a CheckedPackageV2,
-        caller: Option<&dyn ReaderProvision>,
-        mut make_cache: impl FnMut(&'a str) -> LocationPathCache<'a>,
-    ) -> Result<Self, BuildError> {
         let admission = Admission(caller);
-        let mut rows: Vec<OriginGroup<'a>> = Vec::new();
+        let mut rows: Vec<(&str, NodeMap<ApplicationRows<'a>>)> = Vec::new();
         let all = admitted
             .checked_term_data()
             .map_or(&[][..], |data| data.protocol_locations.as_slice());
@@ -1036,23 +1069,20 @@ impl<'a> OriginRows<'a> {
             else {
                 continue;
             };
-            let mut low = 0;
-            let mut high = rows.len();
-            while low < high {
+            let mut at = 0;
+            while at < rows.len() {
                 admission.work(name.len())?;
-                let middle = low + (high - low) / 2;
-                admission.work(rows[middle].name.len())?;
-                match rows[middle].name.cmp(name.as_ref()) {
-                    core::cmp::Ordering::Less => low = middle + 1,
-                    _ => high = middle,
+                admission.work(rows[at].0.len())?;
+                match rows[at].0.cmp(name) {
+                    core::cmp::Ordering::Less => at += 1,
+                    _ => break,
                 }
             }
-            let at = low;
             let same = match rows.get(at) {
-                Some(held) => {
-                    admission.work(held.name.len())?;
+                Some((held, _)) => {
+                    admission.work(held.len())?;
                     admission.work(name.len())?;
-                    held.name == name.as_ref()
+                    *held == name.as_ref()
                 }
                 None => false,
             };
@@ -1060,16 +1090,15 @@ impl<'a> OriginRows<'a> {
                 admission.work(rows.len() - at)?;
                 admission.push(
                     &mut rows,
-                    OriginGroup {
-                        name: name.as_ref(),
-                        applications: NodeMap::new(caller.map(MapFunding::Diagnostic)),
-                        locations: make_cache(name.as_ref()),
-                    },
+                    (
+                        name.as_ref(),
+                        NodeMap::new(caller.map(MapFunding::Diagnostic)),
+                    ),
                 )?;
                 let last = rows.len() - 1;
                 rows[at..=last].rotate_right(1);
             }
-            let applications = &mut rows[at].applications;
+            let applications = &mut rows[at].1;
             if applications
                 .get(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .is_none()
@@ -1086,57 +1115,39 @@ impl<'a> OriginRows<'a> {
                 .expect("the same actual application was inserted above");
             // Stable insertion by the original two scalar keys; no private
             // native-ID sorting or unadmitted sort workspace is invoked.
-            let key = (row.occurrence.ordinal, row.term_ordinal);
-            let mut low = 0;
-            let mut high = group.len();
-            while low < high {
+            let mut at = group.len();
+            for (position, (_, held)) in group.iter().enumerate() {
                 admission.work(1)?;
-                let middle = low + (high - low) / 2;
-                let (_, held) = group[middle];
-                if key < (held.occurrence.ordinal, held.term_ordinal) {
-                    high = middle;
-                } else {
-                    low = middle + 1;
+                if (row.occurrence.ordinal, row.term_ordinal)
+                    < (held.occurrence.ordinal, held.term_ordinal)
+                {
+                    at = position;
+                    break;
                 }
             }
-            let at = low;
             admission.work(group.len() - at)?;
             admission.push(group, (position, row))?;
             let last = group.len() - 1;
             group[at..=last].rotate_right(1);
         }
-        Ok(Self { rows })
+        Ok(Self {
+            rows,
+            plain_caches: std::collections::BTreeMap::new(),
+            #[cfg(test)]
+            legacy: false,
+        })
     }
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn groups(
         &self,
     ) -> impl Iterator<Item = (&'a str, &NodeMap<ApplicationRows<'a>>)> {
-        self.rows
-            .iter()
-            .map(|group| (group.name, &group.applications))
+        self.rows.iter().map(|(name, rows)| (*name, rows))
     }
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn into_groups(
         self,
     ) -> impl Iterator<Item = (&'a str, NodeMap<ApplicationRows<'a>>)> {
-        self.rows
-            .into_iter()
-            .map(|group| (group.name, group.applications))
-    }
-    #[implements("FR-226-AC-13")]
-    fn group_mut(
-        &mut self,
-        name: &str,
-        admission: &Admission<'_>,
-    ) -> Result<Option<&mut OriginGroup<'a>>, BuildError> {
-        for group in &mut self.rows {
-            admission.work(group.name.len())?;
-            admission.work(name.len())?;
-            if group.name == name {
-                return Ok(Some(group));
-            }
-        }
-        Ok(None)
+        self.rows.into_iter()
     }
     #[implements("FR-390-AC-31", "FR-390-AC-52", "FR-390-AC-53")]
     #[implements("FR-226-AC-16")]
@@ -1169,14 +1180,30 @@ impl<'a> OriginRows<'a> {
     ) -> Result<Option<UnsupportedView>, BuildError> {
         let admission = Admission(caller);
         let empty = NodeMap::new(caller.map(MapFunding::Diagnostic));
-        let mut locations = None;
-        let applications = match self.group_mut(origin, &admission)? {
-            Some(group) => {
-                locations = Some(&mut group.locations);
-                &group.applications
+        let mut matched = None;
+        for (held, applications) in &self.rows {
+            admission.work(held.len())?;
+            admission.work(origin.len())?;
+            if *held == origin {
+                matched = Some((*held, applications));
+                break;
             }
-            None => &empty,
+        }
+        let (name, applications) = matched.unwrap_or(("", &empty));
+        // Paid pairings finish under a single provision. The ordinary source
+        // reader keeps its caches for all slot requests using this origin.
+        let mut local = LocationPathCache::new(name);
+        let locations = if caller.is_some() || name.is_empty() {
+            &mut local
+        } else {
+            self.plain_caches
+                .entry(name)
+                .or_insert_with(|| LocationPathCache::new(name))
         };
+        #[cfg(test)]
+        if self.legacy {
+            locations.legacy = true;
+        }
         let order = walk_using(&projection.nodes, projection.root, caller)?;
         let mut visits = NodeMap::new(caller.map(MapFunding::Diagnostic));
         for &position in &order {
@@ -1217,12 +1244,7 @@ impl<'a> OriginRows<'a> {
                     refusal = admission.first(refusal, missing)?;
                     continue;
                 };
-                let location = admission.location(
-                    &row.location,
-                    locations
-                        .as_deref_mut()
-                        .expect("a matched protocol row has its exact-origin cache"),
-                )?;
+                let location = admission.location(&row.location, locations)?;
                 admission.increment(&mut seen, &application)?;
                 let own = projection.nodes[position]
                     .term

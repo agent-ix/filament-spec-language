@@ -65,6 +65,8 @@ struct LocationAdmission<'a> {
 }
 
 impl LocationAdmission<'_> {
+    const CHILD_LINK_BYTES: usize = 256;
+
     #[implements("FR-752-AC-26")]
     fn retain_native_failure(&mut self, original: super::TypeError) -> LocationError {
         if self.failure.is_none() {
@@ -163,20 +165,28 @@ impl LocationAdmission<'_> {
         Ok(location.clone())
     }
     #[implements("FR-226-AC-13")]
+    fn admit_child(
+        &mut self,
+        owner: &super::Origin,
+        has_parent: bool,
+    ) -> Result<(), LocationError> {
+        self.work(1)?;
+        // One native Link payload, its output Arc reference and (when present)
+        // its parent-chain reference.
+        self.storage(Self::CHILD_LINK_BYTES)?;
+        self.storage(8)?;
+        if has_parent {
+            self.storage(8)?;
+        }
+        self.owner_copy(owner)
+    }
+    #[implements("FR-226-AC-13")]
     fn child(
         &mut self,
         location: &super::Location,
         child: usize,
     ) -> Result<super::Location, LocationError> {
-        self.work(1)?;
-        // One native Link payload, its output Arc reference and (when present)
-        // its parent-chain reference.
-        self.storage(256)?;
-        self.storage(8)?;
-        if location.depth() != 0 {
-            self.storage(8)?;
-        }
-        self.owner_copy(&location.origin)?;
+        self.admit_child(&location.origin, location.depth() != 0)?;
         Ok(location.child(child))
     }
 }

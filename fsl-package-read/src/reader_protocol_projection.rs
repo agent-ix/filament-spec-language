@@ -1068,32 +1068,27 @@ impl ReaderProtocolSlots {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_signature(&self) -> String {
-        self.slots
-            .iter()
-            .map(|((root, origin), slot)| {
-                let detail = match slot {
-                    ReaderSlot::Projected(projection) => format!(
-                        "projected:{}:{}:{:?}",
-                        projection.nodes.len(),
-                        projection.frame_slots,
-                        projection
-                            .nodes
-                            .iter()
-                            .map(|node| {
-                                node.location
-                                    .as_ref()
-                                    .map(|location| (&location.origin, location.path()))
-                            })
-                            .collect::<Vec<_>>(),
-                    ),
-                    ReaderSlot::Unsupported(view) => format!("unsupported:{view:?}"),
-                    ReaderSlot::Fault(fault) => format!("fault:{fault:?}"),
-                };
-                format!("{root:?}:{origin}:{detail}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+    pub(crate) fn assert_same_protocol_slots(&self, other: &Self) {
+        assert_eq!(self.slots.len(), other.slots.len());
+        for (((root, origin), slot), ((other_root, other_origin), other_slot))
+            in self.slots.iter().zip(&other.slots)
+        {
+            assert!(root == other_root && origin == other_origin);
+            let (ReaderSlot::Projected(slot), ReaderSlot::Projected(other)) = (slot, other_slot) else {
+                panic!("every slot of the checked scale fixture must project");
+            };
+            assert_eq!(slot.root, other.root);
+            assert_eq!(slot.frame_slots, other.frame_slots);
+            assert_eq!(slot.nodes.len(), other.nodes.len());
+            for (node, other) in slot.nodes.iter().zip(&other.nodes) {
+                assert!(node.term == other.term && node.key == other.key);
+                assert_eq!(node.children, other.children);
+                assert_eq!(node.owner, other.owner);
+                assert!(node.occurrence == other.occurrence);
+                assert!(node.selected_region == other.selected_region);
+                assert!(node.location == other.location);
+            }
+        }
     }
 }
 
