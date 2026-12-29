@@ -79,6 +79,52 @@ use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
 use fsl_replay_base::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 
+/// Position of one logical candidate in a parent's canonical expansion. The
+/// provider's enumeration order (operation, receiver, arguments, membership,
+/// field values, then result) is represented by `ordinal`; it is deliberately
+/// distinct from the edge's canonical commit position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CandidatePos {
+    parent: u128,
+    ordinal: u128,
+}
+
+/// Position used to commit an edge after all candidates for its parent have
+/// been prepared. Transition identity bytes compare unsigned; the post-state
+/// `StateKey::cmp` streams file-backed canonical bytes without forcing them
+/// into resident vectors. Candidate position is the stable occurrence
+/// tie-breaker.
+#[derive(Clone, Copy, Debug)]
+struct EdgePos<'a> {
+    transition: &'a [u8],
+    post_state: &'a StateKey,
+    candidate: CandidatePos,
+}
+
+impl Ord for EdgePos<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.transition
+            .cmp(other.transition)
+            .then_with(|| self.post_state.cmp(other.post_state))
+            .then_with(|| self.candidate.parent.cmp(&other.candidate.parent))
+            .then_with(|| self.candidate.ordinal.cmp(&other.candidate.ordinal))
+    }
+}
+
+impl PartialOrd for EdgePos<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for EdgePos<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for EdgePos<'_> {}
+
 /// Lookup-only access to the seen set for the POR C3 freshness preflight.
 /// This interface deliberately has no insertion operation.
 trait PorFreshnessLookup {
@@ -391,9 +437,24 @@ impl StateReplay {
                 let key = system
                     .canonical_state_key(&canonical, ctx)
                     .map_err(key_refusal)?;
-                successors.push((order, key, transition, canonical));
+                let candidate = CandidatePos {
+                    parent: u128::try_from(cursor).expect("usize fits in u128"),
+                    ordinal: u128::try_from(successors.len()).expect("usize fits in u128"),
+                };
+                successors.push((order, key, transition, canonical, candidate));
             }
-            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            successors.sort_by(|left, right| {
+                EdgePos {
+                    transition: left.0.as_ref(),
+                    post_state: &left.1,
+                    candidate: left.4,
+                }
+                .cmp(&EdgePos {
+                    transition: right.0.as_ref(),
+                    post_state: &right.1,
+                    candidate: right.4,
+                })
+            });
             let target_identity = graph
                 .nodes
                 .get(child)
@@ -401,7 +462,7 @@ impl StateReplay {
                 .ok_or_else(|| fault("fingerprint-child-has-an-identity"))?;
             state = successors
                 .into_iter()
-                .find_map(|(_, key, candidate, canonical)| {
+                .find_map(|(_, key, candidate, canonical, _)| {
                     (candidate == *expected
                         && fingerprint(self.fingerprint, key.as_bytes()) == *target_identity)
                         .then_some(canonical)
@@ -842,21 +903,44 @@ impl Exploration<'_, '_, '_> {
                 .canonical_state_key(&state, ctx)
                 .map_err(key_refusal)?;
             let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
-            successors.push((order, key, identity, transition, state, permutation));
+            let candidate = CandidatePos {
+                parent: u128::try_from(at).expect("usize fits in u128"),
+                ordinal: u128::try_from(successors.len()).expect("usize fits in u128"),
+            };
+            successors.push((
+                order,
+                key,
+                identity,
+                transition,
+                state,
+                permutation,
+                candidate,
+            ));
         }
-        successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        successors.sort_by(|left, right| {
+            EdgePos {
+                transition: left.0.as_ref(),
+                post_state: &left.1,
+                candidate: left.6,
+            }
+            .cmp(&EdgePos {
+                transition: right.0.as_ref(),
+                post_state: &right.1,
+                candidate: right.6,
+            })
+        });
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, _, transition, _, _)| (*transition).clone())
+                .map(|(_, _, _, transition, _, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
             let freshness = por_c3_freshness_preflight(
                 known,
                 successors
                     .iter()
-                    .map(|(_, _, identity, transition, _, _)| (transition, identity.as_slice())),
+                    .map(|(_, _, identity, transition, _, _, _)| (transition, identity.as_slice())),
             )?;
             let fresh =
                 |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
@@ -874,7 +958,7 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (order, key, identity, transition, state, permutation) in successors {
+        for (order, key, identity, transition, state, permutation, _) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
@@ -1388,7 +1472,7 @@ impl ExploredStateGraph {
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::retained_successor_bytes;
+    use super::{retained_successor_bytes, CandidatePos, EdgePos, StateKey};
     use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
 
     #[test]
@@ -1399,5 +1483,99 @@ mod tests {
             retained_successor_bytes(key_len),
             EN1_STATE_OVERHEAD_BYTES + key_len as u64
         );
+    }
+
+    #[test]
+    #[trace("FR-390-AC-11", "TC-1169")]
+    fn edge_positions_keep_candidate_order_separate_from_canonical_edge_order() {
+        let candidates = [
+            CandidatePos {
+                parent: 4,
+                ordinal: 0,
+            },
+            CandidatePos {
+                parent: 4,
+                ordinal: 1,
+            },
+            CandidatePos {
+                parent: 4,
+                ordinal: 2,
+            },
+            CandidatePos {
+                parent: 4,
+                ordinal: 3,
+            },
+            CandidatePos {
+                parent: 4,
+                ordinal: 4,
+            },
+        ];
+        // Candidate enumeration is deliberately the reverse of commit order.
+        let transitions = [b"\"z\"".as_slice(), b"\"2\"", b"\"10\"", b"\"2\""];
+        let post_states = [
+            StateKey::from_canonical_bytes(b"\"a\"".to_vec()),
+            StateKey::from_canonical_bytes(b"\"b\"".to_vec()),
+        ];
+        let mut rows = [
+            EdgePos {
+                transition: transitions[0],
+                post_state: &post_states[0],
+                candidate: candidates[0],
+            },
+            EdgePos {
+                transition: transitions[1],
+                post_state: &post_states[1],
+                candidate: candidates[1],
+            },
+            EdgePos {
+                transition: transitions[2],
+                post_state: &post_states[1],
+                candidate: candidates[2],
+            },
+            EdgePos {
+                transition: transitions[2],
+                post_state: &post_states[1],
+                candidate: candidates[3],
+            },
+            EdgePos {
+                transition: transitions[3],
+                post_state: &post_states[0],
+                candidate: candidates[4],
+            },
+        ];
+        rows.sort();
+
+        assert_eq!(rows[0].transition, b"\"10\"");
+        assert_eq!(rows[0].candidate.ordinal, 2);
+        assert_eq!(rows[1].transition, b"\"10\"");
+        assert_eq!(rows[1].candidate.ordinal, 3);
+        assert_eq!(rows[2].transition, b"\"2\"");
+        assert_eq!(rows[2].post_state.as_bytes(), b"\"a\"");
+        assert_eq!(rows[3].transition, b"\"2\"");
+        assert_eq!(rows[3].post_state.as_bytes(), b"\"b\"");
+        assert_eq!(rows[4].transition, b"\"z\"");
+    }
+
+    #[test]
+    #[trace("FR-390-AC-11", "TC-1169")]
+    fn equal_edge_keys_retain_the_minimum_candidate_occurrence() {
+        let transition = b"\"same-transition\"";
+        let post_state = StateKey::from_canonical_bytes(b"\"same-state\"".to_vec());
+        let later = EdgePos {
+            transition,
+            post_state: &post_state,
+            candidate: CandidatePos {
+                parent: 7,
+                ordinal: 9,
+            },
+        };
+        let earlier = EdgePos {
+            candidate: CandidatePos {
+                parent: 7,
+                ordinal: 2,
+            },
+            ..later
+        };
+        assert!(earlier < later);
     }
 }
