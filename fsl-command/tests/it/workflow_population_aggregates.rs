@@ -202,31 +202,42 @@ fn workflow_snapshot(complete_refunds: bool, add_contradictory_refund: bool) -> 
     })
 }
 
-fn write_run(directory: &Path, complete_refunds: bool, add_contradictory_refund: bool) {
+enum WorkflowCall {
+    Recovered,
+    RefundTotal,
+}
+
+fn write_run(directory: &Path, unit: &str, snapshot: &Value, call: WorkflowCall) {
     std::fs::write(
         directory.join("model.semantic-ir.json"),
         workflow_model().to_string(),
     )
     .unwrap();
-    std::fs::write(directory.join("workflow.native"), UNIT).unwrap();
-    std::fs::write(
-        directory.join("snapshot.json"),
-        workflow_snapshot(complete_refunds, add_contradictory_refund).to_string(),
-    )
-    .unwrap();
+    std::fs::write(directory.join("workflow.native"), unit).unwrap();
+    std::fs::write(directory.join("snapshot.json"), snapshot.to_string()).unwrap();
+    let mut arguments = vec![
+        json!({"parameter": "order", "value": {"type": "reference",
+            "universe": {"package": PACKAGE, "path": ["model", "object_type", ORDER], "ordinal": 0},
+            "object_type": {"owner_effective_type": null,
+                "original": {"package": PACKAGE, "node": ORDER}},
+            "identity": "6f31"}}),
+        json!({"parameter": "refunds", "value": {"population": REFUNDS}}),
+        json!({"parameter": "receipts", "value": {"population": DELIVERY_RECEIPTS}}),
+    ];
+    let function = match call {
+        WorkflowCall::Recovered => {
+            arguments.insert(
+                1,
+                json!({"parameter": "reservations", "value": {"population": RESERVATIONS}}),
+            );
+            "recovered"
+        }
+        WorkflowCall::RefundTotal => "refundTotal",
+    };
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json", "WorkflowModel")}],
         "program": {"source": source("workflow.native", "WorkflowUnit")},
-        "call": {"function": "recovered", "snapshot": "snapshot.json", "arguments": [
-            {"parameter": "order", "value": {"type": "reference",
-                "universe": {"package": PACKAGE, "path": ["model", "object_type", ORDER], "ordinal": 0},
-                "object_type": {"owner_effective_type": null,
-                    "original": {"package": PACKAGE, "node": ORDER}},
-                "identity": "6f31"}},
-            {"parameter": "reservations", "value": {"population": RESERVATIONS}},
-            {"parameter": "refunds", "value": {"population": REFUNDS}},
-            {"parameter": "receipts", "value": {"population": DELIVERY_RECEIPTS}}
-        ]}
+        "call": {"function": function, "snapshot": "snapshot.json", "arguments": arguments}
     }});
     std::fs::write(
         directory.join("request.json"),
@@ -237,7 +248,12 @@ fn write_run(directory: &Path, complete_refunds: bool, add_contradictory_refund:
 
 fn run(complete_refunds: bool, add_contradictory_refund: bool) -> Output {
     let directory = tempfile::tempdir().unwrap();
-    write_run(directory.path(), complete_refunds, add_contradictory_refund);
+    write_run(
+        directory.path(),
+        UNIT,
+        &workflow_snapshot(complete_refunds, add_contradictory_refund),
+        WorkflowCall::Recovered,
+    );
     run_file(&directory.path().join("request.json"))
 }
 
@@ -248,6 +264,89 @@ fn outcome(output: &Output) -> Value {
             String::from_utf8_lossy(&output.stderr)
         )
     })
+}
+
+#[test]
+#[trace("FSpec-FR-180-AC-5", "FSpec-FR-049-AC-8", "FSpec-FR-046-AC-6")]
+fn related_workflow_stress_counts_delivered_refunds_by_identity() {
+    const BOUND: usize = 64;
+    const SELECTED_ORDER_REFUNDS: usize = 48;
+    const OTHER_ORDER_REFUNDS: usize = 8;
+    const DELIVERED_SELECTED_REFUNDS: usize = 28;
+    let unit = UNIT
+        .replace(">[4]", &format!(">[{BOUND}]"))
+        .replace("Int[0, 4]", &format!("Int[0, {BOUND}]"));
+    let refund_rows = SELECTED_ORDER_REFUNDS + OTHER_ORDER_REFUNDS;
+    let refunds = (0..refund_rows)
+        .map(|row| {
+            let order = if row < SELECTED_ORDER_REFUNDS {
+                "o1"
+            } else {
+                "o2"
+            };
+            json!({"key": format!("r{row:02}"), "type": REFUND, "fields": {
+                "amount": {"integer": if row % 2 == 0 { "2" } else { "3" }},
+                "order": related_order(order),
+            }})
+        })
+        .collect::<Vec<_>>();
+    let receipt_targets = (0..DELIVERED_SELECTED_REFUNDS)
+        .flat_map(|row| [row, row])
+        .chain(SELECTED_ORDER_REFUNDS..refund_rows);
+    let receipts = receipt_targets
+        .enumerate()
+        .map(|(row, refund)| {
+            json!({"key": format!("d{row:02}"), "type": DELIVERY_RECEIPT, "fields": {
+                "effect": {"reference": {"population": REFUNDS, "key": format!("r{refund:02}")}},
+            }})
+        })
+        .collect::<Vec<_>>();
+    let receipt_rows = receipts.len();
+    assert_eq!(receipt_rows, BOUND);
+    let mut snapshot = workflow_snapshot(true, false);
+    snapshot["identity"]["identity"] = json!("ix://test/workflow-aggregates/stress-snapshot");
+    for population in snapshot["populations"].as_array_mut().unwrap() {
+        match population["population"].as_str() {
+            Some(REFUNDS) => population["objects"] = json!(refunds),
+            Some(DELIVERY_RECEIPTS) => population["objects"] = json!(receipts),
+            _ => {}
+        }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    write_run(
+        directory.path(),
+        &unit,
+        &snapshot,
+        WorkflowCall::RefundTotal,
+    );
+    let output = run_file(&directory.path().join("request.json"));
+    let document = outcome(&output);
+    // Only the 28 delivered refunds of o1 count once each. Half are 2
+    // and half are 3. The remaining o1 refunds and all o2 receipts are excluded.
+    let expected_total = (DELIVERED_SELECTED_REFUNDS / 2) * (2 + 3);
+    let evidence = json!({
+        "format": "fsl-related-population-coverage/1",
+        "qualification": "coverage_only",
+        "route": "native",
+        "authored_population_bound": BOUND,
+        "refund_rows": refund_rows,
+        "receipt_rows": receipt_rows,
+        "selected_order_refunds": SELECTED_ORDER_REFUNDS,
+        "delivered_selected_order_refunds": DELIVERED_SELECTED_REFUNDS,
+        "duplicates_per_delivered_selected_refund": 1,
+        "authored_join_pairs": SELECTED_ORDER_REFUNDS * receipt_rows,
+        "expected_exact_total": expected_total.to_string(),
+        "outcome": document["outcome"],
+    });
+    eprintln!("{evidence}");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        document["outcome"],
+        json!({
+            "kind": "completed",
+            "value": {"type": "integer", "value": expected_total.to_string()},
+        })
+    );
 }
 
 // These are the external filament-specification criteria. The FSpec prefix
