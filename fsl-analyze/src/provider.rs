@@ -3977,7 +3977,7 @@ impl SettledEmissionStop {
 
 /// Construct the common typed stop for a source-use ceiling, preserving the
 /// producer arena position separately from the ordinary stop fields.
-fn source_use_limit_stop(
+pub(crate) fn source_use_limit_stop(
     limit: fsl_foundation::diagnostic::LimitExceeded,
 ) -> fsl_foundation::stop_record::StopRecord {
     use fsl_foundation::diagnostic::LimitKind;

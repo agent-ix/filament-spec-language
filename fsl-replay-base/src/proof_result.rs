@@ -2928,6 +2928,23 @@ impl<A> TerminalStorage<A> {
         )
     }
 
+    /// The record of an open item stopped by a package source-use ceiling,
+    /// retaining the producer position that first exceeded its allowance.
+    #[implements("FR-620-AC-21", "FR-276-AC-1")]
+    pub fn open_item_stopped_at_producer(
+        request_index: RequestIndex,
+        stop: fsl_foundation::stop_record::StopRecord,
+        producer_locus: fsl_semantics::check::SourceUseLocus,
+    ) -> Self {
+        Self::without_backend(
+            request_index,
+            TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer {
+                stop: Box::new(stop),
+                producer_locus,
+            }),
+        )
+    }
+
     /// Enforce a stop observed by the caller during verdict work.
     /// Replaces the prior verdict and its evidence as a fresh stopped record,
     /// while moving the independent diagnostic stream and captured authority.

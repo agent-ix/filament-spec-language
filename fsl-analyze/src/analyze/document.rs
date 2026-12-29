@@ -8243,6 +8243,13 @@ fn unavailable_graph_record(
     // A resource stop of the emitter is that item's incomplete result, not a
     // missing graph. A semantic stop is a fault like any other below.
     if let super::GraphUnavailable::EmitRefused(refusal) = cause {
+        if let fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus } = refusal.as_ref() {
+            return Ok(TerminalRecord::open_item_stopped_at_producer(
+                index,
+                crate::provider::source_use_limit_stop(limit.clone()),
+                locus.clone(),
+            ));
+        }
         if let fsl_package_base::EmitRefusal::Stopped(stop) = refusal.as_ref() {
             if let Ok(record) = fsl_foundation::stop_record::StopRecord::from_kernel(
                 (**stop).clone(),

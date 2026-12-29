@@ -2369,6 +2369,12 @@ pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> Option<Incomplet
         IncompleteCause::Stopped { stop } => IncompleteCause::Stopped {
             stop: Box::new((**stop).clone()),
         },
+        IncompleteCause::StoppedAtProducer { stop, producer_locus } => {
+            IncompleteCause::StoppedAtProducer {
+                stop: Box::new((**stop).clone()),
+                producer_locus: *producer_locus,
+            }
+        }
         IncompleteCause::KernelStopped(stop) => IncompleteCause::KernelStopped(stop.clone()),
         IncompleteCause::RetainedFamilySemanticIncomplete(retained) => {
             IncompleteCause::RetainedFamilySemanticIncomplete(retained.clone())

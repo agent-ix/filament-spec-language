@@ -270,19 +270,40 @@ pub enum IncompleteCause {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProducerLocusWire {
     /// Original consuming declaration order.
-    Root { index: String },
+    Root {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Original consuming edge order.
-    Edge { index: String },
+    Edge {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Original occurrence record order.
-    Record { index: String },
+    Record {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Complete emitted source-map order.
-    SourceMap { index: String },
+    SourceMap {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Canonical output-row order.
-    OutputRow { index: String },
+    OutputRow {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Root model-alias declaration order.
-    ModelAlias { index: String },
+    ModelAlias {
+        /// Canonical decimal arena index.
+        index: String,
+    },
     /// Canonical graph-node order.
-    CanonicalNode { index: String },
+    CanonicalNode {
+        /// Canonical decimal arena index.
+        index: String,
+    },
 }
 
 impl ProducerLocusWire {

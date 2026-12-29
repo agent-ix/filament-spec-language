@@ -3447,9 +3447,6 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     if let Some(source) = source {
         member!("source", cancel_source_text(*source));
     }
-    if let Some(producer_locus) = producer_locus {
-        member!("producer_locus", producer_locus);
-    }
     if let Some(limit) = limit {
         let CauseLimit::Name(name) = limit else {
             return Err(NativeProtocolPrefixRefusal::Fault(
