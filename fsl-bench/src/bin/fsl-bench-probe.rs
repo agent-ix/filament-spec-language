@@ -1260,7 +1260,7 @@ fn main() -> ExitCode {
                                 "values": values,
                                 "candidate_edge_counts": candidate_edge_counts,
                                 "work": counters,
-                                "width_overflow_at": 16,
+                                "width_overflow_at": counts.successor_widths.len() - 1,
                             }))
                         }
                         Ok((work, counts)) => {
