@@ -202,7 +202,7 @@ fn the_pre_origin_reading_is_one_reading() {
 }
 
 /// FR-044-AC-10: compare first-request and steady-state FSL command cost for
-/// equal-output native and prepared routes. Each sample is an end-to-end
+/// equal-verdict native and prepared routes. Each sample is an end-to-end
 /// request, including its normal formula preparation.
 #[test]
 #[ignore = "manual end-to-end performance evidence"]
@@ -211,20 +211,14 @@ fn native_and_prepared_temporal_end_to_end_scaling() {
     let body = "always[0,8] holds(c.level = 1)";
     eprintln!("route,word,first_request_ms,warm_request_median_ms");
     for length in [32, 128, 512] {
-        let mut values = vec![1; length];
-        *values.last_mut().expect("each benchmark word is non-empty") = 0;
-        let mut expected_code = None;
+        let values = vec![1; length];
         for lowering in [false, true] {
             let mut elapsed = Vec::with_capacity(6);
             for _ in 0..6 {
                 let start = Instant::now();
                 let (code, output) = run(body, &values, lowering);
                 elapsed.push(start.elapsed());
-                match expected_code {
-                    Some(expected) => assert_eq!(code, expected, "length={length}: {output}"),
-                    None if !lowering => expected_code = Some(code),
-                    None => panic!("native route must run before prepared route"),
-                }
+                assert_eq!(code, 0, "length={length} lowering={lowering}: {output}");
                 if lowering {
                     assert_eq!(
                         output["tl_lowering"]["cross_evaluation"]["agree"], true,
