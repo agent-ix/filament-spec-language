@@ -1219,7 +1219,8 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     }
 
     let mut event_order = Vec::new();
-    let mut candidates = Vec::new();
+    let mut candidate_ordinals = Vec::new();
+    let mut successors = Vec::new();
     for event in events {
         match event {
             fsl_eval::simulation::NativeExpansionPageEvent::Invariant(outcome) => {
@@ -1229,7 +1230,15 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                 assert!(!outcome.violated);
             }
             fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
-                event_order.push("candidate");
+                event_order.push(match candidate.disposition {
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted => {
+                        "precondition"
+                    }
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor => {
+                        "successor"
+                    }
+                    other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
+                });
                 assert!(candidate
                     .model
                     .operations
@@ -1237,33 +1246,40 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                     .expect("the emitted operation is in its model")
                     .postconditions
                     .is_empty());
-                assert_eq!(
-                    candidate.disposition,
-                    fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor
-                );
-                assert!(candidate.post_state.is_some());
-                assert_eq!(candidate.writes.len(), 1);
-                assert_eq!(candidate.writes[0].object, 0);
-                assert_eq!(candidate.writes[0].field, 0);
                 assert_eq!(candidate.parent, NativeParentOrdinal(41));
                 assert_eq!(candidate.global_ordinal.0, 700 + candidate.ordinal.0);
-                assert!(candidate.transition_key.is_some());
-                candidates.push(candidate);
+                candidate_ordinals.push(candidate.ordinal.0);
+                match candidate.disposition {
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted => {
+                        assert!(candidate.post_state.is_none());
+                        assert!(candidate.writes.is_empty());
+                    }
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor => {
+                        assert!(candidate.post_state.is_some());
+                        assert_eq!(candidate.writes.len(), 1);
+                        assert_eq!(candidate.writes[0].object, 0);
+                        assert_eq!(candidate.writes[0].field, 0);
+                        assert!(candidate.transition_key.is_some());
+                        successors.push(candidate);
+                    }
+                    other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
+                }
             }
         }
     }
     assert_eq!(
         event_order,
-        ["invariant", "candidate", "candidate"],
-        "the invariant prelude and both candidate events retain their order"
+        ["invariant", "precondition", "successor", "successor"],
+        "the invariant, invocation and frame events retain their order"
     );
     assert_eq!(
-        candidates.len(),
+        successors.len(),
         2,
         "both no-postcondition frame candidates emit"
     );
-    assert_eq!(candidates[0].ordinal.0, 0);
-    assert_eq!(candidates[1].ordinal.0, 1);
+    assert_eq!(candidate_ordinals, [0, 1, 2]);
+    assert_eq!(successors[0].ordinal.0, 1);
+    assert_eq!(successors[1].ordinal.0, 2);
     drop(session);
     assert!(range.is_complete());
 }
