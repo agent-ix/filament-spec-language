@@ -1366,6 +1366,15 @@ mod tests {
             panic!("safety outcomes carry closure certificates");
         };
         assert_eq!(actual, expected);
+        assert_eq!(
+            safety_probe.safety_certificate_handoff_retained_vec_capacity_slots,
+            match actual {
+                ProofCertificate::Closure(certificate) => certificate.states.capacity() as u64,
+                ProofCertificate::Component(_) =>
+                    panic!("safety checks carry closure certificates"),
+            }
+        );
+        assert!(safety_probe.safety_certificate_handoff_peak_net_live_bytes > 0);
         let certificate_bytes = |certificate: &ProofCertificate| match certificate {
             ProofCertificate::Closure(certificate) => serde_json::to_vec(certificate),
             ProofCertificate::Component(certificate) => certificate.canonical_bytes(),
@@ -1428,6 +1437,8 @@ mod tests {
         assert!(liveness_probe.liveness_atom_evaluations > 0);
         assert!(liveness_probe.liveness_component_handoff_peak_net_live_bytes > 0);
         assert!(liveness_probe.liveness_component_handoff_retained_vec_capacity_slots > 0);
+        assert!(liveness_probe.liveness_state_id_reused_occurrences > 0);
+        assert!(liveness_probe.liveness_memoized_state_ids > 0);
     }
 
     /// Exact spill shares model keys across per-object product states without

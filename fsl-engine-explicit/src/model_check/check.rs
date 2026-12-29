@@ -5223,7 +5223,28 @@ where
                 }
             } else {
                 let stats = self.stats();
-                let certificate = self.certificate(instances)?;
+                #[cfg(feature = "engine-probe")]
+                let probe = self.probe;
+                let certificate = {
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = probe {
+                        #[cfg(feature = "handoff-allocation")]
+                        let (certificate, peak) = {
+                            let (certificate, peak) =
+                                super::probe::measure_handoff(|| self.certificate(instances));
+                            (certificate, Some(peak))
+                        };
+                        #[cfg(not(feature = "handoff-allocation"))]
+                        let (certificate, peak) = (self.certificate(instances), None);
+                        let certificate = certificate?;
+                        probe.safety_certificate_handoff(peak, certificate.states.capacity());
+                        certificate
+                    } else {
+                        self.certificate(instances)?
+                    }
+                    #[cfg(not(feature = "engine-probe"))]
+                    self.certificate(instances)?
+                };
                 ModelCheckOutcome::Holds {
                     certificate: ProofCertificate::Closure(certificate),
                     stats,
