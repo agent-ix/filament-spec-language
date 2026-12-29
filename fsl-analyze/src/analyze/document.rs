@@ -7003,8 +7003,8 @@ fn source_emitter_cancelled_error(cause: filament_exact::CancelCause) -> Analyze
 
 #[cfg(test)]
 mod source_emitter_cancelled_error_tests {
-    use super::{source_emitter_cancelled_error, AnalyzeDocumentError};
     use super::super::{AnalyzeRefusal, GraphUnavailable};
+    use super::{source_emitter_cancelled_error, AnalyzeDocumentError};
     use filament_exact::CancelCause;
     use fsl_package::EmitRefusal;
     use ix_trace_rs::trace;
@@ -8265,12 +8265,23 @@ fn unavailable_graph_record(
 /// code decides its category, and its diagnostic keeps the stop's typed
 /// cause and reason.
 #[implements("FR-621-AC-30", "FR-621-AC-31")]
-#[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-1", "FR-621-AC-52")]
 pub(super) fn unavailable_graph_terminal(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
 ) -> TerminalRecord {
     let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal)
+            if matches!(
+                refusal.as_ref(),
+                fsl_package_base::EmitRefusal::UseLocationLimit { .. }
+            ) =>
+        {
+            refusal.limit().map_or_else(
+                || "source-use location limit was reached".to_owned(),
+                |limit| format!("{limit} was reached"),
+            )
+        }
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
             "the package has no complete emitted node graph".to_owned()

@@ -34,7 +34,6 @@ use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
@@ -62,6 +61,7 @@ use fsl_replay_base::result::runtime_value_path_json;
 use fsl_replay_base::result::terminal_data::{ExactRational, IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError;
+use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 pub(crate) use fsl_replay_base::statistical::wire as statistical_wire;
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
@@ -388,9 +388,6 @@ pub struct ItemCause {
     /// The first unpaid source-use producer position for a settled limit stop.
     #[serde(skip_serializing_if = "Option::is_none")]
     producer_locus: Option<fsl_replay_base::result::terminal_data::ProducerLocusWire>,
-    /// Typed source stop retained for bounded prepared-prefix projection.
-    #[serde(skip)]
-    producer_stop: Option<Box<StopRecord>>,
     /// A provider failure's FR-331 cause type.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     provider_type: Option<&'static str>,
@@ -773,7 +770,6 @@ impl ItemCause {
             kind: Some(kind),
             stop: None,
             producer_locus: None,
-            producer_stop: None,
             provider_type: None,
             store: None,
             spill_operation: None,
@@ -867,10 +863,7 @@ impl ItemCause {
         }
     }
 
-    fn with_malformed_number_detail(
-        mut self,
-        detail: Option<MalformedNumberDetail>,
-    ) -> Self {
+    fn with_malformed_number_detail(mut self, detail: Option<MalformedNumberDetail>) -> Self {
         self.detail = detail;
         self
     }
@@ -2181,9 +2174,7 @@ impl RecordingHeaderStorage {
             }
             TerminalValue::Incomplete(
                 cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
-            ) => {
-                (Some(cause.as_str()), None, None)
-            }
+            ) => (Some(cause.as_str()), None, None),
             TerminalValue::Inconclusive(
                 cause @ (InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
@@ -2242,23 +2233,6 @@ impl RecordingHeaderStorage {
                 self.cause.value = stop.bound;
                 self.cause.setting = stop.setting;
             }
-        }
-        if let TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer {
-            stop,
-            producer_locus,
-        }) = value
-        {
-            self.cause.kind = Some("stopped");
-            self.cause.stop = Some(Box::new(
-                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
-                    .expect("FR-286 stop record has a portable JSON wire"),
-            ));
-            self.cause.producer_stop = Some(Box::new((**stop).clone()));
-            self.cause.producer_locus = Some(
-                fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
-                    *producer_locus,
-                ),
-            );
         }
         let diagnostic = if let Some(shared) = record.recording_diagnostic() {
             Some(shared.shared_item())
@@ -3309,55 +3283,6 @@ struct PrefixProjection<'o, 's, 'c, M: fsl_eval::simulation::protocol::MemoryMod
     held: HeldStorage,
 }
 
-#[derive(Serialize, filament_canonical::FixedShape)]
-struct ProducerStopProjection {
-    cause: &'static str,
-    setting: Option<&'static str>,
-    bound: Option<String>,
-    needed: Option<ProducerStopNeeded>,
-    location: (),
-    call_stack: Option<[(); 0]>,
-    position: Option<()>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    steps: Option<String>,
-}
-
-#[derive(Serialize, filament_canonical::FixedShape)]
-struct ProducerStopNeeded {
-    kind: &'static str,
-    amount: Option<String>,
-    unit: &'static str,
-}
-
-impl ProducerStopProjection {
-    fn from_stop(stop: &StopRecord) -> Self {
-        let needed = stop.needed.map(|needed| {
-            let (kind, amount) = match needed.amount {
-                filament_exact::Needed::Exact(amount) => ("exact", Some(amount.to_string())),
-                filament_exact::Needed::AtLeast(amount) => {
-                    ("at-least", Some(amount.to_string()))
-                }
-                filament_exact::Needed::Unrepresentable => ("unrepresentable", None),
-            };
-            ProducerStopNeeded {
-                kind,
-                amount,
-                unit: needed.unit.as_str(),
-            }
-        });
-        Self {
-            cause: stop.cause.as_str(),
-            setting: stop.setting,
-            bound: stop.bound.map(|bound| bound.to_string()),
-            needed,
-            location: (),
-            call_stack: None,
-            position: None,
-            steps: stop.steps.map(|steps| steps.to_string()),
-        }
-    }
-}
-
 impl<M: fsl_eval::simulation::protocol::MemoryModel> PrefixProjection<'_, '_, '_, M> {
     /// Reserve `bytes` before the allocation they pay for.
     fn reserve(&mut self, bytes: usize) -> Result<(), NativeProtocolPrefixRefusal> {
@@ -3414,7 +3339,6 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         setting,
         stop,
         producer_locus,
-        producer_stop,
         provider_type: None,
         store: None,
         spill_operation: None,
@@ -3502,17 +3426,12 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     if let Some(source) = source {
         member!("source", cancel_source_text(*source));
     }
-    match (stop.as_deref(), producer_locus, producer_stop.as_deref()) {
-        (None, None, None) => {}
-        (Some(_), Some(locus), Some(stop)) => {
-            let projected_stop = owner.project(&ProducerStopProjection::from_stop(stop))?;
-            shared_prefix_payload_member(&mut output, "stop", projected_stop, owner)?;
-            member!("producer_locus", locus);
-        }
+    match (stop.as_deref(), producer_locus) {
+        (None, None) => {}
         _ => {
             return Err(NativeProtocolPrefixRefusal::Fault(
-                "prepared prefix producer stop and locus must be present together",
-            ));
+                "prepared prefix cause has no producer stop or locus",
+            ))
         }
     }
     if let Some(limit) = limit {
@@ -4731,10 +4650,18 @@ impl OutcomeItem {
             diagnostic: clause_run_diagnostic(report),
             diagnostics: ItemDiagnostics::empty(),
             cause: ItemCauseMember::Present {
-                cause: record.stop.map_or_else(
-                    || clause_run_cause(report, clause),
-                    |stop| Some(ItemCause { stop: Some(stop), ..ItemCause::kind("stopped") }),
-                ).map(Box::new),
+                cause: record
+                    .stop
+                    .map_or_else(
+                        || clause_run_cause(report, clause),
+                        |stop| {
+                            Some(ItemCause {
+                                stop: Some(stop),
+                                ..ItemCause::kind("stopped")
+                            })
+                        },
+                    )
+                    .map(Box::new),
             },
             position: record.position,
             counterexample: record.counterexample.map(VerdictOutput::Native),
@@ -4943,9 +4870,9 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                         format!("position {}", undefined.at.index()),
                         undefined_reason(&undefined.cause),
                     )
-                    .with_malformed_number_detail(MalformedNumberDetail::from_cause(
-                        &undefined.cause,
-                    )),
+                    .with_malformed_number_detail(
+                        MalformedNumberDetail::from_cause(&undefined.cause),
+                    ),
                 )
             }
             TemporalVerdict::Indeterminate { at, reason } => Some(ItemCause {
@@ -5299,7 +5226,7 @@ fn fill_bound_stop(
 }
 
 /// The item cause of an FR-331 incomplete cause.
-#[implements("FSpec-FR-331-AC-74", "FR-277-AC-4")]
+#[implements("FSpec-FR-331-AC-74", "FR-277-AC-4", "FR-621-AC-52")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     let kind = match cause {
         IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
@@ -5329,7 +5256,6 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
                 serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
                     .expect("FR-286 stop record has a portable JSON wire"),
             ));
-            item.producer_stop = Some(Box::new((**stop).clone()));
             item.producer_locus = Some(
                 fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
                     *producer_locus,
@@ -11948,8 +11874,8 @@ mod tests {
     #[test]
     fn execution_stop_keeps_the_selected_construct_or_host_resource() {
         use filament_eval::{
-            EnvironmentRefusal, ExecutionBackendChoice, UntranslatableLocation, UnsupportedCause,
-            UnsupportedEntry, UntranslatableConstruct,
+            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
+            UntranslatableConstruct, UntranslatableLocation,
         };
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let unsupported = |cause| {

@@ -51,6 +51,7 @@ pub fn source_declarations_from_graph_with_composites<'a>(
 
 /// Read source declaration provenance while retaining the source-use locus
 /// of any bounded node-text rendering that stops.
+#[implements("FR-621-AC-52")]
 pub fn source_declarations_from_graph_with_composites_located<'a>(
     graph: &SourceCheckedGraph,
     composites: impl IntoIterator<Item = &'a filament_semantic_value::declaration::CompositeDeclaration>,
@@ -120,7 +121,7 @@ pub fn source_declarations_from_graph_with_composites_located<'a>(
             if result.node_scope(node).is_some() {
                 if let Err(fault) = result
                     .retain_node_alias(node, declaration.key(), bounds, storage)
-                    .map_err(|stop| (stop, super::SourceUseLocus::ModelAlias(index)))?
+                    .map_err(|stop| (stop, super::SourceUseLocus::CompositeAlias(index)))?
                 {
                     return Ok(Err(fault));
                 }

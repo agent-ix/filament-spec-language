@@ -307,6 +307,11 @@ pub enum ProducerLocusWire {
         /// Canonical decimal arena index.
         index: String,
     },
+    /// Composite model-alias declaration order.
+    CompositeAlias {
+        /// Canonical decimal declaration index.
+        index: String,
+    },
     /// Source declaration fact order before complete graph canonicalization.
     SourceDeclaration {
         /// Canonical decimal fact index.
@@ -344,6 +349,9 @@ impl ProducerLocusWire {
             SourceUseLocus::ModelAlias(index) => Self::ModelAlias {
                 index: index.to_string(),
             },
+            SourceUseLocus::CompositeAlias(index) => Self::CompositeAlias {
+                index: index.to_string(),
+            },
             SourceUseLocus::SourceDeclaration(index) => Self::SourceDeclaration {
                 index: index.to_string(),
             },
@@ -372,9 +380,8 @@ impl ProducerLocusWire {
             Self::SourceMap { index: at } => SourceUseLocus::SourceMap(index(at)?),
             Self::OutputRow { index: at } => SourceUseLocus::OutputRow(index(at)?),
             Self::ModelAlias { index: at } => SourceUseLocus::ModelAlias(index(at)?),
-            Self::SourceDeclaration { index: at } => {
-                SourceUseLocus::SourceDeclaration(index(at)?)
-            }
+            Self::CompositeAlias { index: at } => SourceUseLocus::CompositeAlias(index(at)?),
+            Self::SourceDeclaration { index: at } => SourceUseLocus::SourceDeclaration(index(at)?),
             Self::CanonicalNode { index: at } => SourceUseLocus::CanonicalNode(index(at)?),
         })
     }

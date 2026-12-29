@@ -11,10 +11,12 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause, Stop, StorageLease};
-use filament_semantic_value::catalog::Category;
+use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
-use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
+use fsl_replay::planner::{
+    read_analyze_record, read_analyze_stopped_at_producer, ResultEntryRefusal,
+};
 use fsl_replay::{
     Certification, CrossCheck, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue,
 };
@@ -839,6 +841,8 @@ struct ReadItem {
     category: String,
     record: Value,
     #[serde(default)]
+    cause: Option<Value>,
+    #[serde(default)]
     counterexample: Option<Value>,
     #[serde(default)]
     replay: Option<Value>,
@@ -852,6 +856,111 @@ struct ReadItem {
     diagnostics: Option<Value>,
     #[serde(default)]
     notes: Option<Value>,
+}
+
+/// Admit the result-less analyzer disposition emitted when source-use
+/// accounting stopped the package graph's first unpaid producer operation.
+#[implements("FR-621-AC-52")]
+fn read_producer_disposition(
+    item: &Value,
+    request_index: u64,
+    record: &Value,
+    cause: Option<&Value>,
+) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
+    let context = || AnalyzeReadError::Context("/items/record");
+    let object = record.as_object().ok_or_else(context)?;
+    if object.len() != 2 || object.get("settled_by").and_then(Value::as_str) != Some("disposition")
+    {
+        return Err(context());
+    }
+    let cause = cause.ok_or(AnalyzeReadError::Context("/items/cause"))?;
+    let (stop, producer_locus) = read_analyze_stopped_at_producer(cause)
+        .map_err(|_| AnalyzeReadError::Context("/items/cause"))?;
+    let accounting = item
+        .get("accounting")
+        .and_then(|value| value.as_object())
+        .ok_or(AnalyzeReadError::Context("/items/accounting"))?;
+    if accounting.get("request_index").and_then(Value::as_u64) != Some(request_index)
+        || accounting.get("settled_by").and_then(Value::as_str) != Some("disposition")
+    {
+        return Err(AnalyzeReadError::Context("/items/accounting/settled_by"));
+    }
+    let diagnostic = object
+        .get("diagnostic")
+        .and_then(Value::as_object)
+        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic"))?;
+    if diagnostic.len() != 3 {
+        return Err(AnalyzeReadError::Context("/items/record/diagnostic"));
+    }
+    let code_text = diagnostic
+        .get("code")
+        .and_then(Value::as_str)
+        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/code"))?;
+    let code = fsl_foundation::diagnostic::Code::from_code(code_text)
+        .filter(|code| *code == fsl_foundation::diagnostic::Code::StageLimitExceeded)
+        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/code"))?;
+    let cause_text = diagnostic
+        .get("cause")
+        .and_then(Value::as_str)
+        .filter(|cause| !cause.is_empty())
+        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/cause"))?;
+    if CatalogCode::new(code_text, cause_text)
+        != fsl_foundation::stop_record::stage_limit_code(&stop)
+    {
+        return Err(AnalyzeReadError::Context("/items/record/diagnostic"));
+    }
+    let detail = diagnostic
+        .get("detail")
+        .and_then(Value::as_object)
+        .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/detail"))?;
+    let setting = stop
+        .setting
+        .and_then(fsl_foundation::Setting::from_name)
+        .ok_or(AnalyzeReadError::Context("/items/cause/stop/setting"))?;
+    let bound = stop
+        .bound
+        .ok_or(AnalyzeReadError::Context("/items/cause/stop/bound"))?;
+    let actual = stop
+        .needed
+        .map(|needed| match needed.amount {
+            filament_exact::Needed::Exact(value) | filament_exact::Needed::AtLeast(value) => {
+                u128::from(value)
+            }
+            filament_exact::Needed::Unrepresentable => 1_u128 << 64,
+        })
+        .ok_or(AnalyzeReadError::Context("/items/cause/stop/needed"))?;
+    let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
+    let expected_detail = std::collections::BTreeMap::from([
+        ("reason".to_owned(), format!("{limit} was reached")),
+        ("kind".to_owned(), setting.kind().catalog_cause().to_owned()),
+        ("bound".to_owned(), bound.to_string()),
+        ("actual".to_owned(), actual.to_string()),
+        ("setting".to_owned(), setting.name().to_owned()),
+    ]);
+    let supplied_detail = detail
+        .iter()
+        .map(|(key, value)| {
+            value
+                .as_str()
+                .map(|value| (key.clone(), value.to_owned()))
+                .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/detail"))
+        })
+        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+    if supplied_detail != expected_detail {
+        return Err(AnalyzeReadError::Context("/items/record/diagnostic/detail"));
+    }
+    let index = usize::try_from(request_index)
+        .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
+    Ok(
+        ObservedTerminalRecord::disposition_unavailable_graph_stopped_at_producer(
+            fsl_foundation::RequestIndex::new(index),
+            code,
+            CatalogCode::new(code_text, cause_text),
+            detail.clone(),
+            stop,
+            producer_locus,
+        ),
+    )
 }
 
 /// Retain the comparison only after the persisted primary result has passed
@@ -1620,9 +1729,6 @@ impl<'a> AnalyzeReadContext<'a> {
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
             let origin = provider.origin();
             let party = provider.party();
-            if read.record["backend"].as_str() != Some(provider.id().as_str()) {
-                return Err(AnalyzeReadError::Context("/items/record/backend"));
-            }
             if read.axes.is_some() || read.notes.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/evidence"));
             }
@@ -1640,6 +1746,37 @@ impl<'a> AnalyzeReadContext<'a> {
                 return Err(AnalyzeReadError::Unsupported(
                     "/items/accounting/cross_check_tool",
                 ));
+            }
+            if read.record.get("settled_by").and_then(Value::as_str) == Some("disposition") {
+                if read.counterexample.is_some()
+                    || read.replay.is_some()
+                    || read.exploration.is_some()
+                    || read.diagnostics.is_some()
+                {
+                    return Err(AnalyzeReadError::Unsupported("/items/evidence"));
+                }
+                let record = read_producer_disposition(
+                    item,
+                    read.request_index,
+                    &read.record,
+                    read.cause.as_ref(),
+                )?;
+                if record.value().category().as_str() != read.category {
+                    return Err(AnalyzeReadError::Context("/items/category"));
+                }
+                if self.inputs.required(&self.selection, read.request_index) {
+                    gaps.push(ExpectedGap {
+                        request_index: read.request_index,
+                        reason: "not-proved",
+                        result: "incomplete".to_owned(),
+                    });
+                }
+                records.push(record);
+                origins.push(Some(origin));
+                continue;
+            }
+            if read.record["backend"].as_str() != Some(provider.id().as_str()) {
+                return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
             let cross_check = read
                 .record
@@ -2056,7 +2193,9 @@ mod cross_check_tests {
         let index = RequestIndex::new(4);
         let proved = || {
             ObservedTerminalRecord::proved_by_provider(
-                index, backend.clone(), Certification::Uncertified,
+                index,
+                backend.clone(),
+                Certification::Uncertified,
             )
         };
         let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});

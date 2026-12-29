@@ -614,6 +614,38 @@ pub fn read_analyze_record(
     }
 }
 
+/// Read the typed producer stop carried by an analyze disposition's item cause.
+/// This is a separate path because dispositions have no result or backend.
+///
+/// # Errors
+/// Returns the strict cause refusal, or the original bounded read stop.
+#[implements("FR-621-AC-52")]
+pub fn read_analyze_stopped_at_producer(
+    cause: &Value,
+) -> Result<(StopRecord, fsl_semantics::check::SourceUseLocus), ResultEntryRefusal> {
+    let cause = read_incomplete(cause).map_err(|defect| match defect.into_read(0) {
+        Ok(Err(refusal)) => refusal,
+        Ok(Ok(_)) => unreachable!("cause parsing cannot return a result entry"),
+        Err(_) => unreachable!("cause parsing does not run bounded work"),
+    })?;
+    match cause {
+        CauseValue::Incomplete(
+            IncompleteCause::StoppedAtProducer {
+                stop,
+                producer_locus,
+            },
+            _,
+            _,
+        ) => Ok((*stop, producer_locus)),
+        _ => Err(ResultEntryRefusal {
+            item_index: 0,
+            pointer: "/cause".to_owned(),
+            cause: EntryCause::InvalidValue,
+            original_inconclusive: None,
+        }),
+    }
+}
+
 fn analyze_record(
     record: &Value,
     (request_index, index): (u64, usize),
@@ -716,9 +748,11 @@ fn analyze_record(
         }
         defect
     })?;
-    let limit_reached = record
-        .get("cause")
-        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
+    let limit_reached = record.get("cause").filter(|cause| {
+        cause
+            .get("kind")
+            .is_some_and(|kind| kind == "limit-reached")
+    });
     if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
         if cause.get("required").is_some() {
             return Err(fault(
@@ -1247,7 +1281,8 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         } else if let Some(setting) = value.get("setting").and_then(Value::as_str).filter(|_| {
             matches!(
                 message.as_str(),
-                "stop.setting: unknown stop setting" | "stop.setting: stop cause disagrees with its setting"
+                "stop.setting: unknown stop setting"
+                    | "stop.setting: stop cause disagrees with its setting"
             )
         }) {
             Defect::unsupported(member, setting)
@@ -1262,7 +1297,10 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
 #[ix_trace_rs::string_edge]
 fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
     let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
-    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
+    let setting = read_text(
+        member_of(members, "setting", base)?,
+        &child(base, "setting"),
+    )?;
     let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
     let needed = match members.get("required") {
         None => None,
@@ -1371,6 +1409,7 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
     }
 }
 
+#[implements("FR-621-AC-52")]
 fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseLocus, Defect> {
     const PRODUCER_LOCUS: Table = &[
         ("root", &["index"], &[]),
@@ -1379,6 +1418,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         ("source_map", &["index"], &[]),
         ("output_row", &["index"], &[]),
         ("model_alias", &["index"], &[]),
+        ("composite_alias", &["index"], &[]),
         ("source_declaration", &["index"], &[]),
         ("canonical_node", &["index"], &[]),
     ];
@@ -1400,6 +1440,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         "source_map" => ProducerLocusWire::SourceMap { index },
         "output_row" => ProducerLocusWire::OutputRow { index },
         "model_alias" => ProducerLocusWire::ModelAlias { index },
+        "composite_alias" => ProducerLocusWire::CompositeAlias { index },
         "source_declaration" => ProducerLocusWire::SourceDeclaration { index },
         "canonical_node" => ProducerLocusWire::CanonicalNode { index },
         _ => return Err(Defect::invalid("/cause/producer_locus/type".to_owned())),
@@ -1408,6 +1449,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         .ok_or_else(|| Defect::invalid("/cause/producer_locus/index".to_owned()))
 }
 
+#[implements("FR-621-AC-52")]
 fn is_source_use_stop(stop: &StopRecord) -> bool {
     use fsl_foundation::stop_record::{StopCause, StopUnit};
 
@@ -2124,9 +2166,15 @@ mod analyze_spill {
         stop["position"] = json!({"kind": "step", "index": "7"});
         stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
         let stop = read(&valid).unwrap().stop.unwrap();
-        assert_eq!(serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(), valid["cause"]["stop"]);
+        assert_eq!(
+            serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(),
+            valid["cause"]["stop"]
+        );
         let mut missing = valid;
-        missing["cause"]["stop"].as_object_mut().unwrap().remove("location");
+        missing["cause"]["stop"]
+            .as_object_mut()
+            .unwrap()
+            .remove("location");
         let refusal = read(&missing).expect_err("location is required even when null");
         assert_eq!(refusal.pointer, "/cause/stop/location");
         assert_eq!(refusal.cause, EntryCause::MissingMember);
@@ -2143,9 +2191,8 @@ mod analyze_spill {
         body.insert("request_index".into(), json!(7));
         body.insert("kind".into(), json!("temporal-satisfaction"));
         entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
-        let read = |entry: &Value| {
-            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap()
-        };
+        let read =
+            |entry: &Value| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
         assert!(read(&entry).is_ok());
 
         entry["cause"]["stop"]["setting"] = json!("model_check.max_states");

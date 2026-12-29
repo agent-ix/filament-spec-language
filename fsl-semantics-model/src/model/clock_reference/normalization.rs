@@ -278,6 +278,7 @@ impl SourceDeclarations {
     /// # Errors
     /// The kernel stop and the zero-based source declaration fact index whose
     /// spelling was being retained when it occurred.
+    #[implements("FR-621-AC-52")]
     pub fn from_facts_located(
         facts: impl IntoIterator<Item = SourceDeclarationFact>,
         bounds: &Bounds,
