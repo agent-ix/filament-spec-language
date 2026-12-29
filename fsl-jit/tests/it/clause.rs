@@ -1583,7 +1583,7 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     assert!(same_runtime_path(
         &actual_stop.value_path,
         &expected_stop.value_path
-    ));
+    ), "JIT path {:?}, interpreter path {:?}", actual_stop.value_path, expected_stop.value_path);
     assert_eq!(actual.reads().len(), expected.reads().len());
     for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
         assert_eq!(actual.location, expected.location);
