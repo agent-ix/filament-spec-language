@@ -180,6 +180,13 @@ fn origin_sidecar_allocation_bytes() -> usize {
         .unwrap_or(usize::MAX)
 }
 
+fn candidate_global_ordinal(
+    base: NativeRowOrdinal,
+    local: NativeExpansionOrdinal,
+) -> Option<NativeRowOrdinal> {
+    base.0.checked_add(local.0).map(NativeRowOrdinal)
+}
+
 /// Error while starting the next stored-parent session.
 #[derive(Clone, Debug)]
 pub enum NativeStoredParentStartError {
@@ -415,6 +422,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             NativeStoredParentSession {
                 range: self,
                 session,
+                global_base,
                 origin_custody,
                 completed: false,
             },
@@ -446,6 +454,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
 pub struct NativeStoredParentSession<'session, 'range, 'model> {
     range: &'session mut NativeStoredParentRange<'range, 'model>,
     session: NativeExpansionSession<'session>,
+    global_base: NativeRowOrdinal,
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
     completed: bool,
 }
@@ -458,6 +467,7 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
 #[derive(Debug)]
 pub struct NativeStoredParentSessionPage {
     page: NativeExpansionSessionPage,
+    global_base: NativeRowOrdinal,
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
 }
 
@@ -496,8 +506,8 @@ pub enum NativeCandidateOriginDeltaPageError<E> {
     CandidateModelMismatch(NativeRowOrdinal),
     /// Candidate ordinals were duplicated or reordered within this page.
     CandidateOrdinalOrder(NativeRowOrdinal),
-    /// The page's next local/global positions do not imply a valid range base.
-    CandidateOrdinalBaseMismatch,
+    /// The exact parent base plus local ordinal overflows the global domain.
+    CandidateGlobalOrdinalOverflow(NativeExpansionOrdinal),
     /// A candidate ordinal falls beyond the page cursor's next local position.
     CandidateOrdinalOutsidePage(NativeExpansionOrdinal),
     /// A candidate's range-global ordinal does not equal base plus local ordinal.
@@ -543,12 +553,6 @@ impl NativeStoredParentSessionPage {
             .native_model_ir(ctx, meter)
             .map_err(NativeCandidateOriginDeltaPageError::ModelExport)?
             .ok_or(NativeCandidateOriginDeltaPageError::MissingModel)?;
-        let global_base = self
-            .page
-            .next_global_ordinal
-            .0
-            .checked_sub(self.page.next_local_ordinal.0)
-            .ok_or(NativeCandidateOriginDeltaPageError::CandidateOrdinalBaseMismatch)?;
         let mut delta_count = 0_usize;
         let mut write_count = 0_usize;
         let mut last_local = None;
@@ -572,10 +576,12 @@ impl NativeStoredParentSessionPage {
                     ),
                 );
             }
-            let expected_global = global_base
-                .checked_add(candidate.ordinal.0)
-                .map(NativeRowOrdinal)
-                .ok_or(NativeCandidateOriginDeltaPageError::CandidateOrdinalBaseMismatch)?;
+            let expected_global = candidate_global_ordinal(self.global_base, candidate.ordinal)
+                .ok_or(
+                    NativeCandidateOriginDeltaPageError::CandidateGlobalOrdinalOverflow(
+                        candidate.ordinal,
+                    ),
+                )?;
             if candidate.global_ordinal != expected_global {
                 return Err(
                     NativeCandidateOriginDeltaPageError::CandidateGlobalOrdinalMismatch {
@@ -709,6 +715,7 @@ impl NativeStoredParentSession<'_, '_, '_> {
             .next_page(max_rows, max_output_bytes, max_scratch_bytes);
         let page = NativeStoredParentSessionPage {
             page,
+            global_base: self.global_base,
             origin_custody: self.origin_custody.clone(),
         };
         if self.completed {
@@ -740,11 +747,27 @@ impl NativeStoredParentSession<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelRowArena, NativeParentOrdinal, NativeStoredParentRow};
+    use super::{
+        candidate_global_ordinal, ModelRowArena, NativeParentOrdinal, NativeRowOrdinal,
+        NativeStoredParentRow,
+    };
     use crate::simulation::test_route;
+    use crate::simulation::NativeExpansionOrdinal;
     use filament_exact::StorageBudget;
     use filament_exact::StorageClass;
     use fsl_semantics::model::observation::DocumentRef;
+
+    #[test]
+    fn candidate_global_ordinal_handles_max_base_without_saturating_local_offsets() {
+        assert_eq!(
+            candidate_global_ordinal(NativeRowOrdinal(u128::MAX), NativeExpansionOrdinal(0)),
+            Some(NativeRowOrdinal(u128::MAX))
+        );
+        assert_eq!(
+            candidate_global_ordinal(NativeRowOrdinal(u128::MAX), NativeExpansionOrdinal(1)),
+            None
+        );
+    }
 
     #[test]
     fn stored_parent_pairs_exact_reference_custody_and_omits_it_for_bare_states() {
