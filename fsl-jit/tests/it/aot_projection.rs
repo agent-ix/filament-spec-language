@@ -1141,7 +1141,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     .expect("package-only runtime binds the admitted callable")
     .expect("all fixture cases run through the package-only runtime");
     let staged_cases = staged_cases
-        .into_iter()
+        .iter()
         .map(|(request, expected)| generated_fixture::Case { request, expected })
         .collect::<Vec<_>>();
     generated_fixture::write_if_selected(
