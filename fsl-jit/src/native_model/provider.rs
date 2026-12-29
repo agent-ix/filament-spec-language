@@ -2247,14 +2247,25 @@ mod tests {
                 Ok(())
             }
         }
+        let mut panic_prepare_meter = PreparationUsage::default();
+        let panic_prepared = PreparedNativeModel::prepare(make_ir(), &mut panic_prepare_meter)
+            .expect("fresh CPU-only model is prepared before panic control");
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut panic_meter = PanicOnVisit;
-            let _ = prepared.candidate_phase_verifier(0, &mut panic_meter);
+            let _ = panic_prepared.candidate_phase_verifier(0, &mut panic_meter);
         }));
         assert!(panic.is_err());
         let mut retry_meter = PreparationUsage::default();
-        prepared
+        panic_prepared
             .candidate_phase_verifier(0, &mut retry_meter)
             .expect("panic unwind resets cache state so a later request can retry");
+        assert!(retry_meter.visits > 0, "the retry ran a fresh projection");
+        assert!(matches!(
+            &*panic_prepared
+                .verifier_binding
+                .lock()
+                .expect("retry leaves a readable cache"),
+            super::VerifierBindingCache::Ready(_)
+        ));
     }
 }
