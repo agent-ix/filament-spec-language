@@ -23,18 +23,37 @@ has survival probability `9,999,999/10,000,000`, and the fault state is
 absorbing. This avoids comparing FSL's fixed workload with external scheduler
 extrema. Rewards are absent from this probability-only objective.
 
-The external runs use PRISM 4.12 with `-exact` (configured epsilon `1e-6`)
-and Storm 2.0.0 with `--exact rationals --precision 1e-6 --tolerance 1e-9`.
-These tool versions and configured tolerance values are part of the comparison
-record. Storm prints an exact rational for NoFault-1000 and decimal forms for
-the small results; the small decimals equal the listed rationals.
+### Field measurements on terra, 2026-12-29
 
-| Row | PRISM 4.12 build/check | Storm 2.0.0 build/check | FSL exact result |
-| --- | ---: | ---: | --- |
-| Deliver (min/max) | exact engine, result `24/25` / `99/100` | exact rationals, same | `24/25`, `99/100` |
-| DeliverEven | exact engine, result `391/400` | exact rationals, same | `391/400` |
-| NoFault-1000 | DTMC, 2,001 states / 3,001 transitions; construction 0.125 s / check 38.086 s | DTMC, same states/transitions; construction 0.029 s / check 0.101 s | `(9,999,999/10,000,000)^1000` |
-| LargeSparse | build 0.186 s / check 0.140 s | build 0.034 s / check 0.008 s | `1` |
+Each tool ran once per model in a separate process, sequentially. Run
+`prism MODEL.prism MODEL.props -exact -epsilon 1e-6` with PRISM 4.12 and
+`storm --prism MODEL.prism --prop MODEL.props --exact rationals --precision 1e-6 --tolerance 1e-9`
+with Storm 2.0.0. For Storm on Deliver, substitute
+`--prop 'Pmin=? [ F "delivered" ]; Pmax=? [ F "delivered" ]'` because its
+parser requires a separator between the two properties. Both tools add
+self-loops to deadlocks. No row was censored.
+
+All clocks are in seconds. Build and check are the tools' reported times,
+with separate checks for Deliver minimum and maximum. Wall is the entire
+process timed by `/usr/bin/time -f '%e'`, including startup and printing.
+Storm reported 0.000 s at millisecond resolution for the small checks.
+
+| Row | States / transitions | PRISM build / check | PRISM wall | Storm build / check | Storm wall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Deliver (min/max) | 5 / 11 | 0.084 / 0.036 + 0.016 | 1.28 | 0.020 / 0.000 + 0.000 | 0.05 |
+| DeliverEven | 5 / 7 | 0.033 / 0.012 | 0.90 | 0.024 / 0.000 | 0.04 |
+| NoFault-1000 | 2,001 / 3,001 | 0.143 / 43.383 | 44.66 | 0.026 / 0.083 | 0.14 |
+| LargeSparse | 10,001 / 10,001 | 0.289 / 0.111 | 1.58 | 0.032 / 0.009 | 0.06 |
+
+Both tools gave exact results of `24/25` and `99/100` for Deliver, `391/400`
+for DeliverEven and `1` for LargeSparse. The full NoFault-1000 fractions
+matched byte for byte. The SHA-256 of each decimal numerator, slash,
+decimal denominator and trailing newline was
+`31a9e865412b516829c67b697b87e9cec85c47cc56d9f01f0b68e747c4bd7781`.
+Storm's NoFault-1000 construction and checking took 0.109 s combined,
+giving a 0.327 s comparison point at 3× through answer.
+
+### Historical FSL debug timings
 
 FSL's DeliverEven row settled both ordinary and observed runs to `proved`. The
 observed phase times were product construction 8.963 ms, repeated sparse matrix
