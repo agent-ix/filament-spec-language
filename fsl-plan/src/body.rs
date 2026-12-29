@@ -1020,9 +1020,10 @@ impl<'g> Lower<'g, '_, '_> {
                 integer: integer(a),
             },
             NodeKind::Attribute {
-                operand,
+                reference: operand,
                 field,
                 optional,
+                ..
             } => KernelOp::Attribute {
                 field,
                 operand: node.at(*operand).location().clone(),
