@@ -527,7 +527,10 @@ fn postcondition_member_joins_the_original_linked_frame() {
         .expect("the linked call retains its typed result site");
     let result = result_site.read().call_result().unwrap();
     assert_eq!(result_site.read().phase(), Phase::Result);
-    assert_eq!(result_site.read().domain().exact(), Some(&ValueType::Boolean));
+    assert_eq!(
+        result_site.read().read_domain().exact(),
+        Some(&ValueType::Boolean)
+    );
     assert!(core::ptr::eq(result.frame(), frame));
     assert!(result.binding().is_some());
 
