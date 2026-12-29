@@ -7,6 +7,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::DispositionDiagnostic;
 use fsl_route::CandidateOutcome;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -71,6 +72,54 @@ pub enum CommandKind {
     Analyze,
     /// Native run request for the rover tutorial case.
     Run,
+}
+
+impl CommandKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Analyze => "analyze",
+            Self::Run => "run",
+        }
+    }
+}
+
+/// One direct observation of the native request and its typed outcome.
+#[derive(Debug, Serialize)]
+pub struct Observation {
+    /// Example manifest identity, in `system/case` form.
+    pub case: String,
+    /// Command family selected by the example manifest.
+    pub command: &'static str,
+    /// Exact work enclosed by `request_wall_ns`.
+    pub measurement_scope: &'static str,
+    /// Nanoseconds from entering the native request API through encoding its
+    /// outcome document. Process startup, manifest resolution and this report
+    /// envelope's serialization and output are outside this interval.
+    pub request_wall_ns: u128,
+    /// Exit code returned by the command or its typed request refusal.
+    pub returned_exit: i32,
+    /// Exit code declared by the example manifest.
+    pub expected_manifest_exit: i32,
+    /// Byte length of the encoded native outcome document, excluding this
+    /// observation envelope and any CLI framing bytes.
+    pub native_outcome_json_bytes: usize,
+    /// Exact UTF-8 JSON text encoded for the native result or typed refusal.
+    /// The enclosing observation JSON stores this as a string so its length
+    /// and original serialized bytes remain independently inspectable.
+    pub native_outcome_json: String,
+    /// Typed command failure, when request execution returned one.
+    pub request_error: Option<RequestError>,
+    /// Whether the observed exit matches the example manifest's expectation.
+    pub matches_manifest: bool,
+}
+
+/// Typed command failure retained by an example observation.
+#[derive(Debug, Serialize)]
+pub struct RequestError {
+    /// Stable category returned by the command's typed failure.
+    pub category: String,
+    /// Debug form of the typed cause, preserving its variant and fields.
+    pub typed_cause: String,
 }
 
 /// Negotiation for the built-in FSL engines: accept a unique candidate.
@@ -199,16 +248,7 @@ pub fn run(root: &Path, system: &str, id: &str) -> Result<Duration, String> {
 /// stays outside benchmark iterations.
 pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Duration, String> {
     let start = Instant::now();
-    let outcome = match case.command {
-        CommandKind::Analyze => {
-            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
-        }
-        CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
-            &case.request,
-            &mut Supported,
-        )),
-    }
-    .map_err(|error| format!("{system}/{id} request failed: {error}"))?;
+    let outcome = invoke(case).map_err(|error| format!("{system}/{id} request failed: {error}"))?;
     let elapsed = start.elapsed();
     let actual = i32::from(outcome.exit_code);
     if actual != case.expected_exit {
@@ -218,6 +258,65 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
         ));
     }
     Ok(elapsed)
+}
+
+/// Observe one real native request after resolving its manifest outside the
+/// measurement interval. A manifest mismatch is returned as data for the
+/// caller to retain alongside the measurement.
+pub fn observe(root: &Path, system: &str, id: &str) -> Result<Observation, String> {
+    let case = resolve(root, system, id)?;
+    observe_resolved(&case, system, id)
+}
+
+fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Observation, String> {
+    let start = Instant::now();
+    let (returned_exit, encoded, request_error) = match invoke(case) {
+        Ok(outcome) => {
+            let returned_exit = i32::from(outcome.exit_code);
+            let encoded = serde_json::to_vec(&outcome.value)
+                .map_err(|error| format!("encode {system}/{id} native outcome: {error}"))?;
+            (returned_exit, encoded, None)
+        }
+        Err(error) => {
+            let returned_exit = i32::from(error.category().exit_code());
+            let encoded = serde_json::to_vec(&error.outcome_document())
+                .map_err(|encoding| format!("encode {system}/{id} refusal outcome: {encoding}"))?;
+            let request_error = RequestError {
+                category: format!("{:?}", error.category()),
+                typed_cause: format!("{:?}", error.cause),
+            };
+            (returned_exit, encoded, Some(request_error))
+        }
+    };
+    let request_wall_ns = start.elapsed().as_nanos();
+    let native_outcome_json = String::from_utf8(encoded)
+        .map_err(|error| format!("encode {system}/{id} outcome as UTF-8 JSON: {error}"))?;
+    Ok(Observation {
+        case: format!("{system}/{id}"),
+        command: case.command.as_str(),
+        measurement_scope: "native_request_intake_through_native_outcome_serialization",
+        request_wall_ns,
+        returned_exit,
+        expected_manifest_exit: case.expected_exit,
+        native_outcome_json_bytes: native_outcome_json.len(),
+        native_outcome_json,
+        request_error,
+        matches_manifest: returned_exit == case.expected_exit,
+    })
+}
+
+fn invoke(
+    case: &ResolvedCase,
+) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+    match case.command {
+        CommandKind::Analyze => {
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
+        }
+        CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+            &case.request,
+            &mut Supported,
+        )),
+    }
 }
 
 // CommandLimits no longer admits the removed I2 work counter. Run just

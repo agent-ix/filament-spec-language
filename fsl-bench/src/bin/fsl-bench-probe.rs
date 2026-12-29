@@ -21,6 +21,7 @@
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! fsl-bench-probe peak-rss prove
 //! fsl-bench-probe peak-rss <system> <case> <examples-root>
+//! fsl-bench-probe example-observation <system> <case> <examples-root>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -977,6 +978,38 @@ fn main() -> ExitCode {
             }
             _ => usage(),
         },
+        Some("example-observation") => {
+            match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+                (Some(system), Some(case), Some(root)) if arguments.len() == 4 => {
+                    match fsl_bench::external_examples::observe(
+                        std::path::Path::new(root),
+                        system,
+                        case,
+                    ) {
+                        Ok(observation) => {
+                            let matches_manifest = observation.matches_manifest;
+                            let mut output = std::io::stdout().lock();
+                            if let Err(error) = serde_json::to_writer(&mut output, &observation) {
+                                eprintln!("write example observation: {error}");
+                                ExitCode::FAILURE
+                            } else if let Err(error) = output.write_all(b"\n") {
+                                eprintln!("write example observation newline: {error}");
+                                ExitCode::FAILURE
+                            } else if matches_manifest {
+                                ExitCode::SUCCESS
+                            } else {
+                                ExitCode::FAILURE
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                _ => usage(),
+            }
+        }
         Some("parse") => {
             probe_parse(&parser);
             ExitCode::SUCCESS
