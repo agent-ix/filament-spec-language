@@ -5,13 +5,17 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::{observation::Observation, state_clause::CheckedStateClause};
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_exact::{Integer, Value, ValueLimits, ValueType};
-use filament_semantic_value::declaration::FieldRef;
+use filament_exact::{
+    Cancel, Integer, ObjectReference, StorageBudget, StorageClass, StorageLease, Value,
+    ValueLimits, ValueType,
+};
+use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::execution::{PrepareFailure, PrepareSteps};
 use crate::value::IntegerColumn;
 
-use super::{Machine, NodeSource};
+use super::{attribute_slot, first_reference, Machine, NodeSource};
 
 #[derive(Clone, Copy)]
 pub(super) struct Shape<'a, N> {
@@ -146,13 +150,158 @@ pub trait NamedSumObserver {
     fn settled(&self, value: &Integer);
 }
 
+/// An immutable, optional lookup projection of one complete current view.
+///
+/// The projection borrows the exact checked occurrence and observation, so
+/// a new view (including one with different field overrides) cannot use it.
+/// It confers no field admission or authority to evaluate the sum.
+pub struct PreparedNamedPopulation<'a> {
+    site: NamedSumSite<'a>,
+    objects: &'a ObjectEnvironment,
+    types: &'a TypeEnvironment,
+    rows: Vec<PreparedRow<'a>>,
+    _lease: StorageLease,
+}
+
+struct PreparedRow<'a> {
+    reference: &'a ObjectReference,
+    slot: attribute_slot::ResolvedSlot<'a, 'a>,
+}
+
+impl<'a> PreparedNamedPopulation<'a> {
+    /// Bytes reserved for the retained private slot table.
+    pub fn retained_slot_bytes(&self) -> u64 {
+        self._lease.bytes()
+    }
+
+    pub(in super::super) fn prepare(
+        site: NamedSumSite<'a>,
+        objects: &'a ObjectEnvironment,
+        types: &'a TypeEnvironment,
+        workspace_bytes: u64,
+        cancel: &Cancel,
+    ) -> Option<Self> {
+        if cancel.cause().is_some() {
+            return None;
+        }
+        let population = site.shape.population.node.as_str();
+        if objects.references_are_unresolved()
+            || objects.population_completeness().get(population) != Some(&true)
+        {
+            return None;
+        }
+        let members = objects.population_members_by_declaration(population)?;
+        if members.is_empty() || u64::try_from(members.len()).ok()? > site.maximum {
+            return None;
+        }
+        let bytes = u64::try_from(
+            members
+                .len()
+                .checked_mul(core::mem::size_of::<PreparedRow<'_>>())?,
+        )
+        .ok()?;
+        if bytes > workspace_bytes || cancel.cause().is_some() {
+            return None;
+        }
+        let storage = StorageBudget::new(StorageClass::Workspace, workspace_bytes);
+        let lease = storage.reserve(bytes).ok()?;
+        if cancel.cause().is_some() {
+            return None;
+        }
+        let mut rows: Vec<PreparedRow<'_>> = Vec::new();
+        rows.try_reserve_exact(members.len()).ok()?;
+        for reference in members {
+            if cancel.cause().is_some() || rows.last().is_some_and(|row| row.reference >= reference)
+            {
+                return None;
+            }
+            // The Exact structural ordering/equality share the admitted
+            // reference ordering and do not need a temporary traversal Vec.
+            let slot = attribute_slot::resolve_slot(
+                types,
+                objects,
+                reference,
+                site.shape.field,
+                |environment, requested| {
+                    first_reference(environment, requested)
+                        .filter(|candidate| *candidate == requested)
+                },
+            )
+            .ok()?;
+            if !slot.is_present_integer() {
+                return None;
+            }
+            rows.push(PreparedRow { reference, slot });
+        }
+        cancel.cause().is_none().then_some(Self {
+            site,
+            objects,
+            types,
+            rows,
+            _lease: lease,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
-pub(in super::super) struct NamedSumObservation<'a> {
-    pub(in super::super) site: NamedSumSite<'a>,
-    pub(in super::super) observer: &'a dyn NamedSumObserver,
+pub(in super::super) enum NamedSumObservation<'a> {
+    Diagnostic {
+        site: NamedSumSite<'a>,
+        observer: &'a dyn NamedSumObserver,
+    },
+    Prepared {
+        view: &'a PreparedNamedPopulation<'a>,
+        hits: &'a std::cell::Cell<usize>,
+    },
+}
+
+impl<'a> NamedSumObservation<'a> {
+    pub(in super::super) fn site(self) -> NamedSumSite<'a> {
+        match self {
+            Self::Diagnostic { site, .. } => site,
+            Self::Prepared { view, .. } => view.site,
+        }
+    }
 }
 
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
+    pub(super) fn prepared_named_slot(
+        &mut self,
+        node: N,
+        objects: &'a ObjectEnvironment,
+        reference: &ObjectReference,
+    ) -> Option<attribute_slot::ResolvedSlot<'a, 'a>> {
+        let cursor = self.prepared_named_cursor.as_mut()?;
+        let NamedSumObservation::Prepared { view, hits } = self.named_sum_observation? else {
+            return None;
+        };
+        let checked = node.checked_node()?;
+        let read = view.site.shape.read;
+        if !std::ptr::eq(read.body(), checked.body())
+            || read.id() != checked.id()
+            || !std::ptr::eq(view.objects, objects)
+        {
+            return None;
+        }
+        // The native collection can filter a complete population by type.
+        // Ordinals match directly for an unfiltered view; scan only the
+        // remaining canonical range for a filtered member.
+        let remaining = view.rows.get(*cursor..)?;
+        let first = remaining.first()?;
+        let (index, slot) = if first.reference == reference {
+            (0, first.slot)
+        } else {
+            let index = remaining.partition_point(|row| row.reference < reference);
+            let row = remaining
+                .get(index)
+                .filter(|row| row.reference == reference)?;
+            (index, row.slot)
+        };
+        *cursor += index + 1;
+        hits.set(hits.get() + 1);
+        Some(slot)
+    }
+
     pub(super) fn observe_named_sum(&mut self, node: N, rows: &[Value]) -> bool {
         let Some(observation) = self.named_sum_observation else {
             return false;
@@ -160,7 +309,7 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
         let Some(checked) = node.checked_node() else {
             return false;
         };
-        let site = observation.site;
+        let site = observation.site();
         if self.observed_named_sum
             || !std::ptr::eq(site.sum.body(), checked.body())
             || site.sum.id() != checked.id()
@@ -178,14 +327,26 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
                     })
         });
         let Some(field) = field else {
-            observation.observer.ineligible();
+            if let NamedSumObservation::Diagnostic { observer, .. } = observation {
+                observer.ineligible();
+            }
             return false;
         };
-        observation.observer.projected(
-            IntegerColumn::named_field(rows, self.objects, self.world.types(), field),
-            node.value_type(),
-            self.ctx.bounds().limits(),
-        );
+        match observation {
+            NamedSumObservation::Diagnostic { observer, .. } => observer.projected(
+                IntegerColumn::named_field(rows, self.objects, self.world.types(), field),
+                node.value_type(),
+                self.ctx.bounds().limits(),
+            ),
+            NamedSumObservation::Prepared { view, .. } => {
+                if !std::ptr::eq(view.objects, self.objects)
+                    || !std::ptr::eq(view.types, self.world.types())
+                {
+                    return false;
+                }
+                self.prepared_named_cursor = Some(0);
+            }
+        }
         // The one hit is carried by this iteration, even if an outer iteration
         // or call reaches the same checked node again before the clause exits.
         true

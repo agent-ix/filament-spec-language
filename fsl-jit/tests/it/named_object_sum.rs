@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use filament_eval::{FamilyOutcome, StopAtStep, StopRecord};
+use filament_eval::{CallFailure, FamilyOutcome, StopAtStep, StopRecord};
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, LimitKind, Outcome, Refusal, SemanticStop, Stop,
     ValueLimits, ValueType,
@@ -37,6 +37,8 @@ use crate::common::{
 
 #[path = "../../../fsl-semantics/tests/support/named_population.rs"]
 mod fixture;
+#[path = "named_object_sum/prepared_campaign.rs"]
+mod prepared_campaign;
 
 struct Assessment {
     package: CheckedPackage,
@@ -572,6 +574,26 @@ fn measure(
     let evaluation = evaluation_start.elapsed();
 
     let output_start = Instant::now();
+    let evidence = capture_evidence(snapshot, observations, &log, evaluated);
+    (
+        SampleTimes {
+            admission,
+            evaluation,
+            output: output_start.elapsed(),
+            total: start.elapsed(),
+            observer_verified,
+            observer_projected,
+        },
+        evidence,
+    )
+}
+
+fn capture_evidence(
+    snapshot: &Snapshot,
+    observations: &AdmittedObservations,
+    log: &ReadLog,
+    evaluated: Result<ClauseEvaluation, CallFailure>,
+) -> SampleEvidence {
     let completed = evaluated
         .as_ref()
         .ok()
@@ -619,7 +641,7 @@ fn measure(
     });
     let output_bytes = fsl_foundation::canonical_json::encode_value(&output)
         .expect("the benchmark's matched native evidence projection encodes");
-    let evidence = SampleEvidence {
+    SampleEvidence {
         completed,
         result: rendered.result,
         stop: rendered.stop,
@@ -627,18 +649,7 @@ fn measure(
         ordered_reads,
         object_reads,
         output_bytes,
-    };
-    (
-        SampleTimes {
-            admission,
-            evaluation,
-            output: output_start.elapsed(),
-            total: start.elapsed(),
-            observer_verified,
-            observer_projected,
-        },
-        evidence,
-    )
+    }
 }
 
 fn write_measurement(report: &serde_json::Value) {
@@ -646,7 +657,9 @@ fn write_measurement(report: &serde_json::Value) {
         .expect("the population measurement encodes");
     if let Some(path) = std::env::var_os("FSL_POPULATION_MEASUREMENT_OUT") {
         std::fs::write(path, bytes).expect("write the population measurement artifact");
-    } else if report["format"] == "fsl-population-native-observer-failure/1" {
+    } else if report["format"] == "fsl-population-native-observer-failure/1"
+        || report["format"] == "fsl-population-prepared-view-failure/1"
+    {
         eprintln!("{}", String::from_utf8(bytes).unwrap());
     } else {
         eprintln!(
@@ -831,6 +844,127 @@ fn named_object_sum_paired_measurement() {
         "cases": cases,
     });
     write_measurement(&report);
+}
+
+#[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
+#[test]
+fn prepared_named_population_preserves_native_bytes_reads_and_poll_stops() {
+    use fsl_eval::value::{
+        evaluate_clause_with_prepared_named_population, prepare_named_population,
+    };
+
+    let assessment = Assessment::new();
+    let clause = name(CLAUSE);
+    let site = named_sum_site(&assessment, &[0]);
+    let evaluate = |prepare, at| {
+        let (observations, log) =
+            attach_read_log(assessment.admit(CLAUSE, 16, None, true).unwrap());
+        let (result, polls) = with_native_deadline(ROOMY, at, |bounds| {
+            with_ctx(bounds, None, |ctx| {
+                if prepare {
+                    let prepared = prepare_named_population(
+                        &assessment.package,
+                        &clause,
+                        &observations,
+                        site,
+                        4096,
+                        &Cancel::new(),
+                    )
+                    .expect("the bounded canonical slot table prepares");
+                    evaluate_clause_with_prepared_named_population(
+                        &assessment.package,
+                        &clause,
+                        &observations,
+                        ctx,
+                        &prepared,
+                    )
+                } else {
+                    (
+                        assessment
+                            .package
+                            .evaluate_clause(&clause, &observations, ctx),
+                        0,
+                    )
+                }
+            })
+        });
+        let (evaluation, hits) = result;
+        let evaluation = evaluation.unwrap();
+        let ordered = ordered_reads(&evaluation);
+        let evidence = fsl_foundation::canonical_json::encode_value(&json!({
+            "boolean": evaluation.completed_boolean(),
+            "location": format!("{:?}", evaluation.evaluation.location),
+            "receiver": format!("{:?}", evaluation.receiver_path()),
+            "ordered_reads": ordered,
+            "object_reads": format!("{:?}", log.reads()),
+        }))
+        .unwrap();
+        let result = rendered(Ok(evaluation.evaluation));
+        (evidence, result.result, result.stop, polls, hits)
+    };
+
+    let reference = evaluate(false, None);
+    let observed = evaluate(true, None);
+    assert_eq!(
+        observed.4, 16,
+        "the reached reads actually use their prepared slots"
+    );
+    assert_eq!(
+        (&observed.0, &observed.1, &observed.2, observed.3),
+        (&reference.0, &reference.1, &reference.2, reference.3)
+    );
+    for at in [1, reference.3 / 2, reference.3] {
+        let reference = evaluate(false, Some(at));
+        let observed = evaluate(true, Some(at));
+        assert_eq!(
+            (&observed.0, &observed.1, &observed.2, observed.3),
+            (&reference.0, &reference.1, &reference.2, reference.3),
+            "poll {at}"
+        );
+    }
+
+    let owner = assessment.admit(CLAUSE, 16, None, true).unwrap();
+    let cancelled = Cancel::observing(|| panic!("optional preparation must not poll cancellation"));
+    cancelled.cancel(CancelCause::Requested);
+    assert!(
+        prepare_named_population(&assessment.package, &clause, &owner, site, 4096, &cancelled)
+            .is_none(),
+        "pre-cancellation declines an otherwise eligible projection"
+    );
+    assert_eq!(cancelled.cause(), Some(CancelCause::Requested));
+    assert!(prepare_named_population(
+        &assessment.package,
+        &clause,
+        &owner,
+        site,
+        0,
+        &Cancel::new(),
+    )
+    .is_none());
+    let prepared = prepare_named_population(
+        &assessment.package,
+        &clause,
+        &owner,
+        site,
+        4096,
+        &Cancel::new(),
+    )
+    .unwrap();
+    let separate_view = assessment.admit(CLAUSE, 16, None, true).unwrap();
+    let (actual, hits) = with_ctx(&crate::common::bounds(ROOMY), None, |ctx| {
+        evaluate_clause_with_prepared_named_population(
+            &assessment.package,
+            &clause,
+            &separate_view,
+            ctx,
+            &prepared,
+        )
+    });
+    assert_eq!(
+        hits, 0,
+        "the same document identity does not authenticate a different view"
+    );
+    assert_eq!(actual.unwrap().completed_boolean(), Some(false));
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]

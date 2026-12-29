@@ -1468,6 +1468,12 @@ impl ReadLog {
             .cloned()
             .collect()
     }
+
+    /// Clear a fixture's evidence between invocations of the same admitted view.
+    #[cfg(feature = "test-support")]
+    pub fn clear_for_test(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
