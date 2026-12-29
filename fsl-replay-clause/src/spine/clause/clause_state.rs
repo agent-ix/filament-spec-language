@@ -1816,12 +1816,6 @@ impl<'a> ClauseState<'a> {
             self.pending_order.sort_unstable_by(|left, right| {
                 canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
             });
-            #[cfg(feature = "test-support")]
-            fsl_replay_base::transactions::record_scratch_capacity(
-                self.pending_order
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
-            );
             self.pending_identity = self
                 .pending_order
                 .iter()
@@ -1906,17 +1900,6 @@ impl<'a> ClauseState<'a> {
             .map_err(|_| allocation_refusal(requested))?;
         self.pending_swaps.clear();
         self.pending_swaps.extend_from_slice(swaps);
-        #[cfg(feature = "test-support")]
-        fsl_replay_base::transactions::record_scratch_capacity(
-            self.pending_order
-                .capacity()
-                .saturating_mul(std::mem::size_of::<usize>())
-                .saturating_add(
-                    self.pending_swaps
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<(usize, usize)>()),
-                ),
-        );
         self.pending_swaps_dirty = false;
         Ok(())
     }
@@ -2808,12 +2791,6 @@ impl<'a> ClauseState<'a> {
             self.pending_order.sort_unstable_by(|left, right| {
                 canonical_order(&self.seen[*left], &self.seen[*right]).then_with(|| left.cmp(right))
             });
-            #[cfg(feature = "test-support")]
-            fsl_replay_base::transactions::record_scratch_capacity(
-                self.pending_order
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<usize>()),
-            );
             self.pending_identity = self
                 .pending_order
                 .iter()
@@ -4372,36 +4349,46 @@ impl<'a> ClauseState<'a> {
                 .map_err(journal_refusal)?;
         }
         #[cfg(feature = "test-support")]
-        let replacement_scratch_bytes = if fsl_replay_base::transactions::capacity_profile_enabled()
-            && canonicalize_samples
-            && self.reading == Reading::Observed
-        {
-            let bytes = replacements
-                .capacity()
-                .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
-                .saturating_add(
-                    replacements
-                        .iter()
-                        .map(|(_, seen, text)| {
-                            seen.fingerprint
-                                .as_ref()
-                                .map_or(0, |value| value.capacity())
-                                .saturating_add(seen.reference.authority.capacity())
-                                .saturating_add(seen.reference.identity.capacity())
-                                .saturating_add(
-                                    seen.absent
-                                        .capacity()
-                                        .saturating_mul(std::mem::size_of::<u64>()),
-                                )
-                                .saturating_add(text.as_ref().map_or(0, |value| value.capacity()))
-                        })
-                        .fold(0_usize, usize::saturating_add),
-                );
-            fsl_replay_base::transactions::record_scratch_capacity(bytes);
-            bytes
-        } else {
-            0
-        };
+        let replacement_permutation_bytes =
+            if fsl_replay_base::transactions::capacity_profile_enabled()
+                && canonicalize_samples
+                && self.reading == Reading::Observed
+            {
+                let row_bytes = replacements
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
+                    .saturating_add(
+                        replacements
+                            .iter()
+                            .map(|(_, seen, _text)| {
+                                seen.fingerprint
+                                    .as_ref()
+                                    .map_or(0, |value| value.capacity())
+                                    .saturating_add(seen.reference.authority.capacity())
+                                    .saturating_add(seen.reference.identity.capacity())
+                                    .saturating_add(
+                                        seen.order_key
+                                            .as_ref()
+                                            .map_or(0, |key| key.authority.capacity()),
+                                    )
+                                    .saturating_add(
+                                        seen.absent
+                                            .capacity()
+                                            .saturating_mul(std::mem::size_of::<u64>()),
+                                    )
+                            })
+                            .fold(0_usize, usize::saturating_add),
+                    );
+                let moved_text_bytes = replacements
+                    .iter()
+                    .map(|(_, _, text)| text.as_ref().map_or(0, |value| value.capacity()))
+                    .fold(0_usize, usize::saturating_add);
+                let total_bytes = row_bytes.saturating_add(moved_text_bytes);
+                fsl_replay_base::transactions::record_scratch_capacity(total_bytes);
+                row_bytes
+            } else {
+                0
+            };
         for (_, replacement, text) in &mut replacements {
             if let Some(text) = text.take() {
                 self.texts
@@ -4422,7 +4409,7 @@ impl<'a> ClauseState<'a> {
                         &self.seen,
                         from..self.seen.len(),
                         &self.pending_order,
-                        replacement_scratch_bytes,
+                        replacement_permutation_bytes,
                     )
                     .map_err(journal_refusal)?;
                 #[cfg(not(feature = "test-support"))]
@@ -4438,7 +4425,7 @@ impl<'a> ClauseState<'a> {
                         usize::try_from(first).unwrap_or(usize::MAX),
                         tail_len,
                         seen_permutation.swaps(),
-                        replacement_scratch_bytes
+                        replacement_permutation_bytes
                             .saturating_add(seen_permutation.scratch_capacity_bytes()),
                     )
                     .map_err(tape_journal_refusal)?;
@@ -4455,7 +4442,7 @@ impl<'a> ClauseState<'a> {
                 #[cfg(feature = "test-support")]
                 {
                     fsl_replay_base::transactions::record_scratch_capacity(
-                        replacement_scratch_bytes
+                        replacement_permutation_bytes
                             .saturating_add(seen_permutation.scratch_capacity_bytes()),
                     );
                 }
