@@ -443,9 +443,14 @@ pub struct AdmittedAnalyze<'a, E> {
 pub(super) type ExecuteAnalyze<'a, E> = Box<
     dyn FnOnce(
             Option<&mut super::super::simulation_item::WalkProvider<'_>>,
+            Option<super::super::NativeAnalyzeObserver<'_>>,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
+
+/// One-shot settlement continuation accepting an optional native invocation observer.
+pub type ObserveAnalyze<'a, E> =
+    Box<dyn FnOnce(Option<super::super::NativeAnalyzeObserver<'_>>) -> Result<SettledRun, E> + 'a>;
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -878,7 +883,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Returns the existing settlement error unchanged.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<(AnalyzeSelection<'a>, SettledRun), E> {
-        let result = (self.execute)(None)?;
+        let result = (self.execute)(None, None)?;
         Ok((self.selection, result))
     }
 
@@ -900,7 +905,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         B::Error: 'static,
     {
         let mut backend = super::super::simulation_item::ErasedWalkBackend(backend);
-        let result = (self.execute)(Some(&mut backend))?;
+        let result = (self.execute)(Some(&mut backend), None)?;
         Ok((self.selection, result))
     }
 
@@ -924,7 +929,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 admitted_owner: None,
                 certification: fsl_replay::CertificationPolicy::AdmitAny,
             },
-            Box::new(move |_| Ok(result)),
+            Box::new(move |_, _| Ok(result)),
         )
     }
 
@@ -940,7 +945,19 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         E: 'a,
     {
         let execute = self.execute;
-        (self.selection, Box::new(move || execute(None)))
+        (self.selection, Box::new(move || execute(None, None)))
+    }
+
+    /// Separate admission facts and the one-shot settlement, with optional observation.
+    pub fn into_observable_parts(self) -> (AnalyzeSelection<'a>, ObserveAnalyze<'a, E>)
+    where
+        E: 'a,
+    {
+        let execute = self.execute;
+        (
+            self.selection,
+            Box::new(move |observer| execute(None, observer)),
+        )
     }
 
     /// Adapt the settlement at a downstream ownership boundary.
@@ -959,7 +976,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     {
         AdmittedAnalyze {
             selection: self.selection,
-            execute: Box::new(move |walk| finish((self.execute)(walk))),
+            execute: Box::new(move |walk, observer| finish((self.execute)(walk, observer))),
         }
     }
 }

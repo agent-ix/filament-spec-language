@@ -6268,8 +6268,24 @@ pub fn analyze_items(
         None,
         output_admission,
         &|_| None,
+        None,
     )
 }
+
+/// Entry into the native work for one admitted Analyze item.
+///
+/// This event records invocation, including work that subsequently refuses.
+/// It carries no result or execution controls.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeAnalyzeInvocation<'a> {
+    /// Position in the original request.
+    pub request_index: RequestIndex,
+    /// The backend whose native work is being invoked.
+    pub backend: &'a BackendId,
+}
+
+/// A caller-owned sink for native invocations. It must leave execution controls unchanged.
+pub type NativeAnalyzeObserver<'a> = &'a mut dyn FnMut(NativeAnalyzeInvocation<'_>);
 
 /// Admit explicit diagnostic policy before dispatching any native request item.
 /// The one owner spans all ordinary and component items of this invocation.
@@ -6295,6 +6311,7 @@ pub fn analyze_items_with_diagnostics(
         grant,
         output_admission,
         &|_| None,
+        None,
     )
 }
 
@@ -6307,6 +6324,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    observer: Option<NativeAnalyzeObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
@@ -6329,6 +6347,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         context,
         output_admission,
         checkpoint,
+        observer,
     )
 }
 
@@ -6342,6 +6361,7 @@ fn analyze_items_with_context(
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    mut observer: Option<NativeAnalyzeObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled =
         crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
@@ -6358,6 +6378,7 @@ fn analyze_items_with_context(
                 diagnostic,
                 output_admission,
                 checkpoint,
+                &mut observer,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -6781,6 +6802,7 @@ fn run(
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    observer: &mut Option<NativeAnalyzeObserver<'_>>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
@@ -6896,13 +6918,21 @@ fn run(
         return Ok(interrupted);
     }
     let report = match work {
-        ItemWork::Engine(work) => work(
-            cancel,
-            engine,
-            claim.as_ref(),
-            diagnostic_execution.filter(|_| diagnostic_route),
-            output_admission,
-        )?,
+        ItemWork::Engine(work) => {
+            if let Some(observe) = observer {
+                observe(NativeAnalyzeInvocation {
+                    request_index: index,
+                    backend: &backend,
+                });
+            }
+            work(
+                cancel,
+                engine,
+                claim.as_ref(),
+                diagnostic_execution.filter(|_| diagnostic_route),
+                output_admission,
+            )?
+        }
         ItemWork::Provider(work) => crate::provider::finish(
             *work,
             settled.remove(&index),

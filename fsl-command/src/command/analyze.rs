@@ -2165,8 +2165,29 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
+        self.execute_with_observer(None)
+    }
+
+    /// Execute once and observe entry into native Analyze item work.
+    ///
+    /// An invocation may return a refusal. Provider tool execution is not observed.
+    /// The callback must leave execution controls unchanged.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::execute`].
+    pub fn execute_observing_native(
+        self,
+        observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        self.execute_with_observer(Some(observe))
+    }
+
+    fn execute_with_observer(
+        self,
+        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
         let (reader, compute) = self.into_parts();
-        let result = compute.execute()?;
+        let result = compute.execute_with_observer(observer)?;
         reader
             .validate_original_recording_result(&result)
             .map_err(|error| reader.recording_result_error(error))?;
@@ -2199,7 +2220,7 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-620-AC-19", "FR-621-AC-36")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
-        let (selection, execute) = self.admitted.into_parts();
+        let (selection, execute) = self.admitted.into_observable_parts();
         let session = std::rc::Rc::new(persisted::AnalyzeSession::new());
         let registry = selection.registry();
         let value = self.inputs.limits.value;

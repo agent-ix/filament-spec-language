@@ -53,6 +53,7 @@ use super::super::{
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
     TemporalItem,
 };
+use super::admitted::ExecuteAnalyze;
 use super::package_value::{
     clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
 };
@@ -1417,7 +1418,7 @@ fn with_package_settlement<R>(
     } else {
         BTreeMap::new()
     };
-    let execute: super::admitted::ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk| {
+    let execute: ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk, observer| {
         // The identity graphs are read before any item runs: an item's
         // cancellation settles that item incomplete and must not stop the
         // write of the document that reports it.
@@ -1529,6 +1530,7 @@ fn with_package_settlement<R>(
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
+            observer,
         )
         .map_err(AnalyzeDocumentError::from)?;
         let details = records

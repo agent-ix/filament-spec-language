@@ -13,7 +13,7 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind, Mode};
 use ix_trace_rs::implements;
 
-use super::DispositionDiagnostic;
+use super::{DispositionDiagnostic, NativeAnalyzeObserver};
 use fsl_replay_base::source_provision::SourceProvision;
 
 fn route_cache_owner(limits: &super::AnalyzeLimits) -> filament_exact::StorageBudget {
@@ -763,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, _, execute| execute(),
+        |_, _, _, execute| execute(None),
     )?
 }
 
@@ -785,7 +785,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
         &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
-            dyn FnOnce() -> Result<
+            dyn FnOnce(
+                    Option<NativeAnalyzeObserver<'_>>,
+                ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
                 > + '_,
@@ -1031,7 +1033,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = Box::new(|| {
+    let execute = Box::new(|observer: Option<NativeAnalyzeObserver<'_>>| {
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
         if let Some((read, catalog)) = read.as_ref().zip(source_catalog).filter(|_| {
@@ -1073,6 +1075,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
+            observer,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);

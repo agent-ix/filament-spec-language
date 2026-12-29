@@ -166,6 +166,7 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     )
     .expect("ordinary real analyze");
     let mut visits = 0;
+    let mut invocations = Vec::new();
     let actual = command::with_analyze_execution(
         &path,
         RunLimits::default(),
@@ -189,15 +190,61 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .registry()
                 .descriptors()
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
-            execution.execute()
+            execution.execute_observing_native(&mut |invocation| {
+                invocations.push((
+                    invocation.request_index.get(),
+                    invocation.backend.as_str().to_owned(),
+                ));
+            })
         },
     )
     .expect("admit")
     .expect("execute");
     assert_eq!(visits, 1);
+    assert_eq!(
+        invocations,
+        [(0, "en-1".to_owned()), (1, "en-1".to_owned())]
+    );
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
     assert_eq!(actual.exit_code, ordinary.exit_code);
     assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("FR-620-AC-21")]
+fn admitted_analyze_cancellation_before_native_work_reports_no_invocation() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let cancel = Cancel::new();
+    let mut invocations = 0;
+    let result = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &cancel,
+        |execution| {
+            assert_eq!(execution.selection().requests().len(), 1);
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            execution.execute_observing_native(&mut |_| invocations += 1)
+        },
+    )
+    .expect("admit before cancellation")
+    .expect("settle original cancellation");
+    assert_eq!(invocations, 0);
+    assert_eq!(result.exit_code, 22);
+    let record = &result.value.as_value()["items"][0]["record"];
+    assert_eq!(record["result"], "incomplete");
+    assert_eq!(
+        record["cause"],
+        json!({"kind": "cancelled", "source": "requested"})
+    );
 }
 
 #[test]

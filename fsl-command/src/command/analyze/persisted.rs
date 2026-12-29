@@ -286,7 +286,7 @@ pub struct AnalyzeReadContext<'a> {
 
 /// The original settlement continuation and source owner; it can be consumed once.
 pub struct AnalyzeCompute<'a> {
-    execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
+    execute: fsl_analyze::analyze::document::ObserveAnalyze<'a, RunCause>,
     sources: crate::Sources,
     cancel: &'a Cancel,
     value: filament_exact::ValueLimits,
@@ -309,7 +309,7 @@ impl<'a> AnalyzeCompute<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-36")]
     pub(super) fn new(
-        execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
+        execute: fsl_analyze::analyze::document::ObserveAnalyze<'a, RunCause>,
         sources: crate::Sources,
         cancel: &'a Cancel,
         value: filament_exact::ValueLimits,
@@ -335,8 +335,15 @@ impl<'a> AnalyzeCompute<'a> {
     #[implements("FR-620-AC-18")]
     #[implements("FR-287-AC-15")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
+        self.execute_with_observer(None)
+    }
+
+    pub(super) fn execute_with_observer(
+        self,
+        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+    ) -> Result<RunResult, Box<RunError>> {
         let session = self.session.clone();
-        let (result, owner) = self.execute_owned(false)?;
+        let (result, owner) = self.execute_owned(false, observer)?;
         session.completion.set(owner).map_err(|_| {
             Box::new(RunError::new(
                 fsl_replay::Operation::Analyze,
@@ -358,7 +365,7 @@ impl<'a> AnalyzeCompute<'a> {
         let session = self.session.clone();
         let selection = self.selection.clone();
         let sources = self.sources.clone();
-        let (result, mut owner) = self.execute_owned(true)?;
+        let (result, mut owner) = self.execute_owned(true, None)?;
         if owner.document.is_none() {
             return Ok((result, owner.into_observations()));
         }
@@ -415,6 +422,7 @@ impl<'a> AnalyzeCompute<'a> {
     fn execute_owned(
         self,
         observe: bool,
+        observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
     ) -> Result<(RunResult, OriginalAnalyzeCompletion), Box<RunError>> {
         let has_recording = self
             .selection
@@ -485,7 +493,7 @@ impl<'a> AnalyzeCompute<'a> {
             } else {
                 (Vec::new(), Vec::new(), None)
             };
-        let settled = match (self.execute)() {
+        let settled = match (self.execute)(observer) {
             Ok(settled) => settled,
             Err(cause) => {
                 let mut failure =
