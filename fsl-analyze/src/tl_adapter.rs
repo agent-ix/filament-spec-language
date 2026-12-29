@@ -22,10 +22,14 @@ use fsl_replay::spine::{
     ObservedValuation, TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched,
 };
 use ix_trace_rs::implements;
+use tl_syntax::formula::discrete::{
+    AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteGraphLimits,
+    DiscreteInterval, DiscreteNode, DiscreteNodeKind, PreparedFormulaIdentity,
+    PreparedSubformulaIdentity,
+};
 use tl_syntax::{
     Formula, InfiniteClock, InfiniteFormulaDocument, InfiniteNode, InfiniteNodeKind, Interval,
-    LassoTraceDocument, Node, NodeId, NodeKind, PartialValuation, PartialValue, PropositionId,
-    SemanticProfile, TemporalFamily, TemporalInterval, TraceObservation, ValuationEntry,
+    Node, NodeId, NodeKind, PropositionId, SemanticProfile, TemporalFamily, TemporalInterval,
 };
 
 /// The trace form a lowering cross-evaluates over.
@@ -1331,6 +1335,7 @@ fn native_verdict(outcome: &fsl_replay::spine::TemporalOutcome) -> NativeVerdict
 
 /// FR-757 "Cross-evaluation": `tl-mltl`'s verdict of `formula` at every
 /// activation position of the valuation, against the native one.
+#[implements("FR-757-AC-2")]
 fn cross_evaluate(
     clause: &str,
     formula: &LoweredFormula<'_>,
@@ -1362,16 +1367,21 @@ fn cross_evaluate(
             }
             trace.push(true_at);
         }
-        let reading = Reading::of(
+        let anchors = positions
+            .activations
+            .iter()
+            .map(|(position, _)| position.index())
+            .collect::<Vec<_>>();
+        let verdicts = shared_verdicts(
             formula,
             &trace,
             positions.trace,
             lowered.atoms.len(),
             target,
+            &anchors,
         )?;
-        for (position, outcome) in &positions.activations {
+        for ((position, outcome), tl) in positions.activations.iter().zip(verdicts) {
             let at = position.index();
-            let tl = reading.verdict(at)?;
             let at = usize::try_from(at).map_err(TlLoweringError::Position)?;
             let native = native_verdict(outcome);
             if native != NativeVerdict::Holds(tl) {
@@ -1434,214 +1444,439 @@ mod tests {
     }
 }
 
-/// The identity of the proposition map a lasso trace document is over.
-const PROPOSITION_MAP: &str = "fsl-atoms";
-
-/// How `tl-mltl` reads one trace of a cross-evaluation.
-enum Reading<'a> {
-    /// A closed finite trace, under a finite-trace correspondence.
-    Finite {
-        formula: Formula<'a>,
-        trace: &'a [Vec<PropositionId>],
-        target: TlTarget,
-    },
-    /// A lasso trace, under `mltl.infinite-trace/v1`.
-    Lasso {
-        formula: &'a InfiniteFormulaDocument,
-        graph: String,
-        trace: LassoTraceDocument,
-        identity: String,
-    },
+/// Owner for complete valuations passed from FSL's checked reader into the
+/// prepared discrete execution API.
+struct CrossEvaluationHost<'a> {
+    values: &'a [Vec<bool>],
 }
 
-impl<'a> Reading<'a> {
-    /// The reading of `trace`, the true propositions at each represented
-    /// position, which `shape` splits into a lasso's prefix and loop.
-    fn of(
-        formula: &'a LoweredFormula<'a>,
-        trace: &'a [Vec<PropositionId>],
-        shape: fsl_eval::temporal::TemporalTrace,
-        atoms: usize,
-        target: TlTarget,
-    ) -> std::result::Result<Self, TlLoweringError> {
-        let (formula, prefix) = match (formula, shape) {
-            (LoweredFormula::Bounded(formula), _) => {
-                return Ok(Self::Finite {
-                    formula: *formula,
-                    trace,
-                    target,
-                });
-            }
-            (
-                LoweredFormula::Unbounded(formula),
-                fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. },
-            ) => (formula, prefix),
-            (LoweredFormula::Unbounded(_), fsl_eval::temporal::TemporalTrace::Finite { .. }) => {
-                return Err(TlLoweringError::UnboundedNeedsLasso);
-            }
-        };
-        let propositions = (0..atoms)
-            .map(|index| {
-                u32::try_from(index)
-                    .map(PropositionId)
-                    .map_err(|_| TlLoweringError::TooManyAtoms)
+impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
+    type Payload = ();
+
+    fn poll_cancel(&mut self) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        Ok(())
+    }
+
+    fn charge_work(
+        &mut self,
+        _units: u64,
+    ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        Ok(())
+    }
+
+    fn reserve_storage(
+        &mut self,
+        bytes: u64,
+    ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
+    {
+        Ok(tl_mltl::discrete::StorageReservation::new(bytes, |_| {}))
+    }
+
+    fn position_available(
+        &mut self,
+        position: u64,
+    ) -> Result<bool, tl_mltl::discrete::HostStop<Self::Payload>> {
+        Ok(usize::try_from(position)
+            .ok()
+            .is_some_and(|position| position < self.values.len()))
+    }
+
+    fn read_atom(
+        &mut self,
+        position: u64,
+        slot: AtomSlotIdentity,
+    ) -> Result<tl_mltl::discrete::AtomCell, tl_mltl::discrete::HostStop<Self::Payload>> {
+        let value = usize::try_from(position)
+            .ok()
+            .and_then(|position| self.values.get(position))
+            .and_then(|row| {
+                usize::try_from(slot.value())
+                    .ok()
+                    .and_then(|slot| row.get(slot))
             })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut observations = Vec::with_capacity(trace.len());
-        for (position, true_at) in trace.iter().enumerate() {
-            let entries = propositions
-                .iter()
-                .map(|proposition| ValuationEntry {
-                    proposition: *proposition,
-                    value: if true_at.contains(proposition) {
-                        PartialValue::True
-                    } else {
-                        PartialValue::False
-                    },
-                })
-                .collect();
-            observations.push(TraceObservation {
-                position: u32::try_from(position).map_err(|_| TlLoweringError::TraceTooLong)?,
-                valuation: PartialValuation::new(
-                    PROPOSITION_MAP.to_owned(),
-                    &propositions,
-                    entries,
-                )
-                .map_err(TlLoweringError::Valuation)?,
-            });
-        }
-        let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
-        let loop_observations = observations.split_off(prefix.min(observations.len()));
-        let trace = LassoTraceDocument::new(
-            SemanticProfile::InfiniteTraceV1,
-            InfiniteClock::EventPosition,
-            PROPOSITION_MAP.to_owned(),
-            propositions,
-            observations,
-            loop_observations,
-        )
-        .map_err(TlLoweringError::LassoTrace)?;
-        Ok(Self::Lasso {
-            graph: formula
-                .content_identity()
-                .map_err(TlLoweringError::ContentIdentity)?,
-            identity: trace
-                .content_identity()
-                .map_err(TlLoweringError::ContentIdentity)?,
-            formula,
-            trace,
-        })
-    }
-
-    /// `tl-mltl`'s verdict of the formula at position `at`.
-    fn verdict(&self, at: u64) -> std::result::Result<bool, TlLoweringError> {
-        match self {
-            Self::Finite {
-                formula,
-                trace,
-                target,
-            } => tl_verdict(*formula, trace, at, *target),
-            Self::Lasso {
-                formula,
-                graph,
-                trace,
-                identity,
-            } => {
-                let result = tl_mltl::infinite::evaluate_lasso(&tl_mltl::infinite::LassoRequest {
-                    formula,
-                    trace,
-                    fairness: None,
-                    evidence_closure: tl_mltl::infinite::EvidenceClosure::Closed,
-                    graph_id: graph,
-                    trace_id: identity,
-                    selected_position: at,
-                    limit: tl_mltl::infinite::EvaluationLimit::default(),
-                })
-                .map_err(TlLoweringError::Lasso)?;
-                match result.disposition {
-                    tl_mltl::infinite::Disposition::Proved => Ok(true),
-                    tl_mltl::infinite::Disposition::Refuted => Ok(false),
-                    other => Err(TlLoweringError::LassoDisposition(other)),
-                }
-            }
-        }
+            .copied()
+            .ok_or(tl_mltl::discrete::HostStop::ReadFailure(()))?;
+        Ok(tl_mltl::discrete::AtomCell::Known(value))
     }
 }
 
-/// `tl-mltl`'s verdict of `formula` at `at` over the closed finite `trace`.
-fn tl_verdict(
-    formula: Formula<'_>,
-    trace: &[Vec<PropositionId>],
-    at: u64,
+fn shared_interval(interval: Interval) -> DiscreteInterval {
+    DiscreteInterval {
+        start: u64::from(interval.start()),
+        end: Some(u64::from(interval.end())),
+    }
+}
+
+fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
+    use DiscreteNodeKind as D;
+    match kind {
+        NodeKind::False => D::False,
+        NodeKind::True => D::True,
+        NodeKind::Proposition { proposition } => D::Atom {
+            slot: u64::from(proposition.0),
+        },
+        NodeKind::Not { operand } => D::Not {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::And { left, right } => D::And {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Or { left, right } => D::Or {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Implies { left, right } => D::Implies {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Equivalent { left, right } => D::Equivalent {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Future { interval, operand } => D::Future {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Globally { interval, operand } => D::Globally {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Until {
+            interval,
+            left,
+            right,
+        } => D::Until {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Release {
+            interval,
+            left,
+            right,
+        } => D::Release {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Once { interval, operand } => D::Once {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Historically { interval, operand } => D::Historically {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::StrongPrevious { operand } => D::StrongPrevious {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Since {
+            interval,
+            left,
+            right,
+        } => D::Since {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Triggered {
+            interval,
+            left,
+            right,
+        } => D::Triggered {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+    }
+}
+
+/// Evaluates all activated positions through one prepared plan and binding.
+fn shared_verdicts(
+    formula: &LoweredFormula<'_>,
+    values: &[Vec<PropositionId>],
+    shape: fsl_eval::temporal::TemporalTrace,
+    atoms: usize,
     target: TlTarget,
-) -> std::result::Result<bool, TlLoweringError> {
-    let truth = |verdict: tl_mltl::TruthValue| match verdict {
-        tl_mltl::TruthValue::True => Ok(true),
-        tl_mltl::TruthValue::False => Ok(false),
-        tl_mltl::TruthValue::Pending => Err(TlLoweringError::Pending),
+    anchors: &[u64],
+) -> std::result::Result<Vec<bool>, TlLoweringError> {
+    use tl_mltl::discrete::{
+        AdvanceInput, DiscreteEvaluationLimits, DiscreteEvaluationPossibilities as P,
+        ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
+        PreparationLimits, PreparedPlan,
     };
-    match target {
-        TlTarget::ClosedTrace => truth(
-            tl_mltl::evaluate_closed_at(
-                formula,
-                "fsl",
-                trace,
-                "fsl",
-                at,
-                tl_mltl::EvaluationLimits::default(),
-            )
-            .map_err(TlLoweringError::Evaluation)?
-            .verdict,
-        ),
-        TlTarget::OnlinePrefix => truth(
-            tl_mltl::evaluate_prefix_at(
-                formula,
-                "fsl",
-                trace,
-                "fsl",
-                true,
-                at,
-                tl_mltl::EvaluationLimits::default(),
-            )
-            .map_err(TlLoweringError::Evaluation)?
-            .verdict,
-        ),
-        TlTarget::OriginCompleteHistory => {
-            let through = u64::try_from(trace.len().saturating_sub(1))
-                .map_err(|_| TlLoweringError::TraceTooLong)?;
-            let observations = trace
-                .iter()
-                .enumerate()
-                .map(|(position, true_at)| {
-                    u64::try_from(position)
-                        .map(|position| {
-                            tl_mltl::PositionObservation::new(position, true_at.clone(), None)
-                        })
-                        .map_err(|_| TlLoweringError::TraceTooLong)
+    let owned_values = values
+        .iter()
+        .map(|row| {
+            (0..atoms)
+                .map(|atom| {
+                    u32::try_from(atom)
+                        .ok()
+                        .is_some_and(|atom| row.contains(&PropositionId(atom)))
                 })
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let history = tl_mltl::PositionHistoryDocument::new(
-                "fsl",
-                1,
-                0,
-                through,
-                Some(tl_mltl::ClockBinding::EventPosition),
-                observations,
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut host = CrossEvaluationHost {
+        values: &owned_values,
+    };
+    // The values live through preparation and all execution below.
+    let graph_nodes = match formula {
+        LoweredFormula::Bounded(formula) => formula
+            .nodes()
+            .iter()
+            .map(|node| discrete_kind(node.kind))
+            .collect::<Vec<_>>(),
+        LoweredFormula::Unbounded(formula) => formula
+            .nodes()
+            .iter()
+            .map(|node| {
+                use InfiniteNodeKind as I;
+                match node.kind {
+                    I::False => DiscreteNodeKind::False,
+                    I::True => DiscreteNodeKind::True,
+                    I::Proposition { proposition } => DiscreteNodeKind::Atom {
+                        slot: u64::from(proposition.0),
+                    },
+                    I::Not { operand } => DiscreteNodeKind::Not {
+                        operand: u64::from(operand.0),
+                    },
+                    I::And { left, right } => DiscreteNodeKind::And {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Or { left, right } => DiscreteNodeKind::Or {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Implies { left, right } => DiscreteNodeKind::Implies {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Equivalent { left, right } => DiscreteNodeKind::Equivalent {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Future { interval, operand } => DiscreteNodeKind::Future {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Globally { interval, operand } => DiscreteNodeKind::Globally {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Until {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Until {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Release {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Release {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Once { interval, operand } => DiscreteNodeKind::Once {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Historically { interval, operand } => DiscreteNodeKind::Historically {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::StrongPrevious { operand } => DiscreteNodeKind::StrongPrevious {
+                        operand: u64::from(operand.0),
+                    },
+                    I::Since {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Since {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Triggered {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Triggered {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                }
+            })
+            .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?,
+    };
+    let profile = match target {
+        TlTarget::ClosedTrace => SemanticProfile::ClosedTraceV1,
+        TlTarget::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
+        TlTarget::OriginCompleteHistory => SemanticProfile::OriginCompleteHistoryV1,
+        TlTarget::InfiniteTrace => SemanticProfile::InfiniteTraceV1,
+    };
+    let slots = (0..atoms)
+        .map(|index| {
+            u32::try_from(index)
+                .map(|index| {
+                    DiscreteAtomSlot::from_proposition(
+                        AtomSlotIdentity::new(index.into()),
+                        PropositionId(index),
+                    )
+                })
+                .map_err(|_| TlLoweringError::TooManyAtoms)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let nodes = graph_nodes
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let occurrence = u64::try_from(index).map_err(|_| TlLoweringError::FormulaTooLarge)?;
+            Ok(DiscreteNode {
+                occurrence_index: occurrence,
+                subformula: PreparedSubformulaIdentity::new(occurrence),
+                kind,
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?;
+    let root = match formula {
+        LoweredFormula::Bounded(formula) => u64::from(formula.root().0),
+        LoweredFormula::Unbounded(formula) => u64::from(formula.root().0),
+    };
+    let last =
+        u64::try_from(values.len().saturating_sub(1)).map_err(|_| TlLoweringError::TraceTooLong)?;
+    let graph = DiscreteGraphInput {
+        edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
+        profile: profile.as_str(),
+        extent: DiscreteExtent::Closed { last },
+        root,
+        prepared_formula: PreparedFormulaIdentity::new(1),
+        nodes: &nodes,
+        atom_slots: &slots,
+    };
+    let plan = PreparedPlan::prepare(
+        graph,
+        ExecutionRegistryIdentity::new(1),
+        PreparationLimits {
+            graph: DiscreteGraphLimits {
+                max_nodes: u64::MAX,
+                max_atom_slots: u64::MAX,
+                max_work: u64::MAX,
+            },
+            max_work: u64::MAX,
+            max_plan_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete plan: {error:?}")))?;
+    let property = plan.property();
+    let stream = ExecutionStream {
+        extent: DiscreteExtent::Closed { last },
+        origin: 0,
+        cutoff: None,
+        active: true,
+    };
+    let mut state = tl_mltl::discrete::ExecutionState::new(
+        property,
+        ExecutionBindingIdentity::new(1),
+        stream,
+        ExecutionLimits {
+            max_carried_positions: last.saturating_add(1),
+            max_storage_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete state: {error:?}")))?;
+    for (cursor, _) in values.iter().enumerate() {
+        let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
+        state
+            .advance(
+                property,
+                AdvanceInput {
+                    cursor: position,
+                    position,
+                    progressed: true,
+                    counted_edge: true,
+                    active: true,
+                    #[cfg(feature = "infinite-trace")]
+                    closes_loop: false,
+                    #[cfg(feature = "infinite-trace")]
+                    loop_start: None,
+                },
+                &mut host,
             )
-            .map_err(TlLoweringError::History)?;
-            Ok(tl_mltl::evaluate_past(
-                formula,
-                "fsl",
-                &history,
-                at,
-                "fsl",
-                1,
-                tl_mltl::PastEvaluationRelationInput::Original,
-                tl_mltl::PastEvaluationLimits::default(),
+            .map_err(|error| {
+                TlLoweringError::PackageInvariant(format!("discrete advance: {error:?}"))
+            })?;
+    }
+    if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
+        let loop_start = u64::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
+        let cursor = last.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?;
+        state
+            .advance(
+                property,
+                AdvanceInput {
+                    cursor,
+                    position: loop_start,
+                    progressed: true,
+                    counted_edge: false,
+                    active: true,
+                    #[cfg(feature = "infinite-trace")]
+                    closes_loop: true,
+                    #[cfg(feature = "infinite-trace")]
+                    loop_start: Some(loop_start),
+                },
+                &mut host,
             )
-            .map_err(TlLoweringError::Past)?
-            .verdict)
-        }
-        TlTarget::InfiniteTrace => Err(TlLoweringError::InfiniteNeedsLasso),
+            .map_err(|error| {
+                TlLoweringError::PackageInvariant(format!("discrete loop close: {error:?}"))
+            })?;
+    }
+    let batch = tl_mltl::discrete::evaluate_all(
+        property,
+        &state,
+        anchors,
+        tl_mltl::discrete::DistanceMode::Position,
+        DiscreteEvaluationLimits {
+            max_diagnostic_polls: u64::MAX,
+            max_work: u64::MAX,
+            max_completions: u64::MAX,
+            max_scratch_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| {
+        TlLoweringError::PackageInvariant(format!("discrete evaluation: {error:?}"))
+    })?;
+    if batch.stopped_at.is_some() || batch.completed.len() != anchors.len() {
+        return Err(TlLoweringError::PackageInvariant(
+            "discrete batch did not complete all anchors".to_owned(),
+        ));
+    }
+    batch
+        .completed
+        .into_iter()
+        .map(|result| match result.possibilities {
+            P::True => Ok(true),
+            P::False => Ok(false),
+            _ => Err(TlLoweringError::Pending),
+        })
+        .collect()
+}
+
+fn infinite_interval(
+    interval: TemporalInterval,
+) -> std::result::Result<DiscreteInterval, TlLoweringError> {
+    match interval {
+        TemporalInterval::Closed(interval) => Ok(shared_interval(interval)),
+        TemporalInterval::Unbounded(_) => Err(TlLoweringError::StepInterval),
     }
 }
