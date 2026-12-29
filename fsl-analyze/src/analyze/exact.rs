@@ -39,6 +39,9 @@ mod proof_mdp;
 mod region_walk;
 mod reset_long_run;
 mod reward_admission;
+mod stationary;
+#[cfg(feature = "test-support")]
+pub use stationary::StationaryCounts;
 mod subject_shape;
 mod subsystem;
 mod undefined;
@@ -477,6 +480,15 @@ pub fn exact_probabilistic_item<'a>(
     request: ProductRequest<'a>,
     value: ValueLimits,
 ) -> AnalyzeItem<'a> {
+    routed_exact_item(index, request, value, en5::ExactRoute::Product)
+}
+
+pub(super) fn routed_exact_item<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    value: ValueLimits,
+    route: en5::ExactRoute,
+) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_observed_work(
         index,
         Capability::ProbabilisticSatisfaction,
@@ -485,7 +497,7 @@ pub fn exact_probabilistic_item<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
             Ok(run_accounted(
-                index, request, cancel, value, None, None, None, phases,
+                route, index, request, cancel, value, None, None, None, phases,
             ))
         },
     )
@@ -513,6 +525,7 @@ pub fn settle_exact_engine_report(
         Capability::ProbabilisticSatisfaction,
         engine,
         run_accounted(
+            en5::ExactRoute::Product,
             RequestIndex::new(0),
             request,
             cancel,
@@ -545,6 +558,7 @@ pub fn exact_probabilistic_item_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
+                en5::ExactRoute::Product,
                 index,
                 request,
                 cancel,
@@ -576,6 +590,7 @@ pub fn exact_probabilistic_item_chain_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
+                en5::ExactRoute::Product,
                 index,
                 request,
                 cancel,
@@ -3443,12 +3458,14 @@ fn stop_issue(
 
 #[implements("FR-621-AC-37")]
 pub(super) fn run_package_exact(
+    route: en5::ExactRoute,
     index: RequestIndex,
     request: ProductRequest<'_>,
     cancel: &Cancel,
     value: ValueLimits,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
-    run_accounted(index, request, cancel, value, None, None, None, None)
+    run_accounted(route, index, request, cancel, value, None, None, None, phases)
 }
 
 /// The item root of an exact item: it owns the route's execution context and
@@ -3456,6 +3473,7 @@ pub(super) fn run_package_exact(
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run_accounted(
+    route: en5::ExactRoute,
     index: RequestIndex,
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -3473,6 +3491,7 @@ fn run_accounted(
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
     let report = run(
+        route,
         request,
         cancel,
         &exec,
@@ -3535,6 +3554,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run<'item>(
+    route: en5::ExactRoute,
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
     exec: &'item ItemExec<'item>,
@@ -3565,6 +3585,33 @@ fn run<'item>(
         Ok(region) => region,
         Err(report) => return instancing_stop(&request, exec).unwrap_or(*report),
     };
+    if route == en5::ExactRoute::StationarySurvival {
+        #[cfg(feature = "test-support")]
+        StationaryCounts::observe(|counts| counts.attempted += 1);
+        if let Some(report) = instancing_stop(&request, exec) {
+            return report;
+        }
+        if region.is_some()
+            || !is_origin_bounded_always_formula(request.claim)
+            || temporal_profile_of(request.claim).ok()
+                != Some(
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
+                )
+            || !matches!(request.claim.scheduler(), ProbScheduler::Workload(_))
+        {
+            return stationary::unsupported(request.claim);
+        }
+        return run_product(
+            route,
+            request,
+            cancel,
+            exec,
+            tamper,
+            tamper_witness,
+            accounting,
+            phases,
+        );
+    }
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
     if request.claim.activation().is_each() {
@@ -3736,6 +3783,7 @@ fn run<'item>(
         return long_run::run(request, cancel, exec, tamper, tamper_witness, accounting);
     }
     run_product(
+        route,
         request,
         cancel,
         exec,
@@ -3769,6 +3817,7 @@ fn run<'item>(
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run_product<'a>(
+    route: en5::ExactRoute,
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
     exec: &'a ItemExec<'a>,
@@ -3807,11 +3856,22 @@ fn run_product<'a>(
     });
     let through_answer = super::AnalyzePhase::ExactThroughAnswer.begin(phases);
     let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
+    if route == en5::ExactRoute::StationarySurvival && stationary::can_summarize(&cx) {
+        return stationary::run(
+            &cx,
+            request,
+            candidate_budget.as_mut(),
+            exec,
+            accounting,
+            construction,
+            through_answer,
+        );
+    }
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
-    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting) {
+    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting, route) {
         Ok(built) => built,
         Err(report) => return *report,
     };
@@ -3854,6 +3914,10 @@ fn run_product<'a>(
         Err(report) => return *report,
     };
     drop(through_answer);
+    if route == en5::ExactRoute::StationarySurvival {
+        // Ordered execution may establish a first denial, never a compact proof.
+        return stationary::unsupported(cx.claim);
+    }
     let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,
@@ -4247,6 +4311,7 @@ fn resolve_build(
     built: (ProbBuild, Option<PropertyMonitor>),
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
+    route: en5::ExactRoute,
 ) -> Step<Built> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -4281,7 +4346,7 @@ fn resolve_build(
                     }
                 )
             {
-                if is_origin_bounded_always_formula(claim) {
+                if route == en5::ExactRoute::Product && is_origin_bounded_always_formula(claim) {
                     if let Some(report) = try_early_bounded_always_refutation(
                         EarlyBoundedRefutation {
                             simulation,
@@ -8742,6 +8807,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
+                en5::ExactRoute::Product,
                 index,
                 request,
                 cancel,

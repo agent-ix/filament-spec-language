@@ -274,6 +274,11 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         ) {
             return refused.with_settlement_kind(kind);
         }
+        if kind == Capability::ProbabilisticSatisfaction {
+            if let Some(refused) = super::exact_route_refusal(index, name, selection, registry) {
+                return refused.with_settlement_kind(kind);
+            }
+        }
     }
     let route = RouteState {
         package,

@@ -621,6 +621,192 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
 }
 
 #[test]
+#[trace("FR-741-AC-11")]
+fn exact_probability_route_is_required_and_versioned_per_item() {
+    use fsl_analyze::exact_probabilistic::{
+        product_construction_counts, reset_product_construction_counts,
+    };
+    use fsl_command::command::{self, CommandLimits};
+    let (case, path) = finite_probability_case();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let original = request["request"]["items"][0].clone();
+    let select = |route: &str| {
+        let mut item = original.clone();
+        item["backend"] = json!("en-5");
+        item["options"] = json!({"exact_probability_route": route});
+        item
+    };
+    request["request"]["items"] = json!([
+        original.clone(),
+        select("product/v1"),
+        select("stationary-survival/v2"),
+        select("stationary-survival/v1")
+    ]);
+    let path = case.json("routes.json", &request);
+    reset_product_construction_counts();
+    let outcome = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("route selection is item-local");
+    let result = outcome.value.as_value();
+    assert_eq!(
+        results(result),
+        ["proved", "proved", "invalid-request", "unsupported"]
+    );
+    for index in [0, 1] {
+        assert!(initial_exact_value_is(
+            &result["items"][index],
+            "391",
+            "400"
+        ));
+    }
+    for index in [2, 3] {
+        assert_no_exact_publication(&result["items"][index]);
+    }
+    assert_eq!(product_construction_counts().bounded_passes, 2);
+}
+
+fn assert_no_exact_publication(item: &Value) {
+    assert!(item.get("certificate").is_none());
+    assert!(item["record"].get("certificate").is_none());
+    assert!(item["record"]["basis"].get("entries").is_none());
+}
+
+fn run_stationary_case(
+    path: &std::path::Path,
+) -> (
+    fsl_command::command::RunResult,
+    fsl_analyze::analyze::StationaryCounts,
+    fsl_analyze::exact_probabilistic::ProductConstructionCounts,
+) {
+    use fsl_analyze::analyze::StationaryCounts;
+    use fsl_analyze::exact_probabilistic::{
+        product_construction_counts, reset_product_construction_counts,
+    };
+    use fsl_command::command::{self, CommandLimits};
+    reset_product_construction_counts();
+    StationaryCounts::take();
+    let outcome = command::analyze_with_providers_and_limits(
+        path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("run the exact probability request");
+    (
+        outcome,
+        StationaryCounts::take(),
+        product_construction_counts(),
+    )
+}
+
+#[test]
+#[trace("FR-741-AC-14")]
+fn exact_probability_stationary_rejects_a_changed_draw_distribution() {
+    let (case, path) = no_fault_probability_case(10);
+    let original = std::fs::read_to_string(case.path("workflow.fsl")).expect("source");
+    let changed = original.replace(
+        "random Msg::send_b(lost) ~ { true: 1, false: 9999999 };",
+        "random Msg::send_b(lost) ~ { true: 2, false: 9999998 };",
+    );
+    assert_ne!(original, changed);
+    case.write("workflow.fsl", changed.as_bytes());
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("request")).expect("native JSON");
+    let item = &mut request["request"]["items"][0];
+    item["backend"] = json!("en-5");
+    item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
+    let path = case.json("unequal.json", &request);
+    let (outcome, counts, source) = run_stationary_case(&path);
+    assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
+    assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
+    assert_eq!(
+        (counts.attempted, counts.eligible, counts.unsupported),
+        (1, 1, 1)
+    );
+    assert_eq!((counts.admitted, counts.answers, counts.ordered), (0, 0, 0));
+    assert_eq!((source.stationary_layers, source.builds), (1, 0));
+}
+
+#[test]
+#[trace("FR-741-AC-13")]
+fn exact_probability_stationary_preserves_first_transition_denial() {
+    let (case, path) = no_fault_probability_case(10);
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("request")).expect("native JSON");
+    let mut reference = None;
+    for route in ["product/v1", "stationary-survival/v1"] {
+        let item = &mut request["request"]["items"][0];
+        item["backend"] = json!("en-5");
+        item["options"] = json!({"exact_probability_route":route});
+        item["probabilistic"]["limits"] = json!({"max_transitions": 3});
+        let path = case.json("limited.json", &request);
+        let (outcome, counts, source) = run_stationary_case(&path);
+        let result = outcome.value.as_value();
+        assert_eq!(results(result), ["incomplete"]);
+        let item = &result["items"][0];
+        assert_no_exact_publication(item);
+        assert_eq!((source.stationary_layers, source.builds), (0, 1));
+        if let Some(expected) = reference.as_ref() {
+            assert_eq!(&item["record"], expected);
+            assert_eq!((counts.ordered, counts.admitted, counts.answers), (1, 0, 0));
+        } else {
+            reference = Some(item["record"].clone());
+        }
+    }
+}
+
+#[test]
+#[trace("FR-741-AC-12")]
+fn exact_probability_stationary_uses_one_source_layer() {
+    for (horizon, products) in [(0, 0), (1, 0), (10, 8), (1000, 28)] {
+        let (case, path) = no_fault_probability_case(horizon);
+        let mut request: Value =
+            serde_json::from_slice(&std::fs::read(path).expect("request")).expect("native JSON");
+        let item = &mut request["request"]["items"][0];
+        item["backend"] = json!("en-5");
+        item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
+        let path = case.json("stationary.json", &request);
+        let (outcome, counts, source) = run_stationary_case(&path);
+        assert_eq!(
+            (counts.attempted, counts.ordered, counts.answers),
+            (1, 0, 1),
+            "{:?}",
+            outcome.value.as_value()
+        );
+        assert_eq!(counts.distributions, if horizon == 0 { 0 } else { 2 });
+        assert_eq!(
+            (counts.eligible, counts.admitted, counts.unsupported),
+            (1, 1, 1)
+        );
+        assert_eq!(counts.logical_steps, horizon);
+        assert_eq!(counts.integer_products, products);
+        assert_eq!((source.stationary_layers, source.builds), (1, 0));
+        assert_eq!(source.relations, horizon.min(2) as usize);
+        assert_eq!(
+            (
+                source.bounded_passes,
+                source.prefix_rows,
+                source.interval_retries
+            ),
+            (0, 0, 0)
+        );
+        // An exact producer number cannot settle without the independent profile.
+        assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
+        assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
+    }
+}
+
+#[test]
 #[trace("TC-638", "FR-203-AC-42")]
 fn exact_probability_deliver_scheduler_extrema_match_the_field() {
     let (_case, path) = deliver_scheduler_bounds_case();

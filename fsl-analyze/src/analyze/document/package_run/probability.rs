@@ -94,6 +94,26 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(original)),
             ),
         };
+        if kind == Capability::ProbabilisticSatisfaction {
+            if let Some(options) = selection.options.as_ref().filter(|options| {
+                options.contains_key(crate::exact_probabilistic::manifest::EXACT_ROUTE)
+            }) {
+                let named = selection.backend.as_deref().map(BackendId::new);
+                if let Some(refused) = unknown_option(
+                    index,
+                    Some(name),
+                    self.registry,
+                    named.as_ref(),
+                    options,
+                    selection.prove_pointer_index,
+                )
+                .or_else(|| {
+                    super::super::exact_route_refusal(index, name, selection, self.registry)
+                }) {
+                    return Ok(Resolution::Settled(refused));
+                }
+            }
+        }
         if probability.evidence == EvidenceKind::Statistical {
             input
                 .probability_claim_policy(&occurrence, self.exec.bounds(), self.exec.builder())
@@ -200,38 +220,52 @@ pub(super) fn item<'a: 'e, 'e>(
             Some(filament_checked::model::capability::DeclarationFamily::Probabilistic),
         );
     };
+    use crate::exact_probabilistic::manifest::{ExactRoute, EXACT_ROUTE};
+    let Some(route) = ExactRoute::read(
+        item.options
+            .backend_options
+            .get(EXACT_ROUTE)
+            .map(String::as_str),
+    ) else {
+        return super::AnalyzeItem::unadapted(
+            item.request_index,
+            item.kind,
+            Some(filament_checked::model::capability::DeclarationFamily::Probabilistic),
+        );
+    };
     let binding = binding.clone();
     let limits = *limits;
     let occurrence = item.claim.clone();
     let index = item.request_index;
     let bounds = exec.bounds();
     let storage = exec.builder();
-    super::AnalyzeItem::new(
+    super::AnalyzeItem::new_with_observed_work(
         item.request_index,
         Capability::ProbabilisticSatisfaction,
         Some(filament_checked::model::capability::DeclarationFamily::Probabilistic),
         fsl_route::Mode::Unbounded,
         crate::exact_probabilistic::manifest::BACKEND_ID,
-        move |cancel| {
+        move |cancel, _, _, _, _, phases| {
             let model = input.input();
             // Borrow the original claim and the checker facts prepared beside
             // it, without repeating the admitted-form projection.
             let claim = match input.prepared_probability_claim(&occurrence, bounds, storage) {
                 Ok(claim) => claim,
                 Err(original) => {
-                    return super::super::super::EngineReport::Refused(
+                    return Ok(super::super::super::EngineReport::Refused(
                         super::super::super::items::preparation_refusal(&original),
-                    )
+                    ))
                 }
             };
             let Some(claim) = claim else {
-                return super::super::super::EngineReport::Refused(
+                return Ok(super::super::super::EngineReport::Refused(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
-                );
+                ));
             };
             let simulation =
                 super::super::super::request::probability_simulation(&model, &binding, &limits);
-            super::super::super::exact::run_package_exact(
+            Ok(super::super::super::exact::run_package_exact(
+                route,
                 index,
                 crate::exact_probabilistic::ProductRequest {
                     subject: fsl_eval::model_subject::ModelSubject {
@@ -243,7 +277,8 @@ pub(super) fn item<'a: 'e, 'e>(
                 },
                 cancel,
                 limits.value,
-            )
+                phases,
+            ))
         },
     )
 }

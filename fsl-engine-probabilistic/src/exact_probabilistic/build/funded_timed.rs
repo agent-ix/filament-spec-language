@@ -15,7 +15,11 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     #[cfg(feature = "test-support")]
     super::super::PRODUCT_CONSTRUCTION.with(|counts| {
         let mut next = counts.get();
-        next.builds += 1;
+        if key_policy.is_some_and(|policy| policy.stationary.is_some()) {
+            next.stationary_layers += 1;
+        } else {
+            next.builds += 1;
+        }
         counts.set(next);
     });
     let ProductRequest {

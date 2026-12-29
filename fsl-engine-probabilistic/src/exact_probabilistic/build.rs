@@ -147,6 +147,8 @@ test_support_public!(
 
 struct KeyPolicy {
     identity: IdentityLimits,
+    /// Only the stationary entry requests a single closed source layer.
+    stationary: Option<std::cell::Cell<bool>>,
 }
 
 /// Retain the semantic monitor while every key is built under the item's
@@ -159,8 +161,65 @@ pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
-    let policy = KeyPolicy { identity };
+    let policy = KeyPolicy {
+        identity,
+        stationary: None,
+    };
     build_configured(request, item, cancel, Some(&policy), None, operations)
+}
+
+/// A stationary candidate never exposes the one-layer graph as a solved product.
+#[doc(hidden)]
+pub enum StationaryBuild {
+    /// Closed healthy and fault successors in the source's original order.
+    Layer {
+        root: ProbKey,
+        fault: Option<(ProbStateId, ProbKey)>,
+        edges: Vec<ProbEdge>,
+    },
+    /// An actual first undefined reading still needs native witness replay.
+    Undefined(UndefinedPath, Option<Monitor<PropertyAutomaton>>),
+    /// The relation does not establish a stationary survival process.
+    Unsupported,
+}
+
+/// Explore only the source layer needed for a stationary survival proof.
+///
+/// # Errors
+/// Preserve key, cancellation, visit and expansion stops from the first pass.
+#[doc(hidden)]
+pub fn build_stationary_layer<'i, N: ProbabilityOperations>(
+    request: ProductRequest<'_>,
+    identity: IdentityLimits,
+    item: &'i ItemExec<'i>,
+    cancel: &Cancel,
+    operations: N,
+) -> Result<StationaryBuild, BudgetedProductError> {
+    let policy = KeyPolicy {
+        identity,
+        stationary: Some(std::cell::Cell::new(false)),
+    };
+    let (built, monitor) =
+        build_configured(request, item, cancel, Some(&policy), None, operations)?;
+    Ok(match built {
+        ProbBuild::Undefined(path) => StationaryBuild::Undefined(path, monitor),
+        ProbBuild::Built(product) if policy.stationary.is_some_and(|proved| proved.get()) => {
+            let mut states = product.states.into_iter();
+            let Some(root) = states.next() else {
+                return Ok(StationaryBuild::Unsupported);
+            };
+            let fault = states
+                .enumerate()
+                .find(|(_, state)| state.model != root.model)
+                .map(|(offset, state)| (ProbStateId(offset + 1), state));
+            StationaryBuild::Layer {
+                root,
+                fault,
+                edges: product.edges,
+            }
+        }
+        _ => StationaryBuild::Unsupported,
+    })
 }
 
 /// Exercise the production budgeted builder without changing public requests.
@@ -905,12 +964,89 @@ impl Builder<'_, '_, '_, '_> {
                 starts.push((at, self.bindings[binding].0.clone(), ProbStateId(id)));
             }
         }
+        if let Some(proved) = self
+            .key_policy
+            .and_then(|policy| policy.stationary.as_ref())
+        {
+            let closed = starts.len() == 1 && self.stationary_layer()?;
+            proved.set(closed);
+            return Ok(starts);
+        }
         while let Some(at) = self.queue.pop_front() {
             self.poll()?;
             self.expand(at)?;
         }
         self.sweep()?;
         Ok(starts)
+    }
+
+    // The caller has checked the [0,n] always shape. Model equality includes
+    // the whole state, not a projection onto the observed Boolean.
+    fn stationary_layer(&mut self) -> Step<bool> {
+        let (Some(horizon), Some(workload), Some(policy)) =
+            (self.event_horizon, self.workload, self.key_policy)
+        else {
+            return Ok(false);
+        };
+        if self.nodes[0].truths.as_slice() != [true] {
+            return Ok(false);
+        }
+        if horizon == 0 {
+            return Ok(self.is_decided(0));
+        }
+        if self.is_decided(0) {
+            return Ok(false);
+        }
+        self.expand(0)?;
+        if self.partial || self.nodes.len() != 3 || self.nodes.edge_count() != 4 {
+            return Ok(false);
+        }
+        let mut fault = None;
+        for at in 1..self.nodes.len() {
+            let node = &self.nodes[at];
+            if node.key.model == self.nodes[0].key.model {
+                if node.truths.as_slice() != [true] {
+                    return Ok(false);
+                }
+            } else if node.truths.as_slice() != [false]
+                || !matches!(
+                    node.key.monitor,
+                    Some(MonitorState::Formula(FormulaState::Decided(
+                        super::MonitorVerdict::Reject
+                    )))
+                )
+                || fault.replace(at).is_some()
+            {
+                return Ok(false);
+            }
+        }
+        let Some(at) = fault else { return Ok(false) };
+        if horizon == 1 {
+            // The finite request has no contract reads after its endpoint.
+            return Ok(true);
+        }
+        self.poll()?;
+        let state = &self.nodes[at].model;
+        super::observe_relation_construction();
+        let result = self
+            .system
+            .weighted_steps_with_budget(state, workload, policy.identity, &mut self.item.ctx_mut())
+            .map_err(Self::expansion_error)?;
+        self.poll()?;
+        match result {
+            Ok(steps) => {
+                let [stutter] = steps.as_slice() else {
+                    return Ok(false);
+                };
+                Ok(stutter.identity.is_none()
+                    && self.key_bytes(&stutter.post)? == self.nodes[at].key.model
+                    && stutter.probability == *self.item.one()?)
+            }
+            Err(Unsteppable::UndecidedSuccessor(undecided)) => {
+                Err(self.undecided_successor(at, undecided))
+            }
+            Err(Unsteppable::NotMarkov(_)) => Ok(false),
+        }
     }
 
     fn finish(

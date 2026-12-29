@@ -159,8 +159,10 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProductConstructionCounts {
-    /// Invocations of the configured product builder.
+    /// Invocations of the configured full product builder.
     pub builds: usize,
+    /// Invocations restricted to a stationary source layer.
+    pub stationary_layers: usize,
     /// Undefined witnesses retained during that same traversal.
     pub retained_undefined: usize,
     /// Successor relation construction calls.
@@ -267,6 +269,7 @@ pub use build::BudgetedProductError;
 pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
+    build_stationary_layer, StationaryBuild,
 };
 #[cfg(feature = "test-support")]
 pub use build::{

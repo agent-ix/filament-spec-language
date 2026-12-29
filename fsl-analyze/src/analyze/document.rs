@@ -1741,6 +1741,49 @@ fn resolve_probabilistic_input(
         .map_err(|()| invalid_value(index, name, "probabilistic"))
 }
 
+#[implements("FR-741-AC-11")]
+fn exact_route_refusal(
+    index: RequestIndex,
+    name: &str,
+    selection: &ItemSelection,
+    registry: &Registry,
+) -> Option<ResolvedItem> {
+    use crate::exact_probabilistic::manifest::{ExactRoute, BACKEND_ID, EXACT_ROUTE};
+    let requested = selection.options.as_ref()?.get(EXACT_ROUTE)?;
+    if let Some(backend) = selection.backend.as_deref() {
+        if backend != BACKEND_ID {
+            // An external provider owns its own option vocabulary.
+            return None;
+        }
+        let descriptor = registry.descriptor(&BackendId::new(backend))?;
+        if descriptor.origin() == fsl_route::ProviderOrigin::Linked
+            && ExactRoute::read(Some(requested)).is_some()
+            && selection
+                .probabilistic_input
+                .as_ref()
+                .and_then(|input| input.selection.as_ref().ok())
+                .and_then(|input| input.evidence.as_deref())
+                == Some("exact")
+        {
+            return None;
+        }
+    }
+    let mut detail = Map::new();
+    detail.insert(
+        "member".to_owned(),
+        json!("options.exact_probability_route"),
+    );
+    Some(ResolvedItem::Settled {
+        claim_name: Some(name.to_owned()),
+        scoped: false,
+        record: Box::new(TerminalRecord::disposition_invalid_request(
+            index,
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            detail,
+        )),
+    })
+}
+
 fn resolve_probabilistic_selection(
     index: RequestIndex,
     name: &str,

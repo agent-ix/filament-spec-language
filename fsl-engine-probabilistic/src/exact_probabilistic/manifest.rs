@@ -21,6 +21,35 @@ use fsl_semantics::check::capability_wire;
 /// EN-5's backend identity, the identity its terminal records name.
 pub const BACKEND_ID: &str = "en-5";
 
+/// Per-item, closed EN-5 route selection (FR-741).
+pub const EXACT_ROUTE: &str = "exact_probability_route";
+/// Existing explicit product route.
+pub const PRODUCT: &str = "product/v1";
+/// Require a checked stationary bounded-survival quotient.
+pub const STATIONARY_SURVIVAL: &str = "stationary-survival/v1";
+
+/// The linked engine never guesses a required route from the model.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExactRoute {
+    /// Ordinary explicit product.
+    #[default]
+    Product,
+    /// Required stationary survival proof.
+    StationarySurvival,
+}
+
+impl ExactRoute {
+    /// Reject unknown option values rather than executing the default.
+    #[ix_trace_rs::implements("FR-741-AC-11")]
+    pub fn read(value: Option<&str>) -> Option<Self> {
+        match value {
+            None | Some(PRODUCT) => Some(Self::Product),
+            Some(STATIONARY_SURVIVAL) => Some(Self::StationarySurvival),
+            Some(_) => None,
+        }
+    }
+}
+
 /// The (kind, mode) pairs EN-5 advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
     Some(capability_wire(Capability::ProbabilisticSatisfaction)),
@@ -58,4 +87,12 @@ pub fn descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Registrat
             reductions: None,
         },
     )
+    .map(|descriptor| {
+        descriptor
+            .with_options([(EXACT_ROUTE.to_owned(), PRODUCT.to_owned())])
+            .with_option_values(
+                EXACT_ROUTE,
+                [PRODUCT.to_owned(), STATIONARY_SURVIVAL.to_owned()],
+            )
+    })
 }

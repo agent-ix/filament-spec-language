@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Required EN-5 stationary survival candidate. A computed number alone
+//! cannot settle an item: publication requires independent compact evidence.
+
+use super::*;
+use crate::exact_probabilistic::{
+    build_stationary_layer, BudgetedProductError, ProbEdge, ProbStateId, StationaryBuild, Q,
+};
+use filament_exact::{Integer, IntegerArithmetic};
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static COUNTS: std::cell::Cell<StationaryCounts> = std::cell::Cell::new(StationaryCounts::default());
+}
+
+/// Work actually consumed by the stationary candidate on the calling thread.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct StationaryCounts {
+    /// Required selections reaching dispatch.
+    pub attempted: usize,
+    /// Selections that can bypass the full ordered limit check.
+    pub eligible: usize,
+    /// Closed transfers admitted to the integer power operation.
+    pub admitted: usize,
+    /// Required selections refused without a certified result.
+    pub unsupported: usize,
+    /// Ordered runs required for a potentially binding logical limit.
+    pub ordered: usize,
+    /// Independently enumerated source distributions consumed by the producer.
+    pub distributions: usize,
+    /// Number of time steps represented by admitted transfers.
+    pub logical_steps: u64,
+    /// Integer products completed across both power chains.
+    pub integer_products: usize,
+    /// Exact root pairs computed before checking.
+    pub answers: usize,
+}
+
+#[cfg(feature = "test-support")]
+impl StationaryCounts {
+    /// Return and clear this thread's counts.
+    pub fn take() -> Self {
+        COUNTS.take()
+    }
+    pub(super) fn observe(f: impl FnOnce(&mut Self)) {
+        let mut counts = COUNTS.get();
+        f(&mut counts);
+        COUNTS.set(counts);
+    }
+}
+
+pub(super) fn unsupported(claim: fsl_replay::ClaimRef<'_>) -> EngineReport {
+    #[cfg(feature = "test-support")]
+    StationaryCounts::observe(|counts| counts.unsupported += 1);
+    unsupported_graph_failure(
+        &ExactProbabilityGraphError::UnsupportedClaimForm,
+        Some(claim),
+    )
+    .unwrap_or_else(|| not_yet(NOT_YET))
+}
+
+fn horizon(claim: fsl_replay::ClaimRef<'_>) -> Option<u64> {
+    match &claim.form() {
+        ProbForm::Probability {
+            event: Event::Formula { horizon, .. },
+            ..
+        } => Some(*horizon),
+        _ => None,
+    }
+}
+
+/// A conservative screen cannot issue a limit stop. Where a logical
+/// resource can bind, the original route determines the first denial.
+pub(super) fn can_summarize(cx: &ProductCx<'_>) -> bool {
+    let Some(n) = horizon(cx.claim) else {
+        return false;
+    };
+    let limits = &cx.limits;
+    let scalar = limits
+        .max_rational_bits
+        .min(cx.exec.bounds().limits().integer_bits);
+    let eligible = n
+        .checked_mul(64)
+        .and_then(|width| width.checked_add(2))
+        .is_some_and(|width| width <= scalar)
+        && usize::try_from(n).is_ok_and(|layers| {
+            layers.saturating_add(2) <= limits.model.limits.max_states
+                && layers.saturating_mul(4) <= limits.model.limits.max_transitions
+        })
+        && n.saturating_add(2) <= limits.model.max_automaton_states
+        && limits.max_state_edge_visits
+            >= crate::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits;
+    #[cfg(feature = "test-support")]
+    StationaryCounts::observe(|counts| {
+        counts.eligible += usize::from(eligible);
+        counts.ordered += usize::from(!eligible);
+    });
+    eligible
+}
+
+// The two ordered actions must have equal shares and identical full
+// distributions. Never admit an action on the basis of its name alone.
+fn transfer(
+    edges: &[ProbEdge],
+    fault: ProbStateId,
+    exec: &ItemExec<'_>,
+) -> Result<Option<Q>, Fail> {
+    let [a, b, c, d] = edges else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (&a.action, &c.action) else {
+        return Ok(None);
+    };
+    if first == second || a.action != b.action || c.action != d.action {
+        return Ok(None);
+    }
+    let mut healthy = None;
+    let mut failed = None;
+    for (left, right) in [(a, c), (b, d)] {
+        let (Some(left_draw), Some(right_draw)) = (&left.draw, &right.draw) else {
+            return Ok(None);
+        };
+        if left.to != right.to
+            || !fsl_eval::simulation::model::same_values(left_draw, right_draw)
+            || left.probability != right.probability
+            || left.probability.numerator().is_negative()
+            || left.probability.denominator().magnitude_bits() > 64
+        {
+            return Ok(None);
+        }
+        let dest = if left.to == fault {
+            &mut failed
+        } else {
+            &mut healthy
+        };
+        if dest.replace(&left.probability).is_some() {
+            return Ok(None);
+        }
+    }
+    let (Some(survive), Some(fail)) = (healthy, failed) else {
+        return Ok(None);
+    };
+    if exec.add(survive, fail)? != exec.small(1, 2)? {
+        return Ok(None);
+    }
+    Ok(Some(exec.add(survive, survive)?))
+}
+
+fn multiply(exec: &ItemExec<'_>, a: &Integer, b: &Integer) -> Result<Integer, Fail> {
+    let product = exec.integer_arithmetic(IntegerArithmetic::Multiply(a, b))?;
+    #[cfg(feature = "test-support")]
+    StationaryCounts::observe(|counts| counts.integer_products += 1);
+    Ok(product)
+}
+
+// Base is already reduced. Square each component and, for a set bit,
+// multiply it by the corresponding base component. Normalize only once.
+fn power(base: &Rational, n: u64, exec: &ItemExec<'_>) -> Result<Q, Fail> {
+    if n == 0 {
+        return exec.one();
+    }
+    let mut numerator = exec.copy_integer(base.numerator())?;
+    let mut denominator = exec.copy_integer(base.denominator())?;
+    for bit in (0..n.ilog2()).rev() {
+        numerator = multiply(exec, &numerator, &numerator)?;
+        denominator = multiply(exec, &denominator, &denominator)?;
+        if n & (1_u64 << bit) != 0 {
+            numerator = multiply(exec, &numerator, base.numerator())?;
+            denominator = multiply(exec, &denominator, base.denominator())?;
+        }
+    }
+    exec.ratio(&numerator, &denominator)
+}
+
+pub(super) fn run<'a>(
+    cx: &ProductCx<'a>,
+    request: ProductRequest<'a>,
+    candidate: Option<&mut candidate::CandidateBudget<'_, '_>>,
+    exec: &'a ItemExec<'a>,
+    accounting: &mut accounting::Capture,
+    construction: Option<super::super::AnalyzePhaseInterval<'_>>,
+    through_answer: Option<super::super::AnalyzePhaseInterval<'_>>,
+) -> EngineReport {
+    let Some(candidate) = candidate else {
+        return unsupported(cx.claim);
+    };
+    let Some(n) = horizon(cx.claim) else {
+        return unsupported(cx.claim);
+    };
+    let failure = |error| document_failure_at_claim(error, cx.subject(), cx.claim, exec);
+    let layer = build_stationary_layer(
+        accounting::product(accounting, request),
+        candidate.identity,
+        exec,
+        cx.cancel,
+        candidate::NativeProbabilityOperations,
+    );
+    let base = match layer {
+        Ok(StationaryBuild::Layer {
+            fault: Some((id, _)),
+            edges,
+            ..
+        }) if n > 0 => match transfer(&edges, id, exec) {
+            Ok(Some(base)) => base,
+            Ok(None) => return unsupported(cx.claim),
+            Err(error) => return failure(candidate::arithmetic_error(error)),
+        },
+        Ok(StationaryBuild::Layer { fault: None, .. }) if n == 0 => match exec.one() {
+            Ok(one) => one,
+            Err(error) => return failure(candidate::arithmetic_error(error)),
+        },
+        Ok(StationaryBuild::Undefined(path, monitor)) => {
+            return undefined::run(
+                cx.simulation.clone(),
+                cx.claim,
+                path,
+                monitor,
+                &cx.limits,
+                cx.cancel,
+                cx.subject(),
+                cx.tamper_witness,
+                exec,
+                accounting,
+            );
+        }
+        Ok(_) => return unsupported(cx.claim),
+        Err(BudgetedProductError::Product(error)) => {
+            return build_refusal(error, cx.subject(), exec)
+        }
+        Err(BudgetedProductError::Key(error)) => {
+            return failure(candidate::key_refusal(&exec.ctx(), *error))
+        }
+    };
+    drop(construction);
+    #[cfg(feature = "test-support")]
+    StationaryCounts::observe(|counts| {
+        counts.admitted += 1;
+        counts.distributions += if n == 0 { 0 } else { 2 };
+        counts.logical_steps += n;
+    });
+    accounting::bounded_solver(accounting, &cx.limits);
+    let solving = super::super::AnalyzePhase::ExactRationalSolve.begin(cx.phases);
+    let value = match power(&base, n, exec) {
+        Ok(value) => value,
+        Err(error) => return failure(candidate::arithmetic_error(error)),
+    };
+    drop(solving);
+    let ProbForm::Probability {
+        bound: Bound::AtLeast(bound),
+        ..
+    } = &cx.claim.form()
+    else {
+        return unsupported(cx.claim);
+    };
+    let holds = match exec.ge(&value, bound) {
+        Ok(holds) => holds,
+        Err(error) => return failure(candidate::arithmetic_error(error)),
+    };
+    drop(through_answer);
+    #[cfg(feature = "test-support")]
+    StationaryCounts::observe(|counts| counts.answers += 1);
+    if !holds {
+        return unsupported(cx.claim);
+    }
+    // FR-412 still requires full product coverage. Do not publish an
+    // unverified root or manufacture a legacy proof from the single layer.
+    unsupported(cx.claim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exact_probabilistic::{ExactProbLimits, ItemBounds};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-741-AC-12")]
+    fn stationary_power_matches_exact_components_across_the_ladder() {
+        let bounds = ItemBounds::new(&ExactProbLimits::default(), &Cancel::new());
+        let item = bounds.exec();
+        let base = item.small(9_999_999, 10_000_000).expect("base");
+        for n in [0_u64, 1, 10, 100, 300, 1000] {
+            let expected = base
+                .pow(&Integer::from(n), item.bounds(), item.storage())
+                .expect("reference power");
+            assert_eq!(*power(&base, n, &item).expect("stationary power"), expected);
+        }
+    }
+
+    #[test]
+    #[trace("FR-203-AC-41")]
+    fn stationary_power_respects_the_item_cancellation() {
+        let cancel = Cancel::new();
+        let bounds = ItemBounds::new(&ExactProbLimits::default(), &cancel);
+        let item = bounds.exec();
+        let base = item.small(9_999_999, 10_000_000).expect("base");
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(power(&base, 1000, &item), Err(Fail::Stopped(_))));
+    }
+}

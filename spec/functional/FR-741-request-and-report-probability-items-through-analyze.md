@@ -86,6 +86,30 @@ contract, this requirement is.
   obligation identity (FR-186).
 - For the model subject, the adapter SHALL retain finite local `expansion.max_candidates` and its published default, plus actual search, storage and cancellation controls. No evaluator-call ceiling is part of this request contract.
 
+### EN-5 exact_probability_route/v1
+
+The native-analyze/1 per-item `options.exact_probability_route` string
+selects a linked EN-5 execution route. Omission selects `product/v1`, the
+existing explicit product. An explicit route requires `backend: "en-5"` and
+`probabilistic.evidence: "exact"`. Source and checked-package items SHALL
+share this admission. Unknown versions, an absent backend with this option or
+statistical evidence with this EN-5 option SHALL settle that item
+`invalid-request` with `invalid_runtime_input/invalid-value` naming
+`options.exact_probability_route`. FR-967's unknown backend and unpublished
+option checks retain precedence. The option leaves the item's aggregate
+`required` flag, claim identity and proof obligations unchanged.
+
+The other admitted value, `stationary-survival/v1`, requires a single initial
+binding, a fixed workload, and a bounded event-position false-extension
+`always[0,n]` state predicate. The producer SHALL check that both equally
+weighted action distributions return to the identical healthy source state
+or the identical absorbing fault state. It SHALL retain the first undefined
+evaluation. A resource limit, cancellation or deadline stops the selected
+route without publishing a numeric result. An unsupported shape settles
+`unsupported` at the selected form without a numeric entry or proof. Optional
+independent verification and evidence writing follow FR-201's selectors;
+only an accepted opted-in check may mark written evidence certified.
+
 ## Outputs
 
 ### Result members
@@ -191,10 +215,13 @@ bindings, each with its own test row or entry.
 | FR-741-AC-4 | `probability >= 0.99 [eventually holds(p.done)]` under the infinite-trace profile with `statistical` evidence settles `unsupported` `exact-only-form` with no sample drawn; a `mean of` claim requested with the method `sprt` settles `invalid-request` `not-statistical`; a bounded claim requested with Okamoto and `statistical.max_samples` 10, below its required `N`, settles `incomplete` before sampling, naming `statistical.max_samples`, required N and configured value 10, with zero samples and draws. | Test (TC-2066) |
 | FR-741-AC-5 | Through `fsl analyze` over the `Link` model under `Even`, with a start snapshot holding `m` undelivered and `n` delivered, the FR-875 claim `E` at `rational(9, 10)` settles `proved` with `ExactValue{391/400}` at `m` initial key, with `n` confirmed vacuous. At `rational(99, 100)` the claim settles `refuted` with a semantic `counterexample` whose `instance` is `m` reference and whose `binding` is null. | Test (TC-3062) |
 | FR-741-AC-6 | `expansion.max_candidates`, model state and transition search bounds, and actual storage limits remain typed controls. Reaching one returns the corresponding incomplete outcome with its configured setting and bound. No evaluator-call ceiling, per-call charge count or fixed cancellation poll position is part of the contract. | Test |
+| FR-741-AC-11 | An explicitly selected EN-5 `product/v1` item has the default exact answer. Unknown `exact_probability_route` versions refuse only that item. Requiring `stationary-survival/v1` for a bounded eventuality refuses the form without a product fallback or proof. | Test |
+| FR-741-AC-12 | For a stationary two-action source with survival probability 9999999/10000000, the required route computes the reduced power at horizons 0, 1, 10 and 1000 without enumerating a time product or retrying at interval precision. Optional evidence settings do not change the numeric answer; unavailable evidence leaves the record uncertified without requiring a certificate. | Test |
 | FR-741-AC-8 | An item whose `probabilistic` member is present is present for item selection whatever its content. FSL never applies the absent-member defaults to it (Inputs, “Absent means ...”). An item selection that carries the member without its admitted typed value settles that item `invalid-request` with `invalid_runtime_input`/`invalid-value`, detail member `probabilistic`, and runs no engine. A `proved` result or accepted FR-1041/1043 certificate for such an item is not evidence of selection. | Test |
 | FR-741-AC-9 | In one request with items 0..3, where item 3 names `P95` with a typed-invalid `probabilistic` value, item 3 settles at `request_index` 3 with claim `P95`, disposition `invalid-request`, `settled_by` `disposition`, `invalid_runtime_input`/`invalid-value` naming member `probabilistic`, and no result, artifact or accounting stream. Items 0..2 settle byte-equal to the same request without item 3, apart from request identity. | Test |
 | FR-741-AC-10 | Request decoding admits a request whose items carry `probabilistic` as a non-object, or as an object with an unknown member or a member of the wrong JSON type (including `limits.max_states` `"bad"`). Each such item settles as AC-9, and the stated limit names survive for conflict checks. `probabilistic: null` and omission are both absent and take the claim defaults. Every other FR-620 closure and wrong-type rule still refuses the whole request. | Test |
 | FR-741-AC-7 | Each object reference an analyze item or plan synthesis run writes, other than the graph-evidence key owned by FR-628-AC-4, is FSpec FR-181's typed reference `{"type": "reference", "universe", "object_type", "identity"}`. The universe is a node id, the object type is its effective declaration identity and the identity is lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21, FR-322), never the engine's text spelling. This applies to `over` bindings and `on each` instances, protocol subjects, scheduled identities, protocol temporal counterexample steps and plan synthesis steps. For `over (b: M::Base)` refuted at key `m` whose admitted record is a `Msg`, the binding validates against FSpec's `TypedValue` and its identity is `"6d"`; a protocol recommendation on `counter` writes receiver identity `"636f756e746572"`. Protocol-analysis counterexample steps use this form under FR-286-AC-41. | Test (TC-2066) |
+| FR-741-AC-14 | Altering only the second action's loss weight to 2/10000000 refuses the required stationary form before any power calculation, without a second traversal or proof. | Test |
 
 ## Dependencies
 
