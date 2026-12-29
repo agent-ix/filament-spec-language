@@ -570,6 +570,7 @@ impl NativePackedLayoutView {
     }
 
     /// Validate exact row stride and the zero-padding portion of one row.
+    #[implements("FR-101-AC-21")]
     pub fn validate_padded_row(&self, row: &[u8]) -> Result<(), NativePackedRowError> {
         if !self.has_valid_row_dimensions() {
             return Err(NativePackedRowError::InvalidLayout);
@@ -726,6 +727,7 @@ impl NativePackedRowShape {
     }
 
     /// Validate row length and all zero padding required by packed v1.
+    #[implements("FR-101-AC-21")]
     pub fn validate_padded_row(self, row: &[u8]) -> Result<(), NativePackedRowError> {
         if row.len() != self.row_stride_bytes {
             return Err(NativePackedRowError::RowStrideLength {

@@ -8,6 +8,7 @@ use fsl_eval::simulation::{
     NativeCandidatePhaseVerifier, NativeCandidateVerifierBinding, NativeCandidateVerifierError,
     NativeKernelPreparationMeter, NativePackedLayoutViewError, NativePreparedCandidateBatch,
 };
+use ix_trace_rs::implements;
 
 struct VerifierBindingBuildGuard<'a> {
     cache: &'a std::sync::Mutex<super::provider::VerifierBindingCache>,
@@ -190,6 +191,7 @@ impl NativeCandidatePhaseVerifier for NativeModelVerifier<'_> {
         &self.binding
     }
 
+    #[implements("FR-1070-AC-16")]
     fn verify(
         &self,
         batch: &NativePreparedCandidateBatch,
