@@ -354,6 +354,29 @@ pub(crate) mod location {
     }
 }
 
+pub(crate) mod optional_location {
+    use filament_semantic_value::location::ExpressionLocation;
+    use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(
+        location: &Option<ExpressionLocation>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        location
+            .as_ref()
+            .map(ExpressionLocationWire::of)
+            .serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<ExpressionLocation>, D::Error> {
+        Ok(Option::<ExpressionLocationWire>::deserialize(deserializer)?
+            .map(ExpressionLocationWire::read))
+    }
+}
+
 pub(crate) mod word {
     use serde::{Deserialize, Deserializer, Serializer};
 

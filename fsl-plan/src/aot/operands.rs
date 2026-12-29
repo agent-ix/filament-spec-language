@@ -91,6 +91,15 @@ pub(super) fn bind_at<'g, Child: 'g>(
     node: impl FnOnce() -> Result<Site<'g, Child>, ProjectionError>,
 ) -> Result<Bound<'g>, ProjectionError> {
     match *operation {
+        Kind::And => Ok(Box::new(move |state, _, a, b, location| {
+            state.run_and(a, b, location)
+        })),
+        Kind::Or => Ok(Box::new(move |state, _, a, b, location| {
+            state.run_or(a, b, location)
+        })),
+        Kind::Implies => Ok(Box::new(move |state, _, a, b, location| {
+            state.run_implies(a, b, location)
+        })),
         Kind::BuildValue { boolean, integer } => {
             let data = BuildValueData { boolean, integer };
             Ok(plain(move |state, repr, a, b| {
@@ -121,7 +130,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
         Kind::Present | Kind::OptionValue | Kind::OptionSome { .. } => {
             projection(operation, node()?, location)
         }
-        Kind::Field
+        Kind::Field { .. }
         | Kind::TupleProject
         | Kind::UnionIsMember { .. }
         | Kind::UnionPayload { .. } => projection(operation, node()?, location),
@@ -174,8 +183,16 @@ pub(super) fn bind_at<'g, Child: 'g>(
         | Kind::RationalNegate
         | Kind::Decimal
         | Kind::DecimalNegate => numeric(operation, node()?.kind, location),
-        Kind::SequencePush { boolean, integer } => {
-            let data = SequencePushData { boolean, integer };
+        Kind::SequencePush {
+            boolean,
+            integer,
+            ref source,
+        } => {
+            let data = SequencePushData {
+                source: source.read(),
+                boolean,
+                integer,
+            };
             Ok(plain(move |state, repr, a, b| {
                 state.run_sequence_push(&data, repr, a, b)
             }))
@@ -197,10 +214,19 @@ pub(super) fn bind_at<'g, Child: 'g>(
         Kind::IterationStart { .. }
         | Kind::IterationAbsorb { .. }
         | Kind::IterationFinish { .. } => iteration(operation, node()?, location),
-        Kind::IterationNext { boolean, integer } => {
+        Kind::IterationNext {
+            boolean,
+            integer,
+            ref source,
+            binder,
+            query_binder,
+        } => {
             let data = IterationNextData {
                 element_boolean: boolean,
                 element_integer: integer,
+                source: source.read(),
+                binder,
+                query_binder,
             };
             Ok(plain(move |state, _, a, _| {
                 state.run_iteration_next(&data, a)
@@ -273,6 +299,8 @@ fn iteration<'g, Child: 'g>(
     let value_type = site.value_type;
     match *operation {
         Kind::IterationStart {
+            ref source,
+            direct_integer_sum,
             reduce,
             has_identity,
             boolean,
@@ -281,6 +309,8 @@ fn iteration<'g, Child: 'g>(
             let data = IterationStartData {
                 shape,
                 value_type,
+                source: source.clone().map(ExpressionLocationWire::read),
+                direct_integer_sum,
                 reduce,
                 has_identity,
                 identity_boolean: boolean,
@@ -497,13 +527,14 @@ fn projection<'g, Child: 'g>(
             Ok(plain(move |state, _, a, _| state.run_option_some(&data, a)))
         }
         (
-            Kind::Field,
+            Kind::Field { ref operand },
             NodeKind::Field {
                 field, optional, ..
             },
         ) => {
             let data = FieldData {
                 field: field.clone(),
+                operand: operand.read(),
                 optional: *optional,
                 value_type: node.value_type,
             };

@@ -90,7 +90,9 @@ pub(super) enum Kind {
         boolean: bool,
         integer: bool,
     },
-    Field,
+    Field {
+        operand: ExpressionLocationWire,
+    },
     TupleProject,
     UnionIsMember {
         #[serde(with = "fsl_foundation::scalar_wire::runtime_usize")]
@@ -136,11 +138,14 @@ pub(super) enum Kind {
     SequencePush {
         boolean: bool,
         integer: bool,
+        source: ExpressionLocationWire,
     },
     SequenceFinish,
     PopulationObjects,
     NamedAllInstances,
     IterationStart {
+        source: Option<ExpressionLocationWire>,
+        direct_integer_sum: bool,
         reduce: bool,
         has_identity: bool,
         boolean: bool,
@@ -149,6 +154,10 @@ pub(super) enum Kind {
     IterationNext {
         boolean: bool,
         integer: bool,
+        source: ExpressionLocationWire,
+        #[serde(with = "crate::aot::word")]
+        binder: usize,
+        query_binder: bool,
     },
     IterationAccumulator {
         boolean: bool,
@@ -217,7 +226,9 @@ impl FrozenOperation {
             KernelOp::OptionSome {
                 boolean, integer, ..
             } => Kind::OptionSome { boolean, integer },
-            KernelOp::Field { .. } => Kind::Field,
+            KernelOp::Field { operand, .. } => Kind::Field {
+                operand: ExpressionLocationWire::of(&operand),
+            },
             KernelOp::Attribute { .. } => return unsupported("attribute access", location),
             KernelOp::Navigate { .. } => return unsupported("relationship navigation", location),
             KernelOp::TupleProject { .. } => Kind::TupleProject,
@@ -280,7 +291,15 @@ impl FrozenOperation {
             KernelOp::SequenceStart => Kind::SequenceStart,
             KernelOp::SequenceHasNext => Kind::SequenceHasNext,
             KernelOp::SequenceAdvance => Kind::SequenceAdvance,
-            KernelOp::SequencePush { boolean, integer } => Kind::SequencePush { boolean, integer },
+            KernelOp::SequencePush {
+                boolean,
+                integer,
+                source,
+            } => Kind::SequencePush {
+                boolean,
+                integer,
+                source: ExpressionLocationWire::of(source),
+            },
             KernelOp::SequenceFinish { .. } => Kind::SequenceFinish,
             KernelOp::PopulationObjects { .. } => Kind::PopulationObjects,
             KernelOp::NamedAllInstances { .. } => Kind::NamedAllInstances,
@@ -289,8 +308,12 @@ impl FrozenOperation {
                 has_identity,
                 identity_boolean,
                 identity_integer,
+                source,
+                direct_integer_sum,
                 ..
             } => Kind::IterationStart {
+                source: source.as_ref().map(ExpressionLocationWire::of),
+                direct_integer_sum,
                 reduce,
                 has_identity,
                 boolean: identity_boolean,
@@ -299,9 +322,15 @@ impl FrozenOperation {
             KernelOp::IterationNext {
                 element_boolean,
                 element_integer,
+                source,
+                binder,
+                query_binder,
             } => Kind::IterationNext {
                 boolean: element_boolean,
                 integer: element_integer,
+                source: ExpressionLocationWire::of(&source),
+                binder,
+                query_binder,
             },
             KernelOp::IterationAccumulator { boolean, integer } => {
                 Kind::IterationAccumulator { boolean, integer }

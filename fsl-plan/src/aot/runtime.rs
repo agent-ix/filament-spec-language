@@ -71,9 +71,7 @@ impl<'g> RuntimePlan<'g> {
 
     /// The expression locations admitted while binding this frozen plan.
     /// Result readers can use these checked owners to resolve returned stops.
-    pub fn expression_locations(
-        &self,
-    ) -> impl ExactSizeIterator<Item = &ExpressionLocation> + '_ {
+    pub fn expression_locations(&self) -> impl ExactSizeIterator<Item = &ExpressionLocation> + '_ {
         self.operations
             .iter()
             .map(|operation| &operation.meta.location)
@@ -321,7 +319,7 @@ fn primitive(kind: &Kind) -> Option<RunPrimitive> {
         | Kind::Present
         | Kind::OptionValue
         | Kind::OptionSome { .. }
-        | Kind::Field
+        | Kind::Field { .. }
         | Kind::TupleProject
         | Kind::UnionIsMember { .. }
         | Kind::UnionPayload { .. }
@@ -334,7 +332,10 @@ fn primitive(kind: &Kind) -> Option<RunPrimitive> {
         | Kind::ConvertText
         | Kind::ConvertScalar { .. }
         | Kind::Coerce
-        | Kind::Reaches => return None,
+        | Kind::Reaches
+        | Kind::And
+        | Kind::Or
+        | Kind::Implies => return None,
         Kind::Divide
         | Kind::ExactDivide
         | Kind::Order
@@ -359,9 +360,6 @@ fn primitive(kind: &Kind) -> Option<RunPrimitive> {
         Kind::MaterializeInteger => |state, repr, a, _| state.run_materialize(repr, a),
         Kind::UnboxInteger => |state, _, a, _| state.run_unbox(a),
         Kind::Not => |state, _, a, _| state.run_not(a),
-        Kind::And => |state, _, a, b| state.run_and(a, b),
-        Kind::Or => |state, _, a, b| state.run_or(a, b),
-        Kind::Implies => |state, _, a, b| state.run_implies(a, b),
         Kind::Size => |state, _, a, _| state.run_size(a),
         Kind::Index => |state, repr, a, b| state.run_index(repr, a, b),
         Kind::DropFirst => |state, _, a, _| state.run_drop_first(a),

@@ -202,6 +202,7 @@ pub enum Terminator {
         on: SlotId,
         /// The checked location whose selected arm is reported as a clause
         /// decision, when this branch is an `if` or connective.
+        #[serde(with = "crate::aot::optional_location")]
         decision: Option<filament_semantic_value::location::ExpressionLocation>,
         /// The edge when the selector holds.
         then: Edge,

@@ -236,7 +236,7 @@ enum Work<'g, N: PlanNode<'g>> {
         state: SlotId,
         head: BlockId,
         finish: BlockId,
-        body: CheckedNode<'g>,
+        body: N,
     },
 }
 
@@ -319,7 +319,8 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
                 let otherwise = self.builder.block();
-                self.branch(on, then, otherwise, Some(owner.location().clone()))?;
+                let decision = Some(self.location(owner));
+                self.branch(on, then, otherwise, decision)?;
                 self.builder.switch(then);
                 self.work.push(Work::SelectOtherwise {
                     owner,
@@ -571,12 +572,13 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
                 body,
             } => {
                 let value = self.pop()?;
+                let source = body.location().ok_or_else(|| outside(owner, "sequence"))?;
                 self.kernel(
                     owner,
                     KernelOp::SequencePush {
                         boolean: self.builder.rep(value) == Rep::Boolean,
                         integer: matches!(self.builder.rep(value), Rep::Int { .. }),
-                        source: body.location(),
+                        source,
                     },
                     [Some(state), Some(value)],
                     Rep::Handle,
@@ -684,12 +686,13 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
                 self.work.push(Work::Visit(node.at(*low)));
             }
             NodeKind::Connective(connective, origin, left, right) => {
+                let decision = matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
+                    .then(|| self.location(node));
                 self.work.push(Work::ShortCircuit {
                     owner: node,
                     connective: *connective,
                     right: node.at(*right),
-                    decision: matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
-                        .then(|| node.location().clone()),
+                    decision,
                 });
                 self.work.push(Work::Visit(node.at(*left)));
             }
@@ -1051,7 +1054,7 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
                 optional,
             } => KernelOp::Field {
                 field: field.clone(),
-                operand: node.at(*operand).location().clone(),
+                operand: self.location(node.at(*operand)),
                 optional: *optional,
                 value_type: node.value_type(),
             },
@@ -1069,7 +1072,7 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
                 ..
             } => KernelOp::Attribute {
                 field,
-                operand: node.at(*operand).location().clone(),
+                operand: self.location(node.at(*operand)),
                 optional: *optional,
                 value_type: node.value_type(),
             },

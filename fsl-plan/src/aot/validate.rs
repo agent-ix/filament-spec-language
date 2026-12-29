@@ -162,6 +162,7 @@ impl Document {
                 on,
                 then,
                 otherwise,
+                ..
             } => {
                 if slot(function, *on)? != Rep::Boolean {
                     return Err(Invalid::Reference("branch selector"));

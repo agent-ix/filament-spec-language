@@ -94,9 +94,9 @@ pub struct NamedAllInstancesData<'p> {
 }
 
 /// Element representation for sequence construction.
-pub struct SequencePushData<'p> {
+pub struct SequencePushData {
     /// The checked expression that produces each element.
-    pub source: &'p ExpressionLocation,
+    pub source: ExpressionLocation,
     /// The element is a Boolean.
     pub boolean: bool,
     /// The element is an integer.
@@ -293,6 +293,8 @@ pub struct IterationStartData<'p> {
     pub value_type: &'p ValueType,
     /// The expression that produced the iterated collection.
     pub source: Option<ExpressionLocation>,
+    /// Whether the query is the direct integer-sum form.
+    pub direct_integer_sum: bool,
     /// Whether the operation is a reduction.
     pub reduce: bool,
     /// Whether an identity is present.

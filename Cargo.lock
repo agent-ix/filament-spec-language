@@ -1472,6 +1472,8 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "tl-mltl 0.4.1 (git+https://github.com/agent-ix/tl-mltl?rev=a05e74aa6e798524332e6ff3ea5512ad019f4acc)",
+ "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9f7b1c868df605cb6e885291db95a948cd08829c)",
 ]
 
 [[package]]
@@ -2013,9 +2015,9 @@ dependencies = [
  "fsl-jit",
  "fsl-package",
  "fsl-plan",
+ "fsl-qualification",
  "fsl-replay-base",
  "fsl-replay-engine",
- "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",
  "serde_json",

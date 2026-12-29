@@ -354,6 +354,7 @@ fn run_projected_result(
                             on,
                             then,
                             otherwise,
+                            ..
                         } => {
                             let edge = if slots[on.0] != 0 { then } else { otherwise };
                             transfer_edge(function, edge, &mut slots);
