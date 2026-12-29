@@ -91,6 +91,40 @@ fn write_counter_handoff(case: &Case, package_name: &str) {
     .expect("the counter fixture has a checked handoff");
 }
 
+fn finite_probability_case() -> (Case, std::path::PathBuf) {
+    const MODEL: &[u8] = include_bytes!(
+        "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+    );
+    const SNAPSHOT: &[u8] =
+        include_bytes!("../../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    const SOURCE: &str =
+        include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    let source = format!(
+        "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
+         {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}\n",
+        SOURCE.replace(
+            "profile inf = \"filament.temporal.infinite-trace/v1\";",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile ev = \"filament.temporal.event-position.false-extension/v1\";"
+        )
+    );
+    let case = Case::new();
+    case.write("workflow.fsl", source.as_bytes());
+    case.write("link.json", MODEL);
+    case.write("snapshot.json", SNAPSHOT);
+    let request = json!({"format":"native-analyze/1", "request": {
+        "program":{"source":{"file":"workflow.fsl","authority":"contracts",
+            "identity":"probability-workflow","document":"ProbabilityWorkflow","formal_revision":1}},
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"link.json",
+            "authority":"contracts","identity":"link-reference","document":"LinkInput","formal_revision":1}}],
+        "documents":[{"file":"snapshot.json"}],
+        "items":[{"claim":"Delivered","kind":"probabilistic-satisfaction",
+            "probabilistic":{"evidence":"exact"}}]
+    }});
+    let path = case.json("analyze.json", &request);
+    (case, path)
+}
+
 fn results(document: &Value) -> Vec<String> {
     document["items"]
         .as_array()
@@ -254,6 +288,59 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
     assert_eq!(actual.exit_code, ordinary.exit_code);
     assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("TC-638", "FR-203-AC-42")]
+fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    let (_case, path) = finite_probability_case();
+    let ordinary = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary exact probability analyze");
+    assert_eq!(results(ordinary.value.as_value()), ["proved"]);
+    let phases = std::cell::RefCell::new(Vec::new());
+    let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event);
+    let observed = command::with_analyze_execution_observing_phases(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        &observe,
+        |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
+    )
+    .expect("admit exact probability analyze")
+    .expect("execute exact probability analyze");
+
+    assert_eq!(
+        ordinary.exit_code, 0,
+        "the exact probability fixture must settle proved"
+    );
+    assert_eq!(observed.value.as_value(), ordinary.value.as_value());
+    assert_eq!(observed.exit_code, ordinary.exit_code);
+    let phases = phases.into_inner();
+    for phase in [
+        AnalyzePhase::ExactProductConstruction,
+        AnalyzePhase::ExactRationalSolve,
+        AnalyzePhase::ExactEvidence,
+        AnalyzePhase::IndependentChecking,
+    ] {
+        assert!(
+            phases.iter().any(|event| event.phase == phase),
+            "missing elapsed-time event for {phase:?}: {phases:?}"
+        );
+    }
 }
 
 #[test]

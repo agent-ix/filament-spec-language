@@ -369,6 +369,7 @@ impl ExactReport {
 /// Settle accepted proof records before the route root is dropped. The
 /// accepted certificate copies may stop, so they must still have the route
 /// that owns their bounds and storage budget.
+#[implements("FR-203-AC-42")]
 fn settle_proof_report(
     report: EngineReport,
     index: RequestIndex,
@@ -470,20 +471,21 @@ fn settle_proof_report(
 ///
 /// `value` bounds every value the item's route evaluates; the item owns the
 /// route's execution context.
+#[implements("FR-203-AC-42")]
 pub fn exact_probabilistic_item<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
     value: ValueLimits,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new_with_output_admission(
+    AnalyzeItem::new_with_observed_work(
         index,
         Capability::ProbabilisticSatisfaction,
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+        move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
             Ok(run_accounted(
-                index, request, cancel, value, None, None, None,
+                index, request, cancel, value, None, None, None, phases,
             ))
         },
     )
@@ -518,6 +520,7 @@ pub fn settle_exact_engine_report(
             None,
             None,
             None,
+            None,
         ),
         output_owner,
         &exec,
@@ -547,6 +550,7 @@ pub fn exact_probabilistic_item_tampered<'a>(
                 cancel,
                 value,
                 Some(&tamper),
+                None,
                 None,
                 None,
             ))
@@ -579,6 +583,7 @@ pub fn exact_probabilistic_item_chain_tampered<'a>(
                 None,
                 None,
                 Some(&tamper),
+                None,
             ))
         },
     )
@@ -3441,12 +3446,13 @@ pub(super) fn run_package_exact(
     cancel: &Cancel,
     value: ValueLimits,
 ) -> EngineReport {
-    run_accounted(index, request, cancel, value, None, None, None)
+    run_accounted(index, request, cancel, value, None, None, None, None)
 }
 
 /// The item root of an exact item: it owns the route's execution context and
 /// every stage borrows it.
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42")]
 fn run_accounted(
     index: RequestIndex,
     request: ProductRequest<'_>,
@@ -3455,6 +3461,7 @@ fn run_accounted(
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
     let mut accounting = fsl_replay::outcome::accounting::AccountingRecord::new(
         index,
@@ -3471,8 +3478,21 @@ fn run_accounted(
         tamper_witness,
         tamper_chain,
         &mut accounting,
+        phases,
     );
+    let needs_check = matches!(
+        &report,
+        EngineReport::Exact(report)
+            if matches!(
+                report.as_ref(),
+                ExactReport::Proved { .. }
+                    | ExactReport::ProvedBounds { .. }
+                    | ExactReport::ProvedPartialBounds { .. }
+            )
+    );
+    let checking = super::AnalyzePhase::IndependentChecking.begin(phases.filter(|_| needs_check));
     let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
+    drop(checking);
     accounting::stopped(&mut accounting, &report);
     report.with_accounting(accounting)
 }
@@ -3523,6 +3543,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42")]
 fn run<'item>(
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
@@ -3531,6 +3552,7 @@ fn run<'item>(
     tamper_witness: Option<&'item dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'item>>,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
@@ -3723,7 +3745,15 @@ fn run<'item>(
         }
         return long_run::run(request, cancel, exec, tamper, tamper_witness, accounting);
     }
-    run_product(request, cancel, exec, tamper, tamper_witness, accounting)
+    run_product(
+        request,
+        cancel,
+        exec,
+        tamper,
+        tamper_witness,
+        accounting,
+        phases,
+    )
 }
 
 /// EN-5's product route for the claims the dispatch in [`run`] leaves to it:
@@ -3747,6 +3777,7 @@ fn run<'item>(
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-203-AC-42")]
 fn run_product<'a>(
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
@@ -3754,6 +3785,7 @@ fn run_product<'a>(
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
+    phases: Option<super::AnalyzePhaseObserver<'a>>,
 ) -> EngineReport {
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
@@ -3782,6 +3814,7 @@ fn run_product<'a>(
     let mut candidate_budget = shape.candidate_limits.map(|limits| {
         candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
     });
+    let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
@@ -3794,10 +3827,14 @@ fn run_product<'a>(
         Ok(prepared) => prepared,
         Err(report) => return *report,
     };
+    drop(construction);
+    let solving = super::AnalyzePhase::ExactRationalSolve.begin(phases);
     let solution = match solve(&cx, &shape, &prep, exec, accounting) {
         Ok(solution) => solution,
         Err(report) => return *report,
     };
+    drop(solving);
+    let _evidence = super::AnalyzePhase::ExactEvidence.begin(phases);
     let (start, holds) = match verdict(&cx, &shape, &prep, &solution) {
         Ok(verdict) => verdict,
         Err(report) => return *report,
@@ -8610,6 +8647,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
                 value,
                 None,
                 Some(&tamper),
+                None,
                 None,
             ))
         },

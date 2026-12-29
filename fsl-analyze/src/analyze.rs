@@ -6366,6 +6366,7 @@ pub struct AnalyzeRouteObservation<'a> {
 pub type AnalyzeRouteObserver<'a> = &'a mut dyn FnMut(AnalyzeRouteObservation<'_>);
 
 /// An observed boundary of the ordinary Analyze path.
+#[implements("FR-203-AC-42")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AnalyzePhase {
     /// Read and decode the request and its direct inputs.
@@ -6374,6 +6375,12 @@ pub enum AnalyzePhase {
     Preparation,
     /// Execute one native item adapter.
     Evaluation,
+    /// Construct and prepare an EN-5 probabilistic product.
+    ExactProductConstruction,
+    /// Solve the prepared EN-5 probabilistic product exactly.
+    ExactRationalSolve,
+    /// Produce the EN-5 probabilistic certificate or witness evidence.
+    ExactEvidence,
     /// Settle an item or assemble and validate the outcome.
     Settlement,
     /// Independently check a certificate or replay a returned witness.
@@ -6381,6 +6388,7 @@ pub enum AnalyzePhase {
 }
 
 /// Elapsed wall time inside one owner boundary.
+#[implements("FR-203-AC-42")]
 #[derive(Clone, Copy, Debug)]
 pub struct AnalyzePhaseObservation {
     /// Observed boundary.

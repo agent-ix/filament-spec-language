@@ -93,6 +93,9 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::Intake => Phase::Intake,
             AnalyzePhase::Preparation => Phase::Preparation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
+            AnalyzePhase::ExactProductConstruction => Phase::ExactProductConstruction,
+            AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
+            AnalyzePhase::ExactEvidence => Phase::ExactEvidence,
             AnalyzePhase::Settlement => Phase::Settlement,
             AnalyzePhase::IndependentChecking => Phase::IndependentChecking,
         };
@@ -100,7 +103,14 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             phase,
             elapsed_ns: event.elapsed.as_nanos(),
             may_overlap: matches!(resolved.command, CommandKind::Analyze)
-                && matches!(phase, Phase::Evaluation | Phase::IndependentChecking),
+                && matches!(
+                    phase,
+                    Phase::Evaluation
+                        | Phase::ExactProductConstruction
+                        | Phase::ExactRationalSolve
+                        | Phase::ExactEvidence
+                        | Phase::IndependentChecking
+                ),
         });
     };
     let mut invocations = Vec::new();

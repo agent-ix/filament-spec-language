@@ -821,6 +821,36 @@ probabilistic forms and the step probability (ADR-024 DS-1). The timed route
 needs ADR-026's timed subjects and its digitization (EZ-10). Exact checking
 follows v1.
 
+### 16a. Exact-probability performance qualification
+
+EN-5 performance measurements keep the probability contract and the admitted
+source fixed. The comparable rows are `Deliver` and `DeliverEven` from §15.4,
+and `NoFault-1000`, the `NoFault` source from ADR-024 §7.1 with its 1,000-step
+horizon. Each row records its distribution, scheduler, horizon, reward
+definition and exact expected result with the measurement. A large sparse
+control is measured separately. A row is comparable only when each engine
+receives the same admitted model and claim, initial distribution, horizon,
+scheduler and reward interpretation.
+
+For each EN-5 benchmark row, report end-to-end wall time and non-overlapping
+elapsed times for product construction/materialization, sparse repeated-matrix
+work, exact rational solve, proof or witness evidence production, and the
+independent source-backed evidence check. Identify any phase that is not
+applicable to a row; do not fold it into a different phase or infer it from
+the total. Reuse comparisons apply only to repeated model rows whose product
+representation and semantics are identical. Instrumentation is opt-in and
+observational: it changes neither budgets nor cancellation, route selection,
+settled results, evidence, or normal output.
+
+Exact parity is a precondition for performance claims. EN-5 and Storm must
+agree exactly on the answer for each comparable row. PRISM is compared using
+the tolerance recorded with that run. Also retain the existing parity checks
+for the first witness, resource stops, and proof strength; an omitted result,
+timeout, fallback, or weaker proof is not a speedup. The target is an EN-5
+end-to-end wall time no greater than three times Storm's on each comparable
+row. Report phase timings independently even when the target is missed, so a
+later optimization can be assigned to an evidenced cost.
+
 ### 17. What FSpec must specify
 
 | ID | Item | Where |
