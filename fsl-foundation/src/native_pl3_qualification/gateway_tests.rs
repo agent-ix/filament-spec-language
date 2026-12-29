@@ -135,7 +135,7 @@ fn registered_family_results_round_trip_every_public_field() {
 
     use filament_canonical::{Limits, Writer};
     use filament_eval::result_wire::{self, ResultOwners};
-    use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
+    use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, StopRecord};
     use filament_semantic_value::catalog::{
         projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
     };
@@ -287,7 +287,14 @@ fn registered_family_results_round_trip_every_public_field() {
             outcome: FamilyOutcome::FamilyEvaluated(result),
             location: None,
             losses: Vec::new(),
-            stop: None,
+            stop: Some(Box::new(StopRecord {
+                operation: Some("filament.op.string.to_integer"),
+                location: None,
+                frames: Vec::new(),
+                depth: 0,
+                steps: 1,
+                canonical: None,
+            })),
             peak_live_occurrences: 0,
         }
     }
@@ -314,6 +321,10 @@ fn registered_family_results_round_trip_every_public_field() {
     let Ok(evaluation) = retained.as_result() else {
         panic!("family refusal changed to a call failure");
     };
+    assert_eq!(
+        evaluation.stop.as_ref().unwrap().operation,
+        Some("filament.op.string.to_integer")
+    );
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(refusal)) = &evaluation.outcome else {
         panic!("family refusal category changed");
     };
