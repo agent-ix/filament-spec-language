@@ -6123,6 +6123,20 @@ impl AnalyzeRecord {
         }
     }
 
+    /// The exact probability producer's concrete native finding when
+    /// independent replay was not requested or did not complete.
+    pub fn native_probabilistic_witness(&self) -> Option<&fsl_replay::ProbabilisticCounterexample> {
+        self.unchecked_probabilistic_counterexample
+            .as_ref()
+            .map(|spelled| spelled.found.as_ref())
+    }
+
+    /// Whether this item actually completed the independent probability
+    /// witness replay. A retained native witness alone does not imply replay.
+    pub fn probabilistic_replay_completed(&self) -> bool {
+        self.probabilistic_counterexample.is_some()
+    }
+
     /// The counterexample a `refuted` item carries, from whichever engine
     /// settled it.
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {

@@ -305,7 +305,7 @@ impl ExactReport {
             Self::NativeProved(basis) => {
                 let record =
                     <TerminalRecord as TerminalRecordSettlement>::proved_by_native_probability(
-                        index, backend, basis,
+                        index, backend.clone(), basis,
                     )
                     .unwrap_or_else(|| TerminalRecord::failed(index, backend));
                 (record, None)
@@ -317,7 +317,7 @@ impl ExactReport {
             } => {
                 let record =
                     <TerminalRecord as TerminalRecordSettlement>::refuted_by_native_probability(
-                        index, backend, &witness,
+                        index, backend.clone(), &witness,
                     )
                     .unwrap_or_else(|| TerminalRecord::failed(index, backend));
                 return Ok((
@@ -1908,8 +1908,16 @@ fn run_timed<'a>(
                     },
                 };
                 if *start_state == start {
-                    selected_lower = Some((*lower.value()).clone());
-                    selected_upper = Some((*upper.value()).clone());
+                    selected_lower = Some(match arithmetic::owned_copy(exec, lower.value()) {
+                        Ok(value) => value,
+                        Err(Fail::Stopped(record)) => return stopped(&record),
+                        Err(Fail::Kernel(_)) => return broken(),
+                    });
+                    selected_upper = Some(match arithmetic::owned_copy(exec, upper.value()) {
+                        Ok(value) => value,
+                        Err(Fail::Stopped(record)) => return stopped(&record),
+                        Err(Fail::Kernel(_)) => return broken(),
+                    });
                 }
                 fsl_replay::ExactOrBounds::Bounds {
                     lower,
@@ -1936,7 +1944,11 @@ fn run_timed<'a>(
                     },
                 };
                 if *start_state == start {
-                    selected_value = Some((*exact.value()).clone());
+                    selected_value = Some(match arithmetic::owned_copy(exec, exact.value()) {
+                        Ok(value) => value,
+                        Err(Fail::Stopped(record)) => return stopped(&record),
+                        Err(Fail::Kernel(_)) => return broken(),
+                    });
                 }
                 fsl_replay::ExactOrBounds::Exact { value: exact }
             };

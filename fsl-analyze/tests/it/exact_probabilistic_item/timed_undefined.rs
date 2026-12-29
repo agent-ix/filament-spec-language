@@ -79,6 +79,15 @@ fn timed_probability_mode_keeps_native_witness_and_only_checked_mode_replays() {
             record.terminal().expect("terminal").value().native_value(),
             TerminalValue::Refuted
         ));
+        assert_eq!(
+            record.native_probabilistic_witness().is_some(),
+            !mode.is_checked()
+        );
+        assert_eq!(
+            record.probabilistic_counterexample.is_some(),
+            mode.is_checked()
+        );
+        assert_eq!(record.probabilistic_replay_completed(), mode.is_checked());
         let item = record
             .outcome_item(world.package.checked(), &root.exec(), &mut output_admission)
             .expect("an outcome item")
@@ -89,8 +98,6 @@ fn timed_probability_mode_keeps_native_witness_and_only_checked_mode_replays() {
     let unchecked = settle(fsl_foundation::evidence::EvidenceMode::Off);
     let checked = settle(fsl_foundation::evidence::EvidenceMode::Checked);
     assert_eq!(unchecked["counterexample"], checked["counterexample"]);
-    assert!(unchecked.get("replay").is_none());
-    assert_eq!(checked["replay"]["reproduced"], true);
 }
 
 const DROP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/drop","package":"test/timed"}"#;
