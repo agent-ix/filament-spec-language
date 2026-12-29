@@ -552,6 +552,7 @@ typed_shim!(
             record.meta.operands,
             a,
             b,
+            &record.meta.location,
         )
     }
 );
@@ -569,6 +570,7 @@ typed_shim!(
             record.meta.operands,
             a,
             b,
+            &record.meta.location,
         )
     }
 );
@@ -586,6 +588,7 @@ typed_shim!(
             record.meta.operands,
             a,
             b,
+            &record.meta.location,
         )
     }
 );
@@ -603,6 +606,7 @@ typed_shim!(
             record.meta.operands,
             a,
             b,
+            &record.meta.location,
         )
     }
 );
@@ -612,22 +616,36 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::EqualityOperationData<'static>>,
      a,
-     b| { state.run_equality(&record.data, record.meta.operands, a, b) }
+     b| {
+        state.run_equality(
+            &record.data,
+            record.meta.operands,
+            a,
+            b,
+            &record.meta.location,
+        )
+    }
 );
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_and(a, b)
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>,
+                           record: &OperandRecord<()>,
+                           a,
+                           b| {
+    state.run_and(a, b, &record.meta.location)
 });
-typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_or(a, b)
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>,
+                          record: &OperandRecord<()>,
+                          a,
+                          b| {
+    state.run_or(a, b, &record.meta.location)
 });
 typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
-                               _,
+                               record: &OperandRecord<()>,
                                a,
                                b| state
-    .run_implies(a, b));
+    .run_implies(a, b, &record.meta.location));
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
@@ -763,7 +781,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::FieldData<'static>>,
      a,
-     _| state.run_field(&record.data, a)
+     _| state.run_field(&record.data, a, &record.meta.location)
 );
 typed_shim!(present_shim, (), |state: &mut KernelState<'_, '_>,
                                _,
@@ -790,7 +808,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::AttributeData<'static>>,
      a,
-     _| { state.run_attribute(&record.data, a) }
+     _| { state.run_attribute(&record.data, a, &record.meta.location) }
 );
 typed_shim!(
     navigate_shim,

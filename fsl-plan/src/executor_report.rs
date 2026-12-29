@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Optional per-call observations from the shared executor.
+
+use filament_checked::node::RecordField;
+use filament_exact::ObjectReference;
+use filament_exact::{Stop, Value};
+use filament_semantic_value::declaration::FieldRef;
+use filament_semantic_value::location::ExpressionLocation;
+use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
+
+/// Receives selected clause-report events while one executor call is running.
+///
+/// The observer is attached to one executor instance and is never retained by
+/// a prepared value. An implementation can copy the event data under the
+/// supplied execution context's bounds and storage budget. Returning a stop
+/// ends the same execution with that stop.
+pub trait ExecutorObserver {
+    /// A checked field selection completed.
+    #[implements("FR-560-AC-7")]
+    fn field_read(
+        &mut self,
+        location: &ExpressionLocation,
+        record: &Value,
+        field: &RecordField,
+        value: &Value,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
+
+    /// A checked model-attribute selection completed.
+    #[implements("FR-560-AC-7")]
+    fn attribute_read(
+        &mut self,
+        location: &ExpressionLocation,
+        receiver: &ObjectReference,
+        field: &FieldRef,
+        value: &Value,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
+
+    /// An authored comparison completed.
+    #[implements("FR-560-AC-7")]
+    fn comparison(
+        &mut self,
+        location: &ExpressionLocation,
+        left: &Value,
+        right: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
+
+    /// An authored Boolean connective made a decision.
+    #[implements("FR-560-AC-7")]
+    fn decision(
+        &mut self,
+        location: &ExpressionLocation,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
+
+    /// A quantifier decided early at one visited source position.
+    #[implements("FR-560-AC-7")]
+    fn quantifier_stop(
+        &mut self,
+        location: &ExpressionLocation,
+        index: usize,
+        element: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), Stop>;
+}

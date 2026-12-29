@@ -44,6 +44,7 @@ use crate::executor_data::{
     NavigateData, OperandMeta, OperandRecord, OptionSomeData, PopulationObjectsData, ReachesData,
     RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
+use crate::executor_report::ExecutorObserver;
 use crate::{NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -565,6 +566,7 @@ enum RationalBinaryOp {
 /// also clears open frames as a fallback for early exits.
 pub struct Executor<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
+    observer: Option<&'a mut dyn ExecutorObserver>,
     types: &'a TypeEnvironment,
     graph: &'a SourceCheckedGraph,
     environment: Option<&'a ObjectEnvironment>,
@@ -628,6 +630,7 @@ impl<'a, 'e> Executor<'a, 'e> {
     ) -> Self {
         Self {
             exec,
+            observer: None,
             types: graph.scope().types(),
             graph,
             environment,
@@ -650,6 +653,15 @@ impl<'a, 'e> Executor<'a, 'e> {
     /// The execution context.
     pub fn exec(&self) -> &EvalContext<'e> {
         self.exec
+    }
+
+    /// Attach a per-call observer to this executor.
+    ///
+    /// The observer receives report events during this executor's one run and
+    /// is not retained by any prepared value.
+    pub fn with_observer(mut self, observer: &'a mut dyn ExecutorObserver) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// Take one dispatch of the execution's step counter and poll
@@ -1214,43 +1226,43 @@ impl Executor<'_, '_> {
         operands: [Repr; 2],
         a: i64,
         b: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
+        let left = if matches!(kind, OrderedKind::Integers) {
+            integer_operand(operands, &self.values, a, 0)?
+        } else {
+            Operand::Held(held(&self.values, a)?)
+        };
+        let right = if matches!(kind, OrderedKind::Integers) {
+            integer_operand(operands, &self.values, b, 1)?
+        } else {
+            Operand::Held(held(&self.values, b)?)
+        };
         let storage = self.exec.builder();
         let outcome = match kind {
-            OrderedKind::Integers => {
-                let left = integer_operand(operands, &self.values, a, 0)?;
-                let right = integer_operand(operands, &self.values, b, 1)?;
-                order_numbers(
-                    operator,
-                    OrderedOperands::Integers(left.integer()?, right.integer()?),
-                    self.exec.bounds(),
-                    storage,
-                )
-            }
-            OrderedKind::Rationals => {
-                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
-                order_numbers(
-                    operator,
-                    OrderedOperands::Rationals(rational(&left)?, rational(&right)?),
-                    self.exec.bounds(),
-                    storage,
-                )
-            }
-            OrderedKind::Decimals => {
-                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
-                order_numbers(
-                    operator,
-                    OrderedOperands::Decimals(decimal(&left)?, decimal(&right)?),
-                    self.exec.bounds(),
-                    storage,
-                )
-            }
+            OrderedKind::Integers => order_numbers(
+                operator,
+                OrderedOperands::Integers(left.integer()?, right.integer()?),
+                self.exec.bounds(),
+                storage,
+            ),
+            OrderedKind::Rationals => order_numbers(
+                operator,
+                OrderedOperands::Rationals(rational(left.get())?, rational(right.get())?),
+                self.exec.bounds(),
+                storage,
+            ),
+            OrderedKind::Decimals => order_numbers(
+                operator,
+                OrderedOperands::Decimals(decimal(left.get())?, decimal(right.get())?),
+                self.exec.bounds(),
+                storage,
+            ),
             OrderedKind::Texts => {
-                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
-                let Value::Text(left) = &*left else {
+                let Value::Text(left) = left.get() else {
                     return Err(Halt::Fault("executor-left-text-handle-is-valid"));
                 };
-                let Value::Text(right) = &*right else {
+                let Value::Text(right) = right.get() else {
                     return Err(Halt::Fault("executor-right-text-handle-is-valid"));
                 };
                 filament_exact::compare_text(
@@ -1264,7 +1276,13 @@ impl Executor<'_, '_> {
             }
             _ => return Err(Halt::Fault("executor-order-kind-is-supported")),
         };
-        Ok(i64::from(completed(outcome)?))
+        let result = completed(outcome)?;
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .comparison(location, left.get(), right.get(), result, self.exec)
+                .map_err(Halt::Stop)?;
+        }
+        Ok(i64::from(result))
     }
 
     pub fn run_equality(
@@ -1273,6 +1291,7 @@ impl Executor<'_, '_> {
         operands: [Repr; 2],
         a: i64,
         b: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let left = scalar_operand(
             operands,
@@ -1295,6 +1314,11 @@ impl Executor<'_, '_> {
             self.exec.bounds(),
             self.exec.builder(),
         ))?;
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .comparison(location, left.get(), right.get(), holds, self.exec)
+                .map_err(Halt::Stop)?;
+        }
         Ok(i64::from(holds))
     }
 
@@ -1306,23 +1330,36 @@ impl Executor<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub fn run_and(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
+    pub fn run_and(&mut self, a: i64, b: i64, location: &ExpressionLocation) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0), a != 0, location)
     }
 
-    pub fn run_or(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
+    pub fn run_or(&mut self, a: i64, b: i64, location: &ExpressionLocation) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0), a != 0, location)
     }
 
-    pub fn run_implies(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
+    pub fn run_implies(
+        &mut self,
+        a: i64,
+        b: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0), a != 0, location)
     }
 
-    fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
-        Ok(i64::from(completed(evaluate_boolean(
-            connective,
-            self.exec.bounds(),
-        ))?))
+    fn run_boolean_binary(
+        &mut self,
+        connective: BooleanConnective,
+        decision: bool,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        let result = completed(evaluate_boolean(connective, self.exec.bounds()))?;
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .decision(location, decision, self.exec)
+                .map_err(Halt::Stop)?;
+        }
+        Ok(i64::from(result))
     }
 
     pub fn run_materialize(&mut self, operands: [Repr; 2], a: i64) -> Result<i64, Halt> {
@@ -1693,12 +1730,18 @@ impl Executor<'_, '_> {
         }
     }
 
-    pub fn run_field(&mut self, data: &FieldData<'_>, handle: i64) -> Result<i64, Halt> {
+    pub fn run_field(
+        &mut self,
+        data: &FieldData<'_>,
+        handle: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
         let Self {
             exec,
             types,
             graph,
             values,
+            observer,
             ..
         } = self;
         let record = held(values, handle)?.checked_copy(exec.bounds(), exec.builder())?;
@@ -1715,6 +1758,17 @@ impl Executor<'_, '_> {
             data.value_type,
             *exec,
         )?;
+        if let Some(observer) = observer.as_deref_mut() {
+            observer
+                .field_read(
+                    location,
+                    &Value::Composite(read.composite.clone()),
+                    &data.field,
+                    &read.value,
+                    *exec,
+                )
+                .map_err(Halt::Stop)?;
+        }
         match read.value {
             Value::Boolean(value) => Ok(i64::from(value)),
             value => store(values, *exec, &value),
@@ -1776,7 +1830,12 @@ impl Executor<'_, '_> {
     }
 
     #[implements("FR-560-AC-5")]
-    pub fn run_attribute(&mut self, data: &AttributeData<'_>, handle: i64) -> Result<i64, Halt> {
+    pub fn run_attribute(
+        &mut self,
+        data: &AttributeData<'_>,
+        handle: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
         let value = held(&self.values, handle)?;
         let Value::Reference(reference) = &*value else {
             return Err(Halt::Fault("executor-attribute-operand-is-reference"));
@@ -1810,6 +1869,11 @@ impl Executor<'_, '_> {
             witnessed,
             self.exec,
         )?;
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .attribute_read(location, reference, data.field, &value, self.exec)
+                .map_err(Halt::Stop)?;
+        }
         match value {
             Value::Boolean(value) => Ok(i64::from(value)),
             value => store(&mut self.values, self.exec, &value),
@@ -2339,6 +2403,7 @@ impl Executor<'_, '_> {
             values,
             exec,
             losses,
+            observer,
             ..
         } = self;
         let index = iteration_index(iterations, handle)?;
@@ -2387,7 +2452,24 @@ impl Executor<'_, '_> {
                     Ok(summand)
                 }
             })?;
-        if matches!(absorbed, Absorbed::Exit { .. }) {
+        if let Absorbed::Exit { found } = &absorbed {
+            if let Some(observer) = observer.as_deref_mut() {
+                let iteration = iterations[index]
+                    .as_ref()
+                    .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+                let position = iteration
+                    .next
+                    .checked_sub(1)
+                    .ok_or(Halt::Fault("executor-iteration-stop-has-a-position"))?;
+                let element = iteration
+                    .source
+                    .elements()
+                    .get(position)
+                    .ok_or(Halt::Fault("executor-iteration-stop-element-is-present"))?;
+                observer
+                    .quantifier_stop(location, position, element, *found, exec)
+                    .map_err(Halt::Stop)?;
+            }
             iterations[index].take();
         }
         if let Some(loss) = decimal_loss {
