@@ -4302,13 +4302,8 @@ impl<'a> ClauseState<'a> {
         self.snapshot_order_view =
             !canonicalize_samples && matches!(self.reading, Reading::Observed | Reading::Snapshot);
         let changed = !self.pending_identity;
-        let mut replacements = Vec::new();
+        let mut replacement_count = 0_usize;
         if canonicalize_samples && self.reading == Reading::Observed {
-            let requested =
-                tail_len.saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>());
-            replacements
-                .try_reserve_exact(tail_len)
-                .map_err(|_| allocation_refusal(requested))?;
             for at in 0..tail_len {
                 let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
                 let old = *self
@@ -4327,73 +4322,20 @@ impl<'a> ClauseState<'a> {
                 {
                     continue;
                 }
-                let fingerprint = position
-                    .fingerprint
-                    .as_deref()
-                    .ok_or_else(|| refusal::fault("timestamped-sample-fingerprint-is-cached"))?;
-                let cited = fallible_sample_reference(place, fingerprint)?;
-                let old_position = self
-                    .identity_base
-                    .saturating_add(u64::try_from(old).unwrap_or(u64::MAX));
-                let held = self.tape.entry(old_position).is_some_and(|entry| {
-                    matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..))
-                });
-                let text = held
-                    .then(|| fallible_clone_text(&position.reference.identity))
-                    .transpose()?;
-                let replacement = clone_seen_with_reference(position, cited)?;
-                replacements.push((from + at, replacement, text));
+                if self.pending_identity
+                    && indexed_sample(&position.reference)
+                        .is_some_and(|(index, fingerprint)| index == place && fingerprint.is_some())
+                {
+                    continue;
+                }
+                if position.fingerprint.is_none() {
+                    return Err(refusal::fault("timestamped-sample-fingerprint-is-cached"));
+                }
+                replacement_count = replacement_count.saturating_add(1);
             }
             mark.seen_journal
-                .reserve_edits(replacements.len())
+                .reserve_edits(replacement_count)
                 .map_err(journal_refusal)?;
-        }
-        #[cfg(feature = "test-support")]
-        let replacement_permutation_bytes =
-            if fsl_replay_base::transactions::capacity_profile_enabled()
-                && canonicalize_samples
-                && self.reading == Reading::Observed
-            {
-                let row_bytes = replacements
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
-                    .saturating_add(
-                        replacements
-                            .iter()
-                            .map(|(_, seen, _text)| {
-                                seen.fingerprint
-                                    .as_ref()
-                                    .map_or(0, |value| value.capacity())
-                                    .saturating_add(seen.reference.authority.capacity())
-                                    .saturating_add(seen.reference.identity.capacity())
-                                    .saturating_add(
-                                        seen.order_key
-                                            .as_ref()
-                                            .map_or(0, |key| key.authority.capacity()),
-                                    )
-                                    .saturating_add(
-                                        seen.absent
-                                            .capacity()
-                                            .saturating_mul(std::mem::size_of::<u64>()),
-                                    )
-                            })
-                            .fold(0_usize, usize::saturating_add),
-                    );
-                let moved_text_bytes = replacements
-                    .iter()
-                    .map(|(_, _, text)| text.as_ref().map_or(0, |value| value.capacity()))
-                    .fold(0_usize, usize::saturating_add);
-                let total_bytes = row_bytes.saturating_add(moved_text_bytes);
-                fsl_replay_base::transactions::record_scratch_capacity(total_bytes);
-                row_bytes
-            } else {
-                0
-            };
-        for (_, replacement, text) in &mut replacements {
-            if let Some(text) = text.take() {
-                self.texts
-                    .insert_journaled(&mut mark.text_journal, replacement.slot, text)?;
-            }
         }
         // Both journals reserve their inverse swaps before either vector is
         // touched. Their apply methods cannot allocate or fail.
@@ -4409,7 +4351,7 @@ impl<'a> ClauseState<'a> {
                         &self.seen,
                         from..self.seen.len(),
                         &self.pending_order,
-                        replacement_permutation_bytes,
+                        0,
                     )
                     .map_err(journal_refusal)?;
                 #[cfg(not(feature = "test-support"))]
@@ -4425,8 +4367,7 @@ impl<'a> ClauseState<'a> {
                         usize::try_from(first).unwrap_or(usize::MAX),
                         tail_len,
                         seen_permutation.swaps(),
-                        replacement_permutation_bytes
-                            .saturating_add(seen_permutation.scratch_capacity_bytes()),
+                        seen_permutation.scratch_capacity_bytes(),
                     )
                     .map_err(tape_journal_refusal)?;
                 #[cfg(not(feature = "test-support"))]
@@ -4442,8 +4383,7 @@ impl<'a> ClauseState<'a> {
                 #[cfg(feature = "test-support")]
                 {
                     fsl_replay_base::transactions::record_scratch_capacity(
-                        replacement_permutation_bytes
-                            .saturating_add(seen_permutation.scratch_capacity_bytes()),
+                        seen_permutation.scratch_capacity_bytes(),
                     );
                 }
                 mark.seen_journal
@@ -4479,10 +4419,43 @@ impl<'a> ClauseState<'a> {
             truncate_listing(&mut self.trace, from);
             truncate_listing(&mut self.open_trace, from);
         }
-        for (at, replacement, _) in replacements {
-            mark.seen_journal
-                .replace(&mut self.seen, at, replacement)
-                .map_err(journal_refusal)?;
+        if canonicalize_samples && self.reading == Reading::Observed {
+            for at in 0..tail_len {
+                let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
+                let Some(position) = self.seen.get(from + at) else {
+                    return Err(refusal::fault("canonical-sample-position-in-seen"));
+                };
+                if position.reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                    continue;
+                }
+                if self.pending_identity
+                    && indexed_sample(&position.reference)
+                        .is_some_and(|(index, fingerprint)| index == place && fingerprint.is_some())
+                {
+                    continue;
+                }
+                let fingerprint = position
+                    .fingerprint
+                    .as_deref()
+                    .ok_or_else(|| refusal::fault("timestamped-sample-fingerprint-is-cached"))?;
+                let cited = fallible_sample_reference(place, fingerprint)?;
+                let slot = position.slot;
+                let old_position = self
+                    .identity_base
+                    .saturating_add(u64::try_from(from + at).unwrap_or(u64::MAX));
+                let held = self.tape.entry(old_position).is_some_and(|entry| {
+                    matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..))
+                });
+                if held {
+                    let text = fallible_clone_text(&position.reference.identity)?;
+                    self.texts
+                        .insert_journaled(&mut mark.text_journal, slot, text)?;
+                }
+                let replacement = clone_seen_with_reference(position, cited)?;
+                mark.seen_journal
+                    .replace(&mut self.seen, from + at, replacement)
+                    .map_err(journal_refusal)?;
+            }
         }
         if self.reading == Reading::Snapshot {
             self.read_pending(
@@ -6594,7 +6567,7 @@ mod tests {
                 &view,
                 u64::try_from(logical).expect("a small index"),
             )
-                .expect("the logical tape holds each slot");
+            .expect("the logical tape holds each slot");
             assert!(std::ptr::eq(entry, arrival[source]));
         }
         for (position, expected) in arrival.into_iter().enumerate() {
