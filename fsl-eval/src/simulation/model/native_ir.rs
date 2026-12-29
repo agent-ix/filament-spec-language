@@ -2118,14 +2118,23 @@ impl NativeCandidateValue {
         rank: NativeRank,
         value: NativeFiniteValue,
     ) -> Result<Self, NativeCandidateValueError> {
-        let absent_payload = matches!(
-            &value,
-            NativeFiniteValue::Optional(NativeOptionalValue::Absent)
-        );
-        if matches!(rank, NativeRank::Absent) != absent_payload {
+        if !Self::rank_presence_matches(rank, &value) {
             return Err(NativeCandidateValueError);
         }
         Ok(Self { rank, value })
+    }
+
+    fn rank_presence_matches(rank: NativeRank, value: &NativeFiniteValue) -> bool {
+        match value {
+            NativeFiniteValue::Optional(NativeOptionalValue::Absent) => {
+                matches!(rank, NativeRank::Absent)
+            }
+            NativeFiniteValue::Optional(NativeOptionalValue::Present(inner)) => {
+                matches!(rank, NativeRank::Present(_))
+                    && Self::rank_presence_matches(inner.rank, &inner.value)
+            }
+            _ => matches!(rank, NativeRank::Present(_)),
+        }
     }
 
     /// Full-width canonical rank, or `Absent` for an absent option.
@@ -3283,6 +3292,49 @@ mod packed_view_tests {
         .expect("Binary64 payload and its rank stay separately represented");
         assert_eq!(binary64.rank(), NativeRank::Present(u128::from(bits)));
         assert_eq!(binary64.value(), &NativeFiniteValue::Binary64Bits(bits));
+
+        let nested_some_binary64 = NativeCandidateValue::new(
+            NativeRank::Present(u128::MAX),
+            NativeFiniteValue::Optional(NativeOptionalValue::Present(Box::new(
+                NativeCandidateValue::new(
+                    NativeRank::Present(u128::MAX - 1),
+                    NativeFiniteValue::Optional(NativeOptionalValue::Present(Box::new(
+                        NativeCandidateValue::new(
+                            NativeRank::Present(7),
+                            NativeFiniteValue::Binary64Bits(bits),
+                        )
+                        .expect("binary64 leaf has an independent present rank"),
+                    ))),
+                )
+                .expect("middle optional layer is present"),
+            ))),
+        )
+        .expect("outer optional layer is present");
+        assert_eq!(nested_some_binary64.rank(), NativeRank::Present(u128::MAX));
+        assert!(matches!(
+            nested_some_binary64.value(),
+            NativeFiniteValue::Optional(NativeOptionalValue::Present(middle))
+                if middle.rank() == NativeRank::Present(u128::MAX - 1)
+                    && matches!(middle.value(),
+                        NativeFiniteValue::Optional(NativeOptionalValue::Present(leaf))
+                            if leaf.rank() == NativeRank::Present(7)
+                                && leaf.value() == &NativeFiniteValue::Binary64Bits(bits))
+        ));
+
+        let nested_none = NativeCandidateValue::new(
+            NativeRank::Absent,
+            NativeFiniteValue::Optional(NativeOptionalValue::Absent),
+        )
+        .expect("innermost None is absent");
+        assert_eq!(
+            NativeCandidateValue::new(
+                NativeRank::Absent,
+                NativeFiniteValue::Optional(NativeOptionalValue::Present(Box::new(nested_none))),
+            )
+            .err(),
+            Some(NativeCandidateValueError),
+            "present outer option cannot carry the absent outer rank"
+        );
 
         assert_eq!(
             NativeCandidateValue::new(NativeRank::Absent, NativeFiniteValue::Boolean(true)).err(),
