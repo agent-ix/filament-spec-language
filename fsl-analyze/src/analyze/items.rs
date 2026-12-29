@@ -170,7 +170,16 @@ pub fn model_item<'a>(
 pub(super) fn run_model_item(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
+    item: ModelItem<'_>,
+) -> AnalyzeItem<'_> {
+    run_model_item_with_finite_induction(index, family, item, false)
+}
+
+pub(super) fn run_model_item_with_finite_induction(
+    index: RequestIndex,
+    family: Option<DeclarationFamily>,
     mut item: ModelItem<'_>,
+    finite_induction: bool,
 ) -> AnalyzeItem<'_> {
     // FR-315, FR-338: the certificate request records the encoding limits of
     // the run. Its subject and item stay the caller's, which the core
@@ -191,6 +200,24 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, _engine, claim, _diagnostic, owner, phases| {
+            if finite_induction {
+                if let ModelCheckItem::Invariant { clause } = &item.request.item {
+                    let root = super::RouteRoot::new(item.value, cancel);
+                    let exec = root.exec();
+                    let proven = ModelSystem::new(item.request.subject.simulation.clone(), &exec)
+                        .is_ok_and(|system| system.proves_finite_induction(clause.node, &exec));
+                    if proven {
+                        use fsl_replay::outcome::accounting::{
+                            AccountingMethod, AccountingSettlement, ItemAccounting,
+                        };
+                        let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+                        super::accounting::update(&mut accounting, |core| {
+                            core.set_method(AccountingMethod::Induction, None)
+                        });
+                        return Ok(EngineReport::FiniteInduction.with_accounting(accounting));
+                    }
+                }
+            }
             settle_model_item_inner(index, item, owner, cancel, Some(claim), phases)
         },
     )

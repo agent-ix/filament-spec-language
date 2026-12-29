@@ -1006,7 +1006,8 @@ fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect
                 }
                 // A basis whose certificate or evidence the planner cannot
                 // hold.
-                "exact-value" | "value-bounds" | "zone-certified" | "closed-form" | "witnessed" => {
+                "exact-value" | "value-bounds" | "zone-certified" | "closed-form" | "witnessed"
+                | "finite-induction" => {
                     return Err(Defect::unsupported("/basis/type".to_owned(), kind));
                 }
                 _ => {}

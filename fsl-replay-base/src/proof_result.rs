@@ -153,6 +153,8 @@ pub enum ProofBasis {
     },
     /// Every reachable product state was explored.
     Exhaustive,
+    /// A native finite-state invariant was established by an inductive cover.
+    FiniteInduction,
     /// Unrolling completed at or beyond the formula's horizon.
     BoundedComplete {
         /// Completed unrolling depth.
@@ -1797,6 +1799,7 @@ impl TerminalValue {
                 basis:
                     ProofBasis::Checks { .. }
                     | ProofBasis::Exhaustive
+                    | ProofBasis::FiniteInduction
                     | ProofBasis::ZoneCertified
                     | ProofBasis::BoundedComplete { .. }
                     | ProofBasis::Inductive { .. }

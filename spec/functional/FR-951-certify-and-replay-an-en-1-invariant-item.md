@@ -22,10 +22,11 @@ relationships:
 
 An invariant item, an `invariant` state clause over a model subject (FR-625),
 SHALL be decided by EN-1 as the safety claim that the invariant holds at
-every reachable state of the subject. Its proof SHALL count as `certified`
-only after FR-338's closure checker accepts its certificate. Its refutation
-SHALL count only after FR-128's replay reproduces its counterexample. The
-item has two artifacts of its own:
+every reachable state of the subject. Independent verification is opt-in.
+An explored proof SHALL count as `certified` only after FR-338's closure
+checker accepts its certificate. A native refutation SHALL retain the
+concrete counterexample in ordinary and checked execution. Checked
+execution independently replays the counterexample under FR-128.
 
 - **Certificate.** A `ClosureCertificate` whose product states carry the
   invariant key-context root `["invariant",node,role,ordinal]` (FR-338
@@ -55,19 +56,49 @@ family's kind").
 
 - `proved` with basis `exhaustive` (or `reduced`, FR-623), certification
   `certified` once FR-338 accepts the certificate, and `backend` `en-1`.
-- `refuted` with the finite-prefix counterexample and its FR-128 replay
-  result, with `backend` `en-1`.
+- `proved` with basis `finite-induction`, certification `uncertified`,
+  `checking: not-checked` and `backend` `en-1` when ordinary finite
+  induction establishes the invariant. The result omits exploration
+  statistics, certificates and replay data.
+- `refuted` with the finite-prefix counterexample, and with the FR-128
+  replay result when independent replay reproduced it, with `backend` `en-1`.
 
 ## Behavior
 
-- EN-1 SHALL explore the subject's reachable states, evaluating `I` at each
-  stored state, and SHALL report `Violated` at the first state in its search
-  order where `I` is false or undefined.
+- When it explores, EN-1 SHALL evaluate `I` at each stored state and
+  report the first reached state in search order where `I` is false or
+  undefined.
 - The closure checker SHALL resolve the invariant root in the recompiled
   package, rederive `I`, and reject the certificate with `BadState` at a
   product state whose model state makes `I` false or undefined.
-- FR-128 SHALL replay the counterexample by its invariant rule and settle the
-  item `refuted` only on `reproduced-with-evaluated-witness`.
+- When checking is selected, FR-128 SHALL replay the counterexample by
+  its invariant rule and settle the item `refuted` only on
+  `reproduced-with-evaluated-witness`.
+
+### Ordinary finite induction
+
+For an admitted finite source model, EN-1 MAY derive an inductive cover of
+Cartesian field masks indexed by one bounded integer field. Each mask
+starts with values of admitted roots and grows by union until stable.
+The solver SHALL admit the complete initial domain, including all roots,
+and preserve the empty-domain disposition.
+
+For each cell and each applicable action with its actual receiver binding,
+the solver SHALL intersect the cell with the whole checked guard and admit
+only expressions whose evaluation is defined and within effective value
+limits. It SHALL compute a sound image of the checked simultaneous writes,
+preserve every unmodified field and verify the complete frame. It SHALL
+establish closure for every image and check every applicable contract,
+including the authored no-op and its identity effect. It SHALL establish
+that every valuation of every cell satisfies the checked invariant for
+every applicable receiver.
+
+An unsupported fragment, unproved premise or invalid candidate cover
+selects ordinary exploration and supplies no counterexample. An explicit
+search bound or requested enumeration selects exploration. Ordinary
+requests with default exploration ceilings may use finite induction.
+The request's value limits, deadline and cancellation also apply to
+the finite induction route.
 
 ## Acceptance Criteria
 
@@ -77,6 +108,7 @@ family's kind").
 | FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`, with a counterexample whose `prefix` ends at the state where `value = 3`, whose `loop` is empty, whose `over_binding` is `null` and whose `fairness` is `[]` (FSpec FR-364-AC-2); its FR-128 replay settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position, and the item's `replay.reproduced` is `true`. | Test (TC-2661) |
 | FR-951-AC-3 | Negative: AC-2's counterexample truncated to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed; AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state; and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
+| FR-951-AC-5 | The ordinary public TypeSafety request for the split-action commit model settles `proved` by `finite-induction`, with no exploration counts or independent evidence. Weakening the all-ready guard, changing an update, adding a root whose invariant is false, adding undefined contract evaluation, changing the no-op to an unsupported contract, or using an unsupported invariant causes exact exploration. Its verdict and any concrete counterexample come from that exploration. Explicit bounds and checking also select exploration. | Test |
 
 ## Dependencies
 

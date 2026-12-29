@@ -4303,6 +4303,8 @@ pub(crate) enum EngineReport {
     ),
     /// EN-1's record, settled by `settle_model_check`.
     Model(Box<ModelCheckRecord>),
+    /// The native invariant solver established a finite inductive cover.
+    FiniteInduction,
     /// EN-1's record over an authored clause, with the object the clause's
     /// `over` parameter is bound to in its counterexample.
     Clause(
@@ -7767,6 +7769,20 @@ fn settle(
         EngineReport::Settled(_) => {
             unreachable!("pre-settled protocol records return through run")
         }
+        EngineReport::FiniteInduction => Box::new(record(
+            terminal(
+                TerminalRecord::from_nonrefuting_value(
+                    index,
+                    backend,
+                    TerminalValue::Proved {
+                        basis: fsl_replay::ProofBasis::FiniteInduction,
+                        certification: fsl_replay::Certification::Uncertified,
+                    },
+                )
+                .expect("finite induction supplies a nonrefuting proof"),
+            ),
+            None,
+        )),
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
         | EngineReport::SmtCrossChecked { .. }
