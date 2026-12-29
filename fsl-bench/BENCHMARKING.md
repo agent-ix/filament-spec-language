@@ -622,14 +622,17 @@ setting, and observed amount.
   domain. The TLAPS theorem covers generic finite populations with no bound on
   population size or execution length. State both scopes when comparing costs.
 
-Build release binaries separately before measurement. For each field row,
-prepare its specimen and configuration before starting the common parent
-process clock. Measure five fresh-process pairs, alternating tool order
-between pairs on the same host with one visible worker. Begin the clock
-immediately before process launch and end it after process exit and receipt
-of raw output. Record separate available phase clocks and conduct independent
-replay after the process interval. Publish raw ordered observations and medians
-with the source and artifact revisions, actual tool/runtime versions and
+Build release binaries separately before measurement. Prepare each specimen and
+configuration before starting its parent process clock. For each
+explicit–Apalache or finite–TLAPS row, measure five fresh-process pairs,
+alternating tool order between pairs on the same host with one visible worker.
+Record one fresh linked SMT observation per size, horizon, and query
+(direct Possible or the temporal dual), with its own process and solver clocks.
+Linked observations carry no paired speed claim. Begin the process clock
+immediately before launch and end it after process exit and receipt of raw
+output. Record available phase clocks and conduct independent replay after the
+process interval. Publish raw ordered observations and medians for paired
+rows, with source and artifact revisions, actual tool/runtime versions and
 options, worker count, peak RSS where available, and caps. Keep artifact
 receipt and phase boundaries visible. Bound each comparison process to 600 s
 with a five-second kill grace. Report capped arms without inferring an outcome.
@@ -644,6 +647,11 @@ Java runtime documented for QSL-1907. Each process uses the fresh run
 directory as both its environment home and JVM `user.home`, so application
 configuration discovery cannot read the host's home configuration. Validate
 the machine-readable counterexample before crediting a reachability result.
+
+Pin [cvc5 1.4.2][qsl5084-cvc5] for the linked arm using the official
+`cvc5-Linux-x86_64-static.zip` archive, SHA-256
+`7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8`.
+The linked runner checks the extracted executable's digest before admission.
 
 Pin [TLAPS 1.5.0][qsl5084-tlaps] with the official x86-64 Linux installer
 `tlaps-1.5.0-x86_64-linux-gnu-inst.bin`, SHA-256
@@ -671,4 +679,5 @@ timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 
 [qsl5084-apalache]: https://github.com/apalache-mc/apalache/releases/tag/v0.63.0
 [qsl5084-checker]: https://apalache-mc.org/docs/apalache/running.html
+[qsl5084-cvc5]: https://github.com/cvc5/cvc5/releases/tag/cvc5-1.4.2
 [qsl5084-tlaps]: https://github.com/tlaplus/tlapm/releases/tag/202210041448
