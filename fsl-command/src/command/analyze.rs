@@ -18,7 +18,10 @@ use fsl_analyze::analyze::document::{
     AnalyzeSelection, ItemResolutionSubject, ItemSelection, Negotiate, PackageRun, PackageRunError,
     ResolvedItem, SettledLedger, SettledRun, SubjectSelection,
 };
-use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
+use fsl_analyze::analyze::{
+    AnalyzeLimits, AnalyzePhase, AnalyzePhaseObserver, DeadlineSupply, Engine, Engines,
+    SourceProvision,
+};
 use fsl_analyze::protocol_analysis::SuppliedTrace;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
@@ -1923,6 +1926,7 @@ pub fn analyze_with_providers_and_limits(
         providers,
         options,
         cancel,
+        None,
         |execution| execution.execute(),
         |bytes, cause, ledger| {
             settle_unadmitted_analyze(bytes, cause, ledger, registered, options, caller, cancel)
@@ -1997,6 +2001,40 @@ pub fn with_analyze_execution<R>(
         providers,
         options,
         cancel,
+        None,
+        visit,
+        |_, cause, _| Err(cause),
+    )
+}
+
+/// Visit the original admitted command while observing intake and preparation.
+///
+/// The observer must leave execution controls unchanged. To time execution,
+/// the visitor can use [`AnalyzeExecution::execute_observing_native_and_phases`].
+///
+/// # Errors
+/// Preserves the same errors as [`with_analyze_execution`].
+#[allow(clippy::too_many_arguments)]
+pub fn with_analyze_execution_observing_phases<R>(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    phases: AnalyzePhaseObserver<'_>,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+) -> std::result::Result<R, Box<RunError>> {
+    with_analyze_execution_or(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        Some(phases),
         visit,
         |_, cause, _| Err(cause),
     )
@@ -2016,6 +2054,7 @@ fn with_analyze_execution_or<R>(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    phases: Option<AnalyzePhaseObserver<'_>>,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
     unadmitted: impl FnOnce(&[u8], RunCause, &SettledLedger) -> Result<R>,
 ) -> std::result::Result<R, Box<RunError>> {
@@ -2033,6 +2072,7 @@ fn with_analyze_execution_or<R>(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
+            let intake = AnalyzePhase::Intake.begin(phases);
             with_open_request(
                 operation,
                 path,
@@ -2044,14 +2084,21 @@ fn with_analyze_execution_or<R>(
                         deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
                             route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        match read(
+                        let readout = read(
                             directory,
                             bytes,
                             limits,
                             caller,
                             super::request_shape::Family::Analyze,
                             &route_exec(&bounds),
-                        )? {
+                        )?;
+                        drop(intake);
+                        let preparation = AnalyzePhase::Preparation.begin(phases);
+                        let visit = move |execution: AnalyzeExecution<'_>| {
+                            drop(preparation);
+                            visit(execution)
+                        };
+                        match readout {
                             Readout::Source(input, mut intake) => run_input_with(
                                 &mut intake,
                                 *input,
@@ -2165,7 +2212,7 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(None)
+        self.execute_with_observer(None, None)
     }
 
     /// Execute once and observe entry into native Analyze item adapters.
@@ -2180,15 +2227,32 @@ impl<'a> AnalyzeExecution<'a> {
         self,
         observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
     ) -> std::result::Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(Some(observe))
+        self.execute_with_observer(Some(observe), None)
+    }
+
+    /// Execute once with native invocation and elapsed boundary observations.
+    ///
+    /// Evaluation is measured for native adapters. The observer receives
+    /// each measured interval separately and must leave execution controls unchanged.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::execute`].
+    pub fn execute_observing_native_and_phases(
+        self,
+        observe: fsl_analyze::analyze::NativeAnalyzeObserver<'_>,
+        phases: AnalyzePhaseObserver<'_>,
+    ) -> std::result::Result<RunResult, Box<RunError>> {
+        self.execute_with_observer(Some(observe), Some(phases))
     }
 
     fn execute_with_observer(
         self,
         observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        phases: Option<AnalyzePhaseObserver<'_>>,
     ) -> std::result::Result<RunResult, Box<RunError>> {
         let (reader, compute) = self.into_parts();
-        let result = compute.execute_with_observer(observer)?;
+        let result = compute.execute_with_observer(observer, phases)?;
+        let _settlement = AnalyzePhase::Settlement.begin(phases);
         reader
             .validate_original_recording_result(&result)
             .map_err(|error| reader.recording_result_error(error))?;

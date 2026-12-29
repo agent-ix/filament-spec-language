@@ -124,7 +124,7 @@ mod retained_authority_tests {
                 admitted_owner: None,
                 certification: CertificationPolicy::RequireCertified,
             },
-            Box::new(|_, _| {
+            Box::new(|_, _, _| {
                 calls.set(calls.get() + 1);
                 Err(())
             }),
@@ -444,13 +444,19 @@ pub(super) type ExecuteAnalyze<'a, E> = Box<
     dyn FnOnce(
             Option<&mut super::super::simulation_item::WalkProvider<'_>>,
             Option<super::super::NativeAnalyzeObserver<'_>>,
+            Option<super::super::AnalyzePhaseObserver<'_>>,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
 
 /// One-shot settlement continuation accepting an optional native invocation observer.
-pub type ObserveAnalyze<'a, E> =
-    Box<dyn FnOnce(Option<super::super::NativeAnalyzeObserver<'_>>) -> Result<SettledRun, E> + 'a>;
+pub type ObserveAnalyze<'a, E> = Box<
+    dyn FnOnce(
+            Option<super::super::NativeAnalyzeObserver<'_>>,
+            Option<super::super::AnalyzePhaseObserver<'_>>,
+        ) -> Result<SettledRun, E>
+        + 'a,
+>;
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -883,7 +889,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Returns the existing settlement error unchanged.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<(AnalyzeSelection<'a>, SettledRun), E> {
-        let result = (self.execute)(None, None)?;
+        let result = (self.execute)(None, None, None)?;
         Ok((self.selection, result))
     }
 
@@ -905,7 +911,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         B::Error: 'static,
     {
         let mut backend = super::super::simulation_item::ErasedWalkBackend(backend);
-        let result = (self.execute)(Some(&mut backend), None)?;
+        let result = (self.execute)(Some(&mut backend), None, None)?;
         Ok((self.selection, result))
     }
 
@@ -929,7 +935,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 admitted_owner: None,
                 certification: fsl_replay::CertificationPolicy::AdmitAny,
             },
-            Box::new(move |_, _| Ok(result)),
+            Box::new(move |_, _, _| Ok(result)),
         )
     }
 
@@ -945,7 +951,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         E: 'a,
     {
         let execute = self.execute;
-        (self.selection, Box::new(move || execute(None, None)))
+        (self.selection, Box::new(move || execute(None, None, None)))
     }
 
     /// Separate admission facts and the one-shot settlement, with optional observation.
@@ -956,7 +962,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let execute = self.execute;
         (
             self.selection,
-            Box::new(move |observer| execute(None, observer)),
+            Box::new(move |observer, phases| execute(None, observer, phases)),
         )
     }
 
@@ -976,7 +982,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     {
         AdmittedAnalyze {
             selection: self.selection,
-            execute: Box::new(move |walk, observer| finish((self.execute)(walk, observer))),
+            execute: Box::new(move |walk, observer, phases| {
+                finish((self.execute)(walk, observer, phases))
+            }),
         }
     }
 }

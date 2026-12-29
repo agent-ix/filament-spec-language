@@ -335,15 +335,16 @@ impl<'a> AnalyzeCompute<'a> {
     #[implements("FR-620-AC-18")]
     #[implements("FR-287-AC-15")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
-        self.execute_with_observer(None)
+        self.execute_with_observer(None, None)
     }
 
     pub(super) fn execute_with_observer(
         self,
         observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        phases: Option<fsl_analyze::analyze::AnalyzePhaseObserver<'_>>,
     ) -> Result<RunResult, Box<RunError>> {
         let session = self.session.clone();
-        let (result, owner) = self.execute_owned(false, observer)?;
+        let (result, owner) = self.execute_owned(false, observer, phases)?;
         session.completion.set(owner).map_err(|_| {
             Box::new(RunError::new(
                 fsl_replay::Operation::Analyze,
@@ -365,7 +366,7 @@ impl<'a> AnalyzeCompute<'a> {
         let session = self.session.clone();
         let selection = self.selection.clone();
         let sources = self.sources.clone();
-        let (result, mut owner) = self.execute_owned(true, None)?;
+        let (result, mut owner) = self.execute_owned(true, None, None)?;
         if owner.document.is_none() {
             return Ok((result, owner.into_observations()));
         }
@@ -423,6 +424,7 @@ impl<'a> AnalyzeCompute<'a> {
         self,
         observe: bool,
         observer: Option<fsl_analyze::analyze::NativeAnalyzeObserver<'_>>,
+        phases: Option<fsl_analyze::analyze::AnalyzePhaseObserver<'_>>,
     ) -> Result<(RunResult, OriginalAnalyzeCompletion), Box<RunError>> {
         let has_recording = self
             .selection
@@ -493,7 +495,7 @@ impl<'a> AnalyzeCompute<'a> {
             } else {
                 (Vec::new(), Vec::new(), None)
             };
-        let settled = match (self.execute)(observer) {
+        let settled = match (self.execute)(observer, phases) {
             Ok(settled) => settled,
             Err(cause) => {
                 let mut failure =

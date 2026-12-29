@@ -13,7 +13,7 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind, Mode};
 use ix_trace_rs::implements;
 
-use super::{DispositionDiagnostic, NativeAnalyzeObserver};
+use super::{AnalyzePhaseObserver, DispositionDiagnostic, NativeAnalyzeObserver};
 use fsl_replay_base::source_provision::SourceProvision;
 
 fn route_cache_owner(limits: &super::AnalyzeLimits) -> filament_exact::StorageBudget {
@@ -763,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, _, execute| execute(None),
+        |_, _, _, execute| execute(None, None),
     )?
 }
 
@@ -787,6 +787,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         Box<
             dyn FnOnce(
                     Option<NativeAnalyzeObserver<'_>>,
+                    Option<AnalyzePhaseObserver<'_>>,
                 ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
@@ -1033,7 +1034,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = Box::new(|observer: Option<NativeAnalyzeObserver<'_>>| {
+    let execute = Box::new(|observer: Option<NativeAnalyzeObserver<'_>>, phases| {
+        let preparation = super::AnalyzePhase::Preparation.begin(phases);
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
         if let Some((read, catalog)) = read.as_ref().zip(source_catalog).filter(|_| {
@@ -1066,6 +1068,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
+        drop(preparation);
         let mut settled = super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             items,
@@ -1076,6 +1079,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             &mut output_admission,
             checkpoint,
             observer,
+            phases,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);

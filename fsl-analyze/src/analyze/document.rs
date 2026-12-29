@@ -6122,7 +6122,7 @@ fn settle_run_for_operation<'a>(
         None,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, _, execute| execute(None, None),
+        |_, _, _, _, _, _, _, _, execute| execute(None, None, None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6504,8 +6504,8 @@ fn with_settlement<'a, R>(
         |source_read, source_authored_induction_handoff, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
-            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk, observer| {
-                let mut outcome = analyze(observer)
+            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk, observer, phases| {
+                let mut outcome = analyze(observer, phases)
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
@@ -6915,6 +6915,7 @@ fn with_settlement<'a, R>(
                         }
                     }
                 }
+                let _settlement = super::AnalyzePhase::Settlement.begin(phases);
                 write_run(
                     SettledParts {
                         output_admission,

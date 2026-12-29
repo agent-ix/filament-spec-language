@@ -6283,6 +6283,7 @@ pub fn analyze_items(
         output_admission,
         &|_| None,
         None,
+        None,
     )
 }
 
@@ -6301,6 +6302,61 @@ pub struct NativeAnalyzeInvocation<'a> {
 
 /// A caller-owned sink for native invocations. It must leave execution controls unchanged.
 pub type NativeAnalyzeObserver<'a> = &'a mut dyn FnMut(NativeAnalyzeInvocation<'_>);
+
+/// An observed boundary of the ordinary Analyze path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnalyzePhase {
+    /// Read and decode the request and its direct inputs.
+    Intake,
+    /// Prepare and negotiate the admitted request.
+    Preparation,
+    /// Execute one native item adapter.
+    Evaluation,
+    /// Settle an item or assemble and validate the outcome.
+    Settlement,
+}
+
+/// Elapsed wall time inside one owner boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalyzePhaseObservation {
+    /// Observed boundary.
+    pub phase: AnalyzePhase,
+    /// Time elapsed until the owner returned or refused.
+    pub elapsed: std::time::Duration,
+}
+
+/// Opt-in phase observer. Callbacks must leave execution controls unchanged.
+pub type AnalyzePhaseObserver<'a> = &'a dyn Fn(AnalyzePhaseObservation);
+
+/// A timed owner boundary, created only for an observed operation.
+pub struct AnalyzePhaseInterval<'a> {
+    phase: AnalyzePhase,
+    start: std::time::Instant,
+    observer: AnalyzePhaseObserver<'a>,
+}
+
+impl AnalyzePhase {
+    /// Start the interval when an observer is present.
+    pub fn begin(
+        self,
+        observer: Option<AnalyzePhaseObserver<'_>>,
+    ) -> Option<AnalyzePhaseInterval<'_>> {
+        observer.map(|observer| AnalyzePhaseInterval {
+            phase: self,
+            start: std::time::Instant::now(),
+            observer,
+        })
+    }
+}
+
+impl Drop for AnalyzePhaseInterval<'_> {
+    fn drop(&mut self) {
+        (self.observer)(AnalyzePhaseObservation {
+            phase: self.phase,
+            elapsed: self.start.elapsed(),
+        });
+    }
+}
 
 /// Admit explicit diagnostic policy before dispatching any native request item.
 /// The one owner spans all ordinary and component items of this invocation.
@@ -6327,6 +6383,7 @@ pub fn analyze_items_with_diagnostics(
         output_admission,
         &|_| None,
         None,
+        None,
     )
 }
 
@@ -6340,6 +6397,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
     observer: Option<NativeAnalyzeObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
@@ -6363,6 +6421,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         output_admission,
         checkpoint,
         observer,
+        phases,
     )
 }
 
@@ -6377,6 +6436,7 @@ fn analyze_items_with_context(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
     mut observer: Option<NativeAnalyzeObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled =
         crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
@@ -6394,6 +6454,7 @@ fn analyze_items_with_context(
                 output_admission,
                 checkpoint,
                 &mut observer,
+                phases,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -6818,6 +6879,7 @@ fn run(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
     observer: &mut Option<NativeAnalyzeObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
@@ -6941,6 +7003,7 @@ fn run(
                     backend: &backend,
                 });
             }
+            let _evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
             work(
                 cancel,
                 engine,
@@ -6958,6 +7021,7 @@ fn run(
             output_admission,
         )?,
     };
+    let _settlement = AnalyzePhase::Settlement.begin(phases);
     let report = match report {
         EngineReport::Settled(mut record) => {
             record.claim = claim;

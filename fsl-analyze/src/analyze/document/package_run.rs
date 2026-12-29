@@ -1418,7 +1418,8 @@ fn with_package_settlement<R>(
     } else {
         BTreeMap::new()
     };
-    let execute: ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk, observer| {
+    let execute: ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk, observer, phases| {
+        let preparation = super::super::AnalyzePhase::Preparation.begin(phases);
         // The identity graphs are read before any item runs: an item's
         // cancellation settles that item incomplete and must not stop the
         // write of the document that reports it.
@@ -1521,6 +1522,7 @@ fn with_package_settlement<R>(
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
+        drop(preparation);
         let mut records = super::super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             analyzed,
@@ -1531,6 +1533,7 @@ fn with_package_settlement<R>(
             &mut output_admission,
             checkpoint,
             observer,
+            phases,
         )
         .map_err(AnalyzeDocumentError::from)?;
         let details = records
@@ -1640,6 +1643,7 @@ fn with_package_settlement<R>(
                 }
             }
         }
+        let _settlement = super::super::AnalyzePhase::Settlement.begin(phases);
         Ok(write_run(
             SettledParts {
                 output_admission,

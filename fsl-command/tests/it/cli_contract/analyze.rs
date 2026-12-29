@@ -147,7 +147,13 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 #[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19")]
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
-    use fsl_command::command::{self, CommandLimits};
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum Event {
+        Phase(AnalyzePhase),
+        NativeEntry(usize),
+    }
 
     let (_case, path) = counter(
         SOURCE.as_bytes(),
@@ -166,8 +172,11 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     )
     .expect("ordinary real analyze");
     let mut visits = 0;
-    let mut invocations = Vec::new();
-    let actual = command::with_analyze_execution(
+    let events = std::cell::RefCell::new(Vec::new());
+    let observe_phase = |event: AnalyzePhaseObservation| {
+        events.borrow_mut().push(Event::Phase(event.phase));
+    };
+    let actual = command::with_analyze_execution_observing_phases(
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
@@ -175,6 +184,7 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),
+        &observe_phase,
         |execution| {
             visits += 1;
             let selection = execution.selection();
@@ -190,20 +200,35 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .registry()
                 .descriptors()
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
-            execution.execute_observing_native(&mut |invocation| {
-                invocations.push((
-                    invocation.request_index.get(),
-                    invocation.backend.as_str().to_owned(),
-                ));
-            })
+            execution.execute_observing_native_and_phases(
+                &mut |invocation| {
+                    assert_eq!(invocation.backend.as_str(), "en-1");
+                    events
+                        .borrow_mut()
+                        .push(Event::NativeEntry(invocation.request_index.get()));
+                },
+                &observe_phase,
+            )
         },
     )
     .expect("admit")
     .expect("execute");
     assert_eq!(visits, 1);
     assert_eq!(
-        invocations,
-        [(0, "en-1".to_owned()), (1, "en-1".to_owned())]
+        events.into_inner(),
+        [
+            Event::Phase(AnalyzePhase::Intake),
+            Event::Phase(AnalyzePhase::Preparation),
+            Event::Phase(AnalyzePhase::Preparation),
+            Event::NativeEntry(0),
+            Event::Phase(AnalyzePhase::Evaluation),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::NativeEntry(1),
+            Event::Phase(AnalyzePhase::Evaluation),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Phase(AnalyzePhase::Settlement),
+        ]
     );
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
     assert_eq!(actual.exit_code, ordinary.exit_code);
