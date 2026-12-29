@@ -1257,6 +1257,69 @@ fn stop_matches(
         && same_runtime_path(&actual.value_path, &expected.value_path)
 }
 
+fn derive_clause_basis(
+    package: &CheckedPackage,
+    clause: &filament_exact::QualifiedName,
+    evaluation: &mut fsl_eval::value::ClauseEvaluation,
+) -> (
+    fsl_replay_base::proof_result::SettlementBasis,
+    Option<fsl_replay_base::result::SeparatingWitnessRecord>,
+) {
+    let graph = package.checker_record().checked();
+    let checked = graph
+        .state_clause(&clause.render_double_colon())
+        .expect("the settled clause is checked");
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    fsl_replay_engine::model_check::derivation::derive_separating_witness(
+        graph,
+        checked,
+        evaluation,
+        &bounds,
+        crate::common::fixture_storage(),
+    )
+    .expect("the clause report has a complete decision path")
+    .expect("the clause report completed a Boolean")
+    .into_parts()
+}
+
+fn assert_witness_records_match(
+    actual: &fsl_replay_base::result::SeparatingWitnessRecord,
+    expected: &fsl_replay_base::result::SeparatingWitnessRecord,
+) {
+    assert_eq!(actual.quantifier, expected.quantifier);
+    assert_eq!(actual.deciding_comparison, expected.deciding_comparison);
+    assert_eq!(actual.decision_path, expected.decision_path);
+    assert_eq!(actual.index, expected.index);
+    assert_eq!(
+        actual.trace_position.is_some(),
+        expected.trace_position.is_some()
+    );
+    assert!(same_runtime_path(&actual.value_path, &expected.value_path));
+    match (&actual.deciding_element, &expected.deciding_element) {
+        (
+            fsl_replay_base::result::DecidingElement::Value(actual),
+            fsl_replay_base::result::DecidingElement::Value(expected),
+        ) => {
+            assert!(crate::common::same_value(actual, expected));
+        }
+        (
+            fsl_replay_base::result::DecidingElement::Protocol(actual),
+            fsl_replay_base::result::DecidingElement::Protocol(expected),
+        ) => {
+            assert_eq!(actual, expected);
+        }
+        pair => panic!("deciding element variants differ: {pair:?}"),
+    }
+    match (&actual.operands, &expected.operands) {
+        (Some(actual), Some(expected)) => {
+            assert!(crate::common::same_value(&actual[0], &expected[0]));
+            assert!(crate::common::same_value(&actual[1], &expected[1]));
+        }
+        (None, None) => {}
+        _ => panic!("comparison operand presence differs"),
+    }
+}
+
 fn compare_population_clause(body: &str, complete: bool) {
     compare_population_rows(body, complete, 1);
 }
@@ -1856,6 +1919,19 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
                 _ => panic!("{name} query-body read paths differ"),
             }
         }
+        let actual_basis = derive_clause_basis(&package, &clause_name, &mut actual);
+        let expected_basis = derive_clause_basis(&package, &clause_name, &mut expected);
+        let expected_kind = match name {
+            "SomeAtLeast" => fsl_replay_base::proof_result::SettlementBasis::DecisiveWitness,
+            _ => fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
+        };
+        assert_eq!(actual_basis.0, expected_kind, "{name} settlement basis");
+        assert_eq!(actual_basis.0, expected_basis.0, "{name} basis parity");
+        match (&actual_basis.1, &expected_basis.1) {
+            (Some(actual), Some(expected)) => assert_witness_records_match(actual, expected),
+            (None, None) => panic!("{name} must retain the decisive settlement witness"),
+            _ => panic!("{name} witness presence differs"),
+        }
     }
 }
 
@@ -2004,6 +2080,32 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
                 pending.extend(node.children());
             }
             assert!(compared, "MatchesParent has a decisive comparison report");
+        }
+        let actual_basis = derive_clause_basis(&package, &clause_name, &mut actual);
+        let expected_basis = derive_clause_basis(&package, &clause_name, &mut expected);
+        assert_eq!(actual_basis.0, expected_basis.0, "{name} settlement basis");
+        let expected_kind = if name == "GuardedAllAbsent" {
+            fsl_replay_base::proof_result::SettlementBasis::ClosedScope
+        } else {
+            fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample
+        };
+        assert_eq!(actual_basis.0, expected_kind, "{name} expected settlement");
+        match (&actual_basis.1, &expected_basis.1) {
+            (Some(actual), Some(expected)) => {
+                assert_witness_records_match(actual, expected);
+                if name == "GuardedAll" {
+                    assert!(actual.quantifier.is_some());
+                    assert_eq!(actual.index, Some(1));
+                    assert!(actual.deciding_comparison.is_none());
+                } else if name == "MatchesParent" {
+                    assert!(actual.quantifier.is_none());
+                    assert!(actual.index.is_none());
+                    assert!(actual.deciding_comparison.is_some());
+                    assert_eq!(actual.operands.as_ref().map(|values| values.len()), Some(2));
+                }
+            }
+            (None, None) if name == "GuardedAllAbsent" => {}
+            _ => panic!("{name} settlement witness presence differs"),
         }
     }
 }
