@@ -23,8 +23,16 @@ use crate::Repr;
 use super::operations::Kind;
 use super::ProjectionError;
 
-pub(super) type Bound<'g> =
-    Box<dyn Fn(&mut Executor<'_, '_>, [Repr; 2], i64, i64) -> Result<i64, Halt> + 'g>;
+pub(super) type Bound<'g> = Box<
+    dyn Fn(&mut Executor<'_, '_>, [Repr; 2], i64, i64, &ExpressionLocation) -> Result<i64, Halt>
+        + 'g,
+>;
+
+fn plain<'g>(
+    run: impl Fn(&mut Executor<'_, '_>, [Repr; 2], i64, i64) -> Result<i64, Halt> + 'g,
+) -> Bound<'g> {
+    Box::new(move |state, operands, left, right, _location| run(state, operands, left, right))
+}
 
 pub(super) struct Site<'g, Child> {
     pub(super) kind: &'g NodeKind<Child>,
@@ -85,7 +93,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
     match *operation {
         Kind::BuildValue { boolean, integer } => {
             let data = BuildValueData { boolean, integer };
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_build_value(&data, repr, a, b)
             }))
         }
@@ -94,7 +102,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 item_boolean: boolean,
                 item_integer: integer,
             };
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_contains(&data, repr, a, b)
             }))
         }
@@ -103,7 +111,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 item_boolean: boolean,
                 item_integer: integer,
             };
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_remove_one(&data, repr, a, b)
             }))
         }
@@ -138,9 +146,8 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 right_boolean,
                 right_integer,
             };
-            let location = location.clone();
-            Ok(Box::new(move |state, repr, a, b| {
-                state.run_equality(&data, repr, a, b, &location)
+            Ok(Box::new(move |state, repr, a, b, location| {
+                state.run_equality(&data, repr, a, b, location)
             }))
         }
         Kind::Reaches => {
@@ -148,9 +155,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 return Err(unavailable("reaches", location));
             };
             let data = ReachesData { edge };
-            Ok(Box::new(move |state, _, a, b| {
-                state.run_reaches(&data, a, b)
-            }))
+            Ok(plain(move |state, _, a, b| state.run_reaches(&data, a, b)))
         }
         Kind::Flatten => {
             let node = node()?;
@@ -160,7 +165,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
             let data = FlattenData {
                 result_type: node.value_type,
             };
-            Ok(Box::new(move |state, _, a, _| state.run_flatten(&data, a)))
+            Ok(plain(move |state, _, a, _| state.run_flatten(&data, a)))
         }
         Kind::Divide
         | Kind::ExactDivide
@@ -171,7 +176,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
         | Kind::DecimalNegate => numeric(operation, node()?.kind, location),
         Kind::SequencePush { boolean, integer } => {
             let data = SequencePushData { boolean, integer };
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_sequence_push(&data, repr, a, b)
             }))
         }
@@ -179,7 +184,7 @@ pub(super) fn bind_at<'g, Child: 'g>(
             let site = node()?;
             match (site.kind, site.value_type) {
                 (NodeKind::Seq { .. }, ValueType::Collection(target)) => {
-                    Ok(Box::new(move |state, _, a, _| {
+                    Ok(plain(move |state, _, a, _| {
                         state.run_sequence_finish(target, a)
                     }))
                 }
@@ -197,13 +202,13 @@ pub(super) fn bind_at<'g, Child: 'g>(
                 element_boolean: boolean,
                 element_integer: integer,
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_iteration_next(&data, a)
             }))
         }
         Kind::IterationAccumulator { boolean, integer } => {
             let data = IterationAccumulatorData { boolean, integer };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_iteration_accumulator(&data, a)
             }))
         }
@@ -222,7 +227,7 @@ fn population<'g, Child: 'g>(
                 population: population.clone(),
                 value_type: site.value_type,
             };
-            Ok(Box::new(move |state, _, _, _| {
+            Ok(plain(move |state, _, _, _| {
                 state.run_population_objects(&data)
             }))
         }
@@ -247,7 +252,7 @@ fn population<'g, Child: 'g>(
                 target,
                 bound: collection.bound(),
             };
-            Ok(Box::new(move |state, _, _, _| {
+            Ok(plain(move |state, _, _, _| {
                 state.run_named_all_instances(&data)
             }))
         }
@@ -281,7 +286,7 @@ fn iteration<'g, Child: 'g>(
                 identity_boolean: boolean,
                 identity_integer: integer,
             };
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_iteration_start(&data, repr, a, b)
             }))
         }
@@ -297,9 +302,8 @@ fn iteration<'g, Child: 'g>(
                 result_boolean: boolean,
                 result_integer: integer,
             };
-            let location = location.clone();
-            Ok(Box::new(move |state, repr, a, b| {
-                state.run_iteration_absorb(&data, repr, a, b, &location)
+            Ok(Box::new(move |state, repr, a, b, location| {
+                state.run_iteration_absorb(&data, repr, a, b, location)
             }))
         }
         Kind::IterationFinish { boolean, integer } => {
@@ -309,7 +313,7 @@ fn iteration<'g, Child: 'g>(
                 result_boolean: boolean,
                 result_integer: integer,
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_iteration_finish(&data, a)
             }))
         }
@@ -330,20 +334,20 @@ fn numeric<'g, Child: 'g>(
             },
         ) => Ok(match operator {
             ArithmeticOperator::Add => {
-                Box::new(move |state, _, a, b| state.run_rational_add(domain, a, b))
+                plain(move |state, _, a, b| state.run_rational_add(domain, a, b))
             }
             ArithmeticOperator::Subtract => {
-                Box::new(move |state, _, a, b| state.run_rational_subtract(domain, a, b))
+                plain(move |state, _, a, b| state.run_rational_subtract(domain, a, b))
             }
             ArithmeticOperator::Multiply => {
-                Box::new(move |state, _, a, b| state.run_rational_multiply(domain, a, b))
+                plain(move |state, _, a, b| state.run_rational_multiply(domain, a, b))
             }
             ArithmeticOperator::Divide => {
-                Box::new(move |state, _, a, b| state.run_rational_divide(domain, a, b))
+                plain(move |state, _, a, b| state.run_rational_divide(domain, a, b))
             }
         }),
         (Kind::RationalNegate, NodeKind::RationalNegate(_, domain)) => {
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_rational_negate(domain, a)
             }))
         }
@@ -352,31 +356,27 @@ fn numeric<'g, Child: 'g>(
             NodeKind::Decimal {
                 operator, target, ..
             },
-        ) => {
-            let location = location.clone();
-            Ok(match operator {
-                ArithmeticOperator::Add => {
-                    Box::new(move |state, _, a, b| state.run_decimal_add(target, &location, a, b))
-                }
-                ArithmeticOperator::Subtract => Box::new(move |state, _, a, b| {
-                    state.run_decimal_subtract(target, &location, a, b)
-                }),
-                ArithmeticOperator::Multiply => Box::new(move |state, _, a, b| {
-                    state.run_decimal_multiply(target, &location, a, b)
-                }),
-                ArithmeticOperator::Divide => Box::new(move |state, _, a, b| {
-                    state.run_decimal_divide(target, &location, a, b)
-                }),
-            })
-        }
+        ) => Ok(match operator {
+            ArithmeticOperator::Add => Box::new(move |state, _, a, b, location| {
+                state.run_decimal_add(target, location, a, b)
+            }),
+            ArithmeticOperator::Subtract => Box::new(move |state, _, a, b, location| {
+                state.run_decimal_subtract(target, location, a, b)
+            }),
+            ArithmeticOperator::Multiply => Box::new(move |state, _, a, b, location| {
+                state.run_decimal_multiply(target, location, a, b)
+            }),
+            ArithmeticOperator::Divide => Box::new(move |state, _, a, b, location| {
+                state.run_decimal_divide(target, location, a, b)
+            }),
+        }),
         (Kind::DecimalNegate, NodeKind::DecimalNegate(_, target)) => {
-            let location = location.clone();
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_decimal_negate(target, &location, a)
+            Ok(Box::new(move |state, _, a, _, location| {
+                state.run_decimal_negate(target, location, a)
             }))
         }
         (Kind::ExactDivide, NodeKind::Divide { domain, .. }) => {
-            Ok(Box::new(move |state, repr, a, b| {
+            Ok(plain(move |state, repr, a, b| {
                 state.run_exact_divide(domain, repr, a, b)
             }))
         }
@@ -392,10 +392,10 @@ fn numeric<'g, Child: 'g>(
                 selection: Some(*selection),
             };
             match operator {
-                IntegerDivisionOperator::Div => Ok(Box::new(move |state, repr, a, b| {
+                IntegerDivisionOperator::Div => Ok(plain(move |state, repr, a, b| {
                     state.run_divide_quotient(&data, repr, a, b)
                 })),
-                IntegerDivisionOperator::Rem => Ok(Box::new(move |state, repr, a, b| {
+                IntegerDivisionOperator::Rem => Ok(plain(move |state, repr, a, b| {
                     state.run_divide_remainder(&data, repr, a, b)
                 })),
                 IntegerDivisionOperator::Mod => {
@@ -411,9 +411,8 @@ fn numeric<'g, Child: 'g>(
                 OrderingOperator::Greater => ComparisonOperator::Greater,
                 OrderingOperator::GreaterOrEqual => ComparisonOperator::GreaterOrEqual,
             };
-            let location = location.clone();
-            Ok(Box::new(move |state, repr, a, b| {
-                state.run_order(operator, text, kind, repr, a, b, &location)
+            Ok(Box::new(move |state, repr, a, b, location| {
+                state.run_order(operator, text, kind, repr, a, b, location)
             }))
         }
         _ => Err(unavailable("numeric operation authority", location)),
@@ -438,7 +437,7 @@ fn constructor<'g, Child: 'g>(
                     })
                     .collect(),
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_build_record(&data, a)
             }))
         }
@@ -446,9 +445,7 @@ fn constructor<'g, Child: 'g>(
             let data = BuildTupleData {
                 declaration: declaration.clone(),
             };
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_build_tuple(&data, a)
-            }))
+            Ok(plain(move |state, _, a, _| state.run_build_tuple(&data, a)))
         }
         (
             Kind::BuildUnion,
@@ -462,9 +459,7 @@ fn constructor<'g, Child: 'g>(
                 declaration: declaration.clone(),
                 member: *member,
             };
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_build_union(&data, a)
-            }))
+            Ok(plain(move |state, _, a, _| state.run_build_union(&data, a)))
         }
         (
             Kind::BuildCollection,
@@ -473,7 +468,7 @@ fn constructor<'g, Child: 'g>(
             },
         ) => {
             let data = BuildCollectionData { collection_type };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_build_collection(&data, a)
             }))
         }
@@ -488,10 +483,10 @@ fn projection<'g, Child: 'g>(
 ) -> Result<Bound<'g>, ProjectionError> {
     match (operation, node.kind) {
         (Kind::Present, NodeKind::Present(_)) => {
-            Ok(Box::new(move |state, _, a, _| state.run_present(a)))
+            Ok(plain(move |state, _, a, _| state.run_present(a)))
         }
         (Kind::OptionValue, NodeKind::Value(_)) => {
-            Ok(Box::new(move |state, _, a, _| state.run_option_value(a)))
+            Ok(plain(move |state, _, a, _| state.run_option_value(a)))
         }
         (Kind::OptionSome { boolean, integer }, NodeKind::OptionSome(_)) => {
             let data = OptionSomeData {
@@ -499,9 +494,7 @@ fn projection<'g, Child: 'g>(
                 boolean: *boolean,
                 integer: *integer,
             };
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_option_some(&data, a)
-            }))
+            Ok(plain(move |state, _, a, _| state.run_option_some(&data, a)))
         }
         (
             Kind::Field,
@@ -514,9 +507,8 @@ fn projection<'g, Child: 'g>(
                 optional: *optional,
                 value_type: node.value_type,
             };
-            let location = location.clone();
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_field(&data, a, &location)
+            Ok(Box::new(move |state, _, a, _, location| {
+                state.run_field(&data, a, location)
             }))
         }
         (
@@ -531,7 +523,7 @@ fn projection<'g, Child: 'g>(
                 declaration: declaration.clone(),
                 position: *position,
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_tuple_project(&data, a)
             }))
         }
@@ -545,7 +537,7 @@ fn projection<'g, Child: 'g>(
                 declaration,
                 member: *member,
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_union_is_member(&data, a)
             }))
         }
@@ -570,7 +562,7 @@ fn projection<'g, Child: 'g>(
                 boolean: *boolean,
                 integer: *integer,
             };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_union_payload(&data, a)
             }))
         }
@@ -586,21 +578,20 @@ fn conversion<'g, Child: 'g>(
     match (operation, node.kind) {
         (Kind::Coerce, NodeKind::Coerce(_, target)) => {
             let data = CoerceData { target };
-            Ok(Box::new(move |state, repr, a, _| {
+            Ok(plain(move |state, repr, a, _| {
                 state.run_coerce(&data, repr, a)
             }))
         }
         (Kind::ConvertCollection, NodeKind::ConvertCollection { target, .. }) => {
             let data = ConvertCollectionData { target };
-            Ok(Box::new(move |state, _, a, _| {
+            Ok(plain(move |state, _, a, _| {
                 state.run_convert_collection(&data, a)
             }))
         }
         (Kind::ConvertDecimal, NodeKind::ConvertDecimal(_, target)) => {
             let data = ConvertDecimalData { target };
-            let location = location.clone();
-            Ok(Box::new(move |state, _, a, _| {
-                state.run_convert_decimal(&data, &location, a)
+            Ok(Box::new(move |state, _, a, _, location| {
+                state.run_convert_decimal(&data, location, a)
             }))
         }
         (Kind::ConvertText, NodeKind::ConvertText(target, _)) => {
@@ -610,9 +601,8 @@ fn conversion<'g, Child: 'g>(
             let operation = filament_checked::node::text_conversion_operation(source_type, target)
                 .map_err(|_| unavailable("text conversion catalog identity", location))?;
             let data = ConvertTextData { target, operation };
-            let location = location.clone();
-            Ok(Box::new(move |state, repr, a, _| {
-                state.run_convert_text(&data, &location, repr, a)
+            Ok(Box::new(move |state, repr, a, _, location| {
+                state.run_convert_text(&data, location, repr, a)
             }))
         }
         (
@@ -633,7 +623,7 @@ fn conversion<'g, Child: 'g>(
                 source_integer: *integer,
                 integer_result: *integer_result,
             };
-            Ok(Box::new(move |state, repr, a, _| {
+            Ok(plain(move |state, repr, a, _| {
                 state.run_convert_scalar(&data, repr, a)
             }))
         }

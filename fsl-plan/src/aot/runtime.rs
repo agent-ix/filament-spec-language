@@ -164,14 +164,16 @@ impl<'g> RuntimePlan<'g> {
             .get(id.0)
             .ok_or(ExecutionHalt::Fault("aot-operation-id"))?;
         let (left, right) = operands;
-        state.invoke_aot(&operation.meta, operands, |state| {
-            match &operation.resolved {
+        state.invoke_aot(
+            &operation.meta,
+            operands,
+            |state, location| match &operation.resolved {
                 Resolved::Primitive(run) => run(state, operation.meta.operands, left, right),
                 Resolved::Literal(value) => state.run_literal(value),
                 Resolved::NativeCheck(check) => state.run_check_native(check, left, right),
-                Resolved::Bound(run) => run(state, operation.meta.operands, left, right),
-            }
-        })
+                Resolved::Bound(run) => run(state, operation.meta.operands, left, right, location),
+            },
+        )
     }
 }
 

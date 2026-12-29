@@ -33,7 +33,7 @@ impl Executor<'_, '_> {
         &mut self,
         meta: &OperandMeta,
         operands: (i64, i64),
-        operation: impl FnOnce(&mut Self) -> Result<i64, Halt>,
+        operation: impl FnOnce(&mut Self, &ExpressionLocation) -> Result<i64, Halt>,
     ) -> Result<i64, ExecutionHalt> {
         let location = &meta.location;
         let stopped = |state: &Self, stop, location: &ExpressionLocation| {
@@ -45,7 +45,7 @@ impl Executor<'_, '_> {
         if let Some((stop, location)) = self.operand_refusal_meta(meta, operands) {
             return Err(stopped(self, stop, &location));
         }
-        operation(self).map_err(|halt| match halt {
+        operation(self, location).map_err(|halt| match halt {
             Halt::Stop(stop) => stopped(self, stop, location),
             Halt::MalformedNumber(stop, operation) => ExecutionHalt::MalformedNumber(
                 stop,

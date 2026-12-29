@@ -65,7 +65,9 @@ impl RuntimePlan<'_> {
             location: location.clone(),
             sites: [None, None],
         };
-        let frame = state.invoke_aot(&meta, (0, 0), |state| state.run_frame_start(identity))?;
+        let frame = state.invoke_aot(&meta, (0, 0), |state, _location| {
+            state.run_frame_start(identity)
+        })?;
         for (index, ((source, target_slot), word)) in
             args.iter().zip(&target.params).zip(arguments).enumerate()
         {
@@ -92,7 +94,7 @@ impl RuntimePlan<'_> {
                     count_occurrence: true,
                 },
             };
-            state.invoke_aot(&operand.meta, (frame, *word), |state| {
+            state.invoke_aot(&operand.meta, (frame, *word), |state, _location| {
                 state.run_frame_argument(&operand, frame, *word)
             })?;
             if let Rep::Int { low, high } = target {
@@ -102,15 +104,19 @@ impl RuntimePlan<'_> {
                 }
             }
         }
-        state.invoke_aot(&meta, (frame, 0), |state| {
+        state.invoke_aot(&meta, (frame, 0), |state, _location| {
             if state.run_frame_words(frame)?.len() != arguments.len() {
                 return Err(crate::Halt::Fault("aot-call-frame-arity"));
             }
             Ok(0)
         })?;
-        state.invoke_aot(&meta, (frame, 0), |state| state.enter_frame(frame))?;
+        state.invoke_aot(&meta, (frame, 0), |state, _location| {
+            state.enter_frame(frame)
+        })?;
         let result = body(*callee, self, state, &CallFrame(frame))?;
-        state.invoke_aot(&meta, (frame, 0), |state| state.leave_frame(frame))?;
+        state.invoke_aot(&meta, (frame, 0), |state, _location| {
+            state.leave_frame(frame)
+        })?;
         Ok(result)
     }
 }
