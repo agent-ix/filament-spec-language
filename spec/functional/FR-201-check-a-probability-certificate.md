@@ -46,14 +46,15 @@ relationships:
 
 ## Description
 
-EN-5 SHALL emit every proof with a `ProbabilityCertificate` (ADR-028 CE-1).
+EN-5 SHALL emit a `ProbabilityCertificate` for a proof when independent
+evidence was requested (ADR-028 CE-1).
 FSpec FR-412 defines the certificate contract and the exact conditions its
 checker verifies. The layer-6 facade entry
 `fsl_replay::check_probability_certificate` SHALL apply that contract using
 FSL's recompile, product enumeration and graph code, without an engine
 present. It solves no equation and runs no iteration. The checker is part of
-the qualified core (ADR-028 CE-7): an EN-5 `proved` SHALL count only after
-this checker accepts its certificate.
+the qualified core (ADR-028 CE-7). A checked EN-5 proof SHALL require an
+accepted certificate.
 
 ## Use case
 
@@ -137,7 +138,7 @@ Other profiles SHALL retain their own policy coverage and presence rules.
 
 ### Emission
 
-- EN-5 SHALL build a certificate for every `proved` outcome, check it with
+- In the checked mode, EN-5 SHALL build a certificate for every `proved` outcome, check it with
   this checker before emitting it, and on rejection raise precision or move
   to its exact method; it SHALL emit no proof without an accepted
   certificate.
@@ -146,14 +147,14 @@ Other profiles SHALL retain their own policy coverage and presence rules.
   `LongRun` certificate with the gain–bias pairs of FR-199; for a conditioned
   reading other than a quantile over every scheduler, a `Conditional`
   certificate (see "Conditional certificates").
-- EN-5 SHALL emit an accepted certificate for every exact proof of every
+- In the checked mode, EN-5 SHALL emit an accepted certificate for every exact proof of every
   class FSpec FR-641 requires: finite-horizon forms, unbounded reachability,
   until and always, expected rewards and long-run fractions, each under a
   workload and under every scheduler with or without a fairness set, and the
   timed forms through digital clocks (FR-204). A class with a closed document
   profile below is written in that profile; every other class is written in
   the general `ProbabilityCertificate` form above and checked by the general
-  conditions below. No class settles `proved` labelled `uncertified`.
+  conditions below. These checked proofs settle `certified`.
   Further closed profiles certify an unbounded eventual claim under a
   fairness set ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)),
   a `ValueBounds` proof by a `lower` and an `upper` document
@@ -1024,9 +1025,12 @@ it SHALL NOT be encoded as this profile.
   `inconclusive`, `CertificateRejected`; `Stopped` SHALL settle V-7;
   `NoInitialState` and `NoInstance` SHALL settle `inconclusive` with the
   cause `no-initial-state` or `no-instance`.
-- Ordinary evaluation settles the engine's exact value or bounds, verdict
-  and finding without constructing or checking a certificate. It marks
-  a proof uncertified.
+- Ordinary evaluation SHALL establish the exact value or bounds, verdict and
+  finding before settlement. The establishing checks include the original
+  initial bindings, objective and direction, inequalities, progress and
+  strategy where applicable. When those checks currently use the certificate
+  validator, they SHALL still complete before settlement. Ordinary evaluation
+  SHALL settle `uncertified` and omit independent evidence.
 - The checker's arithmetic and graph algorithms SHALL be code separate from
   EN-5's iterative and linear-algebra methods.
 

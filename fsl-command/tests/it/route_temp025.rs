@@ -113,6 +113,46 @@ fn ordinary_analyze_skips_independent_checking_until_requested() {
     let refused = command::analyze(&request_path, &mut Fr290, &Cancel::new());
     assert!(refused.is_err());
 
+    let members = request["request"].as_object_mut().unwrap();
+    members.remove("evidence");
+    members.insert("require_certified".to_owned(), json!(true));
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let withheld = command::analyze(&request_path, &mut Fr290, &Cancel::new()).unwrap();
+    assert_eq!(withheld.exit_code, 22);
+    let item = &withheld.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "proof-not-certified", "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item.get("certificate").is_none(), "{item}");
+
+    let compile = json!({"format": "native-compile/1", "request": {
+        "program": request["request"]["program"],
+        "models": request["request"]["models"],
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "temp025"},
+    }});
+    let compile_path = stage.path().join("compile.json");
+    fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
+    command::compile(&command::CompileRequest::new(&compile_path)).unwrap();
+    let mut packaged = request.clone();
+    let members = packaged["request"].as_object_mut().unwrap();
+    members.remove("program");
+    members.remove("require_certified");
+    members.insert("package".to_owned(), json!({"directory": "handoff"}));
+    for (checking, certification) in [("not-checked", "uncertified"), ("checked", "certified")] {
+        if checking == "checked" {
+            packaged["request"]["evidence"] = json!("checked");
+        }
+        fs::write(&request_path, serde_json::to_vec(&packaged).unwrap()).unwrap();
+        let outcome = command::analyze(&request_path, &mut Fr290, &Cancel::new()).unwrap();
+        assert_eq!(outcome.exit_code, 0);
+        let item = &outcome.value.as_value()["items"][0];
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], certification, "{item}");
+        assert_eq!(item["checking"], checking, "{item}");
+        assert_eq!(item.get("certificate").is_some(), checking == "checked", "{item}");
+    }
+
     let mut request: Value =
         serde_json::from_slice(&fs::read(cases.join("refuted.json")).unwrap()).unwrap();
     fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();

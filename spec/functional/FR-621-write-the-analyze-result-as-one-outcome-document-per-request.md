@@ -513,6 +513,12 @@ disposition accounting SHALL refuse.
 
 ### Authored integer induction
 
+Ordinary authored induction SHALL validate the original base and step proofs
+against their admitted queries and selected subject before returning `proved`.
+For exact authored induction the same validation SHALL retain both original
+handoff identities. Without an independent evidence request the result SHALL
+be `uncertified` with no portable certificate.
+
 A certified proof of the mathematical integer induction in FR-1064 SHALL
 retain the existing value-validity basis `inductive` with depth zero and the
 SMT proof certificate identity. Its `certificate.document` SHALL be the
