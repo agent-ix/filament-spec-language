@@ -11,15 +11,16 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeCandidateAdvance, NativeCandidateAdvanceAllowance,
     NativeCandidateCursor, NativeCandidatePhase, NativeCandidatePhaseDisposition,
-    NativeCandidatePhaseObserver, NativeCandidatePhaseReply, NativeCandidateValue, NativeClause,
-    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
-    NativeExpansionStop, NativeExpansionVisitor, NativeFrameAction, NativeFrameObject,
-    NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
-    NativeParentOrdinal, NativePostconditionIdentity, NativePreconditionIdentity,
-    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout,
-    NativeSuccessorKernel, NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
+    NativeCandidatePhaseObserver, NativeCandidatePhaseReply, NativeCandidateValue,
+    NativeCandidateWrite, NativeClause, NativeExpansionCandidate,
+    NativeExpansionCandidateDisposition, NativeExpansionError, NativeExpansionOrdinal,
+    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
+    NativeExpansionVisitor, NativeFrameAction, NativeFrameObject, NativeInvariantOutcome,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+    NativeKernelProviderFailure, NativeModelIr, NativeOperation, NativeParentOrdinal,
+    NativePostconditionIdentity, NativePreconditionIdentity, NativePreparedCandidateBatch,
+    NativePreparedCandidateRow, NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel,
+    NativeTransitionKeyError, NativeTransitionKeyOutcome, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
