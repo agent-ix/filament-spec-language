@@ -17,9 +17,16 @@
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
+//! fsl-bench-probe census <initial-prepared-probe|source-and-controls> # inventory only
+//! fsl-bench-probe census published-examples <examples-root> <full-examples-revision>
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! fsl-bench-probe peak-rss prove
 //! fsl-bench-probe peak-rss <system> <case> <examples-root>
+//! fsl-bench-probe example-observation <system> <case> <examples-root>
+//! fsl-bench-probe example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>]
+//! fsl-bench-probe example-phases <system> <case> <examples-root>
+//! fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>
+//! fsl-bench-probe mc-identity-probe <axis> <objects> <values> [--json]
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -36,6 +43,8 @@ use fsl_bench::model::{self, ModelShape};
 use fsl_bench::package;
 use fsl_bench::parse::{self, ParseOutcome, ParseSession};
 use fsl_bench::rss::peak_rss_kib;
+use fsl_bench::run_record::corpus::source_and_controls_census;
+use fsl_bench::run_record::initial_prepared_probe_census;
 use fsl_bench::timed_idle;
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
@@ -49,7 +58,13 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+    );
+    eprintln!(
+        "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
+    );
+    eprintln!(
+        "       fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>"
     );
     ExitCode::from(2)
 }
@@ -249,6 +264,39 @@ fn probe_package(axis: &str, count: usize) -> ExitCode {
         _ => {
             eprintln!("unknown package axis: {axis}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Emit a deterministic census denominator without running
+/// any workload or claiming measurements.
+#[string_edge]
+fn probe_census(name: &str) -> ExitCode {
+    match name {
+        "initial-prepared-probe" => write_census(&initial_prepared_probe_census()),
+        "source-and-controls" => write_census(&source_and_controls_census()),
+        _ => {
+            eprintln!("unknown census: {name}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn write_census(census: &impl serde::Serialize) -> ExitCode {
+    let stdout = std::io::stdout();
+    let mut output = stdout.lock();
+    match serde_json::to_writer_pretty(&mut output, census) {
+        Ok(()) => {
+            if writeln!(output).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("write census newline failed");
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("serialize census: {error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -941,6 +989,151 @@ fn main() -> ExitCode {
             }
             _ => usage(),
         },
+        Some("example-observation") => {
+            match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+                (Some(system), Some(case), Some(root)) if arguments.len() == 4 => {
+                    match fsl_bench::external_examples::observe(
+                        std::path::Path::new(root),
+                        system,
+                        case,
+                    ) {
+                        Ok(observation) => {
+                            let matches_manifest = observation.matches_manifest;
+                            let mut output = std::io::stdout().lock();
+                            if let Err(error) = serde_json::to_writer(&mut output, &observation) {
+                                eprintln!("write example observation: {error}");
+                                ExitCode::FAILURE
+                            } else if let Err(error) = output.write_all(b"\n") {
+                                eprintln!("write example observation newline: {error}");
+                                ExitCode::FAILURE
+                            } else if matches_manifest {
+                                ExitCode::SUCCESS
+                            } else {
+                                ExitCode::FAILURE
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                _ => usage(),
+            }
+        }
+        Some("example-campaign") => {
+            let Some(root) = arguments.get(1) else {
+                return usage();
+            };
+            let mut expected_examples_revision = None;
+            let mut pair_count = 5;
+            let mut cases = Vec::new();
+            let mut refusal_root = None;
+            let mut index = 2;
+            while index < arguments.len() {
+                match arguments[index].as_str() {
+                    "--expected-examples-revision" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        expected_examples_revision = Some(value.clone());
+                        index += 2;
+                    }
+                    "--pairs" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        let Ok(value) = value.parse::<usize>() else {
+                            return usage();
+                        };
+                        pair_count = value;
+                        index += 2;
+                    }
+                    "--case" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        let Some((system, case)) = value.split_once('/') else {
+                            return usage();
+                        };
+                        if system.is_empty() || case.is_empty() || case.contains('/') {
+                            return usage();
+                        }
+                        cases.push((system.to_owned(), case.to_owned()));
+                        index += 2;
+                    }
+                    "--refusal-root" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        refusal_root = Some(std::path::PathBuf::from(value));
+                        index += 2;
+                    }
+                    _ => return usage(),
+                }
+            }
+            let Some(expected_examples_revision) = expected_examples_revision else {
+                return usage();
+            };
+            match fsl_bench::external_examples::campaign::collect(
+                std::path::Path::new(root),
+                &expected_examples_revision,
+                &cases,
+                pair_count,
+                refusal_root.as_deref(),
+            ) {
+                Ok(campaign) => {
+                    let mut output = std::io::stdout().lock();
+                    if let Err(error) = serde_json::to_writer(&mut output, &campaign) {
+                        eprintln!("write example campaign: {error}");
+                        ExitCode::FAILURE
+                    } else if let Err(error) = output.write_all(b"\n") {
+                        eprintln!("write example campaign newline: {error}");
+                        ExitCode::FAILURE
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("example-edit-replay") if arguments.len() == 3 => {
+            let root = std::path::Path::new(&arguments[1]);
+            match fsl_bench::example_edit_replay::lock_weak_each_to_strong_each(root, &arguments[2])
+            {
+                Ok(workflow) => write_census(&workflow),
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("example-phases") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+            (Some(system), Some(case), Some(root)) if arguments.len() == 4 => {
+                match fsl_bench::example_phases::observe(std::path::Path::new(root), system, case) {
+                    Ok(diagnostic) => {
+                        let mut output = std::io::stdout().lock();
+                        if let Err(error) = serde_json::to_writer(&mut output, &diagnostic) {
+                            eprintln!("write example phase diagnostic: {error}");
+                            ExitCode::FAILURE
+                        } else if let Err(error) = output.write_all(b"\n") {
+                            eprintln!("write example phase diagnostic newline: {error}");
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => usage(),
+        },
         Some("parse") => {
             probe_parse(&parser);
             ExitCode::SUCCESS
@@ -974,6 +1167,20 @@ fn main() -> ExitCode {
             {
                 probe_package("replay/request", count)
             }
+            _ => usage(),
+        },
+        Some("census") => match arguments.get(1).map(String::as_str) {
+            Some("published-examples") if arguments.len() == 4 => {
+                let root = std::path::Path::new(&arguments[2]);
+                match fsl_bench::example_inventory::collect(root, &arguments[3]) {
+                    Ok(inventory) => write_census(&inventory),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            Some(name) if arguments.len() == 2 => probe_census(name),
             _ => usage(),
         },
         Some("package-fixture-worker") => match (size(arguments.get(1)), arguments.get(2)) {
@@ -1018,10 +1225,44 @@ fn main() -> ExitCode {
             size(arguments.get(2)),
             size(arguments.get(3)),
         ) {
-            (Some(axis), Some(objects), Some(values)) => {
+            (Some(axis), Some(objects), Some(values))
+                if arguments.len() == 4 || (arguments.len() == 5 && arguments[4] == "--json") =>
+            {
                 #[cfg(feature = "engine-probe")]
                 {
                     match mc::run_identity_probe(axis, objects, values, parser.context()) {
+                        Ok((work, counts)) if arguments.len() == 5 => {
+                            use fsl_bench::run_record::{Metric, WorkCounters};
+
+                            let mut counters = WorkCounters::from_explicit_engine_probe(counts);
+                            let graph_edges =
+                                matches!(axis, "state_graph" | "state_graph_symmetric");
+                            let candidate_edge_counts = if graph_edges {
+                                counters.distinct_states = Metric::Observed { value: work.states };
+                                counters.edges = Metric::Observed { value: work.edges };
+                                Metric::Observed {
+                                    value: serde_json::json!({
+                                        "completed_candidate_budget_uses": counts.completed_candidate_budget_uses,
+                                        "emitted_successors": counts.generated_successors,
+                                        "retained_graph_edges": work.edges,
+                                    }),
+                                }
+                            } else {
+                                Metric::NotApplicable {
+                                    reason: "this axis has no directly comparable retained graph edge count".to_owned(),
+                                }
+                            };
+                            write_census(&serde_json::json!({
+                                "schema": "fsl-bench/prepared-identity-work",
+                                "version": 1,
+                                "axis": axis,
+                                "objects": objects,
+                                "values": values,
+                                "candidate_edge_counts": candidate_edge_counts,
+                                "work": counters,
+                                "width_overflow_at": counts.successor_widths.len() - 1,
+                            }))
+                        }
                         Ok((work, counts)) => {
                             println!("mc_identity axis={axis} objects={objects} values={values} states={} edges={} key_bytes={} counts={counts:?}", work.states, work.edges, work.key_bytes);
                             ExitCode::SUCCESS

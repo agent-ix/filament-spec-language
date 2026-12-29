@@ -547,26 +547,66 @@ fn contract_package_keeps_unknown_names_and_candidate_refusals() {
 )]
 #[test]
 fn unbounded_operation_contract_item_is_written_requires_bound() {
+    use crate::analyze_cli_support::Fr290;
+    use fsl_command::command::{self, AnalyzeRouteStage, CommandLimits, RunLimits};
+
+    let run = |path: &std::path::Path, expect_runner: bool| {
+        let mut stages = Vec::new();
+        let result = command::with_analyze_execution(
+            path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut Fr290,
+            Vec::new(),
+            &fsl_analyze::provider::ProviderOptions::default(),
+            &filament_exact::Cancel::new(),
+            |execution| {
+                assert_eq!(
+                    execution
+                        .selection()
+                        .providers()
+                        .next()
+                        .unwrap()
+                        .id()
+                        .as_str(),
+                    "contract-checker"
+                );
+                execution.execute_observing_routes_and_phases(
+                    &mut |receipt| stages.push(receipt.stage),
+                    &|_| {},
+                )
+            },
+        )
+        .expect("admit selected unbounded operation contract");
+        if expect_runner {
+            assert_eq!(stages, [AnalyzeRouteStage::Attempted]);
+        } else {
+            assert!(stages
+                .iter()
+                .all(|stage| *stage == AnalyzeRouteStage::Attempted));
+        }
+        Run::from_analyze_result(result)
+    };
     let ws = Workspace::new("contract-requires-bound-wire");
     let path = crate::analyze_cli_support::staying_counter_request(
         &ws,
         "",
         json!([{"claim": "Keeps", "kind": "operation-contract"}]),
     );
-    let source = analyze_with_providers(&path, vec![]);
+    let source = run(&path, true);
     // The package request is the source request with its program selected as a
     // package, so both name the same model, snapshot and items.
     let document: Json =
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
     let (members, _) = package_selection(&ws, &document["request"]);
-    let package = analyze_with_providers(
+    let package = run(
         &ws.write(
             "analyze-package.json",
             json!({"format": "native-analyze/1", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
-        vec![],
+        false,
     );
     let item = source.item(0);
     let package_item = package.item(0);

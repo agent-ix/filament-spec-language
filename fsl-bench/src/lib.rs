@@ -52,6 +52,9 @@ pub mod check;
 pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
+pub mod example_inventory;
+pub mod example_edit_replay;
+pub mod example_phases;
 pub mod external_examples;
 pub mod format_idempotent;
 // Fuzz-only parity oracle for QSL-1958; never a production execution route.
@@ -75,6 +78,7 @@ pub mod protocol_source;
 pub mod prove;
 pub mod recursion;
 pub mod request_intake;
+pub mod run_record;
 pub mod route;
 pub mod rss;
 // Fuzz-only harness: the `snapshot_json` fuzz target enables it through

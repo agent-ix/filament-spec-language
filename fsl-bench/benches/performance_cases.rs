@@ -3,15 +3,9 @@
 //! `filament-examples` checkout.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use fsl_bench::external_examples::{self, Case};
+use fsl_bench::external_examples::{self, ROVER_TUTORIAL};
 use std::env;
 use std::path::PathBuf;
-
-const ROVER_TUTORIAL: Case = Case {
-    axis: "examples",
-    system: "rover",
-    id: "safe-stop-in-time",
-};
 
 fn workloads(c: &mut Criterion) {
     let root = PathBuf::from(

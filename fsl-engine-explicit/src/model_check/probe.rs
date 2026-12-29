@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+const SUCCESSOR_WIDTH_OVERFLOW: usize = 16;
+
 /// Counters observed inside one model-check run.
 #[derive(Default)]
 pub struct ModelCheckProbe {
@@ -15,7 +17,8 @@ pub struct ModelCheckProbe {
     raw_liveness_expansions: AtomicU64,
     product_states: AtomicU64,
     model_keys: Mutex<BTreeSet<Vec<u8>>>,
-    identity_work: [AtomicU64; 7],
+    identity_work: [AtomicU64; 8],
+    successor_widths: [AtomicU64; SUCCESSOR_WIDTH_OVERFLOW + 1],
     product_key_encodes: AtomicU64,
     fingerprint_key_inputs: AtomicU64,
     stored_state_bytes: AtomicU64,
@@ -39,6 +42,10 @@ pub struct ModelCheckProbeSnapshot {
     pub model_expansions: u64,
     /// Successors emitted by raw model expansions, including revisits.
     pub generated_successors: u64,
+    /// Candidate-budget units used by completed raw expansions.
+    pub completed_candidate_budget_uses: u64,
+    /// Completed raw expansions at widths zero through fifteen, with width sixteen or greater last.
+    pub successor_widths: [u64; SUCCESSOR_WIDTH_OVERFLOW + 1],
     /// Liveness product-key framing writes on product-key memo misses.
     pub product_key_encodes: u64,
     /// Safety atom evaluations performed by the engine.
@@ -70,6 +77,10 @@ impl ModelCheckProbe {
             symmetry_object_encodes: self.identity_work[4].load(Ordering::Relaxed),
             model_expansions: self.identity_work[5].load(Ordering::Relaxed),
             generated_successors: self.identity_work[6].load(Ordering::Relaxed),
+            completed_candidate_budget_uses: self.identity_work[7].load(Ordering::Relaxed),
+            successor_widths: std::array::from_fn(|width| {
+                self.successor_widths[width].load(Ordering::Relaxed)
+            }),
             product_key_encodes: self.product_key_encodes.load(Ordering::Relaxed),
             safety_atom_evaluations: self.safety_atom_evaluations.load(Ordering::Relaxed),
             liveness_atom_evaluations: self.liveness_atom_evaluations.load(Ordering::Relaxed),
@@ -147,5 +158,34 @@ fn saturating_add(counter: &AtomicU64, amount: u64) {
 impl ModelWorkObserver for ModelCheckProbe {
     fn record(&self, event: ModelWorkEvent, count: u64) {
         saturating_add(&self.identity_work[event as usize], count);
+        if matches!(event, ModelWorkEvent::GeneratedSuccessor) {
+            let width = usize::try_from(count)
+                .unwrap_or(SUCCESSOR_WIDTH_OVERFLOW)
+                .min(SUCCESSOR_WIDTH_OVERFLOW);
+            saturating_increment(&self.successor_widths[width]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn successor_width_bins_include_empty_and_overflowing_expansions() {
+        let probe = ModelCheckProbe::default();
+        for width in [0, 3, 3, 15, 16, u64::MAX] {
+            probe.record(ModelWorkEvent::ModelExpansion, 1);
+            probe.record(ModelWorkEvent::GeneratedSuccessor, width);
+        }
+        let snapshot = probe.snapshot();
+        assert_eq!(snapshot.successor_widths[0], 1);
+        assert_eq!(snapshot.successor_widths[3], 2);
+        assert_eq!(snapshot.successor_widths[15], 1);
+        assert_eq!(snapshot.successor_widths[SUCCESSOR_WIDTH_OVERFLOW], 2);
+        assert_eq!(
+            snapshot.successor_widths.iter().sum::<u64>(),
+            snapshot.model_expansions
+        );
     }
 }

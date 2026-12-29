@@ -2246,6 +2246,10 @@ fn expand<'s>(
             super::probe::ModelWorkEvent::GeneratedSuccessor,
             successors.len(),
         );
+        system.record_work_count(
+            super::probe::ModelWorkEvent::CompletedCandidateBudgetUse,
+            budget.used(),
+        );
     }
     if let Some(candidates) = selection.candidates {
         candidates.set(budget.used());

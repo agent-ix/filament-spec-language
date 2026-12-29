@@ -1450,7 +1450,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_under(run.into(), None, None, None).map(|(report, _)| report)
+    run_clause_under(run.into(), None, None, None, None).map(|(report, _)| report)
 }
 
 /// Execute a clause with the cancellation handle supplied at route intake.
@@ -1469,7 +1469,7 @@ pub fn run_clause_retaining_selection<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_under(run.into(), Some(cancel), None, None)
+    run_clause_under(run.into(), Some(cancel), None, None, None)
 }
 
 /// Execute a clause and return its original selection for result writing.
@@ -1478,6 +1478,53 @@ pub fn run_clause_with_cancel_and_selection<'a>(
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     run_clause_retaining_selection(run, cancel)
+}
+
+/// A phase of source clause execution owned by the ordinary clause route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClauseRunPhase {
+    /// Compilation and checked-clause package admission.
+    Preparation,
+    /// Evaluation and report construction for a supplied snapshot lasso.
+    LassoEvaluation,
+}
+
+type ClausePhaseObserver<'a> = &'a dyn Fn(ClauseRunPhase, std::time::Duration);
+
+struct ClausePhaseInterval<'a> {
+    phase: ClauseRunPhase,
+    start: std::time::Instant,
+    observe: ClausePhaseObserver<'a>,
+}
+
+impl ClauseRunPhase {
+    fn begin(self, observer: Option<ClausePhaseObserver<'_>>) -> Option<ClausePhaseInterval<'_>> {
+        observer.map(|observe| ClausePhaseInterval {
+            phase: self,
+            start: std::time::Instant::now(),
+            observe,
+        })
+    }
+}
+
+impl Drop for ClausePhaseInterval<'_> {
+    fn drop(&mut self) {
+        (self.observe)(self.phase, self.start.elapsed());
+    }
+}
+
+/// Execute the same clause route and observe the intervals its owners expose.
+///
+/// The observer must leave execution controls unchanged.
+///
+/// # Errors
+/// Returns the original native clause refusal.
+pub fn run_clause_observing_phases(
+    run: ClauseRun<'_>,
+    cancel: &Cancel,
+    observe: &dyn Fn(ClauseRunPhase, std::time::Duration),
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    run_clause_under(run, Some(cancel), None, None, Some(observe))
 }
 
 /// Run an ordinary clause and optionally retain a scratch projection of an
@@ -1505,7 +1552,7 @@ pub fn run_clause_with_finite_window_probe(
         _ => false,
     };
     capture.set(None);
-    run_clause_under(run, Some(cancel), selected.then_some(capture), None)
+    run_clause_under(run, Some(cancel), selected.then_some(capture), None, None)
 }
 
 /// Run the ordinary source clause route and retain one activation when its
@@ -1520,7 +1567,7 @@ pub fn run_model_clause_observing_activation<'a>(
         at,
         observation: std::cell::Cell::new(None),
     };
-    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe))?;
+    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe), None)?;
     Ok((report, probe.observation.into_inner()))
 }
 
@@ -1534,6 +1581,7 @@ fn run_clause_under(
     cancel: Option<&Cancel>,
     finite_window_probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&ModelActivationProbe>,
+    phases: Option<ClausePhaseObserver<'_>>,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
         request,
@@ -1561,6 +1609,7 @@ fn run_clause_under(
                 cancel_override: cancel,
                 finite_window_probe,
                 model_activation,
+                phases,
             },
             &mut binding,
         )?;
@@ -1690,6 +1739,7 @@ fn run_clause_reading(
             cancel_override: cancel,
             finite_window_probe: None,
             model_activation: None,
+            phases: None,
         },
         &mut binding,
     )?;
@@ -1721,6 +1771,7 @@ struct ClauseObservers<'capture> {
     finite_window_probe:
         Option<&'capture std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&'capture ModelActivationProbe>,
+    phases: Option<ClausePhaseObserver<'capture>>,
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
@@ -1745,7 +1796,9 @@ fn run_compiling(
         cancel_override,
         finite_window_probe,
         model_activation,
+        phases,
     } = observers;
+    let preparation = ClauseRunPhase::Preparation.begin(phases);
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
         return Err(ClauseRunRefusal::EmptySource);
@@ -1938,6 +1991,7 @@ fn run_compiling(
     } else {
         None
     };
+    drop(preparation);
     if let Some((initial, max_steps)) = behaviours {
         return Ok(run.report(match &request.selection {
             ClauseRunSelection::Temporal { name, .. }
@@ -2051,6 +2105,8 @@ fn run_compiling(
                     ),
                 )));
             };
+            let _evaluation = ClauseRunPhase::LassoEvaluation
+                .begin(phases.filter(|_| matches!(trace, TraceInput::Lasso { .. })));
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {

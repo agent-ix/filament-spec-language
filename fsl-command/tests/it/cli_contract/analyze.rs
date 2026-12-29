@@ -147,7 +147,15 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 #[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19")]
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
-    use fsl_command::command::{self, CommandLimits};
+    use fsl_command::command::{
+        self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
+    };
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum Event {
+        Phase(AnalyzePhase),
+        Route(usize, AnalyzeRouteStage),
+    }
 
     let (_case, path) = counter(
         SOURCE.as_bytes(),
@@ -166,7 +174,11 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     )
     .expect("ordinary real analyze");
     let mut visits = 0;
-    let actual = command::with_analyze_execution(
+    let events = std::cell::RefCell::new(Vec::new());
+    let observe_phase = |event: AnalyzePhaseObservation| {
+        events.borrow_mut().push(Event::Phase(event.phase));
+    };
+    let actual = command::with_analyze_execution_observing_phases(
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
@@ -174,6 +186,7 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),
+        &observe_phase,
         |execution| {
             visits += 1;
             let selection = execution.selection();
@@ -189,15 +202,95 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
                 .registry()
                 .descriptors()
                 .any(|descriptor| descriptor.id().as_str() == "en-1"));
-            execution.execute()
+            execution.execute_observing_routes_and_phases(
+                &mut |receipt| {
+                    assert_eq!(
+                        receipt.backend.map(|backend| backend.as_str()),
+                        Some("en-1")
+                    );
+                    events
+                        .borrow_mut()
+                        .push(Event::Route(receipt.request_index.get(), receipt.stage));
+                },
+                &observe_phase,
+            )
         },
     )
     .expect("admit")
     .expect("execute");
     assert_eq!(visits, 1);
+    let events = events.into_inner();
+    assert!(events.windows(2).any(|pair| pair
+        == [
+            Event::Phase(AnalyzePhase::IndependentChecking),
+            Event::Phase(AnalyzePhase::Evaluation),
+        ]));
+    let main_events: Vec<_> = events
+        .into_iter()
+        .filter(|event| !matches!(event, Event::Phase(AnalyzePhase::IndependentChecking)))
+        .collect();
+    assert_eq!(
+        main_events,
+        [
+            Event::Phase(AnalyzePhase::Intake),
+            Event::Phase(AnalyzePhase::Preparation),
+            Event::Phase(AnalyzePhase::Preparation),
+            Event::Route(0, AnalyzeRouteStage::Attempted),
+            Event::Route(0, AnalyzeRouteStage::Admitted),
+            Event::Route(0, AnalyzeRouteStage::NativeEntry),
+            Event::Phase(AnalyzePhase::Evaluation),
+            Event::Route(0, AnalyzeRouteStage::NativeReturned { refused: false }),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Route(1, AnalyzeRouteStage::Attempted),
+            Event::Route(1, AnalyzeRouteStage::Admitted),
+            Event::Route(1, AnalyzeRouteStage::NativeEntry),
+            Event::Phase(AnalyzePhase::Evaluation),
+            Event::Route(1, AnalyzeRouteStage::NativeReturned { refused: false }),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Phase(AnalyzePhase::Settlement),
+            Event::Phase(AnalyzePhase::Settlement),
+        ]
+    );
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
     assert_eq!(actual.exit_code, ordinary.exit_code);
     assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("FR-620-AC-21")]
+fn admitted_analyze_cancellation_before_native_work_reports_no_invocation() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let cancel = Cancel::new();
+    let mut invocations = 0;
+    let result = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &cancel,
+        |execution| {
+            assert_eq!(execution.selection().requests().len(), 1);
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            execution.execute_observing_native(&mut |_| invocations += 1)
+        },
+    )
+    .expect("admit before cancellation")
+    .expect("settle original cancellation");
+    assert_eq!(invocations, 0);
+    assert_eq!(result.exit_code, 22);
+    let record = &result.value.as_value()["items"][0]["record"];
+    assert_eq!(record["result"], "incomplete");
+    assert_eq!(
+        record["cause"],
+        json!({"kind": "cancelled", "source": "requested"})
+    );
 }
 
 #[test]

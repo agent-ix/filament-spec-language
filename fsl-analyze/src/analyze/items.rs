@@ -184,14 +184,14 @@ pub(super) fn run_model_item(
         | ModelCheckItem::LoopInvariant { .. }
         | ModelCheckItem::LoopTermination { .. } => Capability::TemporalSatisfaction,
     };
-    AnalyzeItem::new_with_output_admission(
+    AnalyzeItem::new_with_observed_work(
         index,
         kind,
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, _engine, claim, _diagnostic, owner| {
-            settle_model_item_inner(index, item, owner, cancel, Some(claim))
+        move |cancel, _engine, claim, _diagnostic, owner, phases| {
+            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases)
         },
     )
 }
@@ -280,8 +280,9 @@ pub(super) fn settle_model_item(
     item: ModelItem<'_>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, owner, cancel, None)
+    settle_model_item_inner(index, item, owner, cancel, None, phases)
 }
 
 #[implements("FR-940-AC-61")]
@@ -295,6 +296,7 @@ fn settle_model_item_inner(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
         clocks,
@@ -363,7 +365,21 @@ fn settle_model_item_inner(
                         outcome, settlement, owner, &mut exec,
                     )
                 } else {
-                    fsl_replay::settle_model_check(outcome, settlement, owner, &mut exec)
+                    let observe = |elapsed| {
+                        if let Some(observe) = phases {
+                            observe(super::AnalyzePhaseObservation {
+                                phase: super::AnalyzePhase::IndependentChecking,
+                                elapsed,
+                            });
+                        }
+                    };
+                    fsl_replay::settle_model_check_observing(
+                        outcome,
+                        settlement,
+                        owner,
+                        &mut exec,
+                        phases.map(|_| &observe as &dyn Fn(std::time::Duration)),
+                    )
                 };
                 let record = match record {
                     Ok(record) => record,

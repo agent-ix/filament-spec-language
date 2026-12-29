@@ -53,6 +53,7 @@ use super::super::{
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
     TemporalItem,
 };
+use super::admitted::ExecuteAnalyze;
 use super::package_value::{
     clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
 };
@@ -1421,7 +1422,8 @@ fn with_package_settlement<R>(
     } else {
         BTreeMap::new()
     };
-    let execute: super::admitted::ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk| {
+    let execute: ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk, observer, phases| {
+        let preparation = super::super::AnalyzePhase::Preparation.begin(phases);
         // The identity graphs are read before any item runs: an item's
         // cancellation settles that item incomplete and must not stop the
         // write of the document that reports it.
@@ -1524,6 +1526,7 @@ fn with_package_settlement<R>(
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
+        drop(preparation);
         let mut records = super::super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             analyzed,
@@ -1533,6 +1536,8 @@ fn with_package_settlement<R>(
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
+            observer,
+            phases,
         )
         .map_err(AnalyzeDocumentError::from)?;
         let details = records
@@ -1642,6 +1647,7 @@ fn with_package_settlement<R>(
                 }
             }
         }
+        let _settlement = super::super::AnalyzePhase::Settlement.begin(phases);
         Ok(write_run(
             SettledParts {
                 output_admission,
@@ -4440,6 +4446,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 super::super::EngineReport::Refused(super::super::items::kernel_stop_refusal(stop))
             },
         )
+        .report_only()
     }
 
     fn model_item_inputs(&self) -> PackageItemInputs<'a> {
@@ -4558,6 +4565,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     )
                 },
             )
+            .report_only()
         };
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
             if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
@@ -4665,6 +4673,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 )
                             },
                         )
+                        .report_only()
                     }
                 };
                 crate::protocol_analysis::package_finite_replay_item(
@@ -4947,7 +4956,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                     crate::analyze::items::kernel_stop_refusal(stop),
                                 )
                             },
-                        ),
+                        )
+                        .report_only(),
                     },
                 }
             }
@@ -5063,8 +5073,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         {
             if candidate.id().as_str() != expected {
                 built.diagnostic_grant_required = false;
-                built.work = Some(super::super::ItemWork::Engine(Box::new(
-                    move |_, _, _, _, _| {
+                built.work = Some(super::super::ItemWork::ReportOnly(Box::new(
+                    move |_, _, _, _, _, _| {
                         Ok(super::super::EngineReport::Refused(
                             super::super::Refusal::Unsupported(
                                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability
@@ -5097,8 +5107,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             &negotiated.disposition,
         );
         if let Err(stop) = unbounded_name {
-            built.work = Some(super::super::ItemWork::Engine(Box::new(
-                move |_, _, _, _, _| {
+            built.work = Some(super::super::ItemWork::ReportOnly(Box::new(
+                move |_, _, _, _, _, _| {
                     Ok(super::super::EngineReport::Refused(
                         super::super::items::kernel_stop_refusal(stop),
                     ))

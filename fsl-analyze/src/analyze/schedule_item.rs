@@ -65,18 +65,24 @@ pub(super) fn schedule_item<'a>(
         Err(Lowering::Absent) => return None,
         Err(Lowering::Refused(refusal)) => return Some(refused_item(request_index, refusal)),
         Err(Lowering::Stopped(stop)) => {
-            return Some(item(request_index, move |_| {
-                EngineReport::Refused(super::items::kernel_stop_refusal(stop))
-            }))
+            return Some(
+                item(request_index, move |_| {
+                    EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+                })
+                .report_only(),
+            )
         }
     };
     let admitted = match CheckedSchedule::from_checked(package, claim, read_exec) {
         Ok(Ok(schedule)) => Some(schedule),
         Ok(Err(_)) => None,
         Err(stop) => {
-            return Some(item(request_index, move |_| {
-                EngineReport::Refused(super::items::kernel_stop_refusal(stop))
-            }))
+            return Some(
+                item(request_index, move |_| {
+                    EngineReport::Refused(super::items::kernel_stop_refusal(stop))
+                })
+                .report_only(),
+            )
         }
     };
     Some(subject_item(
@@ -107,6 +113,7 @@ pub(super) fn refused_item<'a>(
             diagnostic,
         ))
     })
+    .report_only()
 }
 
 /// The EN-7 item over the closed-form `subject` of the claim `name`, whose

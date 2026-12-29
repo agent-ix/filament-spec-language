@@ -4639,6 +4639,7 @@ type Work<'a> = Box<
             Option<&OccurrenceKey>,
             Option<DiagnosticExecution<'diagnostic>>,
             &mut fsl_foundation::budget::OutputAdmission,
+            Option<AnalyzePhaseObserver<'_>>,
         ) -> Result<EngineReport, AnalyzeRefusal>
         + 'a,
 >;
@@ -4650,6 +4651,8 @@ type Work<'a> = Box<
 pub(crate) enum ItemWork<'a> {
     /// The work an in-process engine runs.
     Engine(Work<'a>),
+    /// Reports a refusal already determined while preparing the item.
+    ReportOnly(Work<'a>),
     /// The members a provider request is built from.
     Provider(Box<crate::provider::ProviderWork<'a>>),
 }
@@ -4684,6 +4687,15 @@ pub struct AnalyzeItem<'a> {
 }
 
 impl<'a> AnalyzeItem<'a> {
+    /// Keep the existing settlement for a report determined before dispatch.
+    pub(crate) fn report_only(mut self) -> Self {
+        self.work = self.work.map(|work| match work {
+            ItemWork::Engine(work) => ItemWork::ReportOnly(work),
+            work => work,
+        });
+        self
+    }
+
     /// Mark only the actual native work built for the selected protocol.
     #[implements("FSpec-FR-520-AC-11")]
     pub(crate) fn with_diagnostic_grant_requirement(mut self, required: bool) -> Self {
@@ -4698,7 +4710,10 @@ impl<'a> AnalyzeItem<'a> {
             && self
                 .family
                 .is_some_and(|family| capability_applies_to_declaration(self.kind, family))
-            && matches!(&self.work, Some(ItemWork::Engine(_)))
+            && matches!(
+                &self.work,
+                Some(ItemWork::Engine(_) | ItemWork::ReportOnly(_))
+            )
             && match &self.disposition {
                 RouteDisposition::Supported(candidate) => engines
                     .get(candidate.id())
@@ -4826,7 +4841,7 @@ impl<'a> AnalyzeItem<'a> {
             disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, diagnostic, _output| {
+                move |cancel, engine, _claim, diagnostic, _output, _phases| {
                     Ok(work(cancel, engine, diagnostic))
                 },
             ))),
@@ -4855,6 +4870,34 @@ impl<'a> AnalyzeItem<'a> {
             ) -> Result<EngineReport, AnalyzeRefusal>
             + 'a,
     ) -> Self {
+        Self::new_with_observed_work(
+            index,
+            kind,
+            family,
+            mode,
+            backend,
+            move |cancel, engine, claim, diagnostic, owner, _| {
+                work(cancel, engine, claim, diagnostic, owner)
+            },
+        )
+    }
+
+    pub(crate) fn new_with_observed_work(
+        index: RequestIndex,
+        kind: Capability,
+        family: Option<DeclarationFamily>,
+        mode: Mode,
+        backend: &str,
+        work: impl for<'diagnostic> FnOnce(
+                &Cancel,
+                &Engine,
+                Option<&OccurrenceKey>,
+                Option<DiagnosticExecution<'diagnostic>>,
+                &mut fsl_foundation::budget::OutputAdmission,
+                Option<AnalyzePhaseObserver<'_>>,
+            ) -> Result<EngineReport, AnalyzeRefusal>
+            + 'a,
+    ) -> Self {
         Self {
             index,
             kind,
@@ -4862,11 +4905,7 @@ impl<'a> AnalyzeItem<'a> {
             mode,
             disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, claim, diagnostic, owner| {
-                    work(cancel, engine, claim, diagnostic, owner)
-                },
-            ))),
+            work: Some(ItemWork::Engine(Box::new(work))),
             required: false,
             claim: None,
             hybrid: false,
@@ -6273,7 +6312,114 @@ pub fn analyze_items(
         None,
         output_admission,
         &|_| None,
+        None,
+        None,
     )
+}
+
+/// Entry into the native adapter for one admitted Analyze item.
+///
+/// This event records invocation, including work that subsequently refuses.
+/// Static reports do not invoke an adapter. The event carries no result
+/// or execution controls.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeAnalyzeInvocation<'a> {
+    /// Position in the original request.
+    pub request_index: RequestIndex,
+    /// The backend whose native work is being invoked.
+    pub backend: &'a BackendId,
+}
+
+/// A caller-owned sink for native invocations. It must leave execution controls unchanged.
+pub type NativeAnalyzeObserver<'a> = &'a mut dyn FnMut(NativeAnalyzeInvocation<'_>);
+
+/// A stage observed in the shared Analyze item runner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnalyzeRouteStage {
+    /// The shared item runner started considering the item.
+    Attempted,
+    /// The runner found admissible native adapter work, before its cancellation check.
+    Admitted,
+    /// The native adapter was invoked after the cancellation check.
+    NativeEntry,
+    /// The invoked adapter returned. Terminal settlement may still be pending.
+    NativeReturned {
+        /// Whether the adapter directly returned a typed refusal or error.
+        /// A non-refusal report can still settle inconclusive or incomplete.
+        refused: bool,
+    },
+}
+
+/// One observation from the shared runner. Earlier refusals and specialized
+/// routes may bypass this runner; a provider's tool execution is unobserved.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalyzeRouteObservation<'a> {
+    /// Position in the original request.
+    pub request_index: RequestIndex,
+    /// The negotiated backend, when one is available at this stage.
+    pub backend: Option<&'a BackendId>,
+    /// The stage actually reached.
+    pub stage: AnalyzeRouteStage,
+}
+
+/// A caller-owned route observer. It must leave execution controls unchanged.
+pub type AnalyzeRouteObserver<'a> = &'a mut dyn FnMut(AnalyzeRouteObservation<'_>);
+
+/// An observed boundary of the ordinary Analyze path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnalyzePhase {
+    /// Read and decode the request and its direct inputs.
+    Intake,
+    /// Prepare and negotiate the admitted request.
+    Preparation,
+    /// Execute one native item adapter.
+    Evaluation,
+    /// Settle an item or assemble and validate the outcome.
+    Settlement,
+    /// Independently check a certificate or replay a returned witness.
+    IndependentChecking,
+}
+
+/// Elapsed wall time inside one owner boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalyzePhaseObservation {
+    /// Observed boundary.
+    pub phase: AnalyzePhase,
+    /// Time elapsed until the owner returned or refused.
+    pub elapsed: std::time::Duration,
+}
+
+/// Opt-in phase observer. Callbacks must leave execution controls unchanged.
+pub type AnalyzePhaseObserver<'a> = &'a dyn Fn(AnalyzePhaseObservation);
+
+/// A timed owner boundary, created only for an observed operation.
+pub struct AnalyzePhaseInterval<'a> {
+    phase: AnalyzePhase,
+    start: std::time::Instant,
+    observer: AnalyzePhaseObserver<'a>,
+}
+
+impl AnalyzePhase {
+    /// Start the interval when an observer is present.
+    pub fn begin(
+        self,
+        observer: Option<AnalyzePhaseObserver<'_>>,
+    ) -> Option<AnalyzePhaseInterval<'_>> {
+        observer.map(|observer| AnalyzePhaseInterval {
+            phase: self,
+            start: std::time::Instant::now(),
+            observer,
+        })
+    }
+}
+
+impl Drop for AnalyzePhaseInterval<'_> {
+    fn drop(&mut self) {
+        (self.observer)(AnalyzePhaseObservation {
+            phase: self.phase,
+            elapsed: self.start.elapsed(),
+        });
+    }
 }
 
 /// Admit explicit diagnostic policy before dispatching any native request item.
@@ -6300,6 +6446,8 @@ pub fn analyze_items_with_diagnostics(
         grant,
         output_admission,
         &|_| None,
+        None,
+        None,
     )
 }
 
@@ -6312,6 +6460,8 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    observer: Option<AnalyzeRouteObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
@@ -6334,6 +6484,8 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         context,
         output_admission,
         checkpoint,
+        observer,
+        phases,
     )
 }
 
@@ -6347,6 +6499,8 @@ fn analyze_items_with_context(
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    mut observer: Option<AnalyzeRouteObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled =
         crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
@@ -6363,6 +6517,8 @@ fn analyze_items_with_context(
                 diagnostic,
                 output_admission,
                 checkpoint,
+                &mut observer,
+                phases,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -6786,7 +6942,16 @@ fn run(
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
+    observer: &mut Option<AnalyzeRouteObserver<'_>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
+    if let Some(observe) = observer.as_mut() {
+        observe(AnalyzeRouteObservation {
+            request_index: item.index,
+            backend: item.disposition.target().map(|candidate| candidate.id()),
+            stage: AnalyzeRouteStage::Attempted,
+        });
+    }
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
         index,
@@ -6881,6 +7046,17 @@ fn run(
     let Some(work) = work else {
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
+    let invokes_native = matches!(&work, ItemWork::Engine(_));
+    let mut notify_native = |stage| {
+        if let Some(observe) = observer.as_mut().filter(|_| invokes_native) {
+            observe(AnalyzeRouteObservation {
+                request_index: index,
+                backend: Some(&backend),
+                stage,
+            });
+        }
+    };
+    notify_native(AnalyzeRouteStage::Admitted);
     // Sample a frontend deadline before entering this item's work. The
     // settlement vector may contain provider answers for every item already,
     // but those answers are not terminal records until this item is projected.
@@ -6901,13 +7077,23 @@ fn run(
         return Ok(interrupted);
     }
     let report = match work {
-        ItemWork::Engine(work) => work(
-            cancel,
-            engine,
-            claim.as_ref(),
-            diagnostic_execution.filter(|_| diagnostic_route),
-            output_admission,
-        )?,
+        ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
+            notify_native(AnalyzeRouteStage::NativeEntry);
+            let evaluation = AnalyzePhase::Evaluation.begin(phases.filter(|_| invokes_native));
+            let outcome = work(
+                cancel,
+                engine,
+                claim.as_ref(),
+                diagnostic_execution.filter(|_| diagnostic_route),
+                output_admission,
+                phases,
+            );
+            drop(evaluation);
+            notify_native(AnalyzeRouteStage::NativeReturned {
+                refused: matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_))),
+            });
+            outcome?
+        }
         ItemWork::Provider(work) => crate::provider::finish(
             *work,
             settled.remove(&index),
@@ -6917,6 +7103,7 @@ fn run(
             output_admission,
         )?,
     };
+    let _settlement = AnalyzePhase::Settlement.begin(phases);
     let report = match report {
         EngineReport::Settled(mut record) => {
             record.claim = claim;

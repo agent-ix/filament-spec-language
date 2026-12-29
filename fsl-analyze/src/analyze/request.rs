@@ -13,7 +13,7 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind, Mode};
 use ix_trace_rs::implements;
 
-use super::DispositionDiagnostic;
+use super::{AnalyzePhaseObserver, AnalyzeRouteObserver, DispositionDiagnostic};
 use fsl_replay_base::source_provision::SourceProvision;
 
 fn route_cache_owner(limits: &super::AnalyzeLimits) -> filament_exact::StorageBudget {
@@ -763,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, _, execute| execute(),
+        |_, _, _, execute| execute(None, None),
     )?
 }
 
@@ -785,7 +785,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
-            dyn FnOnce() -> Result<
+            dyn FnOnce(
+                    Option<AnalyzeRouteObserver<'_>>,
+                    Option<AnalyzePhaseObserver<'_>>,
+                ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
                 > + '_,
@@ -1045,7 +1048,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = Box::new(|| {
+    let execute = |observer: Option<AnalyzeRouteObserver<'_>>,
+                   phases: Option<AnalyzePhaseObserver<'_>>| {
+        let preparation = super::AnalyzePhase::Preparation.begin(phases);
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
         if let Some((read, catalog)) = read.as_ref().zip(source_catalog).filter(|_| {
@@ -1078,6 +1083,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
+        drop(preparation);
         let mut settled = super::analyze_items_with_diagnostics_and_checkpoint(
             engines,
             items,
@@ -1087,6 +1093,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
+            observer,
+            phases,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
@@ -1166,12 +1174,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             },
             output_admission: std::cell::RefCell::new(output_admission),
         }))
-    });
+    };
     Ok(visit(
         read.as_ref(),
         &authored_induction_handoff,
         source_input,
-        execute,
+        Box::new(execute),
     ))
 }
 
@@ -1751,6 +1759,7 @@ fn work<'a>(
                 ))
             },
         )
+        .report_only()
     };
     let stopped_record = |stop: fsl_foundation::stop_record::StopRecord, backend: &str| {
         AnalyzeItem::new_with_output_admission(
@@ -1765,6 +1774,7 @@ fn work<'a>(
                 ))
             },
         )
+        .report_only()
     };
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
     // EN-1's digital-clock route; every other timed item is EN-6's.
@@ -2071,6 +2081,7 @@ fn work<'a>(
                             ))
                         },
                     )
+                    .report_only()
                 }
             };
             match super::ClauseSubject::from_provision(
@@ -2565,16 +2576,18 @@ fn work<'a>(
             built.diagnostic_grant_required = false;
             let unsupported_smt =
                 smt_engine.is_some() && item.kind == Capability::TemporalSatisfaction;
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
-                let refusal = if unsupported_smt {
-                    crate::provider::unsupported_temporal_smt_form(temporal_kind.to_wire())
-                } else {
-                    super::Refusal::Unsupported(
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                    )
-                };
-                Ok(super::EngineReport::Refused(refusal))
-            })));
+            built.work = Some(super::ItemWork::ReportOnly(Box::new(
+                move |_, _, _, _, _, _| {
+                    let refusal = if unsupported_smt {
+                        crate::provider::unsupported_temporal_smt_form(temporal_kind.to_wire())
+                    } else {
+                        super::Refusal::Unsupported(
+                            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        )
+                    };
+                    Ok(super::EngineReport::Refused(refusal))
+                },
+            )));
         }
     }
     built.kind = item.kind;
@@ -2655,14 +2668,16 @@ pub(super) fn contract_checker_bound<'a>(
         } => finite_bound_available,
     };
     if finite_bound_available || matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
-            Ok(super::EngineReport::Refused(
-                super::Refusal::OperationContractRequiresBound {
-                    finite_bound_available,
-                    name,
-                },
-            ))
-        })));
+        built.work = Some(super::ItemWork::ReportOnly(Box::new(
+            move |_, _, _, _, _, _| {
+                Ok(super::EngineReport::Refused(
+                    super::Refusal::OperationContractRequiresBound {
+                        finite_bound_available,
+                        name,
+                    },
+                ))
+            },
+        )));
     }
     built.mode = fsl_route::Mode::Bounded;
     built.operation_contract_extent(item.kind, item.extent)
@@ -3157,8 +3172,8 @@ mod tests {
                         Some(finite_bound_available),
                     );
                     assert_eq!(built.mode, fsl_route::Mode::Bounded);
-                    let Some(super::super::ItemWork::Engine(refuse)) = built.work else {
-                        panic!("the contract checker's unbounded item carries engine work");
+                    let Some(super::super::ItemWork::ReportOnly(refuse)) = built.work else {
+                        panic!("the contract checker's unbounded item carries a refusal");
                     };
                     let engine = engines
                         .get(candidate.id())
@@ -3169,7 +3184,8 @@ mod tests {
                             engine,
                             Some(&claim),
                             None,
-                            &mut output_owner
+                            &mut output_owner,
+                            None,
                         ),
                         Ok(super::super::EngineReport::Refused(
                             super::super::Refusal::OperationContractRequiresBound {
