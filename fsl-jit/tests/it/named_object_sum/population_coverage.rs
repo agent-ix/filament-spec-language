@@ -2,6 +2,7 @@
 //! Native coverage beyond dense bounded integer sums.
 
 use super::*;
+use filament_semantic_value::value_path::{ValuePathStep, ValuePathSubject};
 use fsl_eval::value::{evaluate_clause_with_prepared_named_population, prepare_named_population};
 
 #[test]
@@ -135,7 +136,8 @@ fn complete_million_row_population_runs_native_under_caller_bounds() {
         "complete": true,
         "input_counter_rows": ROWS,
         "required_integer_fields": 1,
-        "relationship_values_per_row": 1,
+        "declared_optional_link_slots_per_row": 1,
+        "present_relationships": 0,
         "snapshot_bytes": snapshot.documents[&snapshot.document].len(),
         "document_bytes_limit": DOCUMENT_BYTES,
         "objects_per_document_limit": ROWS + 1,
@@ -218,10 +220,29 @@ fn complete_million_row_population_runs_native_under_caller_bounds() {
         let run = run.unwrap();
         let completed = run.completed_boolean();
         let read_count = run.reads().len();
+        let read_order_matches_admission = read_count == members.len()
+            && run.reads().iter().zip(members).all(|(read, member)| {
+                let Some(path) = &read.path else {
+                    return false;
+                };
+                path.observation.authority == snapshot.document.authority
+                    && path.observation.identity == snapshot.document.identity
+                    && match path.steps.as_slice() {
+                        [.., ValuePathStep::Reference(actual), ValuePathStep::Member(field)] => {
+                            actual == member && field == "v"
+                        }
+                        [ValuePathStep::Member(field)] => {
+                            matches!(&path.subject, ValuePathSubject::Object(actual) if actual == member)
+                                && field == "v"
+                        }
+                        _ => false,
+                    }
+            });
         let rendered = rendered(Ok(run.evaluation));
         let evidence = json!({
             "completed_boolean": completed,
             "ordered_read_count": read_count,
+            "ordered_read_identities_match_admitted_rows": read_order_matches_admission,
             "result": format!("{:?}", rendered.result),
             "stop": format!("{:?}", rendered.stop),
         });
@@ -248,5 +269,13 @@ fn complete_million_row_population_runs_native_under_caller_bounds() {
     assert_eq!(native_result.result, fallback_result.result);
     assert_eq!(native_result.stop, fallback_result.stop);
     assert_eq!(native_bytes, fallback_bytes);
-    assert_eq!(artifact["native"]["evidence"]["completed_boolean"], true);
+    for arm in [&artifact["native"], fallback] {
+        let evidence = &arm["evidence"];
+        assert_eq!(evidence["completed_boolean"], true);
+        assert_eq!(evidence["ordered_read_count"], ROWS);
+        assert_eq!(
+            evidence["ordered_read_identities_match_admitted_rows"],
+            true
+        );
+    }
 }
