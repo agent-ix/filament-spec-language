@@ -18,19 +18,256 @@
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, UnaryTemporal};
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
-    descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
-    DecisiveAtom, DescentSlice, ObservedRun, TapeEntry, TapeJournal, TapeReading,
+    descend_positions, push_object, read_object_letter_view, read_object_stop, ClauseStream,
+    DecisiveAtom, DescentSlice, LetterTape, ObservedRun, TapeEntry, TapeJournal, TapeLetter,
+    TapeReadView, TapeReading,
 };
+use fsl_replay_spine::spine::trace_input::OverObject;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
-    admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
+    AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
 };
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
 
+/// Stable-slot rows for snapshot payloads. The vector is keyed in ascending
+/// slot order, so an undo journal restores removals by moving their payloads
+/// back into the same allocation instead of reinserting into a tree.
+#[derive(Debug, Default)]
+pub(super) struct SlotRows<T> {
+    pub(super) rows: Vec<(u64, T)>,
+}
+
+/// Snapshot admission and its tape allocation, prepared before a marked
+/// advance changes the state.
+pub(super) struct PreparedSnapshot {
+    retained: Vec<u8>,
+    environment: Option<ObjectEnvironment>,
+    failure: Option<AdmissionFailure>,
+    over: Option<Result<filament_exact::ObjectReference, OverMiss>>,
+    pending_failures: Vec<(u64, AdmissionFailure)>,
+}
+
+impl PreparedSnapshot {
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    pub(super) fn position_failure(&self, current_slot: u64) -> Option<(u64, &AdmissionFailure)> {
+        self.failure
+            .as_ref()
+            .map(|failure| (current_slot, failure))
+            .or_else(|| {
+                self.pending_failures
+                    .first()
+                    .map(|(slot, failure)| (*slot, failure))
+            })
+    }
+}
+
+impl<T> SlotRows<T> {
+    #[implements("FR-643-AC-29")]
+    fn index(&self, slot: u64) -> Result<usize, usize> {
+        self.rows.binary_search_by_key(&slot, |(key, _)| *key)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn as_slice(&self) -> &[(u64, T)] {
+        &self.rows
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn contains_key(&self, slot: &u64) -> bool {
+        self.index(*slot).is_ok()
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn get(&self, slot: &u64) -> Option<&T> {
+        self.index(*slot)
+            .ok()
+            .and_then(|index| self.rows.get(index))
+            .map(|(_, row)| row)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn keys(&self) -> impl Iterator<Item = &u64> {
+        self.rows.iter().map(|(slot, _)| slot)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert_direct(&mut self, slot: u64, value: T) {
+        match self.index(slot) {
+            Ok(index) => self.rows[index].1 = value,
+            Err(index) => self.rows.insert(index, (slot, value)),
+        }
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert_fallible(
+        &mut self,
+        slot: u64,
+        value: T,
+    ) -> Result<(), super::ClauseRefusal> {
+        match self.index(slot) {
+            Ok(index) => self.rows[index].1 = value,
+            Err(index) => {
+                let requested = self
+                    .rows
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<(u64, T)>());
+                self.rows
+                    .try_reserve(1)
+                    .map_err(|_| super::allocation_refusal(requested))?;
+                self.rows.insert(index, (slot, value));
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn reserve_one(&mut self) -> Result<(), super::ClauseRefusal> {
+        let requested = self
+            .rows
+            .len()
+            .saturating_add(1)
+            .saturating_mul(std::mem::size_of::<(u64, T)>());
+        self.rows
+            .try_reserve(1)
+            .map_err(|_| super::allocation_refusal(requested))
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn reserve_additional(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), super::ClauseRefusal> {
+        let requested = self
+            .rows
+            .len()
+            .saturating_add(additional)
+            .saturating_mul(std::mem::size_of::<(u64, T)>());
+        self.rows
+            .try_reserve(additional)
+            .map_err(|_| super::allocation_refusal(requested))
+    }
+
+    #[cfg(feature = "test-support")]
+    #[implements("FR-643-AC-29")]
+    pub(super) fn reserve_one_with_test_failure(
+        &mut self,
+        fail: bool,
+    ) -> Result<(), super::ClauseRefusal> {
+        let requested = self
+            .rows
+            .len()
+            .saturating_add(1)
+            .saturating_mul(std::mem::size_of::<(u64, T)>());
+        self.rows
+            .try_reserve(if fail { usize::MAX } else { 1 })
+            .map_err(|_| super::allocation_refusal(requested))
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert(&mut self, slot: u64, value: T) -> Option<T> {
+        match self.index(slot) {
+            Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
+            Err(index) => {
+                self.rows.insert(index, (slot, value));
+                None
+            }
+        }
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove_direct(&mut self, slot: &u64) -> Option<T> {
+        self.index(*slot)
+            .ok()
+            .map(|index| self.rows.remove(index).1)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove(&mut self, slot: &u64) -> Option<T> {
+        self.remove_direct(slot)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        slot: u64,
+        value: T,
+    ) -> Result<(), super::ClauseRefusal> {
+        match self.index(slot) {
+            Ok(index) => journal
+                .replace(&mut self.rows, index, (slot, value))
+                .map_err(super::journal_refusal),
+            Err(index) => journal
+                .insert(&mut self.rows, index, (slot, value))
+                .map_err(super::journal_refusal),
+        }
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        slot: &u64,
+    ) -> Result<(), super::ClauseRefusal> {
+        if let Ok(index) = self.index(*slot) {
+            journal
+                .remove(&mut self.rows, index..index + 1)
+                .map_err(super::journal_refusal)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn retain_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        mut keep: impl FnMut(&u64, &T) -> bool,
+    ) -> Result<(), super::ClauseRefusal> {
+        journal
+            .retain(&mut self.rows, |(slot, value)| keep(slot, value))
+            .map_err(super::journal_refusal)
+    }
+}
+
+#[implements("FR-643-AC-29")]
+fn fallible_copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, super::ClauseRefusal> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| super::allocation_refusal(bytes.len()))?;
+    copied.extend_from_slice(bytes);
+    Ok(copied)
+}
+
+#[implements("FR-643-AC-29")]
+fn fallible_clone_letter(letter: &TapeLetter) -> Result<TapeLetter, super::ClauseRefusal> {
+    letter.try_clone().map_err(super::tape_journal_refusal)
+}
+
+#[implements("FR-643-AC-29")]
+fn provisional_read_start(from: u64, watermark: Option<u64>, preserve: bool) -> u64 {
+    if preserve {
+        watermark.map_or(from, |held| from.max(held))
+    } else {
+        from
+    }
+}
+
+pub(super) use super::super::temporal::OverMiss;
 use super::super::temporal::{
     complete_population_over_failure, decisive_over, resolve_over, streamed_sample_report,
-    with_decisive_by, OverMiss, SnapshotTape,
+    with_decisive_by, SnapshotTape,
 };
 use super::super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, CompiledRun, ConsequentEventRefusal,
@@ -41,17 +278,106 @@ use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_spine::spine::trace_input::TraceInput;
 
 /// What a snapshot state read of its positions besides the tape.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct SnapshotRead {
     /// The object `over` resolves to at position 0, once position 0 is read.
     pub(super) over: Option<Result<filament_exact::ObjectReference, OverMiss>>,
     /// The positions whose admission failed, by position: the first is the
     /// report. A trace that is not `Timestamped` admits nothing after it.
-    pub(super) failed: BTreeMap<u64, AdmissionFailure>,
+    pub(super) failed: SlotRows<AdmissionFailure>,
     /// The snapshot bytes the state keeps, by position.
-    pub(super) bytes: BTreeMap<u64, Vec<u8>>,
+    pub(super) bytes: SlotRows<Vec<u8>>,
+    /// Admitted environments retained by stable slot.
+    pub(super) environments: SlotRows<ObjectEnvironment>,
+    /// Derived provisional letters keyed by their stable source slot.
+    pub(super) provisional_reads: SlotRows<ProvisionalSnapshotRead>,
+    /// First logical position not yet covered by the provisional read cache.
+    pub(super) provisional_read_watermark: Option<u64>,
     /// The position at which the stream's reading stopped.
     pub(super) stop: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ProvisionalSnapshotRead {
+    pub(super) letter: Option<TapeLetter>,
+}
+
+#[derive(Debug)]
+struct SnapshotReadView<'a> {
+    tape: &'a LetterTape,
+    seen: &'a [super::Seen],
+    identity_base: u64,
+    reads: &'a SlotRows<ProvisionalSnapshotRead>,
+    environments: &'a SlotRows<ObjectEnvironment>,
+    pending_from: usize,
+    pending_order: &'a [usize],
+    ordered: bool,
+}
+
+impl SnapshotReadView<'_> {
+    fn source_index(&self, position: u64) -> Option<usize> {
+        let offset = usize::try_from(position.checked_sub(self.identity_base)?).ok()?;
+        if self.ordered && offset >= self.pending_from {
+            self.pending_order.get(offset - self.pending_from).copied()
+        } else {
+            Some(offset)
+        }
+    }
+}
+
+impl TapeReadView for SnapshotReadView<'_> {
+    #[implements("FR-643-AC-29")]
+    fn entry(&self, position: u64) -> Option<&TapeEntry> {
+        let source = self.source_index(position)?;
+        self.tape.entry(
+            self.identity_base
+                .saturating_add(u64::try_from(source).unwrap_or(u64::MAX)),
+        )
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn position_base(&self) -> usize {
+        self.tape.position_base()
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn len(&self) -> usize {
+        self.tape.len()
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn letter(&self, position: u64) -> Option<&TapeLetter> {
+        let Some(source) = self.source_index(position) else {
+            return TapeReadView::letter(self.tape, position);
+        };
+        let Some(seen) = self.seen.get(source) else {
+            return TapeReadView::letter(self.tape, position);
+        };
+        let slot = seen.slot;
+        match self.reads.get(&slot) {
+            Some(read) => read.letter.as_ref(),
+            None => TapeReadView::letter(
+                self.tape,
+                self.identity_base
+                    .saturating_add(u64::try_from(source).unwrap_or(u64::MAX)),
+            ),
+        }
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn object(&self, position: u64) -> Option<&ObjectEnvironment> {
+        let source = self.source_index(position)?;
+        let seen = self.seen.get(source)?;
+        let source_position = self
+            .identity_base
+            .saturating_add(u64::try_from(source).unwrap_or(u64::MAX));
+        match self.tape.entry(source_position)? {
+            TapeEntry::ObjectSlot(slot) if *slot == seen.slot => self.environments.get(slot),
+            TapeEntry::Object(environment) => Some(&**environment),
+            TapeEntry::Read(_) | TapeEntry::Held(_) | TapeEntry::Anchored(..) => None,
+            TapeEntry::ObjectSlot(_) => None,
+        }
+    }
 }
 
 impl SnapshotRead {
@@ -72,7 +398,7 @@ fn carried_over(
             Err(super::refusal::stopped(ctx, stop))
         }
         Err(OverMiss::Universe(AdmissionFailure::Recorded(record))) => {
-            Err(ClauseRefusal::Stopped(Box::new(record)))
+            Err(ClauseRefusal::Stopped(record))
         }
         other => Ok(other),
     }
@@ -86,7 +412,7 @@ fn carried_failure(
 ) -> Result<Option<AdmissionFailure>, ClauseRefusal> {
     match failure {
         Some(AdmissionFailure::Stopped(stop)) => Err(super::refusal::stopped(ctx, stop)),
-        Some(AdmissionFailure::Recorded(record)) => Err(ClauseRefusal::Stopped(Box::new(record))),
+        Some(AdmissionFailure::Recorded(record)) => Err(ClauseRefusal::Stopped(record)),
         other => Ok(other),
     }
 }
@@ -99,7 +425,13 @@ fn reads_false(entry: Option<&TapeEntry>) -> bool {
             .atoms()
             .iter()
             .any(|(_, reading)| *reading == TapeReading::False),
-        Some(TapeEntry::Held(_) | TapeEntry::Anchored(..) | TapeEntry::Object(_)) | None => false,
+        Some(
+            TapeEntry::Held(_)
+            | TapeEntry::Anchored(..)
+            | TapeEntry::Object(_)
+            | TapeEntry::ObjectSlot(_),
+        )
+        | None => false,
     }
 }
 
@@ -120,8 +452,11 @@ impl<'a> ClauseState<'a> {
         else {
             return None;
         };
-        matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds))
-            .then_some(*operand)
+        matches!(
+            formula.nodes().get(operand.index()),
+            Some(FormulaNode::Holds)
+        )
+        .then_some(*operand)
     }
 
     /// The compiled run the state's own reads go through.
@@ -148,35 +483,220 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    /// FR-106: admit the snapshot `bytes` of the document `reference`. A
+    /// FR-106: admit snapshot `bytes` directly. A
     /// stop of the call is its refusal, never a failed admission.
     pub(super) fn admit_snapshot(
         &self,
-        reference: &DocumentRef,
         bytes: &[u8],
         ctx: &EvalContext<'_>,
     ) -> Result<Result<ObjectEnvironment, AdmissionFailure>, ClauseRefusal> {
         let graph = self.package.checker_record();
-        let provision = DocumentProvision::from([(reference.clone(), bytes.to_vec())]);
-        match admit_trace_snapshot(
+        match fsl_semantics::model::observation::admit_trace_snapshot_bytes(
             graph.model_inputs(),
             graph.scope().types(),
             self.open.packages,
             self.open.limits.model,
-            &provision,
-            reference,
+            bytes,
             self.open.limits.observation,
-            &fsl_semantics::source::named_populations(self.node),
+            &self.named_populations,
             ctx.bounds(),
             ctx.builder(),
         ) {
             Ok((environment, _)) => Ok(Ok(environment)),
             Err(AdmissionFailure::Stopped(stop)) => Err(super::refusal::stopped(ctx, stop)),
-            Err(AdmissionFailure::Recorded(record)) => {
-                Err(ClauseRefusal::Stopped(Box::new(record)))
-            }
+            Err(AdmissionFailure::Recorded(record)) => Err(ClauseRefusal::Stopped(record)),
             Err(failure) => Ok(Err(failure)),
         }
+    }
+
+    /// Admit and allocate a snapshot tape entry before the caller appends its
+    /// seen row or pending-order index.
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    pub(super) fn prepare_snapshot(
+        &self,
+        bytes: &[u8],
+        ctx: &EvalContext<'_>,
+        position: &super::AdmittedPosition<'_>,
+        origin_override: bool,
+        pending_scan_from: Option<usize>,
+    ) -> Result<PreparedSnapshot, ClauseRefusal> {
+        let retained = fallible_copy_bytes(bytes)?;
+        match self.admit_snapshot(bytes, ctx)? {
+            Ok(environment) => {
+                let mut failure = None;
+                let mut resolved_over = None;
+                let mut pending_failures = Vec::new();
+                let provision = DocumentProvision::new();
+                let compiled = self.compiled(&provision, ctx.bounds());
+                if (self.objects.over.is_none() && self.seen.is_empty()) || origin_override {
+                    let resolved = match self.open.over.as_ref() {
+                        Some(over) => resolve_over(
+                            &compiled,
+                            &self.node.clause().over().1,
+                            over,
+                            Some(&environment),
+                            ctx,
+                        ),
+                        None => Err(OverMiss::Missing),
+                    };
+                    let resolved = carried_over(ctx, resolved)?;
+                    resolved_over = Some(resolved);
+                } else if let Some(Ok(over)) = self.objects.over.as_ref() {
+                    failure = carried_failure(
+                        ctx,
+                        complete_population_over_failure(
+                            &compiled,
+                            &self.node.clause().over().1,
+                            self.open
+                                .over
+                                .as_ref()
+                                .ok_or_else(|| refusal::fault("snapshot-over-has-checked-name"))?,
+                            &environment,
+                            ctx,
+                        ),
+                    )?;
+                    let _ = over;
+                }
+                // Resolve every affected retained environment while this
+                // slot is still in the monitor's preparation pass. A later
+                // read must not construct a refusal after an earlier clause
+                // in the same monitor transaction has already advanced.
+                if let (Some(over), Some(over_name), Some(scan_from)) = (
+                    resolved_over
+                        .as_ref()
+                        .or(self.objects.over.as_ref())
+                        .and_then(|resolved| resolved.as_ref().ok()),
+                    self.open.over.as_ref(),
+                    pending_scan_from,
+                ) {
+                    let from = self
+                        .evaluated
+                        .map_or(0, |(evaluated, _)| evaluated)
+                        .min(self.seen.len());
+                    let pending_count = self.seen.len().saturating_sub(scan_from);
+                    pending_failures
+                        .try_reserve_exact(pending_count)
+                        .map_err(|_| {
+                            super::allocation_refusal(
+                                pending_count
+                                    .saturating_mul(std::mem::size_of::<(u64, AdmissionFailure)>()),
+                            )
+                        })?;
+                    let scan_rank = scan_from.saturating_sub(from);
+                    if self.pending_order.len() == self.seen.len().saturating_sub(from) {
+                        for offset in self.pending_order.iter().skip(scan_rank).copied() {
+                            self.preflight_complete_population(
+                                offset,
+                                &compiled,
+                                over_name,
+                                ctx,
+                                &mut pending_failures,
+                            )?;
+                        }
+                    } else {
+                        for (offset, seen) in self.seen.iter().enumerate().skip(from) {
+                            if !super::position_precedes_seen(position, seen) {
+                                continue;
+                            }
+                            self.preflight_complete_population(
+                                offset,
+                                &compiled,
+                                over_name,
+                                ctx,
+                                &mut pending_failures,
+                            )?;
+                        }
+                    }
+                    let _ = over;
+                }
+                Ok(PreparedSnapshot {
+                    retained,
+                    environment: Some(environment),
+                    failure,
+                    over: resolved_over,
+                    pending_failures,
+                })
+            }
+            Err(failure) => Ok(PreparedSnapshot {
+                retained,
+                environment: None,
+                failure: Some(failure),
+                over: None,
+                pending_failures: Vec::new(),
+            }),
+        }
+    }
+
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    fn preflight_complete_population(
+        &self,
+        offset: usize,
+        compiled: &super::CompiledRun<'_>,
+        over_name: &OverObject,
+        ctx: &EvalContext<'_>,
+        pending_failures: &mut Vec<(u64, AdmissionFailure)>,
+    ) -> Result<(), ClauseRefusal> {
+        let Some(seen) = self.seen.get(offset) else {
+            return Err(refusal::fault("preflight-offset-is-a-seen-position"));
+        };
+        let position = self
+            .identity_base
+            .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+        let environment = match self.tape.entry(position) {
+            Some(TapeEntry::Object(environment)) => Some(&**environment),
+            Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
+            _ => None,
+        };
+        let Some(environment) = environment else {
+            return Ok(());
+        };
+        if let Some(failure) = carried_failure(
+            ctx,
+            complete_population_over_failure(
+                compiled,
+                &self.node.clause().over().1,
+                over_name,
+                environment,
+                ctx,
+            ),
+        )? {
+            pending_failures.push((seen.slot, failure));
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn environment_slots_in_tape_range(
+        &self,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<u64>, ClauseRefusal> {
+        let length = end.saturating_sub(start).min(self.tape.len());
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(length).map_err(|_| {
+            super::allocation_refusal(length.saturating_mul(std::mem::size_of::<u64>()))
+        })?;
+        for position in start..end.min(self.tape.len()) {
+            if let Some(TapeEntry::ObjectSlot(slot)) =
+                self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX))
+            {
+                slots.push(*slot);
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        Ok(slots)
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn remove_environment_slots(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, ObjectEnvironment)>,
+        slots: &[u64],
+    ) -> Result<(), ClauseRefusal> {
+        self.objects
+            .environments
+            .retain_journaled(journal, |slot, _| slots.binary_search(slot).is_err())
     }
 
     /// FR-820: admit the snapshot at `index` once and put it on the tape as
@@ -185,29 +705,51 @@ impl<'a> ClauseState<'a> {
     pub(super) fn push_snapshot(
         &mut self,
         index: u64,
-        reference: &DocumentRef,
-        bytes: &[u8],
-        ctx: &EvalContext<'_>,
+        prepared: PreparedSnapshot,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
+        environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
+            u64,
+            ObjectEnvironment,
+        )>,
     ) -> Result<(), ClauseRefusal> {
+        let PreparedSnapshot {
+            retained,
+            environment,
+            failure,
+            over,
+            pending_failures,
+        } = prepared;
         let timestamped = self.open.kind == ClauseTraceKind::Timestamped;
         if !timestamped && !self.objects.failed.is_empty() {
             return Ok(());
         }
-        match self.admit_snapshot(reference, bytes, ctx)? {
-            Ok(environment) => {
-                let slot = self.position_slot(index);
-                self.objects.bytes.insert(slot, bytes.to_vec());
-                self.tape.push(TapeEntry::Object(Box::new(environment)));
-            }
-            Err(failure) => {
-                let slot = self.position_slot(index);
-                self.objects.bytes.insert(slot, bytes.to_vec());
-                self.objects.failed.insert(slot, failure);
-                // The position keeps its place on the tape; nothing reads it.
-                self.tape
-                    .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
-            }
+        if let Some(over) = over {
+            self.objects.over = Some(over);
         }
+        let slot = self.position_slot(index);
+        self.objects
+            .bytes
+            .insert_journaled(bytes_journal, slot, retained)?;
+        if let Some(failure) = failure {
+            self.objects
+                .failed
+                .insert_journaled(failed_journal, slot, failure)?;
+        }
+        for (slot, failure) in pending_failures {
+            self.objects
+                .failed
+                .insert_journaled(failed_journal, slot, failure)?;
+        }
+        let entry = if let Some(environment) = environment {
+            self.objects
+                .environments
+                .insert_journaled(environment_journal, slot, environment)?;
+            TapeEntry::ObjectSlot(slot)
+        } else {
+            TapeEntry::Read(fsl_eval::temporal::TapeLetter::default())
+        };
+        self.tape.push(entry);
         Ok(())
     }
 
@@ -221,43 +763,85 @@ impl<'a> ClauseState<'a> {
         from: u64,
         ctx: &mut EvalContext<'_>,
         tape_journal: &mut TapeJournal,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
+        environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
+            u64,
+            ObjectEnvironment,
+        )>,
+        preserve_read_cache: bool,
     ) -> Result<(), ClauseRefusal> {
         let admission_failure_at = self.first_failed_position();
         let len = u64::try_from(self.tape.len()).unwrap_or(u64::MAX);
         let end = admission_failure_at.map_or(len, |position| position.min(len));
-        for index in from..end {
+        let index = provisional_read_start(
+            from,
+            self.objects.provisional_read_watermark,
+            preserve_read_cache && self.stream.is_none(),
+        );
+        let first = usize::try_from(index).unwrap_or(self.tape.len());
+        if preserve_read_cache {
+            self.objects.failed.reserve_one()?;
+            failed_journal
+                .reserve_edits(1)
+                .map_err(super::journal_refusal)?;
+        } else {
+            let possible_replacements = self.tape.len().saturating_sub(first).saturating_add(2);
+            tape_journal
+                .reserve_edits(possible_replacements)
+                .map_err(super::tape_journal_refusal)?;
+            bytes_journal
+                .reserve_edits(2)
+                .map_err(super::journal_refusal)?;
+            failed_journal
+                .reserve_edits(2)
+                .map_err(super::journal_refusal)?;
+        }
+        if index == 0 && index < end && self.objects.over.is_none() {
+            let origin = self.provisional_source_position(0);
+            let environment = match self.tape.entry(origin) {
+                Some(TapeEntry::Object(environment)) => Some(&**environment),
+                Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
+                _ => None,
+            };
+            let provision = DocumentProvision::new();
+            let resolved = match self.open.over.as_ref() {
+                Some(over) => carried_over(
+                    ctx,
+                    resolve_over(
+                        &self.compiled(&provision, ctx.bounds()),
+                        &self.node.clause().over().1,
+                        over,
+                        environment,
+                        ctx,
+                    ),
+                )?,
+                None => Err(OverMiss::Missing),
+            };
+            self.objects.over = Some(resolved);
+        }
+        if index < end {
             let Some(position) = usize::try_from(index).ok() else {
                 return Ok(());
             };
-            if index == 0 {
-                let environment = match self.tape.entry(0) {
-                    Some(TapeEntry::Object(environment)) => Some(&**environment),
-                    _ => None,
-                };
-                let provision = DocumentProvision::new();
-                let resolved = match self.open.over.as_ref() {
-                    Some(over) => carried_over(
-                        ctx,
-                        resolve_over(
-                            &self.compiled(&provision, ctx.bounds()),
-                            &self.node.clause().over().1,
-                            over,
-                            environment,
-                            ctx,
-                        ),
-                    )?,
-                    None => Err(OverMiss::Missing),
-                };
-                self.objects.over = Some(resolved);
-            }
-            let Some(Ok(over)) = self.objects.over.clone() else {
+            let Some(Ok(over)) = self.objects.over.as_ref() else {
+                if preserve_read_cache {
+                    return Ok(());
+                }
                 // `over` did not resolve: nothing is read. Keep position 0
                 // and any later FR-106 failure so its refusal remains first.
                 let origin_slot = self.position_slot(0);
                 let failure_slot = admission_failure_at.map(|at| self.position_slot(at));
                 self.objects
                     .bytes
-                    .retain(|slot, _| *slot == origin_slot || Some(*slot) == failure_slot);
+                    .retain_journaled(bytes_journal, |slot, _| {
+                        *slot == origin_slot || Some(*slot) == failure_slot
+                    })?;
+                let environment_slots = self.environment_slots_in_tape_range(
+                    position,
+                    usize::try_from(len).unwrap_or(usize::MAX),
+                )?;
+                self.remove_environment_slots(environment_journal, &environment_slots)?;
                 for at in position..usize::try_from(len).unwrap_or(usize::MAX) {
                     tape_journal
                         .replace(
@@ -268,66 +852,200 @@ impl<'a> ClauseState<'a> {
                         .map_err(super::tape_journal_refusal)?;
                 }
                 if let Some(first) = admission_failure_at {
-                    self.retain_failed_position(first, tape_journal)?;
+                    self.retain_failed_position(
+                        first,
+                        tape_journal,
+                        bytes_journal,
+                        failed_journal,
+                        environment_journal,
+                        preserve_read_cache,
+                    )?;
                 }
                 return Ok(());
             };
-            let Some(TapeEntry::Object(environment)) = self.tape.entry(index).cloned()
-            else {
-                continue;
-            };
-            if index > 0 && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
-                if let Some(over) = self.open.over.as_ref() {
-                    let provision = DocumentProvision::new();
-                    let failure = carried_failure(
-                        ctx,
-                        complete_population_over_failure(
-                            &self.compiled(&provision, ctx.bounds()),
-                            &self.node.clause().over().1,
-                            over,
-                            &environment,
+            // Build every object letter before changing the stream, tape or
+            // snapshot rows. A later allocation stop cannot strand a partial
+            // read transaction.
+            let requested = usize::try_from(end.saturating_sub(index))
+                .unwrap_or(usize::MAX)
+                .saturating_mul(std::mem::size_of::<(usize, u64, Option<TapeLetter>)>());
+            let mut entries = Vec::new();
+            let mut cache_additions = Vec::new();
+            entries
+                .try_reserve_exact(usize::try_from(end.saturating_sub(index)).unwrap_or(usize::MAX))
+                .map_err(|_| super::allocation_refusal(requested))?;
+            cache_additions
+                .try_reserve_exact(usize::try_from(end.saturating_sub(index)).unwrap_or(usize::MAX))
+                .map_err(|_| super::allocation_refusal(requested))?;
+            let mut new_failure = None;
+            for candidate in index..end {
+                let Some(candidate_position) = usize::try_from(candidate).ok() else {
+                    return Ok(());
+                };
+                let source_position = self.provisional_source_position(candidate);
+                let slot = self.position_slot(source_position);
+                if let Some(cached) = self.objects.provisional_reads.get(&slot) {
+                    if !preserve_read_cache || self.stream.is_some() {
+                        let letter = cached
+                            .letter
+                            .as_ref()
+                            .map(fallible_clone_letter)
+                            .transpose()?;
+                        entries.push((candidate_position, source_position, letter));
+                    }
+                    continue;
+                }
+                let (environment, preflighted) = match self.tape.entry(source_position) {
+                    Some(TapeEntry::Object(environment)) => (Some(&**environment), false),
+                    Some(TapeEntry::ObjectSlot(slot)) => {
+                        (self.objects.environments.get(slot), true)
+                    }
+                    _ => (None, false),
+                };
+                let Some(environment) = environment else {
+                    continue;
+                };
+                if candidate > 0 && !preflighted {
+                    if let Some(over_name) = self.open.over.as_ref() {
+                        let provision = DocumentProvision::new();
+                        let failure = carried_failure(
                             ctx,
-                        ),
-                    )?;
-                    if let Some(failure) = failure {
-                        let slot = self.position_slot(index);
-                        self.objects.failed.insert(slot, failure);
-                        tape_journal
-                            .replace(
-                                &mut self.tape,
-                                position,
-                                TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
-                            )
-                            .map_err(super::tape_journal_refusal)?;
-                        self.retain_failed_position(index, tape_journal)?;
-                        return Ok(());
+                            complete_population_over_failure(
+                                &self.compiled(&provision, ctx.bounds()),
+                                &self.node.clause().over().1,
+                                over_name,
+                                environment,
+                                ctx,
+                            ),
+                        )?;
+                        if let Some(failure) = failure {
+                            new_failure = Some((candidate, failure));
+                            break;
+                        }
+                    }
+                }
+                let entry = if candidate == 0 && self.timed_origin_captures() {
+                    None
+                } else {
+                    read_object_letter_view(self.package, self.node, environment, over, ctx)
+                        .map_err(refusal::letter)?
+                };
+                let cached_letter = entry.as_ref().map(fallible_clone_letter).transpose()?;
+                cache_additions.push((
+                    slot,
+                    ProvisionalSnapshotRead {
+                        letter: cached_letter,
+                    },
+                ));
+                if !preserve_read_cache || self.stream.is_some() {
+                    entries.push((candidate_position, source_position, entry));
+                }
+            }
+            let mut replaced_environment_slots = Vec::new();
+            replaced_environment_slots
+                .try_reserve_exact(entries.len())
+                .map_err(|_| {
+                    super::allocation_refusal(
+                        entries.len().saturating_mul(std::mem::size_of::<u64>()),
+                    )
+                })?;
+            for (_, source_position, entry) in &entries {
+                if entry.is_some() {
+                    if let Some(TapeEntry::ObjectSlot(slot)) = self.tape.entry(*source_position) {
+                        replaced_environment_slots.push(*slot);
                     }
                 }
             }
-            if let Some(stream) = self.stream.as_mut() {
-                // A stop of the call is its refusal: the state is unchanged.
-                let read = push_object(self.package, self.node, stream, (&environment, &over), ctx)
-                    .map_err(refusal::stream)?;
-                if stream.tracks_breaches() {
-                    self.fresh_undefined.clone_from(&read.undefined);
+            replaced_environment_slots.sort_unstable();
+            replaced_environment_slots.dedup();
+            for (slot, cached) in cache_additions {
+                self.objects
+                    .provisional_reads
+                    .insert_fallible(slot, cached)?;
+            }
+            for (at, source_position, entry) in entries {
+                let environment = match self.tape.entry(source_position) {
+                    Some(TapeEntry::Object(environment)) => Some(&**environment),
+                    Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
+                    _ => None,
+                };
+                let Some(environment) = environment else {
+                    continue;
+                };
+                if let Some(stream) = self.stream.as_mut() {
+                    // A stop of the call is its refusal: the state is unchanged.
+                    let read =
+                        push_object(self.package, self.node, stream, (environment, over), ctx)
+                            .map_err(refusal::stream)?;
+                    if stream.tracks_breaches() {
+                        self.fresh_undefined.clone_from(&read.undefined);
+                    }
+                    if !read.is_empty() && self.objects.stop.is_none() {
+                        self.objects.stop = Some(u64::try_from(at).unwrap_or(u64::MAX));
+                    }
                 }
-                if !read.is_empty() && self.objects.stop.is_none() {
-                    self.objects.stop = Some(index);
+                if !preserve_read_cache {
+                    if let Some(letter) = entry {
+                        tape_journal
+                            .replace(&mut self.tape, at, TapeEntry::Read(letter))
+                            .map_err(super::tape_journal_refusal)?;
+                    }
                 }
             }
-            if index == 0 && self.timed_origin_captures() {
-                continue;
+            if !preserve_read_cache && !replaced_environment_slots.is_empty() {
+                self.remove_environment_slots(environment_journal, &replaced_environment_slots)?;
             }
-            let entry = read_object_letter(self.package, self.node, *environment, &over, ctx);
-            tape_journal
-                .replace(&mut self.tape, position, entry)
-                .map_err(super::tape_journal_refusal)?;
+            if let Some((failed_at, failure)) = new_failure {
+                let slot = self.position_slot(self.provisional_source_position(failed_at));
+                self.objects
+                    .failed
+                    .insert_journaled(failed_journal, slot, failure)?;
+                self.objects.provisional_read_watermark = Some(failed_at);
+                if !preserve_read_cache {
+                    let at = usize::try_from(failed_at)
+                        .map_err(|_| super::refusal::fault("failed-position-fits-usize"))?;
+                    tape_journal
+                        .replace(
+                            &mut self.tape,
+                            at,
+                            TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                        )
+                        .map_err(super::tape_journal_refusal)?;
+                    self.objects
+                        .environments
+                        .remove_journaled(environment_journal, &slot)?;
+                    self.retain_failed_position(
+                        failed_at,
+                        tape_journal,
+                        bytes_journal,
+                        failed_journal,
+                        environment_journal,
+                        preserve_read_cache,
+                    )?;
+                }
+                return Ok(());
+            }
+            self.objects.provisional_read_watermark = Some(end);
         }
         if let Some(first) = admission_failure_at {
-            self.retain_failed_position(first, tape_journal)?;
+            if preserve_read_cache {
+                self.objects.provisional_read_watermark = Some(first);
+                return Ok(());
+            }
+            self.retain_failed_position(
+                first,
+                tape_journal,
+                bytes_journal,
+                failed_journal,
+                environment_journal,
+                preserve_read_cache,
+            )?;
+            self.objects.provisional_read_watermark = Some(first);
             return Ok(());
         }
-        self.drop_unread_bytes();
+        if !preserve_read_cache {
+            self.drop_unread_bytes(bytes_journal)?;
+        }
         Ok(())
     }
 
@@ -338,20 +1056,35 @@ impl<'a> ClauseState<'a> {
         &mut self,
         first: u64,
         tape_journal: &mut TapeJournal,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
+        environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
+            u64,
+            ObjectEnvironment,
+        )>,
+        preserve_read_cache: bool,
     ) -> Result<(), ClauseRefusal> {
         let first_slot = self.position_slot(first);
         let origin_slot = self.position_slot(0);
-        self.objects.failed.retain(|slot, _| *slot == first_slot);
-        self.objects
-            .bytes
-            .retain(|slot, _| *slot == first_slot || *slot == origin_slot);
+        if !preserve_read_cache {
+            self.objects
+                .failed
+                .retain_journaled(failed_journal, |slot, _| *slot == first_slot)?;
+            self.objects
+                .bytes
+                .retain_journaled(bytes_journal, |slot, _| {
+                    *slot == first_slot || *slot == origin_slot
+                })?;
+        }
         let Some(start) = usize::try_from(first.saturating_add(1)).ok() else {
             return Ok(());
         };
+        let environment_slots = self.environment_slots_in_tape_range(start, self.tape.len())?;
+        self.remove_environment_slots(environment_journal, &environment_slots)?;
         for position in start..self.tape.len() {
             if matches!(
                 self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX)),
-                Some(TapeEntry::Object(_))
+                Some(TapeEntry::Object(_) | TapeEntry::ObjectSlot(_))
             ) {
                 tape_journal
                     .replace(
@@ -381,7 +1114,10 @@ impl<'a> ClauseState<'a> {
     /// Once the decisive atom of the activation violated for good is found and
     /// no earlier activation is open, only its position is read again.
     #[implements("FR-350-AC-35", "FR-643-AC-29")]
-    pub(super) fn drop_unread_bytes(&mut self) {
+    pub(super) fn drop_unread_bytes(
+        &mut self,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+    ) -> Result<(), ClauseRefusal> {
         let floor = self.descent_floor();
         let found = match (self.stream.as_ref(), *self.snapshot_cache.borrow()) {
             (Some(stream), Some((at, atom)))
@@ -405,10 +1141,16 @@ impl<'a> ClauseState<'a> {
                 Some(decisive) => decisive == Some(position),
                 None => floor.is_some_and(|floor| position >= floor && reads_false(entry)),
             };
-            if position != 0 && !matches!(entry, Some(TapeEntry::Object(_))) && !readable {
-                self.objects.bytes.remove(&seen.slot);
+            if position != 0
+                && !matches!(entry, Some(TapeEntry::Object(_) | TapeEntry::ObjectSlot(_)))
+                && !readable
+            {
+                self.objects
+                    .bytes
+                    .remove_journaled(bytes_journal, &seen.slot)?;
             }
         }
+        Ok(())
     }
 
     /// FR-330's decisive descent from the violated activation `at` over a
@@ -419,6 +1161,7 @@ impl<'a> ClauseState<'a> {
         at: u64,
         len: u64,
         silent_from: Option<u64>,
+        tape: &dyn TapeReadView,
         ctx: &mut EvalContext<'_>,
     ) -> Option<ObservedRun> {
         let Some(Ok(over)) = self.objects.over.as_ref() else {
@@ -439,18 +1182,18 @@ impl<'a> ClauseState<'a> {
                 });
             }
         }
-        let from = self.descent_floor().unwrap_or(0).min(at).max(self.identity_base);
+        let from = self
+            .descent_floor()
+            .unwrap_or(0)
+            .min(at)
+            .max(self.identity_base);
         if at < from {
             return None;
         }
         let run = descend_positions(
             self.package,
             self.node,
-            DescentSlice {
-                tape: &self.tape,
-                over,
-                from,
-            },
+            DescentSlice { tape, over, from },
             (len, at, silent_from),
             ctx,
         )?;
@@ -486,23 +1229,30 @@ impl<'a> ClauseState<'a> {
         let Some(Ok(over)) = self.objects.over.as_ref() else {
             return Err(failure("decisive-snapshot-resolves-over"));
         };
-        let document = position
+        let source_position = self.provisional_source_position(position);
+        let source_slot = self.position_slot(source_position);
+        let document = source_position
             .checked_sub(self.identity_base)
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|at| self.seen.get(at))
             .map(|seen| seen.reference.clone())
             .ok_or_else(|| failure("decisive-position-has-a-document"))?;
         let admitted;
-        let objects = match self.tape.entry(position) {
+        let objects = match self.tape.entry(source_position) {
             Some(TapeEntry::Object(environment)) => &**environment,
+            Some(TapeEntry::ObjectSlot(slot)) => self
+                .objects
+                .environments
+                .get(slot)
+                .ok_or_else(|| failure("decisive-position-has-an-environment"))?,
             _ => {
                 let bytes = self
                     .objects
                     .bytes
-                    .get(&position)
+                    .get(&source_slot)
                     .ok_or_else(|| failure("decisive-position-has-an-environment"))?;
                 // A stop while admitting it again is the run's outcome.
-                admitted = match self.admit_snapshot(&document, bytes, ctx) {
+                admitted = match self.admit_snapshot(bytes, ctx) {
                     Ok(Ok(admitted)) => admitted,
                     Ok(Err(_)) => return Err(failure("decisive-snapshot-admits-again")),
                     Err(ClauseRefusal::Stopped(record)) => {
@@ -535,18 +1285,23 @@ impl<'a> ClauseState<'a> {
     /// The tape input of a snapshot state's run, handed to `body`.
     #[implements("FR-350-AC-35")]
     pub(super) fn with_snapshot_tape<T>(&self, body: impl FnOnce(SnapshotTape<'_>) -> T) -> T {
+        let view = self.snapshot_read_view();
         let missing = OverMiss::Missing;
         let descend = |at: u64, len: u64, silent: Option<u64>, ctx: &mut EvalContext<'_>| {
-            self.descend(at, len, silent, ctx)
+            self.descend(at, len, silent, &view, ctx)
         };
         let record = |run: &CompiledRun<'_>, atom: DecisiveAtom, ctx: &mut EvalContext<'_>| {
             self.record(run, atom, ctx)
         };
+        let failure_at = self.first_failed_position();
+        let failure = failure_at.and_then(|at| {
+            let source = self.provisional_source_position(at);
+            self.objects.failed.get(&self.position_slot(source))
+        });
         body(SnapshotTape {
-            failure: self
-                .first_failed_position()
-                .and_then(|at| self.objects.failed.get(&self.position_slot(at))),
-            failure_at: self.first_failed_position(),
+            tape: &view,
+            failure,
+            failure_at,
             over: match self.objects.over.as_ref() {
                 Some(Ok(over)) => Ok(over),
                 Some(Err(miss)) => Err(miss),
@@ -617,11 +1372,17 @@ impl<'a> ClauseState<'a> {
                 ),
             )),
         };
-        let read = match self.objects.stop.map(|at| (at, self.tape.entry(at))) {
-            Some((at, Some(TapeEntry::Object(environment)))) => {
+        let read = if let Some(at) = self.objects.stop {
+            let environment = match self.tape.entry(at) {
+                Some(TapeEntry::Object(environment)) => Some(&**environment),
+                Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
+                _ => None,
+            };
+            environment.map_or_else(fsl_eval::temporal::SampleStop::default, |environment| {
                 read_object_stop(self.package, self.node, (environment, over), at, ctx)
-            }
-            _ => fsl_eval::temporal::SampleStop::default(),
+            })
+        } else {
+            fsl_eval::temporal::SampleStop::default()
         };
         let inactive = self.stream.as_ref().is_some_and(ClauseStream::inactive)
             && matches!(
@@ -630,7 +1391,8 @@ impl<'a> ClauseState<'a> {
                     fsl_eval::temporal::TemporalOutcome::Holds
                 ))
             );
-        let monitor = self.monitor_prefix(read.undefined.as_ref().map(|value| value.position.index()));
+        let monitor =
+            self.monitor_prefix(read.undefined.as_ref().map(|value| value.position.index()));
         let observed = ObservedRun {
             inactive,
             result,
@@ -647,7 +1409,13 @@ impl<'a> ClauseState<'a> {
             ClauseRunUsage::default(),
             ctx,
             monitor,
-            || TraceInput::Finite(self.retained_evidence(0).map(|p| p.reference.clone()).collect()),
+            || {
+                TraceInput::Finite(
+                    self.retained_evidence(0)
+                        .map(|p| p.reference.clone())
+                        .collect(),
+                )
+            },
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {
             let search = if let Some(atom) = self
@@ -656,16 +1424,22 @@ impl<'a> ClauseState<'a> {
             {
                 (self.identity_base..self.position_count())
                     .find(|position| match self.tape.entry(*position) {
-                        Some(TapeEntry::Read(letter)) => letter.atom(atom.index()) == Some(TapeReading::False),
+                        Some(TapeEntry::Read(letter)) => {
+                            letter.atom(atom.index()) == Some(TapeReading::False)
+                        }
                         _ => false,
                     })
-                    .map(|position| Ok(Some(DecisiveAtom {
-                        atom,
-                        position: fsl_eval::temporal::TemporalPosition::new(position),
-                    })))
+                    .map(|position| {
+                        Ok(Some(DecisiveAtom {
+                            atom,
+                            position: fsl_eval::temporal::TemporalPosition::new(position),
+                        }))
+                    })
             } else {
-                self.descend(at, self.position_count(), None, ctx)
-                    .and_then(|run| run.decisive)
+                self.with_snapshot_read_view(|view| {
+                    self.descend(at, self.position_count(), None, view, ctx)
+                        .and_then(|run| run.decisive)
+                })
             };
             let provision = DocumentProvision::new();
             let run = self.compiled(&provision, ctx.bounds());
@@ -687,13 +1461,102 @@ impl<'a> ClauseState<'a> {
 }
 
 impl ClauseState<'_> {
+    /// Validate retained snapshot letters against complete-population claims
+    /// before a timed checkpoint can return without running `restore_snapshot`.
+    #[implements("FR-643-AC-29")]
+    pub(super) fn validate_retained_snapshot_reads(
+        &mut self,
+        from: usize,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), ClauseRefusal> {
+        let (Some(Ok(_)), Some(over_name)) = (self.objects.over.as_ref(), self.open.over.as_ref())
+        else {
+            return Ok(());
+        };
+        for source in 0..from.min(self.seen.len()) {
+            let Some(seen) = self.seen.get(source) else {
+                return Err(ClauseRefusal::StateMismatch);
+            };
+            if self.objects.failed.contains_key(&seen.slot) {
+                continue;
+            }
+            let position = self
+                .identity_base
+                .saturating_add(u64::try_from(source).unwrap_or(u64::MAX));
+            if !matches!(self.tape.entry(position), Some(TapeEntry::Read(_))) {
+                continue;
+            }
+            let Some(bytes) = self.objects.bytes.get(&seen.slot) else {
+                continue;
+            };
+            let Ok(Ok(environment)) = self.admit_snapshot(bytes, ctx)? else {
+                continue;
+            };
+            let provision = DocumentProvision::new();
+            if let Some(failure) = carried_failure(
+                ctx,
+                complete_population_over_failure(
+                    &self.compiled(&provision, ctx.bounds()),
+                    &self.node.clause().over().1,
+                    over_name,
+                    &environment,
+                    ctx,
+                ),
+            )? {
+                self.objects.failed.insert_fallible(seen.slot, failure)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn with_snapshot_read_view<T>(
+        &self,
+        body: impl FnOnce(&dyn TapeReadView) -> T,
+    ) -> T {
+        let view = self.snapshot_read_view();
+        body(&view)
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn snapshot_read_view(&self) -> SnapshotReadView<'_> {
+        SnapshotReadView {
+            tape: &self.tape,
+            seen: &self.seen,
+            identity_base: self.identity_base,
+            reads: &self.objects.provisional_reads,
+            environments: &self.objects.environments,
+            pending_from: self.evaluated.map_or(0, |(seen, _)| seen),
+            pending_order: &self.pending_order,
+            ordered: self.snapshot_order_view,
+        }
+    }
+
+    fn provisional_source_position(&self, logical: u64) -> u64 {
+        let Some(offset) = logical
+            .checked_sub(self.identity_base)
+            .and_then(|offset| usize::try_from(offset).ok())
+        else {
+            return logical;
+        };
+        let from = self.evaluated.map_or(0, |(seen, _)| seen);
+        if self.snapshot_order_view && offset >= from {
+            return self
+                .pending_order
+                .get(offset - from)
+                .copied()
+                .and_then(|source| self.identity_base.checked_add(u64::try_from(source).ok()?))
+                .unwrap_or(logical);
+        }
+        logical
+    }
+
     /// Read back position `index` of a snapshot state's bytes: its letter, or
     /// its environment admitted again from the snapshot the bytes hold.
     #[implements("FR-350-AC-35")]
     pub(super) fn restore_snapshot_position(
         &mut self,
         index: u64,
-        reference: &DocumentRef,
         document: Option<String>,
         letter: &serde_json::Value,
         ctx: &EvalContext<'_>,
@@ -702,16 +1565,16 @@ impl ClauseState<'_> {
         let mut admitted = match document {
             Some(text) => {
                 let bytes = text.into_bytes();
-                let admitted = self.admit_snapshot(reference, &bytes, ctx)?;
+                let admitted = self.admit_snapshot(&bytes, ctx)?;
                 let slot = self.position_slot(index);
-                self.objects.bytes.insert(slot, bytes);
+                self.objects.bytes.insert_fallible(slot, bytes)?;
                 Some(admitted)
             }
             None => None,
         };
         let failure =
             if let Some(environment) = admitted.as_ref().and_then(|result| result.as_ref().ok()) {
-                if index == 0 {
+                if index == 0 && self.open.kind != ClauseTraceKind::Timestamped {
                     if let Some(over) = self.open.over.as_ref() {
                         let provision = DocumentProvision::new();
                         self.objects.over = Some(carried_over(
@@ -726,22 +1589,6 @@ impl ClauseState<'_> {
                         )?);
                     }
                     None
-                } else if !letter.is_null() && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
-                    if let Some(over) = self.open.over.as_ref() {
-                        let provision = DocumentProvision::new();
-                        carried_failure(
-                            ctx,
-                            complete_population_over_failure(
-                                &self.compiled(&provision, ctx.bounds()),
-                                &self.node.clause().over().1,
-                                over,
-                                environment,
-                                ctx,
-                            ),
-                        )?
-                    } else {
-                        None
-                    }
                 } else {
                     None
                 }
@@ -753,17 +1600,25 @@ impl ClauseState<'_> {
         }
         let entry = match (letter, admitted) {
             (serde_json::Value::Null, Some(Ok(environment))) => {
-                TapeEntry::Object(Box::new(environment))
+                let slot = self.position_slot(index);
+                self.objects
+                    .environments
+                    .insert_fallible(slot, environment)?;
+                TapeEntry::ObjectSlot(slot)
             }
             (serde_json::Value::Null, _) => return Err(mismatch()),
             (letter, admitted) => {
                 if let Some(Err(failure)) = admitted {
                     let slot = self.position_slot(index);
-                    self.objects.failed.insert(slot, failure);
+                    self.objects.failed.insert_fallible(slot, failure)?;
                 }
                 TapeEntry::Read(super::letter_of(letter).ok_or_else(mismatch)?)
             }
         };
+        let mut tape_journal = TapeJournal::new(&self.tape);
+        tape_journal
+            .reserve_append(&mut self.tape, 1)
+            .map_err(super::tape_journal_refusal)?;
         self.tape.push(entry);
         Ok(())
     }
@@ -778,18 +1633,71 @@ impl ClauseState<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
-        if self.objects.failed.is_empty() {
+        if self.open.kind == ClauseTraceKind::Timestamped {
+            let from = self
+                .evaluated
+                .map_or(0, |(seen, _)| seen)
+                .min(self.seen.len());
+            let pending = self.seen.len().saturating_sub(from);
+            if self.pending_order.len() != pending {
+                if !self.pending_order.is_empty() {
+                    return Err(refusal::fault("pending-order-index-matches-tail"));
+                }
+                self.pending_order.try_reserve_exact(pending).map_err(|_| {
+                    super::allocation_refusal(pending.saturating_mul(std::mem::size_of::<usize>()))
+                })?;
+                self.pending_order.extend(from..self.seen.len());
+                self.pending_order.sort_unstable_by(|left, right| {
+                    super::canonical_order(&self.seen[*left], &self.seen[*right])
+                        .then_with(|| left.cmp(right))
+                });
+            }
+            self.pending_identity = self
+                .pending_order
+                .iter()
+                .enumerate()
+                .all(|(offset, source)| *source == from.saturating_add(offset));
+            self.pending_requires_full_normalization = !self.pending_identity;
+            self.pending_swaps_dirty = !self.pending_identity;
+            self.snapshot_order_view = true;
+            // A checkpoint with an evicted identity prefix carries the
+            // original `over` binding separately. Its first retained row is
+            // not the trace origin, so keep that checked binding. With the
+            // full history present, resolve again from canonical rank zero.
+            if self.identity_base == 0 && self.evaluated.is_none_or(|(seen, _)| seen == 0) {
+                self.objects.over = None;
+            }
+        }
+        let origin_is_in_committed_prefix =
+            self.identity_base > 0 || self.evaluated.is_some_and(|(seen, _)| seen > 0);
+        let over_is_carried_across_prefix = self.open.kind == ClauseTraceKind::Timestamped
+            && origin_is_in_committed_prefix
+            && self.objects.over.is_some();
+        if self.objects.failed.is_empty() && !over_is_carried_across_prefix {
             let readmitted;
-            let environment = match self.tape.entry(0) {
+            let source_index = if self.snapshot_order_view
+                && self.identity_base == 0
+                && self.evaluated.is_none_or(|(seen, _)| seen == 0)
+            {
+                self.pending_order.first().copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let origin = self
+                .identity_base
+                .saturating_add(u64::try_from(source_index).unwrap_or(u64::MAX));
+            let first = self.seen.get(source_index);
+            let environment = match self.tape.entry(origin) {
                 Some(TapeEntry::Object(environment)) => Some(&**environment),
+                Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
                 _ => match (
-                    self.seen.first(),
-                    self.objects.bytes.get(&self.position_slot(0)),
+                    first,
+                    first
+                        .map(|seen| self.objects.bytes.get(&seen.slot))
+                        .flatten(),
                 ) {
                     (Some(first), Some(bytes)) => {
-                        readmitted = self
-                            .admit_snapshot(&first.reference, bytes, ctx)?
-                            .map_err(|_| mismatch())?;
+                        readmitted = self.admit_snapshot(bytes, ctx)?.map_err(|_| mismatch())?;
                         Some(&readmitted)
                     }
                     _ => None,
@@ -807,12 +1715,96 @@ impl ClauseState<'_> {
                 self.objects.over = Some(carried_over(ctx, resolved)?);
             }
         }
+        if let (Some(Ok(_)), Some(over_name)) =
+            (self.objects.over.as_ref(), self.open.over.as_ref())
+        {
+            let from = self
+                .evaluated
+                .map_or(0, |(seen, _)| seen)
+                .min(self.seen.len());
+            for source in 0..from {
+                let Some(seen) = self.seen.get(source) else {
+                    return Err(mismatch());
+                };
+                if self.objects.failed.contains_key(&seen.slot) {
+                    continue;
+                }
+                let position = self
+                    .identity_base
+                    .saturating_add(u64::try_from(source).unwrap_or(u64::MAX));
+                if !matches!(self.tape.entry(position), Some(TapeEntry::Read(_))) {
+                    continue;
+                }
+                let Some(bytes) = self.objects.bytes.get(&seen.slot) else {
+                    continue;
+                };
+                let Ok(Ok(environment)) = self.admit_snapshot(bytes, ctx)? else {
+                    continue;
+                };
+                let provision = DocumentProvision::new();
+                if let Some(failure) = carried_failure(
+                    ctx,
+                    complete_population_over_failure(
+                        &self.compiled(&provision, ctx.bounds()),
+                        &self.node.clause().over().1,
+                        over_name,
+                        &environment,
+                        ctx,
+                    ),
+                )? {
+                    self.objects.failed.insert_fallible(seen.slot, failure)?;
+                }
+            }
+            let pending_len = self.seen.len().saturating_sub(from);
+            let has_canonical_index =
+                self.snapshot_order_view && self.pending_order.len() == pending_len;
+            for rank in 0..pending_len {
+                let source = if has_canonical_index {
+                    self.pending_order[rank]
+                } else {
+                    from.saturating_add(rank)
+                };
+                let Some(seen) = self.seen.get(source) else {
+                    return Err(mismatch());
+                };
+                if self.objects.failed.contains_key(&seen.slot) {
+                    continue;
+                }
+                let position = self
+                    .identity_base
+                    .saturating_add(u64::try_from(source).unwrap_or(u64::MAX));
+                let Some(TapeEntry::ObjectSlot(slot)) = self.tape.entry(position) else {
+                    continue;
+                };
+                let Some(environment) = self.objects.environments.get(slot) else {
+                    return Err(mismatch());
+                };
+                let provision = DocumentProvision::new();
+                if let Some(failure) = carried_failure(
+                    ctx,
+                    complete_population_over_failure(
+                        &self.compiled(&provision, ctx.bounds()),
+                        &self.node.clause().over().1,
+                        over_name,
+                        environment,
+                        ctx,
+                    ),
+                )? {
+                    self.objects.failed.insert_fallible(seen.slot, failure)?;
+                }
+            }
+        }
         if self.stream.is_some() {
             let mut stream = ClauseStream::from_state(self.node.clause(), carried.as_bytes(), ctx)
                 .map_err(refusal::stream)?
                 .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
-                if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
+                let environment = match self.tape.entry(at) {
+                    Some(TapeEntry::Object(environment)) => Some(&**environment),
+                    Some(TapeEntry::ObjectSlot(slot)) => self.objects.environments.get(slot),
+                    _ => None,
+                };
+                if let Some(environment) = environment {
                     let read =
                         read_object_stop(self.package, self.node, (environment, over), at, ctx);
                     let refused = match &read.stopped {
@@ -833,5 +1825,181 @@ impl ClauseState<'_> {
         }
         self.objects.stop = stop;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+    use fsl_eval::temporal::TapeReading;
+    use ix_trace_rs::trace;
+
+    /// FR-643-AC-29: snapshot bytes and admission failures roll back by
+    /// moving their stable-slot rows, with their exact payloads intact.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn snapshot_slot_journals_restore_bytes_and_failures() {
+        let mut bytes = SlotRows::default();
+        bytes.insert_direct(2, vec![0, 2, 9]);
+        bytes.insert_direct(7, vec![7, 1, 4]);
+        let mut failures = SlotRows::default();
+        failures.insert_direct(
+            7,
+            AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "snapshot-test",
+                "preserved-failure",
+            )),
+        );
+        let original_bytes = bytes
+            .as_slice()
+            .iter()
+            .map(|(slot, payload)| (*slot, payload.clone()))
+            .collect::<Vec<_>>();
+        let original_failures = failures
+            .as_slice()
+            .iter()
+            .map(|(slot, failure)| (*slot, failure.clone()))
+            .collect::<Vec<_>>();
+        let mut environments = SlotRows::default();
+        environments.insert_direct(7, ObjectEnvironment::default());
+        let original_environment_slots = environments.keys().copied().collect::<Vec<_>>();
+        let mut bytes_journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+        let mut failures_journal =
+            fsl_replay_base::transactions::VecJournal::new(failures.as_slice());
+        let mut environments_journal =
+            fsl_replay_base::transactions::VecJournal::new(environments.as_slice());
+
+        bytes
+            .remove_journaled(&mut bytes_journal, &2)
+            .expect("byte removal is journaled");
+        bytes
+            .insert_journaled(&mut bytes_journal, 5, vec![5, 5, 5])
+            .expect("byte insertion is journaled");
+        failures
+            .remove_journaled(&mut failures_journal, &7)
+            .expect("failure removal is journaled");
+        failures
+            .insert_journaled(
+                &mut failures_journal,
+                8,
+                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "snapshot-test",
+                    "temporary-failure",
+                )),
+            )
+            .expect("failure insertion is journaled");
+        environments
+            .remove_journaled(&mut environments_journal, &7)
+            .expect("environment removal is journaled");
+        environments
+            .insert_journaled(&mut environments_journal, 8, ObjectEnvironment::default())
+            .expect("environment insertion is journaled");
+
+        bytes_journal.rollback(&mut bytes.rows);
+        failures_journal.rollback(&mut failures.rows);
+        environments_journal.rollback(&mut environments.rows);
+        assert_eq!(bytes.as_slice(), original_bytes.as_slice());
+        assert_eq!(failures.as_slice(), original_failures.as_slice());
+        assert_eq!(
+            environments.keys().copied().collect::<Vec<_>>(),
+            original_environment_slots
+        );
+    }
+
+    /// FR-643-AC-29: a timestamp reorder changes the logical slot view while
+    /// cached letters remain attached to their stable source identities.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn provisional_snapshot_tape_overlay_follows_stable_slots_after_reorder() {
+        let mut tape = LetterTape::new();
+        tape.push(TapeEntry::Object(Box::default()));
+        tape.push(TapeEntry::Object(Box::default()));
+        let seen = vec![
+            super::super::Seen {
+                slot: 17,
+                fingerprint: None,
+                reference: DocumentRef {
+                    authority: "snapshot".to_owned(),
+                    identity: "late".to_owned(),
+                },
+                stamp: 20,
+                order_key: None,
+                absent: Vec::new(),
+            },
+            super::super::Seen {
+                slot: 9,
+                fingerprint: None,
+                reference: DocumentRef {
+                    authority: "snapshot".to_owned(),
+                    identity: "early".to_owned(),
+                },
+                stamp: 10,
+                order_key: None,
+                absent: Vec::new(),
+            },
+        ];
+        let mut reads = SlotRows::default();
+        let environments = SlotRows::default();
+        reads.insert_direct(
+            17,
+            ProvisionalSnapshotRead {
+                letter: Some(TapeLetter::new(vec![(0, TapeReading::True)], None, false)),
+            },
+        );
+        reads.insert_direct(
+            9,
+            ProvisionalSnapshotRead {
+                letter: Some(TapeLetter::new(vec![(0, TapeReading::False)], None, false)),
+            },
+        );
+        let view = SnapshotReadView {
+            tape: &tape,
+            seen: &seen,
+            identity_base: 0,
+            reads: &reads,
+            environments: &environments,
+            pending_from: 0,
+            pending_order: &[1, 0],
+            ordered: true,
+        };
+
+        assert_eq!(
+            view.letter(0).and_then(|letter| letter.atom(0)),
+            Some(TapeReading::False)
+        );
+        assert_eq!(
+            view.letter(1).and_then(|letter| letter.atom(0)),
+            Some(TapeReading::True)
+        );
+        assert!(matches!(tape.entry(0), Some(TapeEntry::Object(_))));
+
+        let resumed = SnapshotReadView {
+            tape: &tape,
+            seen: &seen,
+            identity_base: 0,
+            reads: &SlotRows::default(),
+            environments: &environments,
+            pending_from: 0,
+            pending_order: &[1, 0],
+            ordered: true,
+        };
+        assert!(resumed.letter(0).is_none());
+        assert!(resumed.object(0).is_some());
+    }
+
+    /// FR-643-AC-29: each monotone snapshot append starts at the prior cache
+    /// end; a late reorder resets the read to the affected pending prefix.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn provisional_snapshot_read_watermark_grows_by_one_and_resets_on_reorder() {
+        let mut watermark = None;
+        for end in 0_u64..200 {
+            let start = provisional_read_start(0, watermark, true);
+            assert_eq!(start, end);
+            watermark = Some(end + 1);
+        }
+        assert_eq!(provisional_read_start(0, watermark, true), 200);
+        assert_eq!(provisional_read_start(0, Some(17), true), 17);
+        assert_eq!(provisional_read_start(0, Some(0), true), 0);
     }
 }

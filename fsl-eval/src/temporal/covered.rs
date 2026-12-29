@@ -77,6 +77,30 @@ fn priority_of(position: &ObservedPosition) -> u64 {
     hasher.finish()
 }
 
+/// Copy a position while reporting string-buffer reservation failures.
+#[implements("FR-643-AC-29")]
+fn try_clone_position(position: &ObservedPosition) -> Result<ObservedPosition, usize> {
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(position.identity.len())
+        .map_err(|_| position.identity.len())?;
+    identity.push_str(&position.identity);
+    let fingerprint = if let Some(value) = &position.fingerprint {
+        let mut copy = String::new();
+        copy.try_reserve_exact(value.len())
+            .map_err(|_| value.len())?;
+        copy.push_str(value);
+        Some(copy)
+    } else {
+        None
+    };
+    Ok(ObservedPosition {
+        identity,
+        stamp: position.stamp,
+        fingerprint,
+    })
+}
+
 fn node(
     position: ObservedPosition,
     (ordinal, order_key): (u64, Option<Arc<OrderKey>>),
@@ -125,6 +149,28 @@ fn relinked(held: &Node, side: Side, link: Link) -> Arc<Node> {
             link,
         ),
     }
+}
+
+/// Fallible counterpart used while publishing a bounded monitor view.
+#[implements("FR-643-AC-29")]
+fn try_relinked(held: &Node, side: Side, link: Link) -> Result<Arc<Node>, usize> {
+    let position = try_clone_position(&held.position)?;
+    Ok(match side {
+        Side::Left => node(
+            position,
+            (held.ordinal, held.order_key.clone()),
+            held.priority,
+            link,
+            held.right.clone(),
+        ),
+        Side::Right => node(
+            position,
+            (held.ordinal, held.order_key.clone()),
+            held.priority,
+            held.left.clone(),
+            link,
+        ),
+    })
 }
 
 /// The positions of `link` keyed below `at` and above it; `at`'s key is not
@@ -206,6 +252,38 @@ fn merge(mut left: Link, mut right: Link) -> Link {
     joined
 }
 
+/// Fallible counterpart to `merge` used by monitor-window eviction.
+#[implements("FR-643-AC-29")]
+fn try_merge(mut left: Link, mut right: Link) -> Result<Link, usize> {
+    let mut depth = 0usize;
+    let (mut scan_left, mut scan_right) = (left.as_ref(), right.as_ref());
+    while let (Some(l), Some(r)) = (scan_left, scan_right) {
+        depth = depth.saturating_add(1);
+        if l.priority > r.priority {
+            scan_left = l.right.as_ref();
+        } else {
+            scan_right = r.left.as_ref();
+        }
+    }
+    let mut path = Vec::new();
+    path.try_reserve_exact(depth)
+        .map_err(|_| depth.saturating_mul(std::mem::size_of::<(Arc<Node>, Side)>()))?;
+    while let (Some(l), Some(r)) = (&left, &right) {
+        if l.priority > r.priority {
+            path.push((Arc::clone(l), Side::Right));
+            left = l.right.clone();
+        } else {
+            path.push((Arc::clone(r), Side::Left));
+            right = r.left.clone();
+        }
+    }
+    let mut joined = left.or(right);
+    while let Some((held, side)) = path.pop() {
+        joined = Some(try_relinked(&held, side, joined)?);
+    }
+    Ok(joined)
+}
+
 impl CoveredList {
     /// Remove the member with the oldest absolute position, preserving shared earlier views.
     pub(crate) fn pop_oldest(&mut self) -> Option<(u64, ObservedPosition)> {
@@ -231,6 +309,66 @@ impl CoveredList {
         self.root = rest;
         self.len -= 1;
         Some((oldest, position))
+    }
+
+    /// Fallible counterpart used when publishing a monitor retention window.
+    #[implements("FR-643-AC-29")]
+    pub(crate) fn try_pop_oldest(&mut self) -> Result<Option<(u64, ObservedPosition)>, usize> {
+        self.try_pop_oldest_with_reserve(|path, depth| {
+            path.try_reserve_exact(depth)
+                .map_err(|_| depth.saturating_mul(std::mem::size_of::<(&Node, Side)>()))
+        })
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn try_pop_oldest_with_reserve(
+        &mut self,
+        reserve: impl FnOnce(&mut Vec<(&Node, Side)>, usize) -> Result<(), usize>,
+    ) -> Result<Option<(u64, ObservedPosition)>, usize> {
+        let Some(root) = self.root.as_ref() else {
+            return Ok(None);
+        };
+        let oldest = root.oldest;
+        let mut depth = 0usize;
+        let mut scan = Some(root);
+        while let Some(current) = scan {
+            if let Some(left) = current.left.as_ref().filter(|child| child.oldest == oldest) {
+                depth = depth.saturating_add(1);
+                scan = Some(left);
+            } else if current.ordinal == oldest {
+                break;
+            } else {
+                depth = depth.saturating_add(1);
+                scan = current.right.as_ref();
+            }
+        }
+        let mut path = Vec::new();
+        reserve(&mut path, depth)?;
+        let Some(mut current) = self.root.as_ref() else {
+            return Ok(None);
+        };
+        loop {
+            if let Some(left) = current.left.as_ref().filter(|child| child.oldest == oldest) {
+                path.push((current, Side::Left));
+                current = left;
+            } else if current.ordinal == oldest {
+                break;
+            } else {
+                path.push((current, Side::Right));
+                let Some(right) = current.right.as_ref() else {
+                    return Ok(None);
+                };
+                current = right;
+            }
+        }
+        let position = try_clone_position(&current.position)?;
+        let mut rest = try_merge(current.left.clone(), current.right.clone())?;
+        while let Some((held, side)) = path.pop() {
+            rest = Some(try_relinked(held, side, rest)?);
+        }
+        self.root = rest;
+        self.len -= 1;
+        Ok(Some((oldest, position)))
     }
 
     /// A set with no position.
@@ -424,6 +562,19 @@ mod tests {
             stamp,
             fingerprint: None,
         }
+    }
+
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn monitor_eviction_reservation_failure_keeps_the_published_root() {
+        let mut list: CoveredList = [at("a", 0), at("b", 1), at("c", 2)].into_iter().collect();
+        let before = list.clone();
+        let result = list.try_pop_oldest_with_reserve(|path, _| {
+            path.try_reserve_exact(usize::MAX).map_err(|_| usize::MAX)
+        });
+        assert_eq!(result, Err(usize::MAX));
+        assert!(list.shares(&before), "failed eviction keeps the old root");
+        assert_eq!(list.len(), 3);
     }
 
     #[trace("FR-502-AC-7", "FR-820-AC-1")]

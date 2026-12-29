@@ -89,6 +89,31 @@ impl LedgerEntry {
         }
     }
 
+    /// Fallible monitor publication eviction; the current entry is local to
+    /// its caller until this completes, so a reservation refusal publishes no
+    /// partially trimmed ledger.
+    #[ix_trace_rs::implements("FR-643-AC-29")]
+    pub(crate) fn try_limit_monitor_coverage(&mut self, limit: u64) -> Result<(), usize> {
+        while u64::try_from(self.covered.len()).unwrap_or(u64::MAX) > limit {
+            let Some((ordinal, oldest)) = self.covered.try_pop_oldest()? else {
+                break;
+            };
+            let boundary = MonitorCoverageBoundary {
+                first_position: ordinal.saturating_add(1),
+                expired_through: oldest.stamp,
+            };
+            self.monitor_boundary =
+                Some(
+                    self.monitor_boundary
+                        .map_or(boundary, |previous| MonitorCoverageBoundary {
+                            first_position: previous.first_position.max(boundary.first_position),
+                            expired_through: previous.expired_through.max(boundary.expired_through),
+                        }),
+                );
+        }
+        Ok(())
+    }
+
     /// The retained entries with the absolute positions carried by a monitor checkpoint.
     pub fn monitor_positions(&self) -> impl Iterator<Item = (&ObservedPosition, u64)> {
         self.covered
@@ -227,6 +252,8 @@ pub enum LedgerRefusal {
     Contradiction(ProgressContradiction),
     /// Recording the positions would exceed the ledger's capacity.
     LimitReached(CoveredPositionsLimitReached),
+    /// A monitor publication allocation could not be reserved.
+    Allocation(usize),
 }
 
 /// Progress retained per binding across requests (FR-502).
@@ -248,14 +275,87 @@ impl ProgressLedger {
         mut order_key_at: impl FnMut(usize) -> Option<OrderKey>,
         (limit, covered_positions): (u64, u64),
     ) -> Result<Self, LedgerRefusal> {
+        self.admit_monitor_window_with_prefix(
+            binding,
+            assertion,
+            first,
+            positions,
+            &mut order_key_at,
+            (limit, covered_positions),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// Admit a monitor suffix using an independently validated covered-prefix
+    /// seed. Contradiction and boundary checks still use this ledger's entry;
+    /// the seed supplies only the prefix rows that the caller has already
+    /// validated against its carried canonical trace. If checkpoint buffers
+    /// are supplied, the caller reserves one row per supplied position first;
+    /// the method checks that capacity and writes the persistent prefixes
+    /// without growing either buffer.
+    #[ix_trace_rs::implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
+    pub fn admit_monitor_window_with_prefix(
+        &self,
+        binding: &LedgerBinding,
+        assertion: ProgressAssertion,
+        first: u64,
+        positions: &[ObservedPosition],
+        mut order_key_at: impl FnMut(usize) -> Option<OrderKey>,
+        (limit, covered_positions): (u64, u64),
+        validated_prefix: Option<LedgerEntry>,
+        published_prefix: Option<LedgerEntry>,
+        mut checkpoints: Option<&mut Vec<LedgerEntry>>,
+        mut published_checkpoints: Option<&mut Vec<LedgerEntry>>,
+    ) -> Result<Self, LedgerRefusal> {
+        for available in [
+            checkpoints
+                .as_deref()
+                .map(|rows| rows.capacity().saturating_sub(rows.len())),
+            published_checkpoints
+                .as_deref()
+                .map(|rows| rows.capacity().saturating_sub(rows.len())),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if available < positions.len() {
+                return Err(LedgerRefusal::Allocation(
+                    positions
+                        .len()
+                        .saturating_sub(available)
+                        .saturating_mul(std::mem::size_of::<LedgerEntry>()),
+                ));
+            }
+        }
         let retained = self.entry(binding);
-        let boundary = retained.and_then(LedgerEntry::monitor_boundary);
-        let mut covered = retained
+        let authoritative_boundary = retained.and_then(LedgerEntry::monitor_boundary);
+        let boundary = validated_prefix
+            .as_ref()
+            .and_then(LedgerEntry::monitor_boundary)
+            .or(authoritative_boundary);
+        let mut covered = validated_prefix
             .map(|entry| entry.covered.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                retained
+                    .map(|entry| entry.covered.clone())
+                    .unwrap_or_default()
+            });
+        let mut published_boundary = published_prefix
+            .as_ref()
+            .and_then(LedgerEntry::monitor_boundary)
+            .or(authoritative_boundary);
+        let mut published = published_prefix
+            .map(|entry| entry.covered.clone())
+            .unwrap_or_else(|| {
+                retained
+                    .map(|entry| entry.covered.clone())
+                    .unwrap_or_default()
+            });
         if let Some(retained) = retained {
             if let (Some(boundary), ProgressCompleteness::Complete { through }) =
-                (boundary, retained.completeness)
+                (authoritative_boundary, retained.completeness)
             {
                 for (offset, position) in positions.iter().enumerate() {
                     let ordinal = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
@@ -285,16 +385,30 @@ impl ProgressLedger {
         }
         for (offset, position) in positions.iter().enumerate() {
             if covered.get_by_identity(&position.identity).is_none() {
-                covered.insert_at(
-                    position.clone(),
-                    first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
-                    order_key_at(offset),
-                );
+                let ordinal = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                covered.insert_at(position.clone(), ordinal, order_key_at(offset));
+                published.insert_at(position.clone(), ordinal, order_key_at(offset));
+                let mut publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
+                publication.monitor_boundary = published_boundary;
+                publication
+                    .try_limit_monitor_coverage(limit)
+                    .map_err(LedgerRefusal::Allocation)?;
+                published_boundary = publication.monitor_boundary;
+                published = publication.covered;
+            }
+            if let Some(checkpoints) = checkpoints.as_mut() {
+                let mut checkpoint = LedgerEntry::new(assertion, covered.clone());
+                checkpoint.monitor_boundary = boundary;
+                checkpoints.push(checkpoint);
+            }
+            if let Some(checkpoints) = published_checkpoints.as_mut() {
+                let mut checkpoint = LedgerEntry::new(assertion, published.clone());
+                checkpoint.monitor_boundary = published_boundary;
+                checkpoints.push(checkpoint);
             }
         }
-        let mut entry = LedgerEntry::new(assertion, covered);
-        entry.monitor_boundary = boundary;
-        entry.limit_monitor_coverage(limit);
+        let mut entry = LedgerEntry::new(assertion, published);
+        entry.monitor_boundary = published_boundary;
         if u64::try_from(entry.covered.len()).unwrap_or(u64::MAX) > covered_positions {
             return Err(LedgerRefusal::LimitReached(CoveredPositionsLimitReached {
                 limit: COVERED_POSITIONS_LIMIT,
@@ -599,6 +713,223 @@ mod tests {
     const CAPACITY: u64 = DEFAULT_COVERED_POSITIONS;
 
     #[test]
+    #[trace("FR-643-AC-29")]
+    fn monitor_window_seed_keeps_the_validated_prefix_with_a_fresh_ledger() {
+        let binding = binding();
+        let positions: Vec<_> = (0..4)
+            .map(|position| at(&position.to_string(), position))
+            .collect();
+        let complete = || assertion(3, complete(3));
+        let prefix = ProgressLedger::new()
+            .admit_monitor_window(&binding, complete(), 0, &positions[..2], |_| None, (16, 16))
+            .unwrap();
+        let seed = prefix.entry(&binding).unwrap().clone();
+        let mut checkpoints = Vec::with_capacity(2);
+        let mut published = Vec::with_capacity(2);
+
+        let continued = ProgressLedger::new()
+            .admit_monitor_window_with_prefix(
+                &binding,
+                complete(),
+                2,
+                &positions[2..],
+                |_| None,
+                (16, 16),
+                Some(seed),
+                None,
+                Some(&mut checkpoints),
+                Some(&mut published),
+            )
+            .unwrap();
+        assert_eq!(
+            continued
+                .entry(&binding)
+                .unwrap()
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["0", "1", "2", "3"]
+        );
+        assert_eq!(checkpoints.len(), 2);
+        assert!(continued
+            .entry(&binding)
+            .unwrap()
+            .covered_list()
+            .shares(&checkpoints[1].covered_list()));
+        assert_eq!(
+            checkpoints[0]
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["0", "1", "2"]
+        );
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn monitor_prefix_checkpoints_replay_only_the_bounded_disorder_suffix() {
+        let binding = binding();
+        let ingress = [0_u64, 2, 1, 4, 3];
+        let complete = || assertion(4, complete(4));
+        let mut canonical = Vec::new();
+        let mut checkpoints = Vec::<(usize, LedgerEntry)>::new();
+        let mut published_checkpoints = Vec::<(usize, LedgerEntry)>::new();
+        let mut replayed = 0;
+        let mut final_ledger = ProgressLedger::new();
+
+        for (index, stamp) in ingress.into_iter().enumerate() {
+            let row = at(&stamp.to_string(), stamp);
+            let insertion = canonical
+                .partition_point(|existing: &ObservedPosition| existing.stamp <= row.stamp);
+            canonical.insert(insertion, row);
+            let suffix = &canonical[insertion..];
+            let seed = if insertion == 0 {
+                None
+            } else {
+                checkpoints
+                    .iter()
+                    .find(|(ordinal, _)| *ordinal == insertion)
+                    .map(|(_, entry)| entry.clone())
+            };
+            let published_seed = if insertion == 0 {
+                None
+            } else {
+                published_checkpoints
+                    .iter()
+                    .find(|(ordinal, _)| *ordinal == insertion)
+                    .map(|(_, entry)| entry.clone())
+            };
+            assert!(
+                insertion == 0 || seed.is_some(),
+                "the unchanged canonical prefix has an exact checkpoint"
+            );
+            let mut suffix_checkpoints = Vec::with_capacity(suffix.len());
+            let mut suffix_published = Vec::with_capacity(suffix.len());
+            final_ledger = ProgressLedger::new()
+                .admit_monitor_window_with_prefix(
+                    &binding,
+                    complete(),
+                    u64::try_from(insertion).unwrap_or(u64::MAX),
+                    suffix,
+                    |_| None,
+                    (16, 16),
+                    seed,
+                    published_seed,
+                    Some(&mut suffix_checkpoints),
+                    Some(&mut suffix_published),
+                )
+                .expect("the canonical suffix is admitted");
+            replayed += suffix.len();
+            checkpoints.truncate(insertion);
+            checkpoints.extend(
+                suffix_checkpoints
+                    .into_iter()
+                    .enumerate()
+                    .map(|(offset, entry)| (insertion + offset + 1, entry)),
+            );
+            published_checkpoints.truncate(insertion);
+            published_checkpoints.extend(
+                suffix_published
+                    .into_iter()
+                    .enumerate()
+                    .map(|(offset, entry)| (insertion + offset + 1, entry)),
+            );
+        }
+
+        assert_eq!(
+            replayed, 7,
+            "only each changed canonical suffix is replayed"
+        );
+        assert_eq!(checkpoints.len(), ingress.len());
+        let oracle = ProgressLedger::new()
+            .admit_monitor_window(&binding, complete(), 0, &canonical, |_| None, (16, 16))
+            .expect("full canonical oracle admission");
+        assert_eq!(final_ledger, oracle, "incremental and full ledgers agree");
+        assert_eq!(
+            final_ledger
+                .entry(&binding)
+                .unwrap()
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["0", "1", "2", "3", "4"]
+        );
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn monitor_checkpoints_keep_dedup_before_window_trimming() {
+        let binding = binding();
+        let positions = [at("a", 0), at("b", 1), at("c", 2), at("a", 3)];
+        let assertion = assertion(3, complete(3));
+        let batch = ProgressLedger::new()
+            .admit_monitor_window(&binding, assertion, 0, &positions, |_| None, (2, 2))
+            .expect("batch admission");
+        let mut checkpoints = Vec::with_capacity(positions.len());
+        let incremental = ProgressLedger::new()
+            .admit_monitor_window_with_prefix(
+                &binding,
+                assertion,
+                0,
+                &positions,
+                |_| None,
+                (2, 2),
+                None,
+                None,
+                Some(&mut checkpoints),
+                Some(&mut published),
+            )
+            .expect("checkpointed admission");
+        assert_eq!(incremental, batch);
+        assert_eq!(
+            incremental
+                .entry(&binding)
+                .unwrap()
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "c"]
+        );
+        assert_eq!(checkpoints.len(), positions.len());
+
+        let next = at("d", 4);
+        let advanced = ProgressLedger::new()
+            .admit_monitor_window_with_prefix(
+                &binding,
+                assertion,
+                4,
+                &[next.clone()],
+                |_| None,
+                (2, 2),
+                Some(checkpoints.last().unwrap().clone()),
+                Some(published.last().unwrap().clone()),
+                None,
+                None,
+            )
+            .expect("a one-row suffix advances bounded publication");
+        let oracle = ProgressLedger::new()
+            .admit_monitor_window(
+                &binding,
+                assertion,
+                0,
+                &[positions.clone(), vec![next]].concat(),
+                |_| None,
+                (2, 2),
+            )
+            .expect("the full retained-window oracle admits");
+        assert_eq!(advanced, oracle);
+        assert_eq!(
+            advanced
+                .entry(&binding)
+                .unwrap()
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "d"]
+        );
+    }
+
+    #[test]
     #[trace("FSpec-FR-094-AC-14")]
     fn monitor_coverage_refuses_an_evicted_redelivery_without_losing_progress() {
         let binding = binding();
@@ -728,6 +1059,9 @@ mod tests {
         match refusal {
             LedgerRefusal::Contradiction(contradiction) => contradiction,
             LedgerRefusal::LimitReached(reached) => panic!("unexpected limit {reached:?}"),
+            LedgerRefusal::Allocation(requested) => {
+                panic!("unexpected allocation refusal of {requested} bytes")
+            }
         }
     }
 

@@ -408,7 +408,7 @@ pub enum MonitorRefusal {
     Trace(Box<TraceRefusal>),
     /// A bound or an interruption stopped the request; it establishes
     /// nothing about the clauses and is never a verdict.
-    Stopped(Box<StopRecord>),
+    Stopped(StopRecord),
     /// FR-643 "Checkpoint": a state that does not fit its package and request,
     /// at stage `admit`.
     State {
@@ -699,17 +699,23 @@ impl Runs<'_, '_, '_> {
     /// clause, before any position is admitted.
     fn authentication(&self, input: &TraceInput) -> Result<Option<PackageAuthentication>, Failure> {
         let observed_root = self.request.clauses.iter().any(|selected| {
-            self.package.checked().temporal_clauses().iter().any(|node| {
-                node.clause().name() == selected.name
-                    && fsl_eval::temporal::observed_root_atom(node.clause()).is_some()
-            })
+            self.package
+                .checked()
+                .temporal_clauses()
+                .iter()
+                .any(|node| {
+                    node.clause().name() == selected.name
+                        && fsl_eval::temporal::observed_root_atom(node.clause()).is_some()
+                })
         });
-        if !observed_root && !matches!(
-            input,
-            TraceInput::Progressed { .. }
-                | TraceInput::Timestamped { .. }
-                | TraceInput::Timed { .. }
-        ) {
+        if !observed_root
+            && !matches!(
+                input,
+                TraceInput::Progressed { .. }
+                    | TraceInput::Timestamped { .. }
+                    | TraceInput::Timed { .. }
+            )
+        {
             return Ok(None);
         }
         let Some(first) = self.request.clauses.first() else {

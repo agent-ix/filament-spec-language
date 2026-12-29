@@ -109,6 +109,23 @@ impl<'a> MonitorSession<'a> {
         })
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_slot_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_slot_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
     pub(crate) fn assert_progress(
         &mut self,
         progress: impl AssertionArgument,
@@ -879,6 +896,59 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     assert_eq!(updated.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
     let updated: serde_json::Value = serde_json::from_slice(updated.as_bytes()).unwrap();
     assert_eq!(updated["ledger_window"][0]["boundary"]["first_position"], 2);
+}
+
+#[test]
+#[trace("FR-501-AC-20", "FR-643-AC-29")]
+fn timestamped_eviction_rebases_pending_order_before_the_next_append() {
+    let world = world();
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["T"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut original =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    for stamp in [0_u64, 2, 1, 4, 3] {
+        let sample = text(i64::try_from(stamp).unwrap());
+        original.step(stamped(&sample, stamp), &cancel).unwrap();
+    }
+    original.assert_progress(progress(2), &cancel).unwrap();
+    let before = original.checkpoint().unwrap();
+    let state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
+    let clause: serde_json::Value =
+        serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert!(
+        clause["identity_window"]["base"].as_u64().unwrap_or(0) > 0,
+        "the covered prefix was evicted while later timestamped positions remain"
+    );
+
+    let mut resumed =
+        MonitorSession::resume(world.unit.package(), &before, request(), &limits, &cancel).unwrap();
+    let appended = text(5);
+    let original_step = original.step(stamped(&appended, 5), &cancel).unwrap();
+    let resumed_step = resumed.step(stamped(&appended, 5), &cancel).unwrap();
+    assert_eq!(
+        original_step.statuses[0].1.record().category,
+        resumed_step.statuses[0].1.record().category
+    );
+    original.assert_progress(progress(3), &cancel).unwrap();
+    resumed.assert_progress(progress(3), &cancel).unwrap();
+    assert_eq!(
+        original.checkpoint().unwrap().as_bytes(),
+        resumed.checkpoint().unwrap().as_bytes()
+    );
 }
 
 #[test]

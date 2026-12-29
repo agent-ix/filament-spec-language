@@ -35,6 +35,7 @@ pub struct ProgressLimitReached {
 pub enum Refusal {
     Contradiction(Box<ProgressContradiction>),
     LimitReached(ProgressLimitReached),
+    Allocation(usize),
 }
 
 impl From<eval::LedgerRefusal> for Refusal {
@@ -44,6 +45,7 @@ impl From<eval::LedgerRefusal> for Refusal {
                 Self::Contradiction(Box::new(contradiction))
             }
             eval::LedgerRefusal::LimitReached(reached) => Self::LimitReached(reached.into()),
+            eval::LedgerRefusal::Allocation(requested) => Self::Allocation(requested),
         }
     }
 }

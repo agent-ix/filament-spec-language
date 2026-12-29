@@ -356,6 +356,12 @@ pub(crate) fn progress_refusal(
         Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
             TemporalVerdict::ProgressLimitReached(reached),
         )),
+        Refusal::Allocation(requested) => Box::new(ClauseDisposition::TemporalRefusal(
+            TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                requested,
+                location: None,
+            }),
+        )),
     }
 }
 
@@ -552,6 +558,8 @@ pub(crate) type SnapshotRecord<'a> =
 /// admitting every snapshot again.
 #[derive(Clone, Copy)]
 pub(crate) struct SnapshotTape<'a> {
+    /// Stable-slot read view used for this provisional or committed run.
+    pub(crate) tape: &'a dyn fsl_eval::temporal::TapeReadView,
     /// The first snapshot whose admission failed, in trace order.
     pub(crate) failure: Option<&'a AdmissionFailure>,
     /// The position of the first failed snapshot admission.
@@ -574,6 +582,11 @@ pub(crate) struct CarriedAdmission {
     trace: Option<TimestampedTrace>,
     /// The ledger the last admission returned.
     ledger: Option<LedgerCarry>,
+    /// Preconstructed journal storage for canonical ledger checkpoints.
+    checkpoints: std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    /// Branches abandoned before a later admission could attach its pruning
+    /// range to a reusable prefix.
+    pending_prune: Option<(usize, Option<usize>)>,
     /// The immutable clock selection for this clause state's package and
     /// occurrence, shared by readings of the same trace kind and binding.
     clock: Option<(
@@ -591,10 +604,81 @@ struct LedgerCarry {
     /// The binding's entry in the ledger the run returned: `start`'s covered
     /// positions with the trace's first `admitted` positions added.
     output: LedgerEntry,
+    /// Deduplication state before identity-window trimming. Reusing this is
+    /// safe only while its completeness boundary still matches `start`.
+    working: LedgerEntry,
     /// How many of the trace's positions `output` covers.
     admitted: usize,
     /// The last of them.
     last: Option<ObservedPosition>,
+    /// The latest checkpoint in the canonical branch for this carry.
+    checkpoint_tail: Option<usize>,
+    /// A discarded branch to reclaim after the enclosing monitor commit.
+    pending_prune: Option<(usize, Option<usize>)>,
+}
+
+/// One exact canonical prefix of a carried monitor admission.
+#[derive(Clone, Debug)]
+struct LedgerCheckpoint {
+    /// Number of canonical positions included in `entry`.
+    ordinal: usize,
+    /// The ledger entry after admitting the prefix through `ordinal`.
+    entry: LedgerEntry,
+    /// The prefix's externally published view after its retention window.
+    output: LedgerEntry,
+    /// The last observed position in that prefix.
+    last: Option<ObservedPosition>,
+    /// Prior canonical checkpoint, allowing a late insertion to branch from
+    /// the unaffected prefix without copying checkpoint history.
+    previous: Option<usize>,
+}
+
+impl LedgerCarry {
+    /// Keep the exact checkpoint at `len`, or report that no validated prefix
+    /// exists there and the caller must perform full admission.
+    #[implements("FR-643-AC-29")]
+    fn truncate_to(
+        &mut self,
+        len: usize,
+        checkpoints: &std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    ) -> bool {
+        if self.admitted <= len {
+            return true;
+        }
+        let Some((index, ordinal, entry, output, last)) = (|| {
+            let rows = checkpoints.borrow();
+            let mut index = self.checkpoint_tail;
+            loop {
+                let at = index?;
+                let row = rows.get(at)?.as_ref()?;
+                if row.ordinal == len {
+                    return Some((
+                        at,
+                        row.ordinal,
+                        row.entry.clone(),
+                        row.output.clone(),
+                        row.last.clone(),
+                    ));
+                }
+                if row.ordinal < len {
+                    return None;
+                }
+                index = row.previous;
+            }
+        })() else {
+            return false;
+        };
+        let old_tail = self.checkpoint_tail;
+        if self.pending_prune.is_none() && old_tail != Some(index) {
+            self.pending_prune = old_tail.map(|tail| (tail, Some(index)));
+        }
+        self.output = output;
+        self.working = entry;
+        self.admitted = ordinal;
+        self.last = last;
+        self.checkpoint_tail = Some(index);
+        true
+    }
 }
 
 /// FR-820 "No partial state": a [`CarriedAdmission`] before one call, kept
@@ -603,13 +687,18 @@ struct LedgerCarry {
 pub(crate) struct AdmissionMark {
     positions: Option<usize>,
     ledger: Option<LedgerCarry>,
+    checkpoints: std::rc::Rc<std::cell::RefCell<Vec<Option<LedgerCheckpoint>>>>,
+    checkpoint_len: usize,
+    pending_prune: Option<(usize, Option<usize>)>,
 }
 
 /// Whether `left` and `right` are one version of one entry.
+#[implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
 fn same_entry(left: Option<&LedgerEntry>, right: Option<&LedgerEntry>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => {
             left.assertion() == right.assertion()
+                && left.monitor_boundary() == right.monitor_boundary()
                 && left.covered_list().shares(right.covered_list())
         }
         (None, None) => true,
@@ -626,6 +715,78 @@ impl CarriedAdmission {
         if let Some(trace) = self.trace.as_mut() {
             trace.forget_before(first.min(trace.observed().saturating_sub(1)));
         }
+        self.prune_committed_checkpoints();
+    }
+
+    /// Release checkpoint rows made unreachable by a committed late-order
+    /// branch. The outer clause mark keeps rollback rows alive until commit.
+    #[implements("FR-643-AC-29")]
+    pub(crate) fn prune_committed_checkpoints(&mut self) {
+        if std::rc::Rc::strong_count(&self.checkpoints) != 1 {
+            return;
+        }
+        let inherited_prune = self.pending_prune.take();
+        let Some(held) = self.ledger.as_mut() else {
+            self.checkpoints.borrow_mut().clear();
+            return;
+        };
+        let held_prune = held.pending_prune.take();
+        let mut arena = self.checkpoints.borrow_mut();
+        for (mut cursor, prefix) in [held_prune, inherited_prune].into_iter().flatten() {
+            while Some(cursor) != prefix {
+                let Some(Some(row)) = arena.get_mut(cursor).map(Option::take) else {
+                    break;
+                };
+                let Some(previous) = row.previous else {
+                    break;
+                };
+                cursor = previous;
+            }
+        }
+        let live = held.checkpoint_tail.map_or(0, |tail| {
+            let mut count = 0usize;
+            let mut index = Some(tail);
+            while let Some(at) = index {
+                let Some(row) = arena.get(at).and_then(Option::as_ref) else {
+                    break;
+                };
+                count = count.saturating_add(1);
+                index = row.previous;
+            }
+            count
+        });
+        if arena.len() > live.saturating_mul(2).max(16) {
+            let mut indices = Vec::new();
+            if indices.try_reserve_exact(live).is_ok() {
+                let mut index = held.checkpoint_tail;
+                while let Some(at) = index {
+                    let Some(row) = arena.get(at).and_then(Option::as_ref) else {
+                        break;
+                    };
+                    indices.push(at);
+                    index = row.previous;
+                }
+                let mut compacted = Vec::new();
+                if compacted.try_reserve_exact(indices.len()).is_ok() {
+                    let mut previous = None;
+                    for at in indices.into_iter().rev() {
+                        let Some(row) = arena.get(at).and_then(Option::as_ref) else {
+                            continue;
+                        };
+                        compacted.push(Some(LedgerCheckpoint {
+                            ordinal: row.ordinal,
+                            entry: row.entry.clone(),
+                            output: row.output.clone(),
+                            last: row.last.clone(),
+                            previous,
+                        }));
+                        previous = Some(compacted.len().saturating_sub(1));
+                    }
+                    held.checkpoint_tail = previous;
+                    *arena = compacted;
+                }
+            }
+        }
     }
     /// The finite-window trace the last run admitted.
     pub(super) fn trace_ref(&self) -> Option<&TimestampedTrace> {
@@ -637,6 +798,9 @@ impl CarriedAdmission {
         AdmissionMark {
             positions: self.trace.as_ref().map(TimestampedTrace::observed),
             ledger: self.ledger.clone(),
+            checkpoints: self.checkpoints.clone(),
+            checkpoint_len: self.checkpoints.borrow().len(),
+            pending_prune: self.pending_prune,
         }
     }
 
@@ -647,17 +811,53 @@ impl CarriedAdmission {
             (None, _) => self.trace = None,
             (Some(_), None) => {}
         }
+        mark.checkpoints.borrow_mut().truncate(mark.checkpoint_len);
+        self.checkpoints = mark.checkpoints;
         self.ledger = mark.ledger;
+        self.pending_prune = mark.pending_prune;
+    }
+
+    /// Keep a validated trace prefix while restoring the ledger from the
+    /// surrounding provisional transaction. This separates reusable source
+    /// custody from ledger results that must follow the caller's next input.
+    #[implements("FR-501-AC-20", "FR-643-AC-29")]
+    pub(crate) fn restore_trace_prefix(
+        &mut self,
+        mark: AdmissionMark,
+        keep: usize,
+        keep_prior_ledger: bool,
+    ) {
+        if let Some(trace) = self.trace.as_mut() {
+            trace.truncate(keep);
+        }
+        let current = self.ledger.take().and_then(|mut ledger| {
+            ledger
+                .truncate_to(keep, &self.checkpoints)
+                .then_some(ledger)
+        });
+        let prior = keep_prior_ledger
+            .then_some(mark.ledger)
+            .flatten()
+            .filter(|ledger| ledger.admitted <= keep);
+        self.ledger = current.or(prior);
     }
 
     /// Keep only the first `len` positions: the positions after them take
     /// another order (FR-501 "Canonical order").
+    #[implements("FR-643-AC-29")]
     pub(crate) fn truncate(&mut self, len: usize) {
         if let Some(trace) = self.trace.as_mut() {
             trace.truncate(len);
         }
-        if self.ledger.as_ref().is_some_and(|held| held.admitted > len) {
-            self.ledger = None;
+        if let Some(held) = self.ledger.as_mut() {
+            if held.admitted > len {
+                if !held.truncate_to(len, &self.checkpoints) {
+                    if let Some(tail) = held.checkpoint_tail {
+                        self.pending_prune = Some((tail, None));
+                    }
+                    self.ledger = None;
+                }
+            }
         }
     }
 
@@ -700,6 +900,8 @@ impl CarriedAdmission {
 /// one it started from, only the positions after the ones it admitted are
 /// checked and added; the result equals the whole trace's admission.
 /// Returns the ledger and the number of positions admitted.
+#[implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
+#[implements("FSpec-FR-094-AC-14", "FR-643-AC-29")]
 fn admit_carried_progress(
     ledger: &ProgressLedger,
     binding: &LedgerBinding,
@@ -708,7 +910,7 @@ fn admit_carried_progress(
     covered_positions: u64,
     monitor: Option<u64>,
     base: usize,
-) -> Result<(ProgressLedger, usize), Box<ClauseDisposition>> {
+) -> Result<(ProgressLedger, usize), ClauseDisposition> {
     let retained = ledger.entry(binding);
     let listed = base.saturating_add(trace.listed());
     let position_at = |absolute: usize| {
@@ -720,29 +922,56 @@ fn admit_carried_progress(
         }
         Some(position)
     };
-    let (mut from, covered) = match carry.ledger.as_ref() {
-        Some(held)
-            if (monitor.is_some()
-                || same_entry(retained, Some(&held.output))
-                || same_entry(retained, held.start.as_ref()))
-                && (base..=listed).contains(&held.admitted)
-                && held
-                    .admitted
-                    .checked_sub(1)
-                    .map_or(held.last.is_none(), |at| {
-                        position_at(at).as_ref() == held.last.as_ref()
-                    }) =>
-        {
-            (held.admitted, held.output.covered_list().clone())
+    let current_assertion = match trace {
+        TraceInput::Progressed { progress, .. } | TraceInput::Timestamped { progress, .. } => {
+            *progress
         }
-        _ => (
-            base,
-            retained
-                .map(|entry| entry.covered_list().clone())
-                .unwrap_or_default(),
-        ),
+        _ => return Err(refused("invalid-value", BTreeMap::new())),
     };
-    if monitor.is_some() && base > 0 && carry.ledger.is_none() {
+    let prior_carry = carry.ledger.take();
+    let (mut from, covered, validated_prefix, reused_prefix, mut working) =
+        match prior_carry.as_ref() {
+            Some(held)
+                if ((same_entry(retained, held.start.as_ref())
+                    && held.working.monitor_boundary()
+                        == held.start.as_ref().and_then(LedgerEntry::monitor_boundary))
+                    || (same_entry(retained, Some(&held.output))
+                        && same_entry(Some(&held.working), Some(&held.output))))
+                    && (base..=listed).contains(&held.admitted)
+                    && held.working.assertion() == current_assertion
+                    && held
+                        .admitted
+                        .checked_sub(1)
+                        .map_or(held.last.is_none(), |at| {
+                            position_at(at).as_ref() == held.last.as_ref()
+                        }) =>
+            {
+                (
+                    held.admitted,
+                    held.working.covered_list().clone(),
+                    monitor.map(|_| held.working.clone()),
+                    true,
+                    held.working.clone(),
+                )
+            }
+            _ => (
+                base,
+                retained
+                    .map(|entry| entry.covered_list().clone())
+                    .unwrap_or_default(),
+                None,
+                false,
+                retained
+                    .cloned()
+                    .unwrap_or_else(|| LedgerEntry::new(current_assertion, Default::default())),
+            ),
+        };
+    let checkpoints = carry.checkpoints.clone();
+    let mut checkpoint_tail = prior_carry
+        .as_ref()
+        .filter(|_| reused_prefix)
+        .and_then(|held| held.checkpoint_tail);
+    if monitor.is_some() && base > 0 && !reused_prefix {
         if let Some(entry) = retained {
             let first = entry
                 .monitor_boundary()
@@ -758,7 +987,7 @@ fn admit_carried_progress(
         }
     }
     let Some((assertion, mut positions)) = trace.progress_from(from.saturating_sub(base)) else {
-        return Err(Box::new(refused("invalid-value", BTreeMap::new())));
+        return Err(refused("invalid-value", BTreeMap::new()));
     };
     if base != 0 && matches!(trace, TraceInput::Progressed { .. }) {
         for position in &mut positions {
@@ -767,8 +996,52 @@ fn admit_carried_progress(
                 .saturating_add(u64::try_from(base).unwrap_or(u64::MAX));
         }
     }
+    let mut suffix_checkpoints = Vec::new();
+    let mut published_suffix_checkpoints = Vec::new();
+    if monitor.is_some() {
+        suffix_checkpoints
+            .try_reserve_exact(positions.len())
+            .map_err(|_| {
+                let requested_bytes = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerEntry>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            })?;
+        checkpoints
+            .borrow_mut()
+            .try_reserve(positions.len())
+            .map_err(|_| {
+                let requested = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerCheckpoint>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ))
+            })?;
+        published_suffix_checkpoints
+            .try_reserve_exact(positions.len())
+            .map_err(|_| {
+                let requested_bytes = positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<LedgerEntry>());
+                ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                    NativeConstructionFailure::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            })?;
+    }
     let updated = match monitor {
-        Some(limit) => ledger.admit_monitor_window(
+        Some(limit) => ledger.admit_monitor_window_with_prefix(
             binding,
             assertion,
             u64::try_from(from).unwrap_or(u64::MAX),
@@ -785,23 +1058,70 @@ fn admit_carried_progress(
                 _ => None,
             },
             (limit, covered_positions),
+            validated_prefix,
+            prior_carry
+                .as_ref()
+                .filter(|_| reused_prefix)
+                .map(|held| held.output.clone()),
+            Some(&mut suffix_checkpoints),
+            Some(&mut published_suffix_checkpoints),
         ),
         None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),
     }
     .map_err(Refusal::from)
     .map_err(|refusal| match refusal {
-        Refusal::Contradiction(contradiction) => Box::new(
-            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        Refusal::Contradiction(contradiction) => {
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into()))
+        }
+        Refusal::LimitReached(reached) => {
+            ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(reached))
+        }
+        Refusal::Allocation(requested) => ClauseDisposition::TemporalRefusal(
+            TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                requested,
+                location: None,
+            }),
         ),
-        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-            TemporalVerdict::ProgressLimitReached(reached),
-        )),
     })?;
+    if monitor.is_some() {
+        let mut arena = checkpoints.borrow_mut();
+        for (offset, (entry, output)) in suffix_checkpoints
+            .into_iter()
+            .zip(published_suffix_checkpoints)
+            .enumerate()
+        {
+            let ordinal = from.saturating_add(offset).saturating_add(1);
+            working = entry.clone();
+            let index = arena.len();
+            arena.push(Some(LedgerCheckpoint {
+                ordinal,
+                entry,
+                output,
+                last: ordinal.checked_sub(1).and_then(position_at),
+                previous: checkpoint_tail,
+            }));
+            checkpoint_tail = Some(index);
+        }
+    } else if let Some(updated_entry) = updated.entry(binding) {
+        working = updated_entry.clone();
+    }
     carry.ledger = updated.entry(binding).map(|output| LedgerCarry {
         start: retained.cloned(),
         output: output.clone(),
+        working,
         admitted: listed,
         last: listed.checked_sub(1).and_then(position_at),
+        checkpoint_tail,
+        pending_prune: prior_carry
+            .as_ref()
+            .and_then(|held| {
+                if reused_prefix {
+                    held.pending_prune
+                } else {
+                    held.checkpoint_tail.map(|tail| (tail, None))
+                }
+            })
+            .or_else(|| carry.pending_prune.take()),
     });
     Ok((updated, positions.len()))
 }
@@ -916,11 +1236,10 @@ pub(crate) fn complete_population_over_failure_from_resolution(
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
         Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
-            let disposition = OverMiss::Missing.disposition(over);
-            let ClauseDisposition::Admit(failure) = &disposition else {
+            let ClauseDisposition::Admit(failure) = OverMiss::Missing.disposition(over) else {
                 unreachable!("a missing over object has an admission disposition")
             };
-            Some(failure.clone())
+            Some(failure)
         }
         Err(OverMiss::Missing) => None,
     }
@@ -2855,13 +3174,12 @@ fn admit_and_evaluate(
         (
             Some(over),
             Some(TapeInput {
-                tape,
                 snapshot: Some(snapshot),
                 ..
             }),
         ) => match snapshot.over {
             Ok(reference) => ObservedPositions::ObjectTape {
-                tape,
+                tape: snapshot.tape,
                 over: reference,
                 from: 0,
             },
@@ -3127,7 +3445,7 @@ fn admit_and_evaluate(
                     ledger_positions = count;
                     Some(updated)
                 }
-                Err(disposition) => return late(*disposition),
+                Err(disposition) => return late(disposition),
             },
             None => {
                 let Some((assertion, positions)) = trace.progress() else {
@@ -5085,5 +5403,73 @@ mod package_admission_tests {
                 fsl_replay_spine::spine::read_native_run_result(&bytes).expect("the result reads");
             }
         }
+    }
+
+    /// A fresh caller ledger on each progressed append still receives the
+    /// carried prefix when no monitor window is selected.
+    #[ix_trace_rs::trace("FR-643-AC-29")]
+    #[test]
+    fn direct_carried_progress_reuses_the_updated_non_monitor_entry() {
+        let binding = LedgerBinding {
+            package: "fixture".to_owned(),
+            clause: fsl_replay_base::test_support::fixture_node(1),
+            occurrence: 0,
+            clock: "events".to_owned(),
+            profile: "open".to_owned(),
+        };
+        let trace_binding = TraceBinding {
+            profile: "open".into(),
+            clock_name: "events".into(),
+            parameters: fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "fixture".into(),
+            },
+        };
+        let progress = |through| ProgressAssertion {
+            watermark: through,
+            completeness: ProgressCompleteness::Complete { through },
+            scope: ProgressClosure::Open,
+            execution: ProgressClosure::Open,
+        };
+        let trace = |samples: &[&str], through| TraceInput::Progressed {
+            trace: samples
+                .iter()
+                .map(|sample| fsl_replay_spine::spine::sample_position(sample))
+                .collect(),
+            progress: progress(through),
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: trace_binding.clone(),
+        };
+
+        let mut carry = CarriedAdmission::default();
+        let (first, _) = admit_carried_progress(
+            &ProgressLedger::new(),
+            &binding,
+            &trace(&[r#"{"level":1}"#], 0),
+            &mut carry,
+            16,
+            None,
+            0,
+        )
+        .expect("the first no-monitor append is admitted");
+        let (second, _) = admit_carried_progress(
+            &first,
+            &binding,
+            &trace(&[r#"{"level":1}"#, r#"{"level":2}"#], 1),
+            &mut carry,
+            16,
+            None,
+            0,
+        )
+        .expect("the second no-monitor append is admitted");
+
+        assert_eq!(
+            second
+                .entry(&binding)
+                .expect("the carried binding remains present")
+                .covered()
+                .map(|position| position.identity.as_str())
+                .collect::<Vec<_>>(),
+            [r#"{"level":1}"#, r#"{"level":2}"#]
+        );
     }
 }

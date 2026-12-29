@@ -327,7 +327,9 @@ pub(super) fn progressed(
         && progress.scope == fsl_foundation::progress::ProgressClosure::Open
         && fsl_eval::temporal::observed_root_atom(clause).is_some()
     {
-        return Ok(Some(TimestampedTrace::empty_observed_prefix(&facts, assertion)));
+        return Ok(Some(TimestampedTrace::empty_observed_prefix(
+            &facts, assertion,
+        )));
     }
     match TimestampedTrace::admit_progressed(
         &facts,
@@ -572,7 +574,11 @@ pub(super) fn run(
             if let Some(super::FiniteWindowReportView::Owned(window)) = &report.finite_window {
                 if let Some(at) = window.support.first().map(|entry| entry.position) {
                     super::super::trace_subject::observed_root_decisive_at(
-                        context.key, atom, &mut report, at, ctx,
+                        context.key,
+                        atom,
+                        &mut report,
+                        at,
+                        ctx,
                     );
                 }
             }

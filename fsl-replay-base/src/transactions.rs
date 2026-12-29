@@ -49,6 +49,10 @@ enum Undo<T> {
         at: usize,
         rows: Vec<T>,
     },
+    Filtered {
+        original_len: usize,
+        rows: Vec<(usize, T)>,
+    },
     Replaced {
         at: usize,
         row: T,
@@ -115,6 +119,12 @@ impl<T> VecJournal<T> {
     #[implements("FR-643-AC-29")]
     pub fn checkpoint(&self) -> usize {
         self.undo.len()
+    }
+
+    /// Reserve journal entries before applying a multi-row mutation.
+    #[implements("FR-643-AC-29")]
+    pub fn reserve_edits(&mut self, additional: usize) -> Result<(), JournalError> {
+        reserve(&mut self.undo, additional)
     }
 
     /// Append one row, recording only the transaction's original length.
@@ -188,6 +198,51 @@ impl<T> VecJournal<T> {
         self.undo.push(Undo::Removed {
             at: range.start,
             rows,
+        });
+        Ok(())
+    }
+
+    /// Retain rows in one failure-atomic pass, recording removed payloads by
+    /// original index. This avoids repeated suffix shifts when many sparse
+    /// rows are evicted from a slot table.
+    #[implements("FR-643-AC-29")]
+    pub fn retain<F>(&mut self, values: &mut Vec<T>, mut keep: F) -> Result<(), JournalError>
+    where
+        F: FnMut(&T) -> bool,
+    {
+        let original_len = values.len();
+        let mut decisions = Vec::new();
+        reserve(&mut decisions, original_len)?;
+        let mut removed_count = 0;
+        for row in values.iter() {
+            let retained = keep(row);
+            decisions.push(retained);
+            removed_count += usize::from(!retained);
+        }
+        if removed_count == 0 {
+            return Ok(());
+        }
+        reserve(&mut self.undo, 1)?;
+        let mut removed = Vec::new();
+        reserve(&mut removed, removed_count)?;
+        let mut retained = Vec::new();
+        // Preserve the live vector's full capacity. Older journal spans may
+        // need to put back more rows than this retention keeps, and rollback
+        // must not need a new reservation.
+        reserve(&mut retained, values.capacity())?;
+        for (index, (row, retained_row)) in values.drain(..).zip(decisions).enumerate() {
+            if retained_row {
+                retained.push(row);
+            } else {
+                removed.push((index, row));
+            }
+        }
+        debug_assert_eq!(removed.len(), removed_count);
+        debug_assert!(retained.capacity() >= values.capacity());
+        *values = retained;
+        self.undo.push(Undo::Filtered {
+            original_len,
+            rows: removed,
         });
         Ok(())
     }
@@ -296,6 +351,66 @@ impl<T> VecJournal<T> {
             }
         }
         Ok(PreparedVecPermutation { range, swaps })
+    }
+
+    /// Prepare moving one row within a range using only the adjacent swaps
+    /// across the affected span.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_move_to(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        source: usize,
+        destination: usize,
+    ) -> Result<PreparedVecPermutation, JournalError> {
+        if range.start > range.end
+            || range.end > values.len()
+            || source >= range.len()
+            || destination >= range.len()
+        {
+            return Err(JournalError::InvalidRange);
+        }
+        reserve(&mut self.undo, 1)?;
+        let distance = source.abs_diff(destination);
+        let mut swaps = Vec::new();
+        reserve(&mut swaps, distance)?;
+        if source > destination {
+            for left in (destination..source).rev() {
+                swaps.push((left, left + 1));
+            }
+        } else {
+            for left in source..destination {
+                swaps.push((left, left + 1));
+            }
+        }
+        Ok(PreparedVecPermutation { range, swaps })
+    }
+
+    /// Prepare an already computed swap sequence after reserving its rollback
+    /// record and owned swap storage.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_swaps(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        swaps: &[(usize, usize)],
+    ) -> Result<PreparedVecPermutation, JournalError> {
+        if range.start > range.end
+            || range.end > values.len()
+            || swaps
+                .iter()
+                .any(|(left, right)| *left >= range.len() || *right >= range.len())
+        {
+            return Err(JournalError::InvalidRange);
+        }
+        reserve(&mut self.undo, 1)?;
+        let mut owned = Vec::new();
+        reserve(&mut owned, swaps.len())?;
+        owned.extend_from_slice(swaps);
+        Ok(PreparedVecPermutation {
+            range,
+            swaps: owned,
+        })
     }
 
     /// Apply a permutation whose scratch and undo capacity are already
@@ -408,6 +523,12 @@ impl<T> VecJournal<T> {
         for undo in self.undo.drain(checkpoint..).rev() {
             match undo {
                 Undo::Removed { at, rows } => drop(values.splice(at..at, rows)),
+                Undo::Filtered { original_len, rows } => {
+                    for (at, row) in rows {
+                        values.insert(at, row);
+                    }
+                    debug_assert_eq!(values.len(), original_len);
+                }
                 Undo::Inserted { at } => {
                     values.remove(at);
                 }
@@ -456,6 +577,21 @@ mod tests {
 
     #[test]
     #[trace("FR-643-AC-29")]
+    fn rollback_restores_sparse_retained_rows_at_their_original_indices() {
+        let mut values = vec![(0_u64, "zero"), (1, "one"), (2, "two"), (3, "three")];
+        let mut journal = VecJournal::new(&values);
+
+        journal
+            .retain(&mut values, |(slot, _)| *slot == 0 || *slot == 3)
+            .expect("the sparse retention journal fits");
+        assert_eq!(values, [(0, "zero"), (3, "three")]);
+
+        journal.rollback(&mut values);
+        assert_eq!(values, [(0, "zero"), (1, "one"), (2, "two"), (3, "three")]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
     fn timestamped_sort_then_remove_is_stable_and_reversible() {
         let mut values = vec![(0, 'a'), (2, 'b'), (1, 'c'), (1, 'd')];
         let mut journal = VecJournal::new(&values);
@@ -497,6 +633,46 @@ mod tests {
 
         journal.rollback(&mut values);
         assert_eq!(values, original);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn adjacent_move_journals_only_its_affected_span() {
+        let mut values: Vec<_> = (0..128).collect();
+        let mut journal = VecJournal::new(&values);
+        let prepared = journal
+            .prepare_move_to(&values, 0..values.len(), 127, 126)
+            .unwrap();
+        assert_eq!(prepared.swaps(), &[(126, 127)]);
+        journal.apply_permutation(&mut values, prepared);
+        assert_eq!(values[126..], [127, 126]);
+        journal.rollback(&mut values);
+        assert_eq!(values, (0..128).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn bounded_timestamp_disorder_moves_only_each_new_row_span() {
+        let mut values = vec![0usize];
+        let mut journal = VecJournal::new(&values);
+        let arrivals = [2, 1, 4, 3];
+        let mut moved_swaps = 0;
+        for value in arrivals {
+            journal.push(&mut values, value).unwrap();
+            let source = values.len() - 1;
+            let destination = values[..source].partition_point(|held| *held < value);
+            if destination != source {
+                let prepared = journal
+                    .prepare_move_to(&values, 0..values.len(), source, destination)
+                    .unwrap();
+                moved_swaps += prepared.swaps().len();
+                journal.apply_permutation(&mut values, prepared);
+            }
+        }
+        assert_eq!(values, [0, 1, 2, 3, 4]);
+        assert_eq!(moved_swaps, 2);
+        journal.rollback(&mut values);
+        assert_eq!(values, [0]);
     }
 
     #[test]

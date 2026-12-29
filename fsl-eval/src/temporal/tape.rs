@@ -77,6 +77,26 @@ impl TapeLetter {
         }
     }
 
+    /// Copy a letter while reporting allocation failure to the state
+    /// transaction instead of invoking an infallible vector clone.
+    #[implements("FR-643-AC-29")]
+    pub fn try_clone(&self) -> Result<Self, TapeJournalError> {
+        let requested_bytes = self
+            .atoms
+            .len()
+            .saturating_mul(std::mem::size_of::<(usize, TapeReading)>());
+        let mut atoms = Vec::new();
+        atoms
+            .try_reserve_exact(self.atoms.len())
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })?;
+        atoms.extend_from_slice(&self.atoms);
+        Ok(Self {
+            atoms,
+            activation: self.activation,
+            captures: self.captures,
+        })
+    }
+
     /// The reading of the atom at node `index`.
     pub fn atom(&self, index: usize) -> Option<TapeReading> {
         self.atoms
@@ -119,6 +139,9 @@ pub enum TapeEntry {
     /// A snapshot position held by value: the object environment its snapshot
     /// admitted, read again as the batch run reads it.
     Object(Box<ObjectEnvironment>),
+    /// A snapshot environment retained in the clause's stable-slot table.
+    /// The tape carries only its identity so appending it needs no allocation.
+    ObjectSlot(u64),
 }
 
 /// FR-820: the letters of the positions a carried clause state has seen, in
@@ -130,6 +153,66 @@ pub struct LetterTape {
     /// The number of entries held by value, kept as entries are pushed and
     /// dropped so reading it does not walk the tape.
     held: u64,
+}
+
+/// Read-only tape surface used by snapshot evaluation. A carried snapshot may
+/// supply stable-slot cached letters without mutating its semantic tape.
+pub trait TapeReadView: std::fmt::Debug {
+    /// The semantic entry at an absolute tape position.
+    #[implements("FR-643-AC-29")]
+    fn entry(&self, position: u64) -> Option<&TapeEntry>;
+
+    /// The first absolute position represented by this view.
+    #[implements("FR-643-AC-29")]
+    fn position_base(&self) -> usize;
+
+    /// The number of represented entries.
+    #[implements("FR-643-AC-29")]
+    fn len(&self) -> usize;
+
+    /// Whether the view represents no entries.
+    #[implements("FR-643-AC-29")]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// A cached or semantic letter at a position.
+    #[implements("FR-643-AC-29")]
+    fn letter(&self, position: u64) -> Option<&TapeLetter> {
+        match self.entry(position)? {
+            TapeEntry::Read(letter) | TapeEntry::Anchored(_, letter) => Some(letter),
+            TapeEntry::Held(_) | TapeEntry::Object(_) | TapeEntry::ObjectSlot(_) => None,
+        }
+    }
+
+    /// A retained object environment at a position.
+    #[implements("FR-643-AC-29")]
+    fn object(&self, position: u64) -> Option<&ObjectEnvironment> {
+        match self.entry(position)? {
+            TapeEntry::Object(environment) => Some(&**environment),
+            TapeEntry::Read(_)
+            | TapeEntry::Held(_)
+            | TapeEntry::Anchored(..)
+            | TapeEntry::ObjectSlot(_) => None,
+        }
+    }
+}
+
+impl TapeReadView for LetterTape {
+    #[implements("FR-643-AC-29")]
+    fn entry(&self, position: u64) -> Option<&TapeEntry> {
+        LetterTape::entry(self, position)
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn position_base(&self) -> usize {
+        LetterTape::position_base(self)
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn len(&self) -> usize {
+        LetterTape::len(self)
+    }
 }
 
 /// Why a reversible tape edit could not reserve or validate its undo span.
@@ -180,6 +263,60 @@ impl TapeJournal {
     #[implements("FR-643-AC-29")]
     pub fn checkpoint(&self) -> usize {
         self.undo.len()
+    }
+
+    /// Reserve undo entries before a multi-position tape read starts.
+    #[implements("FR-643-AC-29")]
+    pub fn reserve_edits(&mut self, additional: usize) -> Result<(), TapeJournalError> {
+        let requested_bytes = self
+            .undo
+            .len()
+            .checked_add(additional)
+            .and_then(|len| len.checked_mul(std::mem::size_of::<TapeUndo>()))
+            .unwrap_or(usize::MAX);
+        self.undo
+            .try_reserve_exact(additional)
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })
+    }
+
+    /// Reserve space for appended tape entries before the surrounding state
+    /// transaction changes any of its other positions.
+    #[implements("FR-643-AC-29")]
+    pub fn reserve_append(
+        &mut self,
+        tape: &mut LetterTape,
+        additional: usize,
+    ) -> Result<(), TapeJournalError> {
+        let requested_bytes = tape
+            .entries
+            .len()
+            .checked_add(additional)
+            .and_then(|len| len.checked_mul(std::mem::size_of::<TapeEntry>()))
+            .unwrap_or(usize::MAX);
+        tape.entries
+            .try_reserve(additional)
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })
+    }
+
+    /// Test-support reservation path that exercises the same allocator error
+    /// conversion as a real append reservation failure.
+    #[cfg(feature = "test-support")]
+    #[implements("FR-643-AC-29")]
+    pub fn reserve_append_with_test_failure(
+        &mut self,
+        tape: &mut LetterTape,
+        additional: usize,
+        fail: bool,
+    ) -> Result<(), TapeJournalError> {
+        let requested_bytes = tape
+            .entries
+            .len()
+            .checked_add(additional)
+            .and_then(|len| len.checked_mul(std::mem::size_of::<TapeEntry>()))
+            .unwrap_or(usize::MAX);
+        tape.entries
+            .try_reserve(if fail { usize::MAX } else { additional })
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })
     }
 
     /// Prepare a stable tail permutation without changing the tape.
@@ -417,8 +554,12 @@ impl LetterTape {
     pub fn truncate(&mut self, len: usize) {
         let len = len.saturating_sub(self.base);
         while self.entries.len() > len {
-            if let Some(TapeEntry::Held(_) | TapeEntry::Anchored(..) | TapeEntry::Object(_)) =
-                self.entries.pop()
+            if let Some(
+                TapeEntry::Held(_)
+                | TapeEntry::Anchored(..)
+                | TapeEntry::Object(_)
+                | TapeEntry::ObjectSlot(_),
+            ) = self.entries.pop()
             {
                 self.held = self.held.saturating_sub(1);
             }
@@ -428,6 +569,32 @@ impl LetterTape {
     /// The number of positions.
     pub fn len(&self) -> usize {
         self.base.saturating_add(self.entries.len())
+    }
+
+    /// Apply an already prepared in-range permutation without recording it.
+    /// Provisional reads reverse the same swaps before their transaction
+    /// returns to its insertion-order state.
+    #[implements("FR-643-AC-29")]
+    pub fn swap_positions(
+        &mut self,
+        from: usize,
+        length: usize,
+        swaps: &[(usize, usize)],
+    ) -> Result<(), TapeJournalError> {
+        let Some(offset) = from.checked_sub(self.base) else {
+            return Err(TapeJournalError::InvalidRange);
+        };
+        if offset.saturating_add(length) > self.entries.len()
+            || swaps
+                .iter()
+                .any(|(left, right)| *left >= length || *right >= length)
+        {
+            return Err(TapeJournalError::InvalidRange);
+        }
+        for &(left, right) in swaps {
+            self.entries.swap(offset + left, offset + right);
+        }
+        Ok(())
     }
 
     /// Whether the tape has no position.
@@ -516,7 +683,7 @@ pub fn read_sample_letter(
     ctx: &mut EvalContext<'_>,
 ) -> Result<TapeEntry, LetterStop> {
     let samples = std::slice::from_ref(sample);
-    match read_letter(package, clause, ObservedPositions::Samples(samples), ctx) {
+    match read_letter(package, clause, ObservedPositions::Samples(samples), ctx)? {
         Some(letter) => Ok(TapeEntry::Read(letter)),
         None => Ok(TapeEntry::Held(share_value(ctx, sample)?)),
     }
@@ -545,19 +712,31 @@ pub fn read_object_letter(
     over: &ObjectReference,
     ctx: &mut EvalContext<'_>,
 ) -> TapeEntry {
-    let read = read_letter(
+    match read_object_letter_view(package, clause, &environment, over, ctx) {
+        Ok(Some(letter)) => TapeEntry::Read(letter),
+        Ok(None) | Err(_) => TapeEntry::Object(Box::new(environment)),
+    }
+}
+
+/// Read an object letter without taking ownership of or cloning the retained
+/// environment. `None` leaves its existing `TapeEntry::Object` in place.
+#[implements("FR-350-AC-35", "FR-643-AC-29")]
+pub fn read_object_letter_view(
+    package: &CheckedPackage,
+    clause: &CheckedTemporalClauseNode,
+    environment: &ObjectEnvironment,
+    over: &ObjectReference,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<TapeLetter>, LetterStop> {
+    read_letter(
         package,
         clause,
         ObservedPositions::Objects {
-            environments: std::slice::from_ref(&environment),
+            environments: std::slice::from_ref(environment),
             over,
         },
         ctx,
-    );
-    match read {
-        Some(letter) => TapeEntry::Read(letter),
-        None => TapeEntry::Object(Box::new(environment)),
-    }
+    )
 }
 
 #[cfg(test)]
@@ -605,7 +784,7 @@ fn read_letter(
     clause: &CheckedTemporalClauseNode,
     positions: ObservedPositions<'_>,
     ctx: &mut EvalContext<'_>,
-) -> Option<TapeLetter> {
+) -> Result<Option<TapeLetter>, LetterStop> {
     let mut letters = ObservedLetters::over(
         package,
         clause,
@@ -614,18 +793,49 @@ fn read_letter(
         ctx,
     );
     let at = TemporalPosition::new(0);
-    super::letters::enter_position(&mut letters, at, ctx).ok()?;
+    if let Err(stop) = super::letters::enter_position(&mut letters, at, ctx) {
+        return match stop {
+            LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                ..
+            }) => Err(stop),
+            _ => Ok(None),
+        };
+    }
     let checked = clause.clause();
     let formula = checked.formula();
     let mut atoms = Vec::new();
+    let requested = formula
+        .nodes()
+        .len()
+        .saturating_mul(std::mem::size_of::<(usize, TapeReading)>());
+    atoms
+        .try_reserve_exact(formula.nodes().len())
+        .map_err(|_| {
+            LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+        })?;
     for (index, node) in formula.nodes().iter().enumerate() {
         match node {
             FormulaNode::Holds => {
-                let id = formula.node_id(index)?;
-                let reading = letters.atom(id, at, ctx).ok()?;
-                atoms.push((index, TapeReading::of(&reading)?));
+                let Some(id) = formula.node_id(index) else {
+                    return Ok(None);
+                };
+                let reading = match letters.atom(id, at, ctx) {
+                    Ok(reading) => reading,
+                    Err(LetterStop::Encoding(
+                        allocation @ fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            ..
+                        },
+                    )) => return Err(LetterStop::Encoding(allocation)),
+                    Err(_) => return Ok(None),
+                };
+                let Some(reading) = TapeReading::of(&reading) else {
+                    return Ok(None);
+                };
+                atoms.push((index, reading));
             }
-            FormulaNode::Aggregate => return None,
+            FormulaNode::Aggregate => return Ok(None),
             _ => {}
         }
     }
@@ -633,7 +843,10 @@ fn read_letter(
         Activation::Each { guarded: true } => match letters.activation(at, ctx) {
             Ok(AtomReading::True) => Some(true),
             Ok(AtomReading::False) => Some(false),
-            _ => return None,
+            Err(LetterStop::Encoding(
+                allocation @ fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. },
+            )) => return Err(LetterStop::Encoding(allocation)),
+            _ => return Ok(None),
         },
         _ => None,
     };
@@ -642,8 +855,11 @@ fn read_letter(
     } else {
         match letters.captures(at, ctx) {
             Ok(CaptureReading::Fixed) => true,
-            _ => return None,
+            Err(LetterStop::Encoding(
+                allocation @ fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. },
+            )) => return Err(LetterStop::Encoding(allocation)),
+            _ => return Ok(None),
         }
     };
-    Some(TapeLetter::new(atoms, activation, captures))
+    Ok(Some(TapeLetter::new(atoms, activation, captures)))
 }

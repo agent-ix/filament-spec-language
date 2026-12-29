@@ -8,7 +8,9 @@ use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
-use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with_fallible, SampleFingerprintFailure};
+use crate::spine::clause::temporal::{
+    progress_refusal, sample_fingerprint_with_fallible, SampleFingerprintFailure,
+};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_base::transactions::JournalPushError;
@@ -359,16 +361,15 @@ impl ClauseProgress {
                 } else {
                     None
                 };
-                let identity = document_identity(&position.reference, None)
-                    .map_err(|_| mismatch())?;
+                let identity =
+                    document_identity(&position.reference, None).map_err(|_| mismatch())?;
                 let found = covered
                     .iter()
                     .position(|held| {
                         held.stamp == position.stamp
                             && held.stamp <= entry.watermark()
                             && held.fingerprint == fingerprint
-                            && (fingerprint.is_some()
-                                || held.identity == identity)
+                            && (fingerprint.is_some() || held.identity == identity)
                     })
                     .ok_or_else(mismatch)?;
                 covered.remove(found);
