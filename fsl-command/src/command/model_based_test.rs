@@ -34,6 +34,226 @@ pub(super) struct Request {
     pub(super) max_trace_length: Option<u64>,
     pub(super) max_value_bits: Option<u8>,
     pub(super) initial: Option<String>,
+    pub(super) guided: Option<GuidedRequest>,
+}
+
+/// Closed limits and draw source for one released guided suite member.
+pub(super) struct GuidedRequest {
+    pub(super) window_cases: std::num::NonZeroUsize,
+    pub(super) walk_horizon: usize,
+    pub(super) coverage: fsl_eval::simulation::model::BoundedCoverageLimits,
+    pub(super) draw_source: GuidedDrawSource,
+}
+
+/// The sampler source admitted by a guided request.
+pub(super) enum GuidedDrawSource {
+    /// Existing seeded FR-101 draw path.
+    Seeded,
+    /// Content-authenticated caller-supplied digest stream.
+    Recorded {
+        /// Ordered 32-byte entropy entries.
+        digests: Vec<[u8; 32]>,
+        /// SHA-256 digest over the canonical tape encoding.
+        tape_digest: [u8; 32],
+    },
+}
+
+const GUIDED_SAMPLER_REVISION: &str = "agent-ix:filament.simulation.sampler/v1";
+
+fn guided_refuse(cause: &'static str) -> RunCause {
+    refuse("guided", cause)
+}
+
+fn guided_uint(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> std::result::Result<u64, RunCause> {
+    scalar(object, field, Value::as_u64)
+}
+
+fn guided_usize(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+    positive: bool,
+) -> std::result::Result<usize, RunCause> {
+    let value = guided_uint(object, field)?;
+    if positive && value == 0 {
+        return Err(refuse(field, "invalid-value"));
+    }
+    usize::try_from(value).map_err(|_| refuse(field, "invalid-value"))
+}
+
+fn exact_members(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+    parent: &'static str,
+) -> std::result::Result<(), RunCause> {
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !allowed.iter().any(|allowed| key.as_str() == *allowed))
+    {
+        return Err(refuse(unknown, "unknown-member"));
+    }
+    if object.len() != allowed.len() {
+        return Err(guided_refuse(parent));
+    }
+    Ok(())
+}
+
+fn hex_digest(value: &Value, member: &'static str) -> std::result::Result<[u8; 32], RunCause> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| refuse(member, "invalid-value"))?;
+    if text.len() != 64
+        || !text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(refuse(member, "invalid-value"));
+    }
+    let mut digest = [0_u8; 32];
+    for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
+        let high = hex_nibble(pair[0]).ok_or_else(|| refuse(member, "invalid-value"))?;
+        let low = hex_nibble(pair[1]).ok_or_else(|| refuse(member, "invalid-value"))?;
+        digest[index] = (high << 4) | low;
+    }
+    Ok(digest)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
+fn canonical_tape_digest(seed: u64, entries: &[[u8; 32]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+
+    let mut digest = Sha256::new();
+    digest.update(b"agent-ix.fsl.guided-draw-tape/v1\0");
+    digest.update(seed.to_le_bytes());
+    let sampler = GUIDED_SAMPLER_REVISION.as_bytes();
+    digest.update(
+        u32::try_from(sampler.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    digest.update(sampler);
+    digest.update(
+        u64::try_from(entries.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    for entry in entries {
+        digest.update(entry);
+    }
+    digest.finalize().into()
+}
+
+#[implements("FR-1074-AC-5")]
+fn decode_guided(value: &Value, seed: u64) -> std::result::Result<GuidedRequest, RunCause> {
+    let Value::Object(object) = value else {
+        return Err(guided_refuse("invalid-value"));
+    };
+    exact_members(
+        object,
+        &["window_cases", "walk_horizon", "coverage", "draw_source"],
+        "guided",
+    )?;
+    let window = guided_usize(object, "window_cases", true)?;
+    let window_cases = std::num::NonZeroUsize::new(window)
+        .ok_or_else(|| refuse("window_cases", "invalid-value"))?;
+    let walk_horizon = guided_usize(object, "walk_horizon", true)?;
+    let coverage_value = object
+        .get("coverage")
+        .ok_or_else(|| refuse("coverage", "missing-member"))?;
+    let Value::Object(coverage) = coverage_value else {
+        return Err(refuse("coverage", "invalid-value"));
+    };
+    exact_members(
+        coverage,
+        &[
+            "horizon",
+            "max_path_steps",
+            "position_limit",
+            "max_contexts",
+            "max_transition_visits",
+            "max_suite_paths",
+            "max_suite_steps",
+            "max_report_bytes",
+        ],
+        "coverage",
+    )?;
+    let coverage_limits = fsl_eval::simulation::model::BoundedCoverageLimits {
+        horizon: guided_usize(coverage, "horizon", false)?,
+        max_path_steps: guided_usize(coverage, "max_path_steps", false)?,
+        position_limit: guided_uint(coverage, "position_limit")?,
+        max_contexts: guided_usize(coverage, "max_contexts", false)?,
+        max_transition_visits: guided_usize(coverage, "max_transition_visits", false)?,
+        max_suite_paths: guided_usize(coverage, "max_suite_paths", false)?,
+        max_suite_steps: guided_usize(coverage, "max_suite_steps", false)?,
+        max_report_bytes: guided_usize(coverage, "max_report_bytes", false)?,
+    };
+    let source_value = object
+        .get("draw_source")
+        .ok_or_else(|| refuse("draw_source", "missing-member"))?;
+    let Value::Object(source) = source_value else {
+        return Err(refuse("draw_source", "invalid-value"));
+    };
+    let kind = source
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| refuse("draw_source", "invalid-value"))?;
+    let revision = source
+        .get("sampler_revision")
+        .and_then(Value::as_str)
+        .ok_or_else(|| refuse("sampler_revision", "invalid-value"))?;
+    if revision != GUIDED_SAMPLER_REVISION {
+        return Err(refuse("sampler_revision", "stale-revision"));
+    }
+    let draw_source = match kind {
+        "seeded" => {
+            exact_members(source, &["kind", "sampler_revision"], "draw_source")?;
+            GuidedDrawSource::Seeded
+        }
+        "recorded" => {
+            exact_members(
+                source,
+                &["kind", "sampler_revision", "digests", "digest"],
+                "draw_source",
+            )?;
+            let digests_value = source
+                .get("digests")
+                .and_then(Value::as_array)
+                .ok_or_else(|| refuse("digests", "invalid-value"))?;
+            let digests = digests_value
+                .iter()
+                .map(|value| hex_digest(value, "digests"))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let tape_digest = hex_digest(
+                source
+                    .get("digest")
+                    .ok_or_else(|| refuse("digest", "missing-member"))?,
+                "digest",
+            )?;
+            if canonical_tape_digest(seed, &digests) != tape_digest {
+                return Err(refuse("digest", "invalid-digest"));
+            }
+            GuidedDrawSource::Recorded {
+                digests,
+                tape_digest,
+            }
+        }
+        _ => return Err(refuse("kind", "invalid-value")),
+    };
+    Ok(GuidedRequest {
+        window_cases,
+        walk_horizon,
+        coverage: coverage_limits,
+        draw_source,
+    })
 }
 
 /// A decode refusal or a kernel stop while reading a node identity.
@@ -110,7 +330,13 @@ pub(super) fn decode(
     if let Some(unknown) = members.keys().find(|key| {
         !matches!(
             key.as_str(),
-            "clause" | "seed" | "max_cases" | "max_trace_length" | "max_value_bits" | "initial"
+            "clause"
+                | "seed"
+                | "max_cases"
+                | "max_trace_length"
+                | "max_value_bits"
+                | "initial"
+                | "guided"
         )
     }) {
         return Err(DecodeError::Request(refuse(unknown, "unknown-member")));
@@ -168,6 +394,10 @@ pub(super) fn decode(
             .map(str::to_owned)
         })
         .transpose()?;
+    let guided = members
+        .get("guided")
+        .map(|value| decode_guided(value, seed))
+        .transpose()?;
     Ok(Request {
         clause,
         seed,
@@ -175,6 +405,7 @@ pub(super) fn decode(
         max_trace_length,
         max_value_bits,
         initial,
+        guided,
     })
 }
 
@@ -1199,7 +1430,7 @@ pub(super) fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use super::{result_record, undefined_cause_record, wire};
+    use super::{decode_guided, result_record, undefined_cause_record, wire, GuidedDrawSource};
     use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role, Undefined, Value, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
@@ -1214,6 +1445,79 @@ mod tests {
     use serde_json::json;
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
+
+    fn tape_hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn guided_request(draw_source: serde_json::Value) -> serde_json::Value {
+        json!({
+            "window_cases": 3,
+            "walk_horizon": 5,
+            "coverage": {
+                "horizon": 4,
+                "max_path_steps": 5,
+                "position_limit": 100,
+                "max_contexts": 100,
+                "max_transition_visits": 500,
+                "max_suite_paths": 20,
+                "max_suite_steps": 100,
+                "max_report_bytes": 4096
+            },
+            "draw_source": draw_source
+        })
+    }
+
+    #[trace("FR-1074-AC-5")]
+    #[test]
+    fn recorded_digest_tape_checks_its_canonical_binding_and_order() {
+        let seed = 91_u64;
+        let entries = vec![[0x5a; 32], [0x03; 32]];
+        let tape_digest = super::canonical_tape_digest(seed, &entries);
+        let guided = guided_request(json!({
+            "kind": "recorded",
+            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
+            "digests": [tape_hex(&entries[0]), tape_hex(&entries[1])],
+            "digest": tape_hex(&tape_digest)
+        }));
+        let request = decode_guided(&guided, seed).expect("canonical tape is admitted");
+        assert_eq!(request.window_cases.get(), 3);
+        assert_eq!(request.walk_horizon, 5);
+        match request.draw_source {
+            GuidedDrawSource::Recorded {
+                digests: actual,
+                tape_digest: actual_digest,
+            } => {
+                assert_eq!(actual, entries);
+                assert_eq!(actual_digest, tape_digest);
+            }
+            GuidedDrawSource::Seeded => panic!("recorded source remains recorded"),
+        }
+    }
+
+    #[trace("FR-1074-AC-5")]
+    #[test]
+    fn recorded_digest_tape_rejects_tampering_and_unknown_members() {
+        let seed = 91_u64;
+        let entries = vec![[0x5a; 32]];
+        let tape_digest = super::canonical_tape_digest(seed, &entries);
+        let mut source = json!({
+            "kind": "recorded",
+            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
+            "digests": [tape_hex(&entries[0])],
+            "digest": tape_hex(&tape_digest)
+        });
+        source["digest"] = json!(tape_hex(&[0; 32]));
+        let tampered = guided_request(source);
+        assert!(decode_guided(&tampered, seed).is_err());
+
+        let unknown = guided_request(json!({
+            "kind": "seeded",
+            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
+            "seed": 5
+        }));
+        assert!(decode_guided(&unknown, seed).is_err());
+    }
 
     fn fixture_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {
         let context = fsl_replay_base::test_support::FixtureContext::new();
