@@ -519,6 +519,7 @@ impl RefusalRecord {
     pub fn fields(mut self, fields: impl IntoIterator<Item = (&'static str, String)>) -> Self {
         self.fields = Some(
             fields
+                .into_iter()
                 .map(|(name, text)| (name.to_owned(), FieldValue::Text(text)))
                 .collect(),
         );
