@@ -2808,7 +2808,33 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
         let (actual, filtered) =
             invariant_observed(&world, workers, ModelCheckLimits::default(), true);
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-        assert_eq!(filtered, 3 * 9 - 4);
+        assert_eq!(
+            filtered,
+            3 * 9 - 4,
+            "expected solved alternatives for {:?}",
+            {
+                let root = TestRoot::new();
+                let mut ctx = root.exec();
+                let system = fsl_eval::simulation::model::ModelSystem::new(
+                    world.subject(&["x"]).simulation,
+                    &mut ctx,
+                )
+                .unwrap();
+                let ir = system
+                    .native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+                    .unwrap()
+                    .unwrap();
+                let operation = &ir.operations[0];
+                (
+                    operation.frame.clone(),
+                    operation.postconditions[0]
+                        .nodes
+                        .iter()
+                        .map(|n| n.expression.clone())
+                        .collect::<Vec<_>>(),
+                )
+            }
+        );
     }
 }
 
@@ -2959,6 +2985,7 @@ fn linked_invariant_executes_native_work_and_settles_checked_closure() {
 fn catalogue_native_admission_and_bounded_arithmetic() {
     use crate::state_space_catalogue::Case;
     for case in Case::catalogue() {
+        eprintln!("checking {}", case.name);
         let world =
             case.world_with("invariant Safe using v on M::Cell at current { self.f0 >= 0 }\n");
         let complete = case.initial.len() <= 2;
@@ -2994,6 +3021,68 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
                 format!("{expected:?}"),
                 "{} at {workers} workers",
                 case.name
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-5")]
+fn narrowing_requires_a_dominating_guard_on_the_same_pre_field() {
+    use fsl_eval::simulation::model::native_ir::{NativeIrExportError, NativeIrUnsupported};
+    let update = "self.f0 = pre(self.f0) + 1";
+    for (condition, admitted) in [
+        (format!("pre(self.f0) < 2 and {update}"), true),
+        (format!("{update} and pre(self.f0) < 2"), false),
+        (format!("pre(self.f1) < 2 and {update}"), false),
+        (format!("self.f0 < 2 and {update}"), false),
+        (format!("pre(self.f0) <= 2 and {update}"), false),
+        (format!("pre(self.f0) < 2 or {update}"), false),
+    ] {
+        let model = Model {
+            package: "test/native-guards",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: ["f0", "f1"]
+                .into_iter()
+                .map(|name| Field {
+                    name,
+                    range: Some((0, 2)),
+                })
+                .collect(),
+            operations: vec![Operation {
+                name: "step",
+                modifies: &["f0"],
+            }],
+        };
+        let cell: [Object<'_>; 1] = [("x", &[("f0", 0), ("f1", 1)])];
+        let world = World::new(
+            model,
+            &format!("post Step using v on M::Cell::step {{ {condition} }}\n"),
+            &[&cell],
+        );
+        let root = TestRoot::new();
+        let mut ctx = root.exec();
+        let system = fsl_eval::simulation::model::ModelSystem::new(
+            world.subject(&["x"]).simulation,
+            &mut ctx,
+        )
+        .unwrap();
+        let result = system.native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()));
+        if admitted {
+            assert!(matches!(result, Ok(Some(_))), "{condition}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(NativeIrExportError::Unsupported {
+                        kind: NativeIrUnsupported::Expression,
+                        ..
+                    })
+                ),
+                "{condition}"
             );
         }
     }

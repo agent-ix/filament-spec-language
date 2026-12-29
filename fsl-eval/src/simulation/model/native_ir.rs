@@ -13,6 +13,8 @@ use fsl_foundation::SourceCoordinates;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+mod checked_narrowing;
+
 /// One immutable object identity in the finite model universe.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct NativeObjectIdentity {
@@ -1453,6 +1455,7 @@ impl NativeClause {
             Ok(())
         })?;
         let mut nodes = Vec::with_capacity(checked_nodes.len());
+        let mut narrowings = Vec::new();
         for (index, node) in checked_nodes.into_iter().enumerate() {
             let Ok(index_u32) = u32::try_from(index) else {
                 return Err(NativeIrExportError::UnrepresentableLayout);
@@ -1491,7 +1494,14 @@ impl NativeClause {
                 &mut reference_value_index,
                 integer_ordinal,
             )?;
-            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
+            if let Err(error) =
+                validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
+            {
+                if !matches!(expression, NativeExpression::Coerce { .. }) {
+                    return Err(error);
+                }
+                narrowings.push(index);
+            }
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -1499,6 +1509,7 @@ impl NativeClause {
             });
         }
         let root = body.root().id().index();
+        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
         Ok(Self {
             name,
             identity: identity.clone(),
@@ -1557,6 +1568,7 @@ impl NativeClause {
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Self, NativeIrExportError<E>> {
         let mut nodes = Vec::with_capacity(projection.nodes.len());
+        let mut narrowings = Vec::new();
         for (index, projected) in projection.nodes.iter().enumerate() {
             meter().map_err(NativeIrExportError::Meter)?;
             let Ok(index_u32) = u32::try_from(index) else {
@@ -1599,7 +1611,14 @@ impl NativeClause {
                 &mut reference_value_index,
                 integer_ordinal,
             )?;
-            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
+            if let Err(error) =
+                validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
+            {
+                if !matches!(expression, NativeExpression::Coerce { .. }) {
+                    return Err(error);
+                }
+                narrowings.push(index);
+            }
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -1607,6 +1626,7 @@ impl NativeClause {
             });
         }
         let root = projection.root();
+        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
         let Ok(root_index) = u32::try_from(root) else {
             return Err(NativeIrExportError::UnrepresentableLayout);
         };
@@ -1736,7 +1756,11 @@ fn arithmetic_image<Child: Copy>(
         } => {
             let a = child(*left);
             let (lo, _) = endpoints(a)?;
-            let (min, max) = endpoints(child(*right))?;
+            let divisor = child(*right);
+            if !matches!(prior.get(divisor)?.expression, NativeExpression::Literal(_)) {
+                return None;
+            }
+            let (min, max) = endpoints(divisor)?;
             if min != max || min <= 0 || lo < 0 {
                 return None;
             }

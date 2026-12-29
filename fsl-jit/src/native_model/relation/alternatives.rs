@@ -26,8 +26,8 @@ pub(super) fn prepare(
     meter: &mut dyn NativeKernelPreparationMeter,
     retain: &mut impl FnMut(usize),
 ) -> Result<Box<[Term]>, CompileError> {
-    // Hoist only total scalar expressions on the live receiver. In particular
-    // a coercion or an unwrap in a disabled arm must never stop this walk.
+    // Hoist only total scalar expressions on the live receiver. Export has
+    // already proved every coercion contains its operand's entire domain.
     for node in &clause.nodes {
         meter
             .visit()
@@ -53,9 +53,7 @@ pub(super) fn prepare(
                     return Ok(Box::default());
                 }
             }
-            Expr::Unwrap(_) | Expr::Coerce { .. } | Expr::IeeeEqual(..) => {
-                return Ok(Box::default())
-            }
+            Expr::Unwrap(_) | Expr::IeeeEqual(..) => return Ok(Box::default()),
             _ => {}
         }
     }
