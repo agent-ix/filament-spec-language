@@ -37,31 +37,11 @@ pub(super) struct Request {
     pub(super) guided: Option<GuidedRequest>,
 }
 
-/// Closed limits and draw source for one released guided suite member.
+/// Closed limits for one guided suite member.
 pub(super) struct GuidedRequest {
     pub(super) window_cases: std::num::NonZeroUsize,
     pub(super) walk_horizon: usize,
     pub(super) coverage: fsl_eval::simulation::model::BoundedCoverageLimits,
-    pub(super) draw_source: GuidedDrawSource,
-}
-
-/// The sampler source admitted by a guided request.
-pub(super) enum GuidedDrawSource {
-    /// Existing seeded FR-101 draw path.
-    Seeded,
-    /// Content-authenticated caller-supplied digest stream.
-    Recorded {
-        /// Ordered 32-byte entropy entries.
-        digests: Vec<[u8; 32]>,
-        /// SHA-256 digest over the canonical tape encoding.
-        tape_digest: [u8; 32],
-    },
-}
-
-const GUIDED_SAMPLER_REVISION: &str = "agent-ix:filament.simulation.sampler/v1";
-
-fn guided_refuse(cause: &'static str) -> RunCause {
-    refuse("guided", cause)
 }
 
 fn guided_uint(
@@ -95,71 +75,19 @@ fn exact_members(
         return Err(refuse(unknown, "unknown-member"));
     }
     if object.len() != allowed.len() {
-        return Err(guided_refuse(parent));
+        return Err(refuse(parent, "invalid-value"));
     }
     Ok(())
 }
 
-fn hex_digest(value: &Value, member: &'static str) -> std::result::Result<[u8; 32], RunCause> {
-    let text = value
-        .as_str()
-        .ok_or_else(|| refuse(member, "invalid-value"))?;
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(refuse(member, "invalid-value"));
-    }
-    let mut digest = [0_u8; 32];
-    for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
-        let high = hex_nibble(pair[0]).ok_or_else(|| refuse(member, "invalid-value"))?;
-        let low = hex_nibble(pair[1]).ok_or_else(|| refuse(member, "invalid-value"))?;
-        digest[index] = (high << 4) | low;
-    }
-    Ok(digest)
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
-
-fn canonical_tape_digest(seed: u64, entries: &[[u8; 32]]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-
-    let mut digest = Sha256::new();
-    digest.update(b"agent-ix.fsl.guided-draw-tape/v1\0");
-    digest.update(seed.to_le_bytes());
-    let sampler = GUIDED_SAMPLER_REVISION.as_bytes();
-    digest.update(
-        u32::try_from(sampler.len())
-            .unwrap_or(u32::MAX)
-            .to_le_bytes(),
-    );
-    digest.update(sampler);
-    digest.update(
-        u64::try_from(entries.len())
-            .unwrap_or(u64::MAX)
-            .to_le_bytes(),
-    );
-    for entry in entries {
-        digest.update(entry);
-    }
-    digest.finalize().into()
-}
-
-#[implements("FR-1074-AC-5")]
-fn decode_guided(value: &Value, seed: u64) -> std::result::Result<GuidedRequest, RunCause> {
+#[implements("FR-1074-AC-6")]
+fn decode_guided(value: &Value) -> std::result::Result<GuidedRequest, RunCause> {
     let Value::Object(object) = value else {
-        return Err(guided_refuse("invalid-value"));
+        return Err(refuse("guided", "invalid-value"));
     };
     exact_members(
         object,
-        &["window_cases", "walk_horizon", "coverage", "draw_source"],
+        &["window_cases", "walk_horizon", "coverage"],
         "guided",
     )?;
     let window = guided_usize(object, "window_cases", true)?;
@@ -196,63 +124,10 @@ fn decode_guided(value: &Value, seed: u64) -> std::result::Result<GuidedRequest,
         max_suite_steps: guided_usize(coverage, "max_suite_steps", false)?,
         max_report_bytes: guided_usize(coverage, "max_report_bytes", false)?,
     };
-    let source_value = object
-        .get("draw_source")
-        .ok_or_else(|| refuse("draw_source", "missing-member"))?;
-    let Value::Object(source) = source_value else {
-        return Err(refuse("draw_source", "invalid-value"));
-    };
-    let kind = source
-        .get("kind")
-        .and_then(Value::as_str)
-        .ok_or_else(|| refuse("draw_source", "invalid-value"))?;
-    let revision = source
-        .get("sampler_revision")
-        .and_then(Value::as_str)
-        .ok_or_else(|| refuse("sampler_revision", "invalid-value"))?;
-    if revision != GUIDED_SAMPLER_REVISION {
-        return Err(refuse("sampler_revision", "stale-revision"));
-    }
-    let draw_source = match kind {
-        "seeded" => {
-            exact_members(source, &["kind", "sampler_revision"], "draw_source")?;
-            GuidedDrawSource::Seeded
-        }
-        "recorded" => {
-            exact_members(
-                source,
-                &["kind", "sampler_revision", "digests", "digest"],
-                "draw_source",
-            )?;
-            let digests_value = source
-                .get("digests")
-                .and_then(Value::as_array)
-                .ok_or_else(|| refuse("digests", "invalid-value"))?;
-            let digests = digests_value
-                .iter()
-                .map(|value| hex_digest(value, "digests"))
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let tape_digest = hex_digest(
-                source
-                    .get("digest")
-                    .ok_or_else(|| refuse("digest", "missing-member"))?,
-                "digest",
-            )?;
-            if canonical_tape_digest(seed, &digests) != tape_digest {
-                return Err(refuse("digest", "invalid-digest"));
-            }
-            GuidedDrawSource::Recorded {
-                digests,
-                tape_digest,
-            }
-        }
-        _ => return Err(refuse("kind", "invalid-value")),
-    };
     Ok(GuidedRequest {
         window_cases,
         walk_horizon,
         coverage: coverage_limits,
-        draw_source,
     })
 }
 
@@ -394,10 +269,7 @@ pub(super) fn decode(
             .map(str::to_owned)
         })
         .transpose()?;
-    let guided = members
-        .get("guided")
-        .map(|value| decode_guided(value, seed))
-        .transpose()?;
+    let guided = members.get("guided").map(decode_guided).transpose()?;
     Ok(Request {
         clause,
         seed,
@@ -1431,7 +1303,7 @@ pub(super) fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_guided, result_record, undefined_cause_record, wire, GuidedDrawSource};
+    use super::{decode_guided, result_record, undefined_cause_record, wire};
     use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role, Undefined, Value, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
@@ -1447,11 +1319,7 @@ mod tests {
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
 
-    fn tape_hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
-    fn guided_request(draw_source: serde_json::Value) -> serde_json::Value {
+    fn guided_request() -> serde_json::Value {
         json!({
             "window_cases": 3,
             "walk_horizon": 5,
@@ -1464,76 +1332,69 @@ mod tests {
                 "max_suite_paths": 20,
                 "max_suite_steps": 100,
                 "max_report_bytes": 4096
-            },
-            "draw_source": draw_source
+            }
         })
     }
 
-    #[trace("FR-1074-AC-5")]
+    #[trace("FR-1074-AC-6")]
     #[test]
-    fn recorded_digest_tape_checks_its_canonical_binding_and_order() {
-        let seed = 91_u64;
-        let entries = vec![[0x5a; 32], [0x03; 32]];
-        let tape_digest = super::canonical_tape_digest(seed, &entries);
-        let guided = guided_request(json!({
-            "kind": "recorded",
-            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
-            "digests": [tape_hex(&entries[0]), tape_hex(&entries[1])],
-            "digest": tape_hex(&tape_digest)
-        }));
-        let request = decode_guided(&guided, seed).expect("canonical tape is admitted");
+    fn guided_request_decodes_closed_limits_and_rejects_unknown_members() {
+        let guided = guided_request();
+        let request = decode_guided(&guided).expect("guided limits are admitted");
         assert_eq!(request.window_cases.get(), 3);
         assert_eq!(request.walk_horizon, 5);
-        match request.draw_source {
-            GuidedDrawSource::Recorded {
-                digests: actual,
-                tape_digest: actual_digest,
-            } => {
-                assert_eq!(actual, entries);
-                assert_eq!(actual_digest, tape_digest);
-            }
-            GuidedDrawSource::Seeded => panic!("recorded source remains recorded"),
-        }
+        let mut unknown = guided;
+        unknown["draw_source"] = json!({"kind": "recorded"});
+        assert!(decode_guided(&unknown).is_err());
     }
 
-    #[trace("FR-1074-AC-5")]
+    #[trace("FR-1074-AC-6")]
     #[test]
-    fn recorded_digest_tape_rejects_tampering_and_unknown_members() {
-        let seed = 91_u64;
-        let entries = vec![[0x5a; 32]];
-        let tape_digest = super::canonical_tape_digest(seed, &entries);
-        let mut source = json!({
-            "kind": "recorded",
-            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
-            "digests": [tape_hex(&entries[0])],
-            "digest": tape_hex(&tape_digest)
-        });
-        source["digest"] = json!(tape_hex(&[0; 32]));
-        let tampered = guided_request(source);
-        assert!(decode_guided(&tampered, seed).is_err());
-
-        let unknown = guided_request(json!({
-            "kind": "seeded",
-            "sampler_revision": "agent-ix:filament.simulation.sampler/v1",
-            "seed": 5
-        }));
-        assert!(decode_guided(&unknown, seed).is_err());
-    }
-
-    #[trace("FR-1074-AC-5")]
-    #[test]
-    fn unavailable_guided_result_has_no_coverage_credit() {
-        let result = wire::model_based_test_result::GuidedSuiteResult::sampler_hook_unavailable();
+    fn guided_result_has_exact_bounded_shape() {
+        let result = wire::model_based_test_result::GuidedSuiteResult {
+            status: wire::model_based_test_result::GuidedSuiteStatus::Bounded,
+            cause: None,
+            selected_ordinals: vec!["0".to_owned()],
+            coverage: wire::model_based_test_result::GuidedCoverageResult {
+                horizon: 4,
+                feasible_edges: "8".to_owned(),
+                observed_edges: "2".to_owned(),
+                feasible_pairs: "4".to_owned(),
+                observed_pairs: "1".to_owned(),
+            },
+        };
         let encoded = serde_json::to_value(result).expect("guided refusal serializes");
         assert_eq!(
             encoded,
             json!({
-                "status": "refused",
-                "cause": "sampler-hook-unavailable"
+                "status": "bounded",
+                "cause": null,
+                "selected_ordinals": ["0"],
+                "coverage": {
+                    "horizon": 4,
+                    "feasible_edges": "8",
+                    "observed_edges": "2",
+                    "feasible_pairs": "4",
+                    "observed_pairs": "1"
+                }
             })
         );
-        assert!(encoded.get("coverage").is_none());
-        assert!(encoded.get("selected").is_none());
+        assert!(
+            serde_json::from_value::<wire::model_based_test_result::GuidedSuiteResult>(json!({
+                "status": "bounded",
+                "cause": null,
+                "selected_ordinals": [],
+                "coverage": {
+                    "horizon": 4,
+                    "feasible_edges": "0",
+                    "observed_edges": "0",
+                    "feasible_pairs": "0",
+                    "observed_pairs": "0",
+                    "extra": true
+                }
+            }))
+            .is_err()
+        );
     }
 
     fn fixture_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInput {

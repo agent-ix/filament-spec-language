@@ -1109,48 +1109,73 @@ pub struct ModelBasedTestResultRecord {
         deserialize_with = "operations_member::deserialize"
     )]
     pub coverage: Option<Option<ModelBasedCoverage>>,
-    /// Interim typed disposition for a requested guided suite when its shared
-    /// sampler source is not available in this build.
+    /// Result of the optional guided seeded suite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guided: Option<GuidedSuiteResult>,
 }
 
-/// Typed status of an optional guided suite request.
+/// Typed disposition of a guided suite run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GuidedSuiteStatus {
-    /// The request was valid but no shared sampler source was available.
-    Refused,
+    /// The finite closure and suite completed within their declared bounds.
+    Bounded,
+    /// A declared finite bound prevented completion.
+    Incomplete,
+    /// Cancellation or native expansion failure stopped execution.
+    Stopped,
 }
 
-/// A guided result with no credited cases or coverage.
+/// Exact public result of the guided suite request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuidedSuiteResult {
     /// The typed execution disposition.
     pub status: GuidedSuiteStatus,
-    /// Stable machine-readable cause.
-    pub cause: GuidedSuiteCause,
+    /// Stable machine-readable cause, null when the finite run completed.
+    pub cause: Option<GuidedSuiteCause>,
+    /// Zero-based ordinals selected by the guided route.
+    pub selected_ordinals: Vec<String>,
+    /// Bounded feasibility and observed-coverage counts.
+    pub coverage: GuidedCoverageResult,
 }
 
-/// Stable causes for an interim guided-suite refusal.
+/// Exact bounded coverage summary emitted by a guided suite.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedCoverageResult {
+    /// Maximum transitions in the finite denominator.
+    pub horizon: usize,
+    /// Number of feasible concrete edges.
+    pub feasible_edges: String,
+    /// Number of observed concrete edges.
+    pub observed_edges: String,
+    /// Number of feasible consecutive edge pairs.
+    pub feasible_pairs: String,
+    /// Number of observed consecutive edge pairs.
+    pub observed_pairs: String,
+}
+
+/// Stable causes for guided-suite incompletion or stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GuidedSuiteCause {
-    /// The one shared sampler hook is not yet available to this product route.
-    SamplerHookUnavailable,
-}
-
-impl GuidedSuiteResult {
-    /// Return the explicit no-credit disposition while the shared sampler hook
-    /// is unavailable.
-    #[implements("FR-1074-AC-5")]
-    pub fn sampler_hook_unavailable() -> Self {
-        Self {
-            status: GuidedSuiteStatus::Refused,
-            cause: GuidedSuiteCause::SamplerHookUnavailable,
-        }
-    }
+    /// Bounded closure stopped at its context limit.
+    ClosureContextLimit,
+    /// Bounded closure stopped at its transition limit.
+    ClosureTransitionLimit,
+    /// Bounded report reached its byte limit.
+    ReportByteLimit,
+    /// The requested suite exceeded its path limit.
+    SuitePathLimit,
+    /// The requested suite exceeded its step limit.
+    SuiteStepLimit,
+    /// A walk reached its finite horizon.
+    WalkBound,
+    /// The run was cancelled.
+    Cancelled,
+    /// Native expansion failed.
+    NativeExpansionFailure,
 }
 
 impl Serialize for ModelBasedTestResultRecord {

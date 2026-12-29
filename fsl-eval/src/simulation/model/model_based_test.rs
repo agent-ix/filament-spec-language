@@ -67,12 +67,13 @@ use super::{
     ModelEnabledAt, ModelFinding, ModelOperation, ModelOperationCase, ModelOperationCoverageEntry,
     ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
-    ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest, ModelStoppedBy,
-    ModelSystem, ModelTrace,
+    ModelRunView, ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest,
+    ModelStoppedBy, ModelSystem, ModelTrace,
 };
 use super::{
     AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
 };
+use super::{BoundedCoverageError, GuidedModelSuite, GuidedSuiteRequest};
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
 use crate::value::{expression_locus, CheckedPackageEvaluation};
@@ -908,7 +909,65 @@ fn run_model_based_test_with_model(
     include_contract_evidence: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    let mut record = match &package {
+    run_model_based_test_with_model_and_guided(
+        package,
+        request,
+        model,
+        admission,
+        proposals,
+        include_contract_evidence,
+        None,
+        ctx,
+    )
+    .map(|(record, _)| record)
+}
+
+/// Run the ordinary model-based entry and, when requested, its guided suite on
+/// the same admitted native model system.
+#[implements("FR-1074-AC-6")]
+pub fn run_model_based_test_with_guided(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    admission: &dyn RootAdmission,
+    guided: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<
+    (
+        ModelBasedTestRecord,
+        Option<Result<GuidedModelSuite, BoundedCoverageError>>,
+    ),
+    ModelBasedTestError,
+> {
+    run_model_based_test_with_model_and_guided(
+        package,
+        request,
+        None,
+        admission,
+        None,
+        evidence_mode.is_checked(),
+        Some(&guided),
+        ctx,
+    )
+}
+
+fn run_model_based_test_with_model_and_guided(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    model: Option<&str>,
+    admission: &dyn RootAdmission,
+    proposals: Option<&std::sync::Arc<ProposalRun>>,
+    include_contract_evidence: bool,
+    guided: Option<&GuidedSuiteRequest<'_>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<
+    (
+        ModelBasedTestRecord,
+        Option<Result<GuidedModelSuite, BoundedCoverageError>>,
+    ),
+    ModelBasedTestError,
+> {
+    let (mut record, guided_result) = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
             run_selected_clause(
@@ -919,17 +978,21 @@ fn run_model_based_test_with_model(
                 admission,
                 proposals,
                 include_contract_evidence,
+                guided,
                 ctx,
             )?
         }
-        ModelBasedTestInput::Package(input) => run_selected_package_clause(
-            input,
-            request,
-            model,
-            admission,
-            include_contract_evidence,
-            ctx,
-        )?,
+        ModelBasedTestInput::Package(input) => {
+            run_selected_package_clause(
+                input,
+                request,
+                model,
+                admission,
+                include_contract_evidence,
+                guided,
+                ctx,
+            )?
+        }
     };
     record.clause_node.clone_from(&request.clause);
     let clause_node = record.clause_node.clone();
@@ -950,7 +1013,7 @@ fn run_model_based_test_with_model(
             .map_err(subject_error)?
             .map(|(anchor, _)| anchor);
     }
-    Ok(record)
+    Ok((record, guided_result))
 }
 
 fn request_identity<'r>(
@@ -981,8 +1044,15 @@ fn run_selected_package_clause(
     model: Option<&str>,
     admission: &dyn RootAdmission,
     include_contract_evidence: bool,
+    guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+) -> Result<
+    (
+        ModelBasedTestRecord,
+        Option<Result<GuidedModelSuite, BoundedCoverageError>>,
+    ),
+    ModelBasedTestError,
+> {
     let selected = preparation::select(package, request, ctx.bounds(), ctx.builder())?;
     let prepared =
         package.prepared_model_based_target(request, &selected, ctx.bounds(), ctx.builder())?;
@@ -1010,7 +1080,8 @@ fn run_selected_package_clause(
             admission,
             ctx,
         )
-        .map_err(entry_error);
+        .map_err(entry_error)
+        .map(|record| (record, None));
     }
     let frame = match selected {
         preparation::Selection::State { frame, .. } => frame,
@@ -1025,6 +1096,7 @@ fn run_selected_package_clause(
         admission,
         None,
         include_contract_evidence,
+        guided,
         ctx,
     )
 }
@@ -1038,8 +1110,15 @@ fn run_selected_clause(
     admission: &dyn RootAdmission,
     proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
+    guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+) -> Result<
+    (
+        ModelBasedTestRecord,
+        Option<Result<GuidedModelSuite, BoundedCoverageError>>,
+    ),
+    ModelBasedTestError,
+> {
     let identity = request_identity(request).map_err(request_error)?;
     let declaring_packages =
         std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
@@ -1110,7 +1189,8 @@ fn run_selected_clause(
             admission,
             ctx,
         )
-        .map_err(entry_error);
+        .map_err(entry_error)
+        .map(|record| (record, None));
     }
 
     run_model_subject(
@@ -1127,6 +1207,7 @@ fn run_selected_clause(
         admission,
         proposals,
         include_contract_evidence,
+        guided,
         ctx,
     )
 }
@@ -1144,8 +1225,15 @@ fn run_model_subject(
     admission: &dyn RootAdmission,
     proposals: Option<&std::sync::Arc<ProposalRun>>,
     include_contract_evidence: bool,
+    guided: Option<&GuidedSuiteRequest<'_>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+) -> Result<
+    (
+        ModelBasedTestRecord,
+        Option<Result<GuidedModelSuite, BoundedCoverageError>>,
+    ),
+    ModelBasedTestError,
+> {
     let max_trace_length = request
         .max_trace_length
         .map(|length| length.min(request.max_steps));
@@ -1220,18 +1308,49 @@ fn run_model_subject(
     if let Some((name, cause)) = caseless {
         let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
             .map_err(|_| request_error(refuse("max_trace_length", "invalid-value")))?;
-        return Ok(caseless_record(
-            ModelBasedRunLimits::for_run(&system, ctx, request.position_limit, request.exploration),
-            name,
-            &request.profile,
-            request.seed,
-            request.max_cases,
-            max_trace_length,
-            request.max_value_bits,
-            ModelBasedTestEvidence::Unsupported,
-            cause,
+        return Ok((
+            caseless_record(
+                ModelBasedRunLimits::for_run(
+                    &system,
+                    ctx,
+                    request.position_limit,
+                    request.exploration,
+                ),
+                name,
+                &request.profile,
+                request.seed,
+                request.max_cases,
+                max_trace_length,
+                request.max_value_bits,
+                ModelBasedTestEvidence::Unsupported,
+                cause,
+            ),
+            None,
         ));
     }
+    let guided_result = guided.map(|guided| {
+        let candidate_cases =
+            usize::try_from(request.max_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
+        run_guided_model_suite(
+            &system,
+            GuidedSuiteRequest {
+                sampler: &request.profile,
+                seed: request.seed,
+                candidate_cases,
+                window_cases: guided.window_cases,
+                walk_horizon: guided.walk_horizon,
+                coverage: guided.coverage,
+                proposals: guided.proposals,
+            },
+            ctx,
+        )
+    });
+    let guided_models = guided_result.as_ref().and_then(|suite| {
+        suite
+            .as_ref()
+            .ok()
+            .map(|suite| suite.selected_models.clone())
+    });
     let result = run_model_based_test_with_system_and_admission(
         &system,
         identity,
@@ -1246,10 +1365,49 @@ fn run_model_subject(
         admission,
         step_cut,
         include_contract_evidence,
+        guided_models,
         ctx,
     )
     .map_err(entry_error)?;
-    Ok(result)
+    Ok((result, guided_result))
+}
+
+/// Settle a selected generated walk through the ordinary effects path without
+/// running the separate trace-replay checker.
+#[implements("FR-1074-AC-4")]
+pub(super) fn finish_selected_model_sample(
+    system: &ModelSystem<'_>,
+    view: ModelRunView<'_, '_>,
+    trace: Trace<ModelTransition, ModelFinding>,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelTrace, ModelSampleError> {
+    let effects = super::effects_of_with_omitted_clause(
+        system,
+        &trace,
+        omitted_clause.as_ref(),
+        view.initial_override.as_ref(),
+        ctx,
+    )?;
+    let boundary_partitions = system
+        .boundary_partitions(ctx)
+        .map_err(NotSimulated::from)?;
+    let initial_context = super::TraceInitial {
+        root: view.initial_override.clone().map(std::sync::Arc::new),
+        draw: trace
+            .provenance
+            .as_ref()
+            .filter(|_| view.initial_override.is_some())
+            .map(|p| (p.sampler.clone(), p.seed, p.trace)),
+        max_states: None,
+    };
+    Ok(ModelTrace {
+        initial_context,
+        trace,
+        effects,
+        attempted: None,
+        boundary_partitions,
+    })
 }
 
 /// Whether `clause` is a `postcondition` of an operation with an FSpec
@@ -1601,6 +1759,38 @@ pub fn run_model_based_state_invariant_with_value_bits(
     reachability_limits: ExplorationLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
+    run_model_based_state_invariant_with_selected(
+        system,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        position_limit,
+        reachability_limits,
+        None,
+        ctx,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the model-based request also carries its optional guided selection"
+)]
+fn run_model_based_state_invariant_with_selected(
+    system: &ModelSystem<'_>,
+    clause: &str,
+    sampler: &DefinitionRef,
+    seed: u64,
+    max_cases: u64,
+    max_trace_length: usize,
+    max_value_bits: Option<u64>,
+    position_limit: u64,
+    reachability_limits: ExplorationLimits,
+    selected: Option<Vec<ModelTrace>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     validate_limits(max_cases, max_trace_length)?;
     let _value_bits = install_value_bits(system, max_value_bits, &[], true, ctx)?;
     let valid_invariant = system
@@ -1629,6 +1819,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
         None,
         None,
         None,
+        selected,
         &RunStops::default(),
         &detail,
         |trace, _, ctx| invariant_result(system, trace, clause, &detail, ctx),
@@ -1698,6 +1889,7 @@ pub fn run_model_based_test_with_value_bits(
         &NativeAdmission,
         None,
         true,
+        None,
         ctx,
     )
 }
@@ -1720,6 +1912,7 @@ fn run_model_based_test_with_system_and_admission(
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
     include_contract_evidence: bool,
+    guided_models: Option<Vec<ModelTrace>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let outcome = dispatch_model_based_test(
@@ -1735,6 +1928,7 @@ fn run_model_based_test_with_system_and_admission(
         admission,
         step_cut,
         include_contract_evidence,
+        guided_models,
         ctx,
     );
     if outcome.is_err() {
@@ -1959,6 +2153,7 @@ fn dispatch_model_based_test(
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
     include_contract_evidence: bool,
+    guided_models: Option<Vec<ModelTrace>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     if let Some(checked) = system
@@ -1969,7 +2164,7 @@ fn dispatch_model_based_test(
     {
         validate_limits(max_cases, max_trace_length)?;
         if checked.invariant {
-            return run_model_based_state_invariant_with_value_bits(
+            return run_model_based_state_invariant_with_selected(
                 system,
                 &checked.name,
                 sampler,
@@ -1979,6 +2174,7 @@ fn dispatch_model_based_test(
                 max_value_bits,
                 position_limit,
                 reachability_limits,
+                guided_models,
                 ctx,
             );
         }
@@ -2002,6 +2198,7 @@ fn dispatch_model_based_test(
             reachability_limits,
             admission,
             include_contract_evidence,
+            guided_models,
             ctx,
         );
     }
@@ -2033,6 +2230,7 @@ fn dispatch_model_based_test(
             position_limit,
             reachability_limits,
             step_cut,
+            guided_models,
             ctx,
         );
     }
@@ -3036,6 +3234,7 @@ fn run_model_based_temporal_clause(
     position_limit: u64,
     reachability_limits: ExplorationLimits,
     step_cut: Option<u64>,
+    selected: Option<Vec<ModelTrace>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     system.reset_value_bound_cuts();
@@ -3053,6 +3252,7 @@ fn run_model_based_temporal_clause(
         None,
         None,
         step_cut,
+        selected,
         &RunStops::default(),
         &detail,
         |trace, truncated, ctx| temporal_result(system, clause, trace, truncated, &detail, ctx),
@@ -3076,6 +3276,7 @@ fn run_model_based_contract_clause(
     reachability_limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     include_contract_evidence: bool,
+    selected: Option<Vec<ModelTrace>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     let identity = clause.identity.clone();
@@ -3143,6 +3344,7 @@ fn run_model_based_contract_clause(
         Some(identity.clone()),
         Some(partitions),
         None,
+        selected,
         &stops,
         &detail,
         |trace, _, ctx| {
@@ -3186,6 +3388,7 @@ fn run_model_based_with_oracle<F>(
     omitted_clause: Option<NodeKey>,
     partition_cases: Option<Vec<PartitionRunCase>>,
     step_cut: Option<u64>,
+    selected_traces: Option<Vec<ModelTrace>>,
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
     mut oracle: F,
@@ -3345,6 +3548,8 @@ where
         }
 
         let first_sampled_case = case_index;
+        let guided_candidates = selected_traces.is_some();
+        let mut selected_traces = selected_traces.map(std::collections::VecDeque::from);
         let mut proposals = proposals::ProposalCursor::new(
             system,
             sampler,
@@ -3354,20 +3559,36 @@ where
             omitted_clause.as_ref(),
         );
         while case_index < max_cases && counterexample.is_none() {
-            let current_case = case_index;
-            let proposal = proposals.next(current_case, max_cases, ctx);
+            let selected_trace = match selected_traces.as_mut() {
+                Some(selected) => selected.pop_front(),
+                None => None,
+            };
+            if guided_candidates && selected_trace.is_none() {
+                break;
+            }
+            let current_case = selected_trace
+                .as_ref()
+                .and_then(|trace| trace.trace.provenance.as_ref())
+                .map_or(case_index, |provenance| provenance.trace);
+            let proposal =
+                (!guided_candidates).then(|| proposals.next(current_case, max_cases, ctx));
             case_index = case_index.saturating_add(1);
             counts.generated = counts.generated.saturating_add(1);
-            let mut trace = sample_model_with_omitted_clause(
-                system,
-                position_limit,
-                sampler,
-                (seed, current_case),
-                max_trace_length,
-                omitted_clause.clone(),
-                ctx,
-            )?;
-            proposals.confirm(proposal, &trace.trace);
+            let mut trace = match selected_trace {
+                Some(trace) => trace,
+                None => sample_model_with_omitted_clause(
+                    system,
+                    position_limit,
+                    sampler,
+                    (seed, current_case),
+                    max_trace_length,
+                    omitted_clause.clone(),
+                    ctx,
+                )?,
+            };
+            if let Some(proposal) = proposal {
+                proposals.confirm(proposal, &trace.trace);
+            }
             trace.initial_context.max_states = Some(reachability_limits.max_states);
             if let Some(sample) = &trace.trace.provenance {
                 provenance.push(ModelBasedCaseProvenance {

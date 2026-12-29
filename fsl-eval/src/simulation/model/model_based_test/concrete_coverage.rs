@@ -17,8 +17,8 @@ use super::super::{
 use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
 
-mod guided;
 mod catalog;
+mod guided;
 pub use guided::{
     run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
@@ -124,6 +124,8 @@ pub struct BoundedCoverageReport {
     pub observed_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     /// Consecutive pairs authenticated by replaying submitted paths.
     pub observed_pairs: BTreeSet<ConcreteModelPair>,
+    /// Exact outgoing successor rows in closure insertion and sampler order.
+    outgoing: OutgoingRows,
 }
 
 impl BoundedCoverageReport {
@@ -175,6 +177,46 @@ pub enum BoundedCoverageError {
 struct CoverageSet {
     edges: BTreeSet<Arc<ConcreteModelEdge>>,
     pairs: BTreeSet<ConcreteModelPair>,
+    outgoing: OutgoingRows,
+}
+
+#[derive(Default)]
+struct OutgoingRows {
+    states: Vec<StateKey>,
+    edges: Vec<Arc<ConcreteModelEdge>>,
+    offsets: Vec<usize>,
+    indices: std::collections::BTreeMap<StateKey, usize>,
+}
+
+impl OutgoingRows {
+    fn begin(&mut self, state: &StateKey) -> bool {
+        if self.indices.contains_key(state) {
+            return false;
+        }
+        let index = self.states.len();
+        self.indices.insert(state.clone(), index);
+        self.states.push(state.clone());
+        self.offsets.push(self.edges.len());
+        true
+    }
+
+    fn finish(&mut self) {
+        self.offsets.push(self.edges.len());
+    }
+
+    fn choices(&self, state: &StateKey) -> Option<&[Arc<ConcreteModelEdge>]> {
+        let index = *self.indices.get(state)?;
+        if self.states.get(index)? != state {
+            return None;
+        }
+        let start = *self.offsets.get(index)?;
+        let end = *self.offsets.get(index + 1)?;
+        self.edges.get(start..end)
+    }
+
+    fn append(&mut self, edge: Arc<ConcreteModelEdge>) {
+        self.edges.push(edge);
+    }
 }
 
 impl CoverageSet {
@@ -321,6 +363,7 @@ fn assess_with_remaining(
             feasible_pairs: feasible.pairs,
             observed_edges: observed.edges,
             observed_pairs: observed.pairs,
+            outgoing: feasible.outgoing,
         },
         remaining,
     ))
@@ -370,6 +413,7 @@ fn close(
     // the native state. A shared state key alone cannot merge two paths.
     while let Some(current) = pending.pop_front() {
         cancelled(ctx)?;
+        let new_row = feasible.outgoing.begin(&current.key);
         let successors = match order::expand(&view, &current.state, identity_limits(), ctx)
             .map_err(BoundedCoverageStop::Ordering)?
         {
@@ -401,6 +445,9 @@ fn close(
             let edge = feasible
                 .record(edge, current.incoming.as_ref(), bytes)
                 .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
+            if new_row {
+                feasible.outgoing.append(edge.clone());
+            }
             if current.remaining > 1 {
                 if contexts == limits.max_contexts {
                     return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
@@ -414,6 +461,9 @@ fn close(
                 });
             }
             previous = Some(edge);
+        }
+        if new_row {
+            feasible.outgoing.finish();
         }
     }
     cancelled(ctx)
