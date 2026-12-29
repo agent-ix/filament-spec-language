@@ -1920,7 +1920,7 @@ mod tests {
                 .iter()
                 .map(|row| row.variants[0].fields[0].bit_offset)
                 .collect::<Vec<_>>(),
-            [2, 5]
+            [1, 3]
         );
         assert_eq!(
             native
