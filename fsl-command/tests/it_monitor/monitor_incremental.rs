@@ -7562,14 +7562,14 @@ fn qsl_2750_assert_status(
     }
     let expected = if status.is_settled() {
         let settlement_step = settlement.expect("settled status has settlement").step;
-        frozen.get_or_insert((batch, settlement_step))
+        &frozen.get_or_insert((batch, settlement_step)).0
     } else {
         assert!(frozen.is_none(), "a settled clause never becomes pending");
-        &(batch, 0)
+        &batch
     };
     assert_eq!(
         &qsl_2750_report_fields(record.report()),
-        &expected.0,
+        expected,
         "pending reports equal B(k); settled reports retain every member of B(s)"
     );
 }
