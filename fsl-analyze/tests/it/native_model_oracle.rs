@@ -1264,6 +1264,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     );
     assert_eq!(candidates[0].ordinal.0, 0);
     assert_eq!(candidates[1].ordinal.0, 1);
+    drop(session);
     assert!(range.is_complete());
 }
 
