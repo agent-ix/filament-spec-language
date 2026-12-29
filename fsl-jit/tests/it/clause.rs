@@ -1708,6 +1708,11 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
          expected: &fsl_eval::value::ClauseEvaluation| {
             assert_eq!(actual.completed_boolean(), expected.completed_boolean());
             assert!(actual.completed_boolean().is_some(), "both calls complete");
+            match (actual.receiver_path(), expected.receiver_path()) {
+                (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+                (None, None) => {}
+                _ => panic!("JIT and interpreter receiver paths differ"),
+            }
             assert_eq!(actual.reads().len(), expected.reads().len());
             for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
                 assert_eq!(actual.location, expected.location);
@@ -1789,6 +1794,7 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}"
+        "QSL-5064 clause report: prepare={preparation:?}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        prepared.unsupported()
     );
 }
