@@ -376,6 +376,7 @@ fn backward_induction_with_policy_limit(
 /// its chosen exit. A component without an exit is a terminal time-lock.
 type ComponentPolicy = (Vec<Q>, Vec<Option<usize>>);
 
+#[implements("FR-741-AC-18")]
 fn collapse_zero_time_components(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -385,11 +386,7 @@ fn collapse_zero_time_components(
     dense: Dense,
     item: &ItemExec<'_>,
 ) -> Result<Option<ComponentPolicy>, FhError> {
-    let graph = Graph::with_terminals(product, terminal, item).map_err(|error| match error {
-        UnboundedError::InvalidState => FhError::InvalidState,
-        UnboundedError::MissingAction => FhError::MissingAction,
-        _ => FhError::InvalidProbability,
-    })?;
+    let graph = Graph::with_terminals(product, terminal, item).map_err(policy_failure)?;
     let zero_choices = graph
         .choices
         .iter()
@@ -497,12 +494,7 @@ fn collapse_zero_time_components(
         // the zero-time end components collected. Every policy is then proper,
         // so its linear system is regular and `UnboundedError::Singular`
         // cannot arise.
-        let graph =
-            Graph::with_terminals(product, terminal, item).map_err(|error| match error {
-                UnboundedError::InvalidState => FhError::InvalidState,
-                UnboundedError::MissingAction => FhError::MissingAction,
-                _ => FhError::InvalidProbability,
-            })?;
+        let graph = Graph::with_terminals(product, terminal, item).map_err(policy_failure)?;
         let policy = graph
             .choices
             .iter()
@@ -2252,6 +2244,101 @@ mod tests {
     use super::*;
     use filament_exact::Cancel;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-741-AC-18", "FR-203-AC-41")]
+    fn stationary_graph_mass_preserves_first_stop_in_ordered_fallback() {
+        use super::super::ItemBounds;
+        use fsl_foundation::stop_record::StopCause;
+
+        let kit = Kit::new();
+        let mut product = kit.product();
+        product.decided = vec![
+            (ProbStateId(1), MonitorVerdict::Accept),
+            (ProbStateId(2), MonitorVerdict::Reject),
+        ];
+        product.edges = [(1, 9_999_999), (2, 1), (1, 9_999_999), (2, 1)]
+            .into_iter()
+            .map(|(target, weight)| {
+                kit.edge(
+                    0,
+                    ProductAction::TerminalStutter,
+                    target,
+                    kit.rational(weight, 20_000_000),
+                    kit.rational(0, 1),
+                )
+            })
+            .collect();
+        let cancel = Cancel::new();
+        let mut limits = ExactProbLimits::default();
+        let bounds = ItemBounds::new(&limits, &cancel);
+        let owner = bounds.exec();
+        // Both terminal values and the initial zero fit. Deny the first
+        // mass addition while the previous prefix is still live.
+        let terminals = [
+            None,
+            Some(owner.one().unwrap()),
+            Some(owner.zero().unwrap()),
+        ];
+        let mass = owner.zero().unwrap();
+        let cap = owner.storage().live();
+        drop(mass);
+        drop(terminals);
+        assert_eq!(owner.storage().live(), 0);
+
+        limits.document.storage_bytes = cap;
+        let tight = ItemBounds::new(&limits, &cancel);
+        let item = tight.exec();
+        let terminals = [None, Some(item.one().unwrap()), Some(item.zero().unwrap())];
+        let mass = item.zero().expect("graph mass starts within cap");
+        let Err(Fail::Stopped(expected)) = item.add(&mass, &product.edges[0].probability) else {
+            panic!("first mass addition must be denied")
+        };
+        assert_eq!(expected.cause, StopCause::StorageLimit);
+        assert_eq!(expected.bound, Some(cap));
+        drop(mass);
+        let Err(UnboundedError::Stopped(graph)) =
+            Graph::with_terminals(&product, &terminals, &item)
+        else {
+            panic!("graph construction must reach the mass stop")
+        };
+        assert_eq!(graph.0, expected);
+        drop(terminals);
+        let threshold = Bound::AtLeast(kit.bound_value(1, 2));
+        let Err(FhError::Stopped(ordered)) =
+            decide_bounded_event_observing_sparse_work(&product, &threshold, &limits, &item, None)
+        else {
+            panic!("ordered fallback lost the graph stop")
+        };
+        assert_eq!(ordered.0, expected);
+        assert_eq!(item.storage().live(), 0);
+        let Err(FhError::Stopped(compact)) =
+            stationary_accounting(&product.edges, Some(ProbStateId(2)), 1, &item)
+        else {
+            panic!("compact accounting lost the graph stop")
+        };
+        assert_eq!(compact.0, expected);
+        assert_eq!(item.storage().live(), 0);
+
+        // Interrupt after terminal initialization, immediately before
+        // entering the graph, bypassing the earlier command-entry poll.
+        let terminals = [None, Some(item.one().unwrap()), Some(item.zero().unwrap())];
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let Err(FhError::Stopped(interrupted)) = collapse_zero_time_components(
+            &product,
+            &terminals,
+            FhObjective::Min,
+            limits.max_rational_bits,
+            limits.max_policy_iterations,
+            Dense::new(&limits),
+            &item,
+        ) else {
+            panic!("component collapse lost cancellation")
+        };
+        assert_eq!(interrupted.0.cause, StopCause::Cancelled);
+        drop(terminals);
+        assert_eq!(item.storage().live(), 0);
+    }
 
     #[test]
     #[trace("FR-203-AC-13")]
