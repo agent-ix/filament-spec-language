@@ -894,7 +894,7 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
                 .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
             println!(
-                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} liveness_automaton_key_occurrences={} liveness_distinct_automaton_keys={} liveness_automaton_keys_shared_between_bindings={} liveness_automaton_cache_cumulative_capacity_slots={} liveness_automaton_cache_key_bytes={} liveness_product_ref_capacity_slots={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} liveness_automaton_key_occurrences={} liveness_distinct_automaton_keys={} liveness_automaton_keys_shared_between_bindings={} liveness_distinct_model_graph_keys={} liveness_model_graph_keys_shared_between_bindings={} liveness_automaton_cache_cumulative_capacity_slots={} liveness_automaton_cache_key_bytes={} liveness_product_ref_capacity_slots={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
                 per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.safety_atom_evaluations,
                 counts.liveness_atom_evaluations,
@@ -905,6 +905,8 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
                 counts.liveness_automaton_key_occurrences,
                 counts.liveness_distinct_automaton_keys,
                 counts.liveness_automaton_keys_shared_between_bindings,
+                counts.liveness_distinct_model_graph_keys,
+                counts.liveness_model_graph_keys_shared_between_bindings,
                 counts.liveness_automaton_cache_cumulative_capacity_slots,
                 counts.liveness_automaton_cache_key_bytes,
                 counts.liveness_product_ref_capacity_slots,

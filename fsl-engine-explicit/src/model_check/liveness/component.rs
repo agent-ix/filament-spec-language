@@ -62,6 +62,16 @@ impl<S: LiveSubject> Run<'_, S> {
         }
         let mut refs = Vec::with_capacity(explored.len());
         for (run, instance) in explored.iter().zip(&instances) {
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.request.probe {
+                let model_keys: BTreeSet<Vec<u8>> = run
+                    .graph
+                    .states()
+                    .iter()
+                    .map(|state| state.reconstruction.model_key.as_bytes().to_vec())
+                    .collect();
+                probe.liveness_model_keys(&model_keys);
+            }
             refs.push(self.product_refs(run, instance)?);
         }
         let universe = self.universe(explored)?;

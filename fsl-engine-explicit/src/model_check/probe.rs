@@ -25,6 +25,7 @@ pub struct ModelCheckProbe {
     stored_identity_bytes: AtomicU64,
     liveness_automaton_key_occurrences: AtomicU64,
     liveness_automaton_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
+    liveness_model_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
     liveness_automaton_cache_slots: AtomicU64,
     liveness_automaton_cache_key_bytes: AtomicU64,
     liveness_product_ref_capacity_slots: AtomicU64,
@@ -76,6 +77,10 @@ pub struct ModelCheckProbeSnapshot {
     /// Complete canonical keys repeated across bindings. FR-338 context makes
     /// different bindings' keys distinct; this is not model-graph overlap.
     pub liveness_automaton_keys_shared_between_bindings: u64,
+    /// Distinct model-state keys found in liveness product graphs.
+    pub liveness_distinct_model_graph_keys: u64,
+    /// Distinct model-state keys found in more than one liveness binding graph.
+    pub liveness_model_graph_keys_shared_between_bindings: u64,
     /// Sum of per-binding StateId-to-key memo capacities. Tables are built
     /// sequentially and dropped before the next binding.
     pub liveness_automaton_cache_cumulative_capacity_slots: u64,
@@ -90,6 +95,10 @@ impl ModelCheckProbe {
     pub fn snapshot(&self) -> ModelCheckProbeSnapshot {
         let automaton_bindings = self
             .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let model_bindings = self
+            .liveness_model_key_bindings
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         ModelCheckProbeSnapshot {
@@ -129,6 +138,12 @@ impl ModelCheckProbe {
                     .values()
                     .filter(|count| **count > 1)
                     .count(),
+            )
+            .unwrap_or(u64::MAX),
+            liveness_distinct_model_graph_keys: u64::try_from(model_bindings.len())
+                .unwrap_or(u64::MAX),
+            liveness_model_graph_keys_shared_between_bindings: u64::try_from(
+                model_bindings.values().filter(|count| **count > 1).count(),
             )
             .unwrap_or(u64::MAX),
             liveness_automaton_cache_cumulative_capacity_slots: self
@@ -214,6 +229,17 @@ impl ModelCheckProbe {
         );
         let mut bindings = self
             .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for key in keys {
+            let count = bindings.entry(key.clone()).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub(super) fn liveness_model_keys(&self, keys: &BTreeSet<Vec<u8>>) {
+        let mut bindings = self
+            .liveness_model_key_bindings
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         for key in keys {
