@@ -198,8 +198,8 @@ fn the_pre_origin_reading_is_one_reading() {
     }
 }
 
-/// FR-044-AC-10: measure end-to-end incremental cross-check overhead against
-/// the same native FSL request. The prepared route includes the native run,
+/// TL FR-044-AC-10 evidence: measure end-to-end incremental cross-check
+/// overhead against the same native FSL request. The prepared route includes the native run,
 /// then TL lowering, preparation and evaluation; the rows are not equal-work
 /// backend comparisons. The settled native route evaluates the clause once;
 /// the lowering route builds an `ObservedValuation` by seeking each active
@@ -211,7 +211,7 @@ fn the_pre_origin_reading_is_one_reading() {
 /// cross-check overhead.
 #[test]
 #[ignore = "manual end-to-end performance evidence"]
-#[trace("FR-044-AC-10")]
+#[trace("FR-932-AC-2")]
 fn native_and_prepared_temporal_end_to_end_scaling() {
     let body = "eventually[0,8] holds(c.level = 1)";
     eprintln!("route,word,first_request_ms,warm_request_median_ms");
