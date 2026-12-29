@@ -13,16 +13,170 @@ use super::native_ir::{
     NativeIrExportError, NativePackedLayoutView, NativePackedLayoutViewError, NativePackedRowError,
     NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
 };
-use super::{ModelSystem, NativeExpansionParent};
+use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
+use filament_exact::StorageLease;
+use fsl_semantics::model::object_environment::{ReferenceOriginIndices, ReferenceOriginWrites};
+use std::alloc::Layout;
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// One caller-owned packed model row in an ordered native parent stream.
-#[derive(Clone, Copy, Debug)]
-pub struct NativeStoredParentRow<'a> {
+#[derive(Clone, Debug)]
+pub struct NativeStoredParentRow {
     /// Stable identity of this parent in the caller's ordered stream.
     pub ordinal: NativeParentOrdinal,
     /// Row handle owned by the accompanying [`ModelRowArena`].
-    pub row: &'a ModelRowId,
+    pub row: ModelRowId,
+    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+}
+
+/// Exact native provenance roots paired with one owner-validated packed row.
+///
+/// This sidecar is absent for reference-free states. It holds the original
+/// indices and exact write mask; it does not encode source occurrences or
+/// derive provenance from packed values.
+#[derive(Debug)]
+pub struct NativeStoredParentOriginCustody {
+    parent: NativeParentOrdinal,
+    row: ModelRowId,
+    indices: ReferenceOriginIndices,
+    writes: Option<Arc<ReferenceOriginWrites>>,
+    _lease: StorageLease,
+}
+
+impl NativeStoredParentOriginCustody {
+    /// Parent whose packed row was paired with these exact origin roots.
+    #[must_use]
+    pub const fn parent(&self) -> NativeParentOrdinal {
+        self.parent
+    }
+
+    /// Original native reference-origin indices for this parent.
+    #[must_use]
+    pub fn indices(&self) -> &ReferenceOriginIndices {
+        &self.indices
+    }
+
+    /// Exact native per-field write/shadow mask, when present.
+    #[must_use]
+    pub fn writes(&self) -> Option<&Arc<ReferenceOriginWrites>> {
+        self.writes.as_ref()
+    }
+}
+
+impl NativeStoredParentRow {
+    /// Bind a row without adding provenance metadata.
+    ///
+    /// Use [`Self::from_model_state`] when the row represents a state with
+    /// admitted reference-origin custody.
+    #[must_use]
+    pub fn new(ordinal: NativeParentOrdinal, row: &ModelRowId) -> Self {
+        Self {
+            ordinal,
+            row: row.clone(),
+            origin_custody: None,
+        }
+    }
+
+    /// Pack and insert this exact model state into `arena`, retaining its
+    /// origin custody, if any. The sidecar and row identity are created in the
+    /// same operation; arbitrary existing equal-byte rows cannot be paired
+    /// with a different state's origins.
+    pub fn from_model_state<E>(
+        ordinal: NativeParentOrdinal,
+        arena: &ModelRowArena,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, NativeStoredParentOriginError<E>> {
+        let checked_layout = system
+            .native_state_layout(ctx, meter)
+            .map_err(NativeStoredParentOriginError::Layout)?;
+        let layout = checked_layout
+            .packed_view()
+            .map_err(NativeStoredParentOriginError::PackedView)?;
+        let packed = system
+            .pack_state(state, ctx)
+            .map_err(NativeStoredParentOriginError::Pack)?
+            .ok_or(NativeStoredParentOriginError::UnpackableState)?;
+        let row = packed
+            .with_row_bytes(|bytes| {
+                let padded = layout
+                    .pad_logical_row(bytes)
+                    .map_err(NativeStoredParentOriginError::PackedRow)?;
+                arena
+                    .intern(&padded)
+                    .map_err(NativeStoredParentOriginError::RowStorage)
+            })
+            .map_err(NativeStoredParentOriginError::PackedRowStorage)??;
+        let origin_custody = if let Some((indices, writes)) = state.origin_custody() {
+            let indices = indices.clone();
+            let writes = writes.cloned();
+            let requested = origin_sidecar_allocation_bytes();
+            let bytes = u64::try_from(requested).map_err(|_| {
+                NativeStoredParentOriginError::OriginStorage(
+                    crate::simulation::ExpansionFailure::Allocation {
+                        requested_bytes: requested,
+                    },
+                )
+            })?;
+            let lease = ctx.builder().reserve(bytes).map_err(|stop| {
+                NativeStoredParentOriginError::OriginStorage(
+                    crate::simulation::ExpansionFailure::from_stop(stop),
+                )
+            })?;
+            Some(Arc::new(NativeStoredParentOriginCustody {
+                parent: ordinal,
+                row: row.clone(),
+                indices,
+                writes,
+                _lease: lease,
+            }))
+        } else {
+            None
+        };
+        Ok(Self {
+            ordinal,
+            row,
+            origin_custody,
+        })
+    }
+
+    /// Owner-validated packed row in this exact row arena.
+    #[must_use]
+    pub const fn row(&self) -> &ModelRowId {
+        &self.row
+    }
+}
+
+/// Failure while pairing a stored row with native provenance custody.
+#[derive(Debug)]
+pub enum NativeStoredParentOriginError<E> {
+    /// Exporting the exact system-owned checked state layout stopped.
+    Layout(NativeIrExportError<E>),
+    /// The checked layout could not form its packed descriptor.
+    PackedView(NativePackedLayoutViewError),
+    /// Packing the state stopped or refused under the supplied evaluation context.
+    Pack(crate::simulation::ExpansionFailure),
+    /// The state has no admitted finite packed layout.
+    UnpackableState,
+    /// The state-owned packed row could not be borrowed.
+    PackedRowStorage(ModelRowError),
+    /// The logical native state row could not be padded to its checked ABI.
+    PackedRow(NativePackedRowError),
+    /// Interning the newly packed state row into the supplied arena failed.
+    RowStorage(ModelRowError),
+    /// The one sidecar allocation could not be admitted to the builder owner.
+    OriginStorage(crate::simulation::ExpansionFailure),
+}
+
+fn origin_sidecar_allocation_bytes() -> usize {
+    Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
+        .extend(Layout::new::<NativeStoredParentOriginCustody>())
+        .map(|(layout, _)| layout.pad_to_align().size())
+        .unwrap_or(usize::MAX)
 }
 
 /// Error while starting the next stored-parent session.
@@ -34,6 +188,11 @@ pub enum NativeStoredParentStartError {
         parent: NativeParentOrdinal,
         /// Exact storage error returned by the shared row arena.
         error: ModelRowError,
+    },
+    /// The private origin sidecar no longer names this exact parent row pair.
+    OriginCustodyMismatch {
+        /// Parent whose row/sidecar pairing failed.
+        parent: NativeParentOrdinal,
     },
     /// A stored row did not match the bound packed-layout ABI.
     PackedRow {
@@ -86,7 +245,7 @@ pub struct NativeStoredParentRange<'rows, 'model> {
     system: &'rows ModelSystem<'model>,
     arena: &'rows ModelRowArena,
     layout: NativePackedLayoutView,
-    rows: &'rows [NativeStoredParentRow<'rows>],
+    rows: &'rows [NativeStoredParentRow],
     parent_index: usize,
     global_base: NativeRowOrdinal,
     active: bool,
@@ -102,7 +261,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
     pub fn new<E>(
         system: &'rows ModelSystem<'model>,
         arena: &'rows ModelRowArena,
-        rows: &'rows [NativeStoredParentRow<'rows>],
+        rows: &'rows [NativeStoredParentRow],
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
         global_base: NativeRowOrdinal,
@@ -153,7 +312,16 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             return Ok(NativeStoredParentSessionStart::Complete);
         };
         let parent_ordinal = parent.ordinal;
-        let row = parent.row;
+        let row = &parent.row;
+        if let Some(custody) = &parent.origin_custody {
+            if custody.parent != parent_ordinal || &custody.row != row {
+                return Err(self.record_error(
+                    NativeStoredParentStartError::OriginCustodyMismatch {
+                        parent: parent_ordinal,
+                    },
+                ));
+            }
+        }
         let global_base = self.global_base;
         let arena = self.arena;
         let layout = &self.layout;
@@ -278,6 +446,50 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
     completed: bool,
 }
 
+/// One bounded stored-parent page and its optional exact parent origin roots.
+///
+/// The sidecar is carried once per page rather than copied into every
+/// candidate event. The existing candidate `writes` list is the ordered
+/// per-field delta for each event. Reference-free parents carry `None`.
+#[derive(Debug)]
+pub struct NativeStoredParentSessionPage {
+    page: NativeExpansionSessionPage,
+    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+}
+
+impl NativeStoredParentSessionPage {
+    /// Parent origin sidecar shared by all candidate events on this page.
+    #[must_use]
+    pub fn origin_custody(&self) -> Option<&NativeStoredParentOriginCustody> {
+        self.origin_custody.as_deref()
+    }
+
+    /// Borrow the underlying expansion page without dropping parent custody.
+    #[must_use]
+    pub const fn page(&self) -> &NativeExpansionSessionPage {
+        &self.page
+    }
+
+    /// Move out the unchanged page and its optional producer-owned sidecar.
+    #[must_use]
+    pub fn into_parts(
+        self,
+    ) -> (
+        NativeExpansionSessionPage,
+        Option<Arc<NativeStoredParentOriginCustody>>,
+    ) {
+        (self.page, self.origin_custody)
+    }
+}
+
+impl Deref for NativeStoredParentSessionPage {
+    type Target = NativeExpansionSessionPage;
+
+    fn deref(&self) -> &Self::Target {
+        &self.page
+    }
+}
+
 impl NativeStoredParentSession<'_, '_, '_> {
     /// Produce one bounded ordered page from the existing provider cursor.
     /// Parent and global positions advance only when this page is `Complete`.
@@ -286,10 +498,20 @@ impl NativeStoredParentSession<'_, '_, '_> {
         max_rows: usize,
         max_output_bytes: u64,
         max_scratch_bytes: u64,
-    ) -> NativeExpansionSessionPage {
+    ) -> NativeStoredParentSessionPage {
         let page = self
             .session
             .next_page(max_rows, max_output_bytes, max_scratch_bytes);
+        let origin_custody = self
+            .range
+            .rows
+            .get(self.range.parent_index)
+            .and_then(|parent| parent.origin_custody.as_ref())
+            .cloned();
+        let page = NativeStoredParentSessionPage {
+            page,
+            origin_custody,
+        };
         if self.completed {
             return page;
         }
@@ -314,5 +536,114 @@ impl NativeStoredParentSession<'_, '_, '_> {
             NativeExpansionPageState::More | NativeExpansionPageState::Paused { .. } => {}
         }
         page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelRowArena, NativeParentOrdinal, NativeStoredParentRow};
+    use crate::simulation::test_route;
+    use filament_exact::StorageBudget;
+    use filament_exact::StorageClass;
+    use fsl_semantics::model::observation::DocumentRef;
+
+    #[test]
+    fn stored_parent_pairs_exact_reference_custody_and_omits_it_for_bare_states() {
+        super::super::origin_custody_tests::fixture(|system, _| {
+            let bounds = test_route::bounds();
+            let ctx = test_route::root(&bounds);
+            let state = &system.initial_base[0];
+            let arena = ModelRowArena::default();
+            let parent = NativeStoredParentRow::from_model_state(
+                NativeParentOrdinal(17),
+                &arena,
+                &system,
+                state,
+                &ctx,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("checked state packed and interned");
+            let custody = parent
+                .origin_custody
+                .as_ref()
+                .expect("reference-bearing parent has a sidecar");
+            assert_eq!(custody.parent(), NativeParentOrdinal(17));
+            assert_eq!(custody.row, parent.row);
+            assert!(custody.writes().is_none());
+
+            let identity = DocumentRef {
+                authority: "test".to_owned(),
+                identity: "stored-parent-origin-sidecar".to_owned(),
+            };
+            let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+            let observation = system
+                .reference_model()
+                .observation_with_origins_with_budget(
+                    state.state(),
+                    identity,
+                    custody.indices(),
+                    custody.writes().map(AsRef::as_ref),
+                    &bounds,
+                    &storage,
+                )
+                .expect("sidecar retains original reference origins");
+            assert!(super::super::origin_custody_tests::parent_has_population(
+                &system,
+                state,
+                &observation,
+            ));
+
+            let written = system
+                .generated_initial()
+                .pull(&ctx)
+                .expect("actual generated initial state")
+                .expect("fixture generator yields a state");
+            let written_parent = NativeStoredParentRow::from_model_state(
+                NativeParentOrdinal(19),
+                &arena,
+                &system,
+                &written,
+                &ctx,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("written state packed and interned");
+            let written_custody = written_parent
+                .origin_custody
+                .as_ref()
+                .expect("written reference state has origin custody");
+            assert!(written_custody.writes().is_some());
+            let written_observation = system
+                .reference_model()
+                .observation_with_origins_with_budget(
+                    written.state(),
+                    DocumentRef {
+                        authority: "test".to_owned(),
+                        identity: "stored-parent-written-origin-sidecar".to_owned(),
+                    },
+                    written_custody.indices(),
+                    written_custody.writes().map(AsRef::as_ref),
+                    &bounds,
+                    &storage,
+                )
+                .expect("sidecar retains exact native write mask");
+            assert!(!super::super::origin_custody_tests::parent_has_population(
+                &system,
+                &written,
+                &written_observation,
+            ));
+
+            let bare =
+                super::super::ModelSimState::new(state.state().clone(), state.provenance().clone());
+            let bare_parent = NativeStoredParentRow::from_model_state(
+                NativeParentOrdinal(18),
+                &arena,
+                &system,
+                &bare,
+                &ctx,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("reference-free state packed and interned");
+            assert!(bare_parent.origin_custody.is_none());
+        });
     }
 }

@@ -65,9 +65,9 @@ pub use model::{
     NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeKernelProviderFailure,
     NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
     NativeParentPreflightResult, NativeStoredParentRange, NativeStoredParentRangeBuildError,
-    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionStart,
-    NativeStoredParentStartError, NativeSuccessorKernel, NativeTransitionDescriptor,
-    NativeTransitionKeyError, NativeTransitionKeyOutcome,
+    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
+    NativeStoredParentSessionStart, NativeStoredParentStartError, NativeSuccessorKernel,
+    NativeTransitionDescriptor, NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 mod not_simulated;
 mod order;

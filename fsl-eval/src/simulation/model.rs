@@ -72,8 +72,9 @@ pub use native_expansion::{
     NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 pub use native_stored_range::{
-    ModelRowArena, ModelRowError, ModelRowId, NativeStoredParentRange,
-    NativeStoredParentRangeBuildError, NativeStoredParentRow, NativeStoredParentSession,
+    ModelRowArena, ModelRowError, ModelRowId, NativeStoredParentOriginCustody,
+    NativeStoredParentOriginError, NativeStoredParentRange, NativeStoredParentRangeBuildError,
+    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
     NativeStoredParentSessionStart, NativeStoredParentStartError,
 };
 mod nested_shape;

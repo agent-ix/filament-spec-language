@@ -896,12 +896,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .rows()
         .iter()
         .zip(&stored_ids)
-        .map(
-            |(parent, row)| fsl_eval::simulation::NativeStoredParentRow {
-                ordinal: parent.ordinal,
-                row,
-            },
-        )
+        .map(|(parent, row)| fsl_eval::simulation::NativeStoredParentRow::new(parent.ordinal, row))
         .collect::<Vec<_>>();
     let mut stored_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
@@ -926,7 +921,8 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
                 Err(error) => panic!("the stored parent starts without error: {error:?}"),
             };
 
-        let paused = session.next_page(1, u64::MAX, 0);
+        let (paused, paused_custody) = session.next_page(1, u64::MAX, 0).into_parts();
+        assert!(paused_custody.is_none(), "raw stored rows have no sidecar");
         assert!(
             matches!(
                 paused.state,
@@ -946,8 +942,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
 
         let mut output_cap = 1_000_000;
         let mut scratch_cap = 1_000_000;
-        let mut page = session.next_page(1, output_cap, scratch_cap);
+        let (mut page, mut page_custody) =
+            session.next_page(1, output_cap, scratch_cap).into_parts();
         loop {
+            assert!(page_custody.is_none(), "raw stored rows have no sidecar");
             assert!(page.events.len() <= 1, "stored pages respect the row limit");
             for event in page.events {
                 match event {
@@ -973,7 +971,8 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
                 fsl_eval::simulation::NativeExpansionPageState::More => {
                     assert!(page.output_bytes <= output_cap);
                     assert!(page.scratch_bytes <= scratch_cap);
-                    page = session.next_page(1, output_cap, scratch_cap);
+                    (page, page_custody) =
+                        session.next_page(1, output_cap, scratch_cap).into_parts();
                 }
                 fsl_eval::simulation::NativeExpansionPageState::Paused {
                     required_output_bytes,
@@ -988,7 +987,8 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
                     );
                     output_cap = next_output_cap;
                     scratch_cap = next_scratch_cap;
-                    page = session.next_page(1, output_cap, scratch_cap);
+                    (page, page_custody) =
+                        session.next_page(1, output_cap, scratch_cap).into_parts();
                 }
                 other => panic!("the stored parent completes without a stop: {other:?}"),
             }
@@ -1008,10 +1008,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     let wrong_owner_id = wrong_owner_arena
         .intern(&wrong_owner_padded)
         .expect("the wrong-owner row is interned");
-    let wrong_owner_rows = [fsl_eval::simulation::NativeStoredParentRow {
-        ordinal: parents.rows()[0].ordinal,
-        row: &wrong_owner_id,
-    }];
+    let wrong_owner_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
+        parents.rows()[0].ordinal,
+        &wrong_owner_id,
+    )];
     let mut wrong_owner_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1038,10 +1038,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     let nonzero_padding_id = row_arena
         .intern(&nonzero_padding)
         .expect("the malformed padded row is interned");
-    let nonzero_padding_rows = [fsl_eval::simulation::NativeStoredParentRow {
-        ordinal: parents.rows()[0].ordinal,
-        row: &nonzero_padding_id,
-    }];
+    let nonzero_padding_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
+        parents.rows()[0].ordinal,
+        &nonzero_padding_id,
+    )];
     let mut nonzero_padding_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1178,10 +1178,10 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let row = arena
         .intern(&padded)
         .expect("the packed parent is interned");
-    let rows = [fsl_eval::simulation::NativeStoredParentRow {
-        ordinal: NativeParentOrdinal(41),
-        row: &row,
-    }];
+    let rows = [fsl_eval::simulation::NativeStoredParentRow::new(
+        NativeParentOrdinal(41),
+        &row,
+    )];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &arena,
@@ -1205,7 +1205,8 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
 
     let mut events = Vec::new();
     loop {
-        let page = session.next_page(1, u64::MAX, u64::MAX);
+        let (page, custody) = session.next_page(1, u64::MAX, u64::MAX).into_parts();
+        assert!(custody.is_none(), "raw stored rows have no sidecar");
         assert!(
             page.events.len() <= 1,
             "each page respects its event-row bound"
@@ -1282,6 +1283,309 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     assert_eq!(successors[1].ordinal.0, 2);
     drop(session);
     assert!(range.is_complete());
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-226-AC-13")]
+fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_eval::simulation::model::{
+        ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+        SubjectRunLimits,
+    };
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+    use std::collections::BTreeMap;
+
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../examples/config-version/model.semantic-ir.json"
+    ))
+    .expect("reference-bearing model JSON");
+    let object = model["constructs"]
+        .as_array_mut()
+        .expect("model constructs")
+        .iter_mut()
+        .find(|construct| {
+            construct["construct"]["identity"] == "ix://example/config-version/ConfigVersion"
+        })
+        .expect("reference-bearing object construct");
+    for operation in object["operations"]
+        .as_array_mut()
+        .expect("model operations")
+    {
+        let _ = operation
+            .as_object_mut()
+            .expect("operation object")
+            .remove("returns");
+    }
+    let model_bytes = serde_json::to_vec(&model).expect("model with finite void operation");
+    let models = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        setup_ctx.bounds(),
+        setup_ctx.builder(),
+    )
+    .expect("original reference-bearing model");
+    let parser = fsl_cst::ParserContext::new();
+    let text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
+  role Observer on M::ConfigVersion;
+  run sequence Main { check Ready using v { true }; }
+  finish End as (finished: Boolean) { true };
+}
+"#;
+    let parsed = fsl_cst::parse(
+        &parser,
+        fsl_foundation::SourceIdentity::new("test", "origin-stored-session"),
+        "origin-stored-session.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("origin session protocol parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("origin session forms");
+    let selected = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &models,
+        ModelNormalizationLimits::default(),
+        setup_ctx.bounds(),
+        setup_ctx.builder(),
+    )
+    .expect("reference-bearing model admission");
+    let source = fsl_package::CheckedPackage::link(
+        PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "origin-stored-session".to_owned(),
+            unit,
+            selected,
+            Vec::new(),
+            setup_ctx.bounds(),
+            setup_ctx.builder(),
+        )
+        .expect("origin session declarations")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("origin session model checks"),
+    );
+    let initial = DocumentRef {
+        authority: "test".to_owned(),
+        identity: "origin-stored-session-state".to_owned(),
+    };
+    let snapshot = serde_json::to_vec(&serde_json::json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "origin-stored-session-state"},
+        "observation": "current", "model": {"identity": "example/config-version"},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": "ix://example/config-version/config_history",
+            "complete": true, "objects": [{"key": "c1", "type": "ix://example/config-version/ConfigVersion",
+                "fields": {"versionNumber": {"integer": "1"}, "parent": {"present": {"reference": {"population": "ix://example/config-version/config_history", "key": "c2"}}}}},
+                {"key": "c2", "type": "ix://example/config-version/ConfigVersion", "fields": {"versionNumber": {"integer": "2"}, "parent": {"absent": {}}}}]}]
+    }))
+    .expect("origin session snapshot serializes");
+    let snapshots = BTreeMap::from([(initial.clone(), snapshot)]);
+    let population = filament_checked::key::DeclarationKey {
+        package: "example/config-version".to_owned(),
+        node: "ix://example/config-version/config_history".to_owned(),
+    };
+    let request = ModelSimulationRequest {
+        input: ModelCheckInput::source(&source)
+            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler)),
+        packages: &models,
+        snapshots: &snapshots,
+        initial: vec![initial],
+        universes: vec![PopulationUniverse {
+            population,
+            keys: vec!["c1".to_owned(), "c2".to_owned()],
+        }],
+        limits: SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100,
+            },
+            emit: fsl_package::EmitLimits::fixture(),
+        },
+    };
+    let system = ModelSystem::new(request, &mut setup_ctx).expect("origin model system");
+    assert!(system
+        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .expect("reference-bearing native provider prepares"));
+    let initial_ctx = root.exec();
+    let state = system
+        .generated_initial()
+        .pull(&initial_ctx)
+        .expect("generated reference state")
+        .expect("the fixture generates an initial state");
+
+    let packed = system
+        .pack_state(&state, &initial_ctx)
+        .expect("reference state packs")
+        .expect("the finite reference state is admitted");
+    let mut expected_ctx = root.exec();
+    let expected_writes = packed
+        .with_row_bytes(|bytes| {
+            let mut writes = Vec::new();
+            system
+                .native_expand_live(
+                    fsl_eval::simulation::NativeExpansionParent::Packed(bytes),
+                    &mut expected_ctx,
+                    &mut |candidate, _| {
+                        writes.push(candidate.writes.clone());
+                        Ok::<(), std::convert::Infallible>(())
+                    },
+                )
+                .expect("prepared provider supports exact expansion")
+                .expect("reference parent expansion completes");
+            writes
+        })
+        .expect("packed state row remains live");
+
+    let arena =
+        fsl_eval::simulation::ModelRowArena::try_new().expect("origin parent arena allocates");
+    let parent = fsl_eval::simulation::NativeStoredParentRow::from_model_state(
+        NativeParentOrdinal(91),
+        &arena,
+        &system,
+        &state,
+        &initial_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+    )
+    .expect("row and exact origin sidecar pair together");
+    let rows = [parent];
+    let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &arena,
+        &rows,
+        &initial_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(0),
+    )
+    .expect("one owner-validated parent");
+    let mut run_ctx = root.exec();
+    let mut session = match range.start_next_parent(&mut run_ctx, u64::MAX, u64::MAX) {
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(session)) => session,
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Complete) => {
+            panic!("the reference-bearing parent range is nonempty")
+        }
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Paused { .. }) => {
+            panic!("unbounded origin parent preflight does not pause")
+        }
+        Err(error) => panic!("origin parent session starts: {error:?}"),
+    };
+
+    let mut sidecar_identity = None;
+    let mut page_writes = Vec::new();
+    loop {
+        let page = session.next_page(1, u64::MAX, u64::MAX);
+        let sidecar = page
+            .origin_custody()
+            .expect("every page retains its exact reference-origin sidecar");
+        assert_eq!(sidecar.parent(), NativeParentOrdinal(91));
+        assert!(
+            sidecar.writes().is_some(),
+            "the generated reference state keeps its exact write-mask root"
+        );
+        let identity = std::ptr::from_ref(sidecar);
+        assert!(sidecar_identity.is_none_or(|first| first == identity));
+        sidecar_identity = Some(identity);
+        for event in &page.events {
+            if let fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) = event {
+                page_writes.push(candidate.writes.clone());
+            }
+        }
+        if matches!(
+            &page.state,
+            fsl_eval::simulation::NativeExpansionPageState::Complete
+        ) {
+            break;
+        }
+        assert!(matches!(
+            &page.state,
+            fsl_eval::simulation::NativeExpansionPageState::More
+        ));
+    }
+    assert_eq!(page_writes, expected_writes);
+    assert!(page_writes.iter().any(|writes| !writes.is_empty()));
+
+    let plain_model = Model {
+        package: "test/native-stored-no-origin-sidecar",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let plain_cells: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let plain_world = World::new(plain_model, "", &[&plain_cells]);
+    let mut plain_subject = plain_world.subject(&["x"]);
+    plain_subject.simulation.input = plain_subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let mut plain_setup = root.exec();
+    let plain_system = ModelSystem::new(plain_subject.simulation, &mut plain_setup)
+        .expect("reference-free finite model admits");
+    assert!(plain_system
+        .prepare_native_successors(&plain_setup, &mut PreparationMeter)
+        .expect("reference-free provider prepares"));
+    let plain_state = plain_system
+        .generated_initial()
+        .pull(&plain_setup)
+        .expect("reference-free initial generator")
+        .expect("reference-free state exists");
+    let plain_arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("reference-free parent arena allocates");
+    let plain_parent = fsl_eval::simulation::NativeStoredParentRow::from_model_state(
+        NativeParentOrdinal(92),
+        &plain_arena,
+        &plain_system,
+        &plain_state,
+        &plain_setup,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+    )
+    .expect("reference-free row packs without origin storage");
+    let plain_rows = [plain_parent];
+    let mut plain_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &plain_system,
+        &plain_arena,
+        &plain_rows,
+        &plain_setup,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(0),
+    )
+    .expect("reference-free parent order is valid");
+    let mut plain_run = root.exec();
+    let mut plain_session = match plain_range.start_next_parent(&mut plain_run, u64::MAX, u64::MAX)
+    {
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(session)) => session,
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Complete) => {
+            panic!("reference-free parent range is nonempty")
+        }
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Paused { .. }) => {
+            panic!("unbounded reference-free parent does not pause")
+        }
+        Err(error) => panic!("reference-free parent session starts: {error:?}"),
+    };
+    assert!(plain_session
+        .next_page(1, u64::MAX, u64::MAX)
+        .origin_custody()
+        .is_none());
 }
 
 #[trace("FR-1070-AC-4")]
