@@ -3,6 +3,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 use crate::model::clock_reference::normalization::{SourceDeclarationFact, SourceDeclarations};
 use crate::value::identity::Owner;
@@ -94,15 +95,16 @@ pub fn source_declarations_from_graph_with_composites_located<'a>(
             original: None,
         });
     }
-    let result = match SourceDeclarations::from_facts_located(facts, bounds, storage).map_err(
-        |failure| (
-            failure.stop,
-            super::SourceUseLocus::SourceDeclaration(failure.index),
-        ),
-    )? {
-        Ok(result) => result,
-        Err(fault) => return Ok(Err(fault)),
-    };
+    let result =
+        match SourceDeclarations::from_facts_located(facts, bounds, storage).map_err(|failure| {
+            (
+                failure.stop,
+                super::SourceUseLocus::SourceDeclaration(failure.index),
+            )
+        })? {
+            Ok(result) => result,
+            Err(fault) => return Ok(Err(fault)),
+        };
     let mut result =
         result.with_model_declarations(graph.semantic_graph().nodes().filter_map(|node| {
             let Some(Owner::Model(owner)) = node.owner() else {

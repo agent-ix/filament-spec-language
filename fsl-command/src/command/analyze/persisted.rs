@@ -11,12 +11,10 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause, Stop, StorageLease};
-use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
-use fsl_replay::planner::{
-    read_analyze_record, read_analyze_stopped_at_producer, ResultEntryRefusal,
-};
+use fsl_replay::planner::{read_analyze_record, read_analyze_stopped_at_producer};
 use fsl_replay::{
     Certification, CrossCheck, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue,
 };
@@ -841,8 +839,6 @@ struct ReadItem {
     category: String,
     record: Value,
     #[serde(default)]
-    cause: Option<Value>,
-    #[serde(default)]
     counterexample: Option<Value>,
     #[serde(default)]
     replay: Option<Value>,
@@ -865,17 +861,36 @@ fn read_producer_disposition(
     item: &Value,
     request_index: u64,
     record: &Value,
-    cause: Option<&Value>,
+    kind: &str,
+    backend: &str,
+    origin: ProviderParty,
+    exec: &EvalContext<'_>,
+    expected_source_stop: Option<(
+        fsl_foundation::stop_record::StopRecord,
+        fsl_semantics::check::SourceUseLocus,
+    )>,
 ) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
     let context = || AnalyzeReadError::Context("/items/record");
     let object = record.as_object().ok_or_else(context)?;
-    if object.len() != 2 || object.get("settled_by").and_then(Value::as_str) != Some("disposition")
+    if object.len() != 4
+        || object.get("settled_by").and_then(Value::as_str) != Some("disposition")
+        || object.get("result").and_then(Value::as_str) != Some("incomplete")
     {
         return Err(context());
     }
-    let cause = cause.ok_or(AnalyzeReadError::Context("/items/cause"))?;
-    let (stop, producer_locus) = read_analyze_stopped_at_producer(cause)
-        .map_err(|_| AnalyzeReadError::Context("/items/cause"))?;
+    let (stop, producer_locus) =
+        read_analyze_stopped_at_producer(record, request_index, kind, backend, origin, exec)
+            .map_err(|_| AnalyzeReadError::Context("/items/record/cause"))?;
+    if !expected_source_stop
+        .as_ref()
+        .is_some_and(|(expected_stop, expected_locus)| {
+            expected_stop == &stop && *expected_locus == producer_locus
+        })
+    {
+        return Err(AnalyzeReadError::Context(
+            "/items/record/cause/producer_locus",
+        ));
+    }
     let accounting = item
         .get("accounting")
         .and_then(|value| value.as_object())
@@ -904,9 +919,8 @@ fn read_producer_disposition(
         .and_then(Value::as_str)
         .filter(|cause| !cause.is_empty())
         .ok_or(AnalyzeReadError::Context("/items/record/diagnostic/cause"))?;
-    if CatalogCode::new(code_text, cause_text)
-        != fsl_foundation::stop_record::stage_limit_code(&stop)
-    {
+    let expected_catalog = fsl_foundation::stop_record::stage_limit_code(&stop);
+    if expected_catalog.code().as_str() != code_text || expected_catalog.cause() != cause_text {
         return Err(AnalyzeReadError::Context("/items/record/diagnostic"));
     }
     let detail = diagnostic
@@ -916,10 +930,12 @@ fn read_producer_disposition(
     let setting = stop
         .setting
         .and_then(fsl_foundation::Setting::from_name)
-        .ok_or(AnalyzeReadError::Context("/items/cause/stop/setting"))?;
+        .ok_or(AnalyzeReadError::Context(
+            "/items/record/cause/stop/setting",
+        ))?;
     let bound = stop
         .bound
-        .ok_or(AnalyzeReadError::Context("/items/cause/stop/bound"))?;
+        .ok_or(AnalyzeReadError::Context("/items/record/cause/stop/bound"))?;
     let actual = stop
         .needed
         .map(|needed| match needed.amount {
@@ -928,7 +944,7 @@ fn read_producer_disposition(
             }
             filament_exact::Needed::Unrepresentable => 1_u128 << 64,
         })
-        .ok_or(AnalyzeReadError::Context("/items/cause/stop/needed"))?;
+        .ok_or(AnalyzeReadError::Context("/items/record/cause/stop/needed"))?;
     let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
     let expected_detail = std::collections::BTreeMap::from([
         ("reason".to_owned(), format!("{limit} was reached")),
@@ -955,7 +971,7 @@ fn read_producer_disposition(
         ObservedTerminalRecord::disposition_unavailable_graph_stopped_at_producer(
             fsl_foundation::RequestIndex::new(index),
             code,
-            CatalogCode::new(code_text, cause_text),
+            expected_catalog,
             detail.clone(),
             stop,
             producer_locus,
@@ -1692,13 +1708,8 @@ impl<'a> AnalyzeReadContext<'a> {
         }
         let bounds = self.bounds();
         let mut ctx = read_ctx(&bounds);
-        let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
-        document.validate_accounting_references(
-            &graph,
-            &Default::default(),
-            ctx.bounds(),
-            ctx.builder(),
-        )??;
+        let mut graph = None;
+        let mut accounting_references_checked = false;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();
@@ -1715,8 +1726,6 @@ impl<'a> AnalyzeReadContext<'a> {
             let mut read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
-                || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
-                    != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/request"));
             }
@@ -1752,6 +1761,7 @@ impl<'a> AnalyzeReadContext<'a> {
                     || read.replay.is_some()
                     || read.exploration.is_some()
                     || read.diagnostics.is_some()
+                    || !read.request.is_null()
                 {
                     return Err(AnalyzeReadError::Unsupported("/items/evidence"));
                 }
@@ -1759,7 +1769,11 @@ impl<'a> AnalyzeReadContext<'a> {
                     item,
                     read.request_index,
                     &read.record,
-                    read.cause.as_ref(),
+                    kind,
+                    provider.id().as_str(),
+                    origin,
+                    ctx.route(),
+                    self.selection.source_use_stop(),
                 )?;
                 if record.value().category().as_str() != read.category {
                     return Err(AnalyzeReadError::Context("/items/category"));
@@ -1774,6 +1788,28 @@ impl<'a> AnalyzeReadContext<'a> {
                 records.push(record);
                 origins.push(Some(origin));
                 continue;
+            }
+            let graph = match graph.as_ref() {
+                Some(graph) => graph,
+                None => {
+                    graph = Some(self.inputs.wire_graph(&self.selection, &ctx)?);
+                    let graph = graph.as_ref().expect("just inserted graph");
+                    if !accounting_references_checked {
+                        document.validate_accounting_references(
+                            graph,
+                            &Default::default(),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )??;
+                        accounting_references_checked = true;
+                    }
+                    graph
+                }
+            };
+            if graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
+                != *expected
+            {
+                return Err(AnalyzeReadError::Context("/items/request"));
             }
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));

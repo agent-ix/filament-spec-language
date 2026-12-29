@@ -6219,11 +6219,13 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
          source_read,
          source_authored_induction_handoff,
          reference_budget,
+         source_emit_refusal,
          execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
                     source_read,
+                    source_emit_refusal,
                     source_authored_induction_handoff: Some(source_authored_induction_handoff),
                     selected,
                     requests,
