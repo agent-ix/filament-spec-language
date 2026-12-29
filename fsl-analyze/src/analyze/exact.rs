@@ -1506,7 +1506,11 @@ fn run_timed<'a>(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits);
     let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
-    let checker = check_subject(&simulation, exec);
+    let checker = if evidence_mode == fsl_foundation::evidence::EvidenceMode::Checked {
+        Some(check_subject(&simulation, exec))
+    } else {
+        None
+    };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
     }
@@ -1515,11 +1519,12 @@ fn run_timed<'a>(
         Err(failure) => return build_refusal(ProductRefusal::admission(failure), subject, exec),
     };
     let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
+        Some(Some(Ok(checker))) => Some(checker),
+        Some(Some(Err(failure))) => {
             return build_refusal(ProductRefusal::admission(failure), subject, exec)
         }
-        None => return broken(),
+        Some(None) => return broken(),
+        None => None,
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         &system,
@@ -1803,7 +1808,12 @@ fn run_timed<'a>(
 
     // A holding on-each timed Steps claim would need a Proved certificate the
     // checker rebuilds per activation; only replayable refutations are supported.
-    if timed_steps_each && each && holds && tamper.is_none() {
+    if evidence_mode == fsl_foundation::evidence::EvidenceMode::Checked
+        && timed_steps_each
+        && each
+        && holds
+        && tamper.is_none()
+    {
         return not_yet(NOT_YET);
     }
     let values = values
@@ -1825,6 +1835,177 @@ fn run_timed<'a>(
             )
         }
     };
+    if evidence_mode == fsl_foundation::evidence::EvidenceMode::Off && holds {
+        let extremum = match (claim.scheduler(), bound) {
+            (ProbScheduler::Every, Bound::AtLeast(_)) => Some(Extremum::Min),
+            (ProbScheduler::Every, Bound::AtMost(_)) => Some(Extremum::Max),
+            (ProbScheduler::Workload(_), _) => None,
+        };
+        let binding = binding.map(|binding| binding.reference);
+        let mut entries = Vec::with_capacity(starts.len());
+        let mut selected_value = None;
+        let mut selected_lower = None;
+        let mut selected_upper = None;
+        for (initial, start_state) in starts.iter().enumerate() {
+            let Some(state) = product.states.get(start_state.index()) else {
+                return broken();
+            };
+            let initial = match u32::try_from(initial) {
+                Ok(initial) => initial,
+                Err(_) => return broken(),
+            };
+            let instance = match activation_reference(&system, claim, state, exec) {
+                Ok(instance) => instance,
+                Err(error) => return document_failure_at_claim(error, subject, claim, exec),
+            };
+            let entry_value = if let Some(interval) = interval.as_ref() {
+                let Some(lower) = interval.lower.get(start_state.index()) else {
+                    return broken();
+                };
+                let Some(upper) = interval.upper.get(start_state.index()) else {
+                    return broken();
+                };
+                let lower = match lower.rational(exec) {
+                    Ok(value) => value,
+                    Err(error) => return bounded_solve_failure(error, &limits, subject, exec),
+                };
+                let upper = match upper.rational(exec) {
+                    Ok(value) => value,
+                    Err(error) => return bounded_solve_failure(error, &limits, subject, exec),
+                };
+                let lower = match arithmetic::owned_copy(exec, &lower) {
+                    Ok(value) => value,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                };
+                let upper = match arithmetic::owned_copy(exec, &upper) {
+                    Ok(value) => value,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                };
+                let lower = match fsl_replay::ExactRational::new(
+                    lower,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                let upper = match fsl_replay::ExactRational::new(
+                    upper,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                if *start_state == start {
+                    selected_lower = Some(lower.value().clone());
+                    selected_upper = Some(upper.value().clone());
+                }
+                fsl_replay::ExactOrBounds::Bounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                }
+            } else {
+                let Some(value) = values.get(start_state.index()) else {
+                    return broken();
+                };
+                let value = match arithmetic::owned_copy(exec, value) {
+                    Ok(value) => value,
+                    Err(Fail::Stopped(record)) => return stopped(&record),
+                    Err(Fail::Kernel(_)) => return broken(),
+                };
+                let exact = match fsl_replay::ExactRational::new(
+                    value,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                if *start_state == start {
+                    selected_value = Some(exact.value().clone());
+                }
+                fsl_replay::ExactOrBounds::Exact { value: exact }
+            };
+            entries.push(fsl_replay::ExactEntry {
+                initial,
+                binding: binding.clone(),
+                instance,
+                value: entry_value,
+                extremum,
+            });
+        }
+        let basis = match interval.as_ref() {
+            Some(interval) => {
+                let (Some(lower), Some(upper)) = (selected_lower, selected_upper) else {
+                    return broken();
+                };
+                let lower = match fsl_replay::ExactRational::new(
+                    lower,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                let upper = match fsl_replay::ExactRational::new(
+                    upper,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                fsl_replay::ProofBasis::ValueBounds {
+                    lower,
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                    method: interval.method.clone(),
+                    exploration: fsl_replay::BoundsExploration::Complete,
+                    entries,
+                    reductions: Vec::new(),
+                }
+            }
+            None => {
+                let Some(value) = selected_value else {
+                    return broken();
+                };
+                let value = match fsl_replay::ExactRational::new(
+                    value,
+                    exec.bounds(),
+                    exec.storage(),
+                ) {
+                    Ok(value) => value,
+                    Err(stop) => match exec.fail(stop) {
+                        Fail::Stopped(record) => return stopped(&record),
+                        Fail::Kernel(_) => return broken(),
+                    },
+                };
+                fsl_replay::ProofBasis::ExactValue {
+                    value,
+                    entries,
+                    reductions: Vec::new(),
+                }
+            }
+        };
+        return EngineReport::Exact(Box::new(ExactReport::NativeProved(basis)));
+    }
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can alter it and show the
     // checker rejecting it; unset, a failed bound is refuted as always.
@@ -1866,7 +2047,7 @@ fn run_timed<'a>(
             return refute_window_subsystem(
                 RefuteWindowSubsystem {
                     system: &system,
-                    checker: &checker,
+                    checker: checker.as_ref(),
                     claim,
                     identity: &identity,
                     product: &product,
@@ -1894,7 +2075,7 @@ fn run_timed<'a>(
         }
         return replay_timed_refutation(
             &system,
-            &checker,
+            checker.as_ref(),
             claim,
             &product,
             &policy,
@@ -1941,6 +2122,9 @@ fn run_timed<'a>(
             vec![ProbabilityObjective::Workload, residual]
         }
         ProbScheduler::Workload(_) => vec![residual, ProbabilityObjective::Workload],
+    };
+    let Some(checker) = checker else {
+        return broken();
     };
     // Write `certificate` as an exact document, or as `side`'s end of an
     // interval, and have the checker accept or reject it.
@@ -2505,7 +2689,7 @@ fn window_witness_rows(
 /// the chain `policy` induces.
 struct RefuteWindowSubsystem<'a, 'model> {
     system: &'a ModelSystem<'model>,
-    checker: &'a ProbabilityCheckSubject<'model>,
+    checker: Option<&'a ProbabilityCheckSubject<'model>>,
     claim: fsl_replay::ClaimRef<'a>,
     identity: &'a fsl_package_base::ObligationIdentity,
     product: &'a ProbProduct,
@@ -2666,6 +2850,9 @@ fn refute_window_subsystem(
         if let Some(tamper) = tamper {
             tamper(&mut candidate);
         }
+        let Some(checker) = checker else {
+            return unchecked_probability_output(candidate, claim, system, &[], exec);
+        };
         replayed = checker.replay_witness(
             identity,
             &candidate,
@@ -8679,6 +8866,78 @@ fn refuted_output(
     )))
 }
 
+fn unchecked_probability_output(
+    witness: ProbabilisticCounterexample,
+    claim: fsl_replay::ClaimRef<'_>,
+    system: &ModelSystem<'_>,
+    scheduler: &[(
+        fsl_eval::simulation::StateKey,
+        fsl_eval::simulation::model::ScheduledIdentity,
+    )],
+    exec: &ItemExec<'_>,
+) -> EngineReport {
+    let input = system.input();
+    let bound = match fsl_replay::shared_wire::ProbabilisticBound::of_claim(
+        claim.form(),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        Ok(Some(bound)) => bound,
+        Ok(None) => return not_yet(NOT_YET),
+        Err(stop) => {
+            return match exec.fail(stop) {
+                Fail::Stopped(record) => stopped(&record),
+                Fail::Kernel(_) => broken(),
+            }
+        }
+    };
+    let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec.ctx(),
+            )
+            .ok()
+            .map(|(_, key)| key)
+    };
+    let value_schema = fsl_replay::ProbabilisticValueSchema::new(
+        input.types,
+        input.variant_types,
+        input.enums,
+    );
+    let value_schema = match input.enum_members {
+        Some(enum_members) => value_schema.with_enum_members(enum_members),
+        None => value_schema,
+    };
+    let wire = fsl_replay::probabilistic_wire(
+        &witness,
+        &bound,
+        &value_schema,
+        &state_key,
+        scheduler,
+    );
+    let output = match &wire {
+        Ok(wire) => match super::reference_output::with_system(
+            system,
+            exec.bounds(),
+            exec.storage(),
+            |scope| {
+                scope.retain_output(wire, fsl_replay::ReferenceOutputKind::ProbabilisticWitness)
+            },
+        ) {
+            Ok(output) => output,
+            Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+        },
+        Err(_) => None,
+    };
+    EngineReport::Exact(Box::new(ExactReport::NativeRefuted {
+        witness: Box::new(witness),
+        wire,
+        output,
+    }))
+}
+
 struct ReplayWitness<'a> {
     witness: &'a ProbabilisticCounterexample,
     scheduler: &'a [(
@@ -8897,7 +9156,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
 #[implements("FR-621-AC-37")]
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
+    checker: Option<&ProbabilityCheckSubject<'_>>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -8990,7 +9249,7 @@ fn replay_timed_refutation(
 #[implements("FR-621-AC-37")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
-    checker: &ProbabilityCheckSubject<'_>,
+    checker: Option<&ProbabilityCheckSubject<'_>>,
     claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     produced: crate::exact_probabilistic::ProducedWitness,
@@ -9356,6 +9615,9 @@ fn replay_timed_paths(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
+    let Some(checker) = checker else {
+        return unchecked_probability_output(witness, claim, system, &[], exec);
+    };
     finish_replay(
         checker.replay_witness(
             &item,
