@@ -2386,7 +2386,6 @@ impl<'wire> WireIndex<'wire> {
     }
 }
 
-use preparation::protocol_rows::OriginRows;
 const ROWS_POINTER: &str = "/checked_term_data/protocol_locations";
 
 /// Why the walk of a bytes-route slot produced no visits.
