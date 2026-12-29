@@ -7476,15 +7476,29 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         &qsl_2750_trace(observed.clone(), missing.clone(), covered),
     );
     assert_eq!(
-        qsl_2750_report_fields(step.statuses[0].1.record().report()),
-        qsl_2750_report_fields(&batch),
-        "the real assertion canonicalizes all original evidence"
+        batch.disposition.category(),
+        filament_semantic_value::catalog::Category::Violation,
+        "the trace contains a planted aggregate breach"
     );
+    assert!(batch.witness.is_some(), "the breach retains its first witness");
+    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    for (name, status) in &step.statuses {
+        assert_eq!(name, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(status.record().report()),
+            qsl_2750_report_fields(&batch),
+            "the real assertion canonicalizes all original evidence"
+        );
+    }
     let finished = session.finish(&cancel).unwrap();
-    assert_eq!(
-        qsl_2750_report_fields(finished.records[0].report()),
-        qsl_2750_report_fields(&batch)
-    );
+    assert_eq!(finished.records.len(), 1);
+    for record in &finished.records {
+        assert_eq!(record.clause, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(record.report()),
+            qsl_2750_report_fields(&batch)
+        );
+    }
 
     // Correct the late tied breach from seven to four. The incremental and
     // batch reports first agree in full; then the same native correction
@@ -7596,11 +7610,15 @@ fn qsl_2750_correction_chain(
     }
     let step = incremental.assert_progress(assertion, cancel).unwrap();
     let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
-    assert_eq!(
-        qsl_2750_report_fields(step.statuses[0].1.record().report()),
-        qsl_2750_report_fields(&final_batch),
-        "corrected complete report preserves full events and first witness"
-    );
+    assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
+    for (name, status) in &step.statuses {
+        assert_eq!(name, "MissingQuantile");
+        assert_eq!(
+            qsl_2750_report_fields(status.record().report()),
+            qsl_2750_report_fields(&final_batch),
+            "corrected complete report preserves full events and first witness"
+        );
+    }
     let outcome = incremental.finish(cancel).unwrap();
     assert_eq!(
         qsl_2750_report_fields(outcome.records[0].report()),
@@ -7632,7 +7650,7 @@ fn qsl_2750_correction_chain(
     assert_eq!(
         qsl_2750_correction_fields(&carried),
         qsl_2750_correction_fields(&batch),
-        "corrected carried and batch verdict, first witness and correction report agree"
+        "corrected carried and batch finite-window correction reports agree"
     );
     let correction = batch
         .finite_window
@@ -7647,38 +7665,16 @@ fn qsl_2750_correction_chain(
 }
 
 /// `settle_correction` only mutates `finite_window`. Keep a test-owned copy of
-/// the carried report's correction inputs while omitting unrelated temporal
-/// payloads that deliberately do not implement `Clone`.
+/// that field; the full carried verdict and witness were compared with batch
+/// immediately before applying the correction.
 fn qsl_2750_correction_copy(report: &ClauseRunReport) -> ClauseRunReport {
-    ClauseRunReport {
-        binding: report.binding.clone(),
-        disposition: report.disposition.clone(),
-        usage: report.usage.clone(),
-        basis: report.basis.clone(),
-        witness: report.witness.clone(),
-        state_clause_counterexample: None,
-        frame_field_values: report.frame_field_values.clone(),
-        member_reads: report.member_reads.clone(),
-        consequent_source_events: report.consequent_source_events.clone(),
-        ledger: report.ledger.clone(),
-        finite_window: report.finite_window.clone(),
-        counterexample: None,
-        decisive: None,
-        authenticated_temporal_selection: report.authenticated_temporal_selection.clone(),
-        refused_at: report.refused_at,
-    }
+    let mut copy = fsl_replay::spine::pending_report();
+    copy.finite_window = report.finite_window.clone();
+    copy
 }
 
 fn qsl_2750_correction_fields(report: &ClauseRunReport) -> String {
-    format!(
-        "{:?}",
-        (
-            &report.disposition,
-            &report.basis,
-            &report.witness,
-            &report.finite_window
-        )
-    )
+    format!("{:?}", report.finite_window)
 }
 
 /// Every ClauseRunReport field except usage, which FR-643 explicitly excludes
