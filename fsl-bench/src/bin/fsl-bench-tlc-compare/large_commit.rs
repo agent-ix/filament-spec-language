@@ -34,6 +34,14 @@ fn expected_action_edges(n: u32) -> u64 {
     2 + (u64::from(n) + 1) * 2u64.pow(n) + 2 * u64::from(n) * 3u64.pow(n - 1)
 }
 
+fn ticket_expected_states(n: u32) -> Option<u64> {
+    match n {
+        11 => Some(181_244),
+        13 => Some(1_610_708),
+        _ => None,
+    }
+}
+
 fn measurement(value: &Measurement, parent_wall_secs: f64) -> Value {
     json!({
         "status": "complete",
@@ -100,7 +108,8 @@ fn measure(size: usize) -> Result<bool, String> {
     let expected_states: u64 = levels.values().sum();
     let expected_edges = expected_action_edges(n);
     let expected_depth = u64::from(2 * n + 2);
-    let acceptance_count = if n == 11 { 181_244 } else { 1_610_708 };
+    let acceptance_count = ticket_expected_states(n)
+        .ok_or_else(|| format!("unsupported large-commit acceptance size {n}"))?;
     let (_jar_dir, jar) = download_tlc_jar()?;
     let oracle_started = Instant::now();
     let oracle = run_oracle_child_process(family, size)?;
@@ -236,6 +245,8 @@ mod tests {
         );
         assert_eq!(expected_levels(11).values().sum::<u64>(), 181_244);
         assert_eq!(expected_levels(13).values().sum::<u64>(), 1_610_708);
+        assert_eq!(ticket_expected_states(11), Some(181_244));
+        assert_eq!(ticket_expected_states(13), Some(1_610_708));
     }
 
     #[test]
