@@ -63,23 +63,53 @@ fn standalone_manifest(workspace: &str, checkout: &Path) -> String {
     manifest
 }
 
-fn has_direct_dependency(manifest: &str, dependency: &str) -> bool {
+fn has_direct_dependency(manifest: &str, workspace: &str, dependency: &str) -> bool {
     let document: toml::Value = manifest
         .parse()
         .expect("Cargo manifest fixture is valid TOML");
-    document
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .is_some_and(|dependencies| {
-            dependencies.iter().any(|(dependency_key, declaration)| {
-                let package = declaration
-                    .as_table()
-                    .and_then(|table| table.get("package"))
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(dependency_key);
-                package == dependency
-            })
+    let workspace: toml::Value = workspace
+        .parse()
+        .expect("Cargo workspace fixture is valid TOML");
+    let workspace_dependencies = workspace
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table);
+    let mut dependency_tables = Vec::new();
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(table) = document.get(section).and_then(toml::Value::as_table) {
+            dependency_tables.push(table);
+        }
+    }
+    if let Some(targets) = document.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values().filter_map(toml::Value::as_table) {
+            for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if let Some(table) = target.get(section).and_then(toml::Value::as_table) {
+                    dependency_tables.push(table);
+                }
+            }
+        }
+    }
+    dependency_tables.into_iter().any(|dependencies| {
+        dependencies.iter().any(|(dependency_key, declaration)| {
+            let declaration = if declaration
+                .get("workspace")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false)
+            {
+                workspace_dependencies
+                    .and_then(|workspace| workspace.get(dependency_key))
+                    .unwrap_or(declaration)
+            } else {
+                declaration
+            };
+            let package = declaration
+                .as_table()
+                .and_then(|table| table.get("package"))
+                .and_then(toml::Value::as_str)
+                .unwrap_or(dependency_key);
+            package == dependency
         })
+    })
 }
 
 #[cfg(test)]
@@ -88,13 +118,40 @@ mod dependency_inspection_tests {
 
     #[test]
     #[trace("FR-1059-AC-4")]
-    fn direct_dependency_inspection_checks_renamed_packages() {
+    fn direct_dependency_inspection_checks_cargo_package_identity() {
+        let workspace = "[workspace.dependencies]\nmodel_alias = { package = 'filament-contract-model', version = '1' }\n";
         let manifest = "[dependencies]\nmodel_alias = { package = 'filament-contract-model', version = '1' }\n";
-        assert!(has_direct_dependency(manifest, "filament-contract-model"));
-        assert!(!has_direct_dependency(manifest, "filament-contract-ir"));
+        assert!(has_direct_dependency(
+            manifest,
+            workspace,
+            "filament-contract-model"
+        ));
+        assert!(!has_direct_dependency(
+            manifest,
+            workspace,
+            "filament-contract-ir"
+        ));
 
         let table_form = "[dependencies.filament-contract-model]\nversion = '1'\n";
-        assert!(has_direct_dependency(table_form, "filament-contract-model"));
+        assert!(has_direct_dependency(
+            table_form,
+            workspace,
+            "filament-contract-model"
+        ));
+
+        let target_form = "[target.'cfg(unix)'.dependencies]\nmodel_alias = { package = 'filament-contract-model', version = '1' }\n";
+        assert!(has_direct_dependency(
+            target_form,
+            workspace,
+            "filament-contract-model"
+        ));
+
+        let inherited = "[dependencies]\nmodel_alias = { workspace = true }\n";
+        assert!(has_direct_dependency(
+            inherited,
+            workspace,
+            "filament-contract-model"
+        ));
     }
 }
 
@@ -178,11 +235,11 @@ mod tests {
             "filament-contract-model",
         ] {
             assert!(
-                !has_direct_dependency(&launcher_manifest, dependency),
+                !has_direct_dependency(&launcher_manifest, &workspace, dependency),
                 "launcher directly depends on {dependency}"
             );
             assert!(
-                !has_direct_dependency(&child_manifest, dependency),
+                !has_direct_dependency(&child_manifest, &workspace, dependency),
                 "emitted child directly depends on {dependency}"
             );
         }
