@@ -599,6 +599,11 @@ setting, and observed amount.
   orderings of independent participant-ready transitions. An open-bound
   witness retains its unchecked result and provides no closure or unbounded
   safety evidence.
+  The `matrix` command grants first-hit and timing credit at `n+2` only when
+  all five pairs at the same size matched at `n+1` in that run. Use
+  `case 3 5` as a replay-only control. Successful replay of both longer paths
+  leaves `first_hit_depth`, the ratio, and the performance disposition empty
+  because the standalone case has no shorter measurement.
 * **Linked SMT.** Submit the same bounded Possible requests to the existing
   application-linked SMT provider through its registered interface. Preserve the
   typed unsupported result for direct Possible. Submit the bounded temporal
@@ -635,8 +640,10 @@ The archive SHA-256 is
 `a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df`.
 Run the bundled JVM application and Z3 with incremental checking, the
 `NoCommit` invariant, and an explicit transition horizon. Use the pinned
-Java runtime documented for QSL-1907. Validate the machine-readable
-counterexample rather than classifying a nonzero exit as proof of reachability.
+Java runtime documented for QSL-1907. Each process uses the fresh run
+directory as both its environment home and JVM `user.home`, so application
+configuration discovery cannot read the host's home configuration. Validate
+the machine-readable counterexample before crediting a reachability result.
 
 Pin [TLAPS 1.5.0][qsl5084-tlaps] with the official x86-64 Linux installer
 `tlaps-1.5.0-x86_64-linux-gnu-inst.bin`, SHA-256

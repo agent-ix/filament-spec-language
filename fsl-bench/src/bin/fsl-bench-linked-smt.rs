@@ -169,7 +169,7 @@ fn request(size: usize, claim: &str, depth: usize) -> Value {
         "format": "native-analyze/1",
         "request": {
             "program": {"source": {"file": "commit.fsl", "authority": "bench",
-                "identity": format!("qsl-5084-commit-{size}-{depth}"),
+                "identity": source_identity(size, depth),
                 "document": "CommitComparison", "formal_revision": 1}},
             "models": [{"format": "semantic-ir/2.0.0", "source": {
                 "file": "commit-model.json", "authority": "bench",
@@ -180,6 +180,10 @@ fn request(size: usize, claim: &str, depth: usize) -> Value {
                 "temporal": {"item_kind": "formula", "max_depth": depth}}],
         }
     })
+}
+
+fn source_identity(size: usize, depth: usize) -> String {
+    format!("qsl-5084-commit-{size}-{depth}")
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -199,8 +203,13 @@ fn measure(
     size: usize,
     depth: usize,
 ) -> Result<Value, String> {
-    let mut command = Command::new("/usr/bin/timeout");
+    let rss_file = tempfile::NamedTempFile::new()
+        .map_err(|error| format!("create Driver RSS receipt: {error}"))?;
+    let mut command = Command::new("/usr/bin/time");
     command
+        .args(["-q", "-f", "%M", "-o"])
+        .arg(rss_file.path())
+        .arg("/usr/bin/timeout")
         .arg(format!("--kill-after={KILL_GRACE_S}s"))
         .arg(format!("{WALL_LIMIT_S}s"))
         .arg(driver)
@@ -214,11 +223,15 @@ fn measure(
         .output()
         .map_err(|error| format!("start Driver: {error}"))?;
     let wall_seconds = start.elapsed().as_secs_f64();
+    let peak_rss_kib = std::fs::read_to_string(rss_file.path())
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok());
     let exit_code = output.status.code();
     let outcome = serde_json::from_slice::<Value>(&output.stdout).ok();
     let mut report = json!({
         "claim": claim,
         "driver_process_wall_s": wall_seconds,
+        "driver_process_peak_rss_kib": peak_rss_kib,
         "exit_code": exit_code,
         "process_status": output.status.to_string(),
         "qualification": classify(exit_code, outcome.as_ref(), claim, size, depth),
@@ -249,8 +262,26 @@ fn classify(
     };
     let record = &item["record"];
     let result = record["result"].as_str();
-    let requested_smt = item["request"]["backend"] == "smt"
-        && item["request"]["temporal"]["max_depth"].as_u64() == Some(depth as u64);
+    let request = &item["request"];
+    let checked_claim = &request["claim"];
+    let expected_path = if claim == POSSIBLE {
+        ["claim", "state_graph"]
+    } else {
+        ["temporal", "temporal_clause"]
+    };
+    let requested_smt = item["claim_name"] == claim
+        && item["request_index"].as_u64() == Some(0)
+        && request["request_index"].as_u64() == Some(0)
+        && request["backend"] == "smt"
+        && request["kind"] == "temporal-satisfaction"
+        && request["temporal"]["item_kind"] == "formula"
+        && request["temporal"]["max_depth"].as_u64() == Some(depth as u64)
+        && checked_claim["node"]["package"] == source_identity(size, depth)
+        && checked_claim["node"]["path"][0] == expected_path[0]
+        && checked_claim["node"]["path"][1] == expected_path[1]
+        && checked_claim["node"]["ordinal"].as_u64().is_some()
+        && checked_claim["occurrence"]["role"] == "claim"
+        && checked_claim["occurrence"]["ordinal"].as_u64().is_some();
     if !requested_smt {
         return "smt-request-identity-missing";
     }
@@ -280,6 +311,11 @@ fn classify(
         (Some("refuted"), Some(10))
             if depth == size + 2
                 && item["replay"]["reproduced"] == true
+                && item["replay"]["target"]["state_clause"] == NO_COMMIT
+                && item["counterexample"]["trace"] == "model"
+                && item["counterexample"]["kind"] == "formula"
+                && item["counterexample"]["initial_state"].as_u64() == Some(0)
+                && item["counterexample"]["trace_position"].as_u64() == Some(depth as u64)
                 && item["counterexample"]["prefix"].as_array().map(Vec::len) == Some(depth)
                 && item["counterexample"]["loop"]
                     .as_array()
@@ -288,5 +324,57 @@ fn classify(
             "replayed-commit-at-expected-depth"
         }
         _ => "linked-smt-outcome-unqualified",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-950-AC-6")]
+    fn commit_credit_requires_the_exact_request_and_replayed_formula_trace() {
+        let outcome = json!({"items": [{
+            "claim_name": "NoCommit",
+            "request_index": 0,
+            "request": {
+                "request_index": 0,
+                "backend": "smt",
+                "kind": "temporal-satisfaction",
+                "temporal": {"item_kind": "formula", "max_depth": 5},
+                "claim": {"node": {"package": "qsl-5084-commit-3-5", "ordinal": 0,
+                    "path": ["temporal", "temporal_clause"]},
+                    "occurrence": {"role": "claim", "ordinal": 0}}
+            },
+            "record": {"backend": "smt", "result": "refuted"},
+            "replay": {"reproduced": true, "target": {"state_clause": "NoCommit"}},
+            "counterexample": {"trace": "model", "kind": "formula", "initial_state": 0,
+                "trace_position": 5, "prefix": [{}, {}, {}, {}, {}], "loop": []}
+        }]});
+        let credit = |row: &Value| {
+            classify(Some(10), Some(row), NO_COMMIT, 3, 5) == "replayed-commit-at-expected-depth"
+        };
+        assert!(credit(&outcome));
+        for (member, wrong) in [
+            ("claim_name", json!("OtherFormula")),
+            ("request_index", json!(1)),
+            ("request/claim/node/package", json!("other-package")),
+            ("request/claim/node/path/1", json!("state_graph")),
+            ("record/backend", json!("explicit-state")),
+            ("replay/reproduced", json!(false)),
+            ("replay/target/state_clause", json!("OtherFormula")),
+            ("counterexample/trace", json!("protocol")),
+            ("counterexample/kind", json!("deadlock")),
+            ("counterexample/initial_state", json!(1)),
+            ("counterexample/trace_position", json!(4)),
+            ("counterexample/trace_position", Value::Null),
+        ] {
+            let mut mutated = outcome.clone();
+            *mutated
+                .pointer_mut(&format!("/items/0/{member}"))
+                .expect("the control targets an existing member") = wrong;
+            assert!(!credit(&mutated), "{member}");
+        }
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,6 +34,12 @@ pub(super) struct Tool {
 fn path(variable: &str) -> Result<PathBuf, String> {
     fs::canonicalize(std::env::var_os(variable).ok_or_else(|| format!("set {variable}"))?)
         .map_err(|error| format!("resolve {variable}: {error}"))
+}
+
+fn java_home(directory: &Path) -> OsString {
+    let mut option = OsString::from("-Duser.home=");
+    option.push(directory);
+    option
 }
 
 impl Tool {
@@ -85,8 +92,10 @@ impl Tool {
             .args(["--kill-after=2s", "10s"])
             .arg(&self.java)
             .args(VM_OPTIONS)
+            .arg(java_home(home))
             .arg("-jar")
             .arg(&self.jar)
+            .current_dir(home)
             .env_clear()
             .env("LC_ALL", "C")
             .env("HOME", home);
@@ -110,6 +119,7 @@ impl Tool {
         command
             .arg(&self.java)
             .args(VM_OPTIONS)
+            .arg(java_home(directory))
             .arg("-jar")
             .arg(&self.jar)
             .args(["--out-dir=out", "--run-dir=receipt"])
@@ -125,6 +135,7 @@ impl Tool {
     pub(super) fn identity(&self) -> Value {
         json!({"version": VERSION, "jar_sha256": JAR_SHA256, "java_version": self.runtime,
             "java_options": VM_OPTIONS, "options": CHECK_OPTIONS,
+            "configuration_home": "fresh HOME and JVM user.home for each process",
             "tool": "apalache", "workers": 1})
     }
 }
@@ -163,8 +174,10 @@ pub(super) fn validate(
             .map_err(Clone::clone)?;
         let trace: Value = serde_json::from_slice(trace).map_err(|error| error.to_string())?;
         replay_trace(&trace, size, horizon)?;
-        return Ok(json!({"outcome": "Counterexample", "first_hit": horizon,
-            "proof_strength": "finite_counterexample", "trace": trace}));
+        return Ok(
+            json!({"outcome": "Counterexample", "witness_depth": horizon,
+            "proof_strength": "finite_counterexample", "trace": trace}),
+        );
     }
     Err("Apalache did not return the required bounded result".into())
 }

@@ -93,7 +93,13 @@ fn observed<T>(value: Result<T, String>, received: impl FnOnce(T) -> Value) -> (
     }
 }
 
-fn row(tool: &apalache::Tool, root: &Path, size: usize, horizon: usize) -> Result<Value, String> {
+fn row(
+    tool: &apalache::Tool,
+    root: &Path,
+    size: usize,
+    horizon: usize,
+    shorter_matched: Option<bool>,
+) -> Result<Value, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let replay_world = native::world(size);
     let mut pairs = Vec::with_capacity(PAIRS);
@@ -151,10 +157,18 @@ fn row(tool: &apalache::Tool, root: &Path, size: usize, horizon: usize) -> Resul
                 "receipt": qsl_result, "replay_s": qsl_replay_s, "workers": 1},
             "apalache": {"process": apalache.as_ref().ok(), "launch_error": apalache.as_ref().err(),
                 "receipt": apalache_result, "replay_s": apalache_replay_s, "workers": 1},
-            "matched": qsl_passed && apalache_passed,
+            "outcomes_agree": qsl_passed && apalache_passed,
         }));
     }
-    let matched = pairs.iter().all(|pair| pair["matched"] == true);
+    let outcomes_agree = pairs.iter().all(|pair| pair["outcomes_agree"] == true);
+    let is_shorter = horizon == size + 1;
+    let matched = outcomes_agree && (is_shorter || shorter_matched == Some(true));
+    let kind = match (is_shorter, outcomes_agree, matched) {
+        (true, true, _) => "bounded_open/no_hit",
+        (false, true, true) => "first_hit",
+        (false, true, false) => "witness_replay_only",
+        _ => "unmatched",
+    };
     let qsl_median = median_of_target(&pairs, "qsl");
     let apalache_median = median_of_target(&pairs, "apalache");
     let ratio = if matched {
@@ -165,8 +179,9 @@ fn row(tool: &apalache::Tool, root: &Path, size: usize, horizon: usize) -> Resul
         None
     };
     Ok(json!({
-        "participants": size, "horizon": horizon, "matched": matched,
-        "kind": if horizon == size + 1 { "bounded_open/no_hit" } else { "first_hit" },
+        "participants": size, "horizon": horizon, "matched": matched, "kind": kind,
+        "outcomes_agree": outcomes_agree, "shorter_horizon_matched": shorter_matched,
+        "first_hit_depth": (!is_shorter && matched).then_some(horizon),
         "qsl_process_median_s": qsl_median, "apalache_process_median_s": apalache_median,
         "qsl_over_apalache": ratio, "target_met": ratio.map(|ratio| ratio <= 1.5),
         "pairs": pairs,
@@ -202,17 +217,26 @@ fn execute(arguments: &[String]) -> Result<bool, String> {
     };
     let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
     let tool = apalache::Tool::verified(temporary.path())?;
-    let mut all_matched = true;
+    let standalone = axes.len() == 1;
+    let mut shorter = None;
+    let mut all_valid = true;
     for (size, horizon) in axes {
-        let value = row(&tool, temporary.path(), size, horizon)?;
-        all_matched &= value["matched"] == true;
+        let shorter_matched = shorter
+            .filter(|(measured_size, _)| *measured_size == size)
+            .map(|(_, matched)| matched);
+        let value = row(&tool, temporary.path(), size, horizon, shorter_matched)?;
+        if horizon == size + 1 {
+            shorter = Some((size, value["matched"] == true));
+        }
+        all_valid &=
+            value["matched"] == true || (standalone && value["kind"] == "witness_replay_only");
         println!(
             "{}",
             json!({"format": "qsl.field.possible/v1", "reference": tool.identity(),
             "caps": {"wall_seconds": 600, "kill_grace_seconds": 5}, "row": value})
         );
     }
-    Ok(all_matched)
+    Ok(all_valid)
 }
 
 fn main() -> ExitCode {
