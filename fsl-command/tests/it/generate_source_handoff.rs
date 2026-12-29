@@ -215,7 +215,11 @@ impl GenerateExecutor for Executor {
     ) -> GenerateExecution {
         self.dispatched = true;
         if matches!(self.input, TestInput::Original) {
-            assert!(!prepared.checked_package().direct_dependencies().is_empty());
+            assert!(prepared
+                .checked_package()
+                .direct_dependencies()
+                .next()
+                .is_some());
             let (_, storage) = dispatch.owner();
             let occupied = storage.reserve(storage.bound() - storage.live()).unwrap();
             let refused = dispatch.with_proof_reader(|_| {
