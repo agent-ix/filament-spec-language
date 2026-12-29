@@ -733,6 +733,7 @@ pub(super) fn relation_item<'a>(
     form: &'a TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
     cancel: &Cancel,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let checked = analysis.package.checked().step_relation(key)?;
     let root = limits.route_root(cancel);
@@ -824,6 +825,7 @@ pub(super) fn relation_item<'a>(
                     limits,
                     &relation,
                     &form,
+                    evidence_mode,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,
@@ -847,6 +849,7 @@ fn run_relation<'a>(
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
@@ -892,6 +895,7 @@ fn run_relation<'a>(
         });
     }
     search_parameters(&mut accounting, &simulation, None);
+    let search = limits.effective_model_check_search();
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
         // `Undecided(NoInitialState)` before any state is explored, so no
@@ -902,7 +906,6 @@ fn run_relation<'a>(
                 stats: RunStats::default(),
             }
         } else {
-            let search = limits.effective_model_check_search();
             let mut request_subjects = Vec::with_capacity(subjects.len());
             for subject in &subjects {
                 let proof_bounds = match subject
@@ -933,6 +936,7 @@ fn run_relation<'a>(
                     limits: form.limits,
                     max_depth: form.max_depth,
                 },
+                evidence_mode,
                 Some(&mut accounting),
                 &mut exec,
             ) {
@@ -944,6 +948,7 @@ fn run_relation<'a>(
             };
             let (stats, stopped) = match &outcome {
                 ModelRelationOutcome::Holds { stats, .. }
+                | ModelRelationOutcome::HoldsUnchecked { stats }
                 | ModelRelationOutcome::FingerprintComplete { stats, .. }
                 | ModelRelationOutcome::Refuted { stats, .. }
                 | ModelRelationOutcome::BoundReached { stats, .. }
@@ -1004,6 +1009,12 @@ fn run_relation<'a>(
                     certificates: vec![certificate],
                     stats: counts(stats),
                 },
+                ModelRelationOutcome::HoldsUnchecked { stats } => {
+                    HyperOutcome::HoldsProductUnchecked {
+                        reductions: None,
+                        stats: counts(stats),
+                    }
+                }
                 ModelRelationOutcome::FingerprintComplete {
                     fingerprint_bits,
                     fingerprint_seed,
@@ -1047,34 +1058,48 @@ fn run_relation<'a>(
                 Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
             }
         }
-        let certificate = fsl_replay::ModelRelationClosureRequest {
-            subject: fsl_replay::CheckedProductSubject {
-                subjects: match checked_hyper_subjects(&subjects, &exec) {
-                    Ok(subjects) => subjects,
-                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+        // A counterexample found in an inexact graph needs exact confirmation.
+        let needs_confirmation =
+            search.fingerprint.is_some() && matches!(outcome, HyperOutcome::Violated { .. });
+        let settled = if evidence_mode.is_checked() || needs_confirmation {
+            let certificate = fsl_replay::ModelRelationClosureRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: match checked_hyper_subjects(&subjects, &exec) {
+                        Ok(subjects) => subjects,
+                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    },
+                    claim: relation.occurrence().clone(),
+                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
                 },
-                claim: relation.occurrence().clone(),
-                position_limit: crate::plan::MODEL_BASED_POSITIONS,
-            },
+            };
+            fsl_replay::settle_model_relation_check(
+                outcome,
+                &fsl_replay::HyperSettlementRequest {
+                    limits: form.limits,
+                    requested: &form.requested_limits,
+                    replay: HyperReplayRequest {
+                        subject: certificate.subject,
+                        instance: Vec::new(),
+                        meter: limits.value,
+                        max_witness_set: form.limits.max_witness_set,
+                        identity: form.limits.identity,
+                        max_states: u64::try_from(form.limits.limits.max_states)
+                            .unwrap_or(u64::MAX),
+                        cancel,
+                    },
+                },
+                output_admission,
+                &mut exec,
+            )
+        } else {
+            settle_hyper_check_unchecked(
+                outcome,
+                &form.limits,
+                &form.requested_limits,
+                output_admission,
+                &mut exec,
+            )
         };
-        let settled = fsl_replay::settle_model_relation_check(
-            outcome,
-            &fsl_replay::HyperSettlementRequest {
-                limits: form.limits,
-                requested: &form.requested_limits,
-                replay: HyperReplayRequest {
-                    subject: certificate.subject,
-                    instance: Vec::new(),
-                    meter: limits.value,
-                    max_witness_set: form.limits.max_witness_set,
-                    identity: form.limits.identity,
-                    max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
-                    cancel,
-                },
-            },
-            output_admission,
-            &mut exec,
-        );
         Ok(match settled {
             Ok(record) => {
                 match super::reference_output::hyper(
@@ -1148,7 +1173,7 @@ impl<'a> PackageRelationSubject<'a> {
         self
     }
 
-    pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+    pub(super) fn item(self, index: RequestIndex, evidence_mode: EvidenceMode) -> AnalyzeItem<'a> {
         let key = self.relation.occurrence().clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -1164,6 +1189,7 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
+                    evidence_mode,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,

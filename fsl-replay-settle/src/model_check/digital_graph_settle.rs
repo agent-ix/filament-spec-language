@@ -2,6 +2,7 @@
 //! Native digital holding records consume their original immutable completion.
 
 use fsl_eval::context::EvalContext;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, SettlementBasis};
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding;
@@ -19,6 +20,7 @@ use super::settle::{row_inconclusive, row_proof};
 #[implements("FR-126-AC-33")]
 pub fn settle_digital_graph_completion<'r, 'p>(
     completion: DigitalGraphHolding<'r, 'p>,
+    evidence_mode: EvidenceMode,
     ctx: &EvalContext<'_>,
 ) -> Result<
     (StateGraphRecord, DigitalGraphHolding<'r, 'p>),
@@ -43,6 +45,9 @@ pub fn settle_digital_graph_completion<'r, 'p>(
     };
     let mut record = record_of(row, 0, request.method, None, None);
     record.witness_samples = request.witness_samples;
+    if !evidence_mode.is_checked() {
+        return Ok((record, completion));
+    }
     match retain_graph_binding_context(
         &mut record,
         request.package,

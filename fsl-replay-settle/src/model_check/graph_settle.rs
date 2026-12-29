@@ -27,8 +27,8 @@ use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use fsl_replay_base::model_check::settle::vocabulary::Row;
 use fsl_replay_base::model_check::state_graph::{
-    GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
-    WitnessSource,
+    GraphEvidence, GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome,
+    StateGraphOutcome, WitnessPath, WitnessSource,
 };
 use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 use fsl_replay_base::outcome::front_end_refusal::CompileRefusal;
@@ -64,6 +64,55 @@ pub type CheckedGraph<'a> =
 /// The same timed completion returned with the replay or retention refusal
 /// that stopped its settlement.
 pub type TimedGraphRefusal<'a> = Box<(CheckedGraph<'a>, ReplayRefusal)>;
+
+/// Project a completed timed graph's native findings without replay.
+/// Returns `None` when the witness sequence does not match the initial states.
+#[must_use]
+#[implements("FR-169-AC-8")]
+pub fn settle_timed_graph_unchecked(
+    method: &StateGraphMethod,
+    witness_samples: u64,
+    initial: usize,
+    finding: Option<&GraphEvidence>,
+) -> Option<StateGraphRecord> {
+    let mut undefined = None;
+    let row = match finding {
+        None => row_proof(
+            ProofBasis::Exhaustive,
+            Certification::Uncertified,
+            SettlementBasis::ClosedScope,
+        ),
+        Some(GraphEvidence::Witness { paths, .. }) => {
+            if paths.len() != initial
+                || paths.iter().enumerate().any(|(index, (path, _))| {
+                    !matches!(path, WitnessPath::Path(path)
+                        if usize::try_from(path.initial).is_ok_and(|at| at == index))
+                })
+            {
+                return None;
+            }
+            row_proof(
+                ProofBasis::Witness {
+                    sources: paths.iter().map(|(_, source)| source.clone()).collect(),
+                },
+                Certification::Uncertified,
+                SettlementBasis::DecisiveWitness,
+            )
+        }
+        Some(GraphEvidence::Trap { .. } | GraphEvidence::PathPair { .. }) => {
+            row_refuted(SettlementBasis::EngineFinding)
+        }
+        Some(GraphEvidence::Undefined {
+            undefined: found, ..
+        }) => {
+            undefined = Some(found.clone());
+            row_refuted(SettlementBasis::EngineFinding)
+        }
+    };
+    let mut record = record_of(row, 0, method, None, undefined);
+    record.witness_samples = witness_samples;
+    Some(record)
+}
 
 /// Retain the original timed check's holding result, replaying its concrete
 /// witnesses under that same checked request. The closed completion, rather

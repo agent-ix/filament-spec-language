@@ -3,9 +3,9 @@
 //! subject on FR-243's digital-clock route, for an item naming
 //! `options.method` `digital-clocks` (FR-632): explicit-state search over
 //! the subject's integer-clock reading ([`crate::model_check::digital`]),
-//! settled by FR-625's map with basis `exhaustive`, its counterexample
-//! replayed by FR-237's timed replay. A subject or claim that is not closed
-//! is declined `invalid-input` before any search, naming the strict
+//! settled by FR-625's map with basis `exhaustive`. Checked mode replays
+//! its counterexample with FR-237's timed replay. A subject or claim that is
+//! not closed is declined `invalid-input` before any search, naming the strict
 //! constraint or interval, and a closed claim digitisation does not preserve
 //! is declined with `not_digitisable` (FR-243).
 
@@ -16,11 +16,13 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelSystem, TimedSubjectRefusal, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    settle_model_check, CertificateRequest, DeclineCode, NotDigitisable, ProofRefusalCause,
-    ReplayTargetMembers, RequestTargetWire, TimedReplay,
+    settle_model_check, settle_model_check_unchecked, CertificateRequest, DeclineCode,
+    ModelCheckOutcome, NotDigitisable, ProofRefusalCause, ReplayTargetMembers, RequestTargetWire,
+    TimedReplay,
 };
 use fsl_route::Mode;
 use ix_trace_rs::implements;
@@ -53,6 +55,7 @@ pub(super) fn digital_clause_item<'a>(
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let package = analysis.package;
     let node = package
@@ -115,15 +118,6 @@ pub(super) fn digital_clause_item<'a>(
                         }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
-                    let name = match clause_name(node, exec.bounds(), exec.builder()) {
-                        Ok(name) => name,
-                        Err(ClauseItemRefusal::Stopped(stop)) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )));
-                        }
-                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    };
                     let request = DigitalRequest {
                         subject: &timed,
                         clause: node.clause(),
@@ -138,9 +132,10 @@ pub(super) fn digital_clause_item<'a>(
                             max_automaton_states: form.limits.max_automaton_states,
                         },
                     };
+                    let search = limits.effective_model_check_search();
                     let outcome = match check_digital_with_search(
                         &request,
-                        limits.effective_model_check_search(),
+                        search,
                         Some(&mut accounting),
                         &mut exec,
                     ) {
@@ -149,75 +144,101 @@ pub(super) fn digital_clause_item<'a>(
                             return Ok(EngineReport::Refused(digital_refusal(&refusal, &exec)))
                         }
                     };
-                    let inputs = ReplayInputs {
-                        cancel,
-                        reference_budget: super::clause_item::replay_budget(system.input()),
-                        backend: en1::BACKEND_ID,
-                        package,
-                        binding: &binding,
-                        limits: &limits,
-                        provision,
-                        max_candidates: form.max_candidates,
-                        timed: Some(TimedReplay {
-                            model: model.clone(),
-                            exploration: fsl_eval::simulation::ExplorationLimits::default(),
-                            max_clocks,
-                            digital: true,
-                        }),
-                        stutter_closure: false,
-                        invocation: invocation.as_ref(),
-                        source_observation: source_observation.as_ref(),
+                    let confirm_inexact_finding = search.fingerprint.is_some()
+                        && matches!(&outcome.outcome, ModelCheckOutcome::Violated { .. });
+                    let record = if evidence_mode.is_checked() || confirm_inexact_finding {
+                        let name = match clause_name(node, exec.bounds(), exec.builder()) {
+                            Ok(name) => name,
+                            Err(ClauseItemRefusal::Stopped(stop)) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ));
+                            }
+                            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        };
+                        let inputs = ReplayInputs {
+                            cancel,
+                            reference_budget: super::clause_item::replay_budget(system.input()),
+                            backend: en1::BACKEND_ID,
+                            package,
+                            binding: &binding,
+                            limits: &limits,
+                            provision,
+                            max_candidates: form.max_candidates,
+                            timed: Some(TimedReplay {
+                                model: model.clone(),
+                                exploration: fsl_eval::simulation::ExplorationLimits::default(),
+                                max_clocks,
+                                digital: true,
+                            }),
+                            stutter_closure: false,
+                            invocation: invocation.as_ref(),
+                            source_observation: source_observation.as_ref(),
+                        };
+                        // The closure checker reads no digital-clock product: the
+                        // proof settles `uncertified` with no certificate (FR-625).
+                        let proof_bounds = match form
+                            .proof_bounds
+                            .iter()
+                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .collect::<Result<Vec<_>, _>>()
+                        {
+                            Ok(bounds) => bounds,
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ));
+                            }
+                        };
+                        let Some(subject) = super::checked_subject(&simulation(), proof_bounds)
+                        else {
+                            return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                        };
+                        let claim = fsl_replay::node_occurrence(node);
+                        let certificate = CertificateRequest {
+                            temporal_clock_selections: &[],
+                            subject,
+                            package_provision: Ok(None),
+                            item: fsl_replay::CheckItem::Clause { claim: &claim },
+                            smt_encoding: form.smt_encoding.unwrap_or_default(),
+                        };
+                        settle_model_check(
+                            outcome.outcome,
+                            fsl_replay::ModelSettlementRequest {
+                                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                                reading: inputs.timed.clone(),
+                                certificate: &certificate,
+                                limits: &form.limits,
+                                replay: super::clause_item::source_replay_data(
+                                    &inputs,
+                                    ReplayShape {
+                                        target: RequestTargetWire::state_clause(name.clone()),
+                                        members: ReplayTargetMembers::state_clause(name.clone()),
+                                        node: node.identity().clone(),
+                                        occurrence: OccurrenceKey::new(
+                                            node.identity().clone(),
+                                            node.claim().clone(),
+                                        ),
+                                        transcript: CLAUSE_TRANSCRIPT,
+                                    },
+                                ),
+                            },
+                            owner,
+                            &mut exec,
+                        )
+                    } else {
+                        let outcome = match outcome.outcome {
+                            ModelCheckOutcome::Violated {
+                                counterexample,
+                                stats,
+                            } => ModelCheckOutcome::ViolatedUnchecked {
+                                counterexample,
+                                stats,
+                            },
+                            outcome => outcome,
+                        };
+                        settle_model_check_unchecked(outcome, &form.limits, owner, &mut exec)
                     };
-                    // The closure checker reads no digital-clock product: the
-                    // proof settles `uncertified` with no certificate (FR-625).
-                    let proof_bounds = match form
-                        .proof_bounds
-                        .iter()
-                        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-                        .collect::<Result<Vec<_>, _>>()
-                    {
-                        Ok(bounds) => bounds,
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )));
-                        }
-                    };
-                    let Some(subject) = super::checked_subject(&simulation(), proof_bounds) else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                    };
-                    let claim = fsl_replay::node_occurrence(node);
-                    let certificate = CertificateRequest {
-                        temporal_clock_selections: &[],
-                        subject,
-                        package_provision: Ok(None),
-                        item: fsl_replay::CheckItem::Clause { claim: &claim },
-                        smt_encoding: form.smt_encoding.unwrap_or_default(),
-                    };
-                    let record = settle_model_check(
-                        outcome.outcome,
-                        fsl_replay::ModelSettlementRequest {
-                            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                            reading: inputs.timed.clone(),
-                            certificate: &certificate,
-                            limits: &form.limits,
-                            replay: super::clause_item::source_replay_data(
-                                &inputs,
-                                ReplayShape {
-                                    target: RequestTargetWire::state_clause(name.clone()),
-                                    members: ReplayTargetMembers::state_clause(name.clone()),
-                                    node: node.identity().clone(),
-                                    occurrence: OccurrenceKey::new(
-                                        node.identity().clone(),
-                                        node.claim().clone(),
-                                    ),
-                                    transcript: CLAUSE_TRANSCRIPT,
-                                },
-                            ),
-                        },
-                        owner,
-                        &mut exec,
-                    );
                     let record = match record {
                         Ok(record) => record,
                         Err(stop) => {
@@ -228,6 +249,7 @@ pub(super) fn digital_clause_item<'a>(
                     };
                     let over = match record
                         .counterexample()
+                        .or_else(|| record.finding())
                         .and_then(|found| found.over_binding.as_ref())
                         .map(|instance| letters.instance_reference(instance, &exec))
                         .transpose()

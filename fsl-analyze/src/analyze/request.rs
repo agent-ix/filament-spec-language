@@ -1102,7 +1102,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
-        let details = settled.iter_mut().map(super::ItemDetail::of).collect();
+        let details = settled
+            .iter_mut()
+            .map(|record| super::ItemDetail::for_evidence_mode(record, evidence_mode))
+            .collect();
         let shared_recording_outputs = settled
             .iter()
             .filter_map(|record| {
@@ -1945,6 +1948,7 @@ fn work<'a>(
                 form,
                 shared,
                 cancel,
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
@@ -2057,6 +2061,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else {
@@ -2162,7 +2167,12 @@ fn work<'a>(
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
                 Some(ProbabilityWork::Exact(request)) => {
-                    super::exact_probabilistic_item(item.request_index, request, limits.value)
+                    super::exact_probabilistic_item_with_evidence(
+                        item.request_index,
+                        request,
+                        limits.value,
+                        evidence_mode,
+                    )
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
                     super::statistical_item(item.request_index, request, limits.value)

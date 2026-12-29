@@ -638,7 +638,12 @@ fn run_digital(
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             constraint: read.form.reductions.constraint.as_deref(),
-            stage_limits: read.limits.replay_stage_limits_with_zone_certificate(false),
+            evidence_mode: read.evidence_mode,
+            stage_limits: if read.evidence_mode.is_checked() || search.fingerprint.is_some() {
+                read.limits.replay_stage_limits_with_zone_certificate(false)
+            } else {
+                Default::default()
+            },
         },
         &mut prepare_replay,
         &mut *exec,
@@ -685,7 +690,7 @@ fn run_digital(
             return no_timed_graph_decision(read, undecided_cause(&ZoneUndecided::from(vacuity)))
         }
         DigitalGraphExecution::Holds(completion) => {
-            let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, &exec) {
+            let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(*completion, read.evidence_mode, &exec) {
                 Ok(result) => result,
                 Err(failure) => {
                     let (_, failure) = *failure;
@@ -701,6 +706,23 @@ fn run_digital(
                 stats,
                 true,
             )
+        }
+        DigitalGraphExecution::NativeRefutation {
+            finding,
+            over,
+            stats,
+        } => {
+            let Some(record) =
+                fsl_replay::settle::model_check::graph_settle::settle_timed_graph_unchecked(
+                    &method,
+                    read.form.witness_samples.unwrap_or(1),
+                    0,
+                    Some(&finding),
+                )
+            else {
+                return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+            };
+            (record, Some(*finding), over, stats, false)
         }
         DigitalGraphExecution::Candidate {
             evidence,
@@ -1046,6 +1068,83 @@ fn run_timed(
                 continue;
             }
         };
+        let finding_report = |record: StateGraphRecord,
+                              evidence: Option<&GraphEvidence>,
+                              over: Option<&ObjectReference>,
+                              certificate_document: Option<serde_json::Value>,
+                              exec: &EvalContext<'_>|
+         -> Result<GraphReport, Box<EngineReport>> {
+            let wire = evidence
+                .map(|evidence| evidence_wire(read, evidence, over, exec))
+                .transpose()
+                .map_err(|error| {
+                    Box::new(match error {
+                        fsl_replay::CounterexampleWireError::Stopped(stop) => stopped(
+                            ZoneCheckRefusal::NativeConstruction(
+                                fsl_eval::simulation::ExpansionFailure::from(stop),
+                            ),
+                            read,
+                            cancel,
+                        ),
+                        fsl_replay::CounterexampleWireError::KernelFailure(stop) => stopped(
+                            ZoneCheckRefusal::NativeConstruction(
+                                fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+                            ),
+                            read,
+                            cancel,
+                        ),
+                        _ => EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+                    })
+                })?;
+            let selected_instance = item_instance(&record, read.claim, over).map_err(|_| {
+                Box::new(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
+            })?;
+            let (evidence, counterexample) = if held { (wire, None) } else { (None, wire) };
+            let checker = certificate_document
+                .as_ref()
+                .map(|_| CertificateChecker::Zone);
+            Ok(GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
+                record,
+                instance: selected_instance,
+                exploration: fsl_replay::RunStats {
+                    product_states: graph.stats.symbolic_states,
+                    product_edges: graph.stats.retained_edges,
+                    ..fsl_replay::RunStats::default()
+                },
+                counterexample,
+                evidence,
+                certificate_document,
+                checker,
+            })
+        };
+        if !read.evidence_mode.is_checked() {
+            let finding = match timed_evidence(&timed, &graph, read.claim, decision, instance, exec)
+            {
+                Ok(finding) => finding,
+                Err(refusal) => return stopped(refusal, read, cancel),
+            };
+            let Some(record) =
+                fsl_replay::settle::model_check::graph_settle::settle_timed_graph_unchecked(
+                    &graph_method(read),
+                    read.form.witness_samples.unwrap_or(1),
+                    graph.initials.len(),
+                    finding.as_ref(),
+                )
+            else {
+                return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+            };
+            let report = match finding_report(record, finding.as_ref(), over.as_ref(), None, exec) {
+                Ok(report) => report,
+                Err(refusal) => return *refusal,
+            };
+            if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
+                break;
+            }
+            continue;
+        }
         let obligation = ItemObligation {
             subject: (),
             kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
@@ -1235,32 +1334,6 @@ fn run_timed(
             }
             continue;
         }
-        let wire = evidence
-            .as_ref()
-            .map(|evidence| evidence_wire(read, evidence, over.as_ref(), exec))
-            .transpose();
-        let wire = match wire {
-            Ok(wire) => wire,
-            Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
-                return stopped(
-                    ZoneCheckRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionFailure::from(stop),
-                    ),
-                    read,
-                    cancel,
-                );
-            }
-            Err(fsl_replay::CounterexampleWireError::KernelFailure(stop)) => {
-                return stopped(
-                    ZoneCheckRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
-                    ),
-                    read,
-                    cancel,
-                );
-            }
-            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
         let certificate_document = serde_json::json!({
             "state_graph": {
                 "form": form.as_str(),
@@ -1270,24 +1343,15 @@ fn run_timed(
                     .map_or_else(Vec::new, |part| part.ef_nodes.clone())
             }
         });
-        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
-            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-        };
-        let report = GraphReport {
-            backend_instance: None,
-            backend_counterexample: None,
-            backend_evidence: None,
+        let report = match finding_report(
             record,
-            instance: selected_instance,
-            exploration: fsl_replay::RunStats {
-                product_states: graph.stats.symbolic_states,
-                product_edges: graph.stats.retained_edges,
-                ..fsl_replay::RunStats::default()
-            },
-            counterexample: (!held).then(|| wire.clone()).flatten(),
-            evidence: held.then(|| wire.clone()).flatten(),
-            certificate_document: Some(certificate_document),
-            checker: Some(CertificateChecker::Zone),
+            evidence.as_ref(),
+            over.as_ref(),
+            Some(certificate_document),
+            exec,
+        ) {
+            Ok(report) => report,
+            Err(refusal) => return *refusal,
         };
         if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
             break;

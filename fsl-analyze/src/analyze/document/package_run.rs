@@ -1550,7 +1550,7 @@ fn with_package_settlement<R>(
         .map_err(AnalyzeDocumentError::from)?;
         let details = records
             .iter_mut()
-            .map(super::super::ItemDetail::of)
+            .map(|record| super::super::ItemDetail::for_evidence_mode(record, evidence_mode))
             .collect();
         let item_diagnostics = records
             .iter()
@@ -4639,6 +4639,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     item,
                     form,
                     self.exec,
+                    self.evidence_mode,
                 )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Refinement(subject)))
@@ -4816,7 +4817,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
-                    subject.configured(form).item(item.request_index)
+                    subject
+                        .configured(form)
+                        .item_with_evidence_mode(item.request_index, self.evidence_mode)
                 }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
@@ -4837,7 +4840,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject.configured(form).item(item.request_index, self.evidence_mode)
             }
             (
                 Some(ItemForm::Temporal(form)),

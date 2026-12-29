@@ -172,7 +172,7 @@ pub(super) fn clause(
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     exec: &EvalContext<'_>,
 ) -> super::EngineReport {
-    let output = match record.counterexample() {
+    let output = match record.counterexample().or_else(|| record.finding()) {
         Some(found) => {
             let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                 Ok(wire) => wire,

@@ -151,11 +151,20 @@ pub struct ExactProbabilityEvidence {
 pub(super) type ProbabilityWire = Result<serde_json::Value, fsl_replay::CounterexampleWireError>;
 
 /// A reproduced path set with its spelling.
-pub(crate) type SpelledWitness = (
-    Box<ReproducedProbabilityWitness>,
-    ProbabilityWire,
-    Option<fsl_replay::ReferenceOutput>,
-);
+pub(crate) enum SpelledWitness {
+    /// A witness the core independently reproduced.
+    Replayed {
+        found: Box<ReproducedProbabilityWitness>,
+        wire: ProbabilityWire,
+        output: Option<fsl_replay::ReferenceOutput>,
+    },
+    /// The exact producer's concrete refuting witness, with no replay claim.
+    Unchecked {
+        found: Box<ProbabilisticCounterexample>,
+        wire: ProbabilityWire,
+        output: Option<fsl_replay::ReferenceOutput>,
+    },
+}
 
 /// What EN-5 reports for one item.
 pub(crate) enum ExactReport {
@@ -230,6 +239,17 @@ pub(crate) enum ExactReport {
         /// The accepted lower certificate.
         evidence: Box<ExactProbabilityEvidence>,
     },
+    /// A native exact product result whose independently checkable evidence
+    /// was not requested. Only the three established exact proof bases are
+    /// accepted by replay settlement, with Uncertified status.
+    NativeProved(fsl_replay::ProofBasis),
+    /// A native exact product refutation retained with its producer witness,
+    /// but without independent replay.
+    NativeRefuted {
+        witness: Box<ProbabilisticCounterexample>,
+        wire: ProbabilityWire,
+        output: Option<fsl_replay::ReferenceOutput>,
+    },
     /// A construction overflow or actual allocator refusal exhausted resources.
     ResourceExhausted,
     /// FR-203's map settled a stop of the build or the check.
@@ -273,7 +293,39 @@ impl ExactReport {
                     )
                     .expect("the token's own claim matches"),
                     None,
-                    Some((reproduced, *wire, output)),
+                    Some(SpelledWitness::Replayed {
+                        found: reproduced,
+                        wire: *wire,
+                        output,
+                    }),
+                ));
+            }
+            Self::NativeProved(basis) => {
+                let record =
+                    <TerminalRecord as TerminalRecordSettlement>::proved_by_native_probability(
+                        index, backend, basis,
+                    )
+                    .unwrap_or_else(|| TerminalRecord::failed(index, backend));
+                (record, None)
+            }
+            Self::NativeRefuted {
+                witness,
+                wire,
+                output,
+            } => {
+                let record =
+                    <TerminalRecord as TerminalRecordSettlement>::refuted_by_native_probability(
+                        index, backend, &witness,
+                    )
+                    .unwrap_or_else(|| TerminalRecord::failed(index, backend));
+                return Ok((
+                    record,
+                    None,
+                    Some(SpelledWitness::Unchecked {
+                        found: witness,
+                        wire,
+                        output,
+                    }),
                 ));
             }
             Self::RefutedByChain(reproduced) => {
@@ -477,6 +529,21 @@ pub fn exact_probabilistic_item<'a>(
     request: ProductRequest<'a>,
     value: ValueLimits,
 ) -> AnalyzeItem<'a> {
+    exact_probabilistic_item_with_evidence(
+        index,
+        request,
+        value,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+    )
+}
+
+/// The FR-203 route with the caller's independent-evidence policy.
+pub fn exact_probabilistic_item_with_evidence<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    value: ValueLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_observed_work(
         index,
         Capability::ProbabilisticSatisfaction,
@@ -484,8 +551,16 @@ pub fn exact_probabilistic_item<'a>(
         Mode::Unbounded,
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
-            Ok(run_accounted(
-                index, request, cancel, value, None, None, None, phases,
+            Ok(run_accounted_with_evidence(
+                index,
+                request,
+                cancel,
+                value,
+                None,
+                None,
+                None,
+                phases,
+                evidence_mode,
             ))
         },
     )
@@ -1386,6 +1461,7 @@ fn run_timed<'a>(
     tamper: Option<&'a dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
@@ -3451,6 +3527,26 @@ pub(super) fn run_package_exact(
     run_accounted(index, request, cancel, value, None, None, None, None)
 }
 
+pub(super) fn run_package_exact_with_evidence(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    value: ValueLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+) -> EngineReport {
+    run_accounted_with_evidence(
+        index,
+        request,
+        cancel,
+        value,
+        None,
+        None,
+        None,
+        None,
+        evidence_mode,
+    )
+}
+
 /// The item root of an exact item: it owns the route's execution context and
 /// every stage borrows it.
 #[implements("FR-621-AC-37")]
@@ -3465,6 +3561,30 @@ fn run_accounted(
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
+    run_accounted_with_evidence(
+        index,
+        request,
+        cancel,
+        value,
+        tamper,
+        tamper_witness,
+        tamper_chain,
+        phases,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+    )
+}
+
+fn run_accounted_with_evidence(
+    index: RequestIndex,
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    value: ValueLimits,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    phases: Option<super::AnalyzePhaseObserver<'_>>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+) -> EngineReport {
     let mut accounting = fsl_replay::outcome::accounting::AccountingRecord::new(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -3472,7 +3592,7 @@ fn run_accounted(
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
-    let report = run(
+    let report = run_with_evidence(
         request,
         cancel,
         &exec,
@@ -3481,6 +3601,7 @@ fn run_accounted(
         tamper_chain,
         &mut accounting,
         phases,
+        evidence_mode,
     );
     let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
     accounting::stopped(&mut accounting, &report);
@@ -3534,7 +3655,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
-fn run<'item>(
+fn run_with_evidence<'item>(
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
     exec: &'item ItemExec<'item>,
@@ -3543,6 +3664,7 @@ fn run<'item>(
     tamper_chain: Option<&'item dyn Fn(&mut fsl_replay::TimedChain)>,
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'item>>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
@@ -3625,6 +3747,7 @@ fn run<'item>(
                 tamper,
                 tamper_witness,
                 accounting,
+                evidence_mode,
             );
             let unsettled = matches!(
                 &report,
@@ -3669,6 +3792,7 @@ fn run<'item>(
             tamper,
             tamper_witness,
             accounting,
+            evidence_mode,
         );
     }
     if crate::exact_probabilistic::is_window_quantile(request.claim) {
@@ -3685,6 +3809,7 @@ fn run<'item>(
             tamper,
             tamper_witness,
             accounting,
+            evidence_mode,
         );
     }
     if fsl_semantics::check::claim_bounded_measure(request.claim.claim()) {
@@ -3721,6 +3846,7 @@ fn run<'item>(
             tamper,
             tamper_witness,
             accounting,
+            evidence_mode,
         );
     }
     if matches!(request.claim.form(), ProbForm::LongRunFraction { .. }) {
