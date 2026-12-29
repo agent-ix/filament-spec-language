@@ -758,6 +758,7 @@ fn exact_probability_stationary_preserves_first_transition_denial() {
         assert_eq!((source.stationary_layers, source.builds), (0, 1));
         if let Some(expected) = reference.as_ref() {
             assert_eq!(&item["record"], expected);
+            assert_eq!(counts.ordered_reason, Some("transitions"));
             assert_eq!((counts.ordered, counts.admitted, counts.answers), (1, 0, 0));
         } else {
             reference = Some(item["record"].clone());

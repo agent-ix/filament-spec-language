@@ -27,6 +27,8 @@ pub struct StationaryCounts {
     pub unsupported: usize,
     /// Ordered runs required for a potentially binding logical limit.
     pub ordered: usize,
+    /// First condition which prevented a direct transfer, if any.
+    pub ordered_reason: Option<&'static str>,
     /// Independently enumerated source distributions consumed by the producer.
     pub distributions: usize,
     /// Number of time steps represented by admitted transfers.
@@ -80,21 +82,44 @@ pub(super) fn can_summarize(cx: &ProductCx<'_>) -> bool {
     let scalar = limits
         .max_rational_bits
         .min(cx.exec.bounds().limits().integer_bits);
-    let eligible = n
-        .checked_mul(64)
-        .and_then(|width| width.checked_add(2))
-        .is_some_and(|width| width <= scalar)
-        && usize::try_from(n).is_ok_and(|layers| {
-            layers.saturating_add(2) <= limits.model.limits.max_states
-                && layers.saturating_mul(4) <= limits.model.limits.max_transitions
-        })
-        && n.saturating_add(2) <= limits.model.max_automaton_states
-        && limits.max_state_edge_visits
-            >= crate::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits;
+    // The healthy initial state and n healthy successors share one decided
+    // fault. Each of the n expanded states has four edges. At time zero only
+    // the initial observation is read. No overflow may count as admission.
+    let states = n.checked_add(if n == 0 { 1 } else { 2 });
+    let edges = n.checked_mul(4);
+    // Each accepted half-action denominator has at most 64 bits. A
+    // workload-weighted prefix may need one bit beyond the reduced power.
+    let width = n.checked_mul(64).and_then(|bits| bits.checked_add(2));
+    let reason = if states
+        .and_then(|v| usize::try_from(v).ok())
+        .is_none_or(|v| v > limits.model.limits.max_states)
+    {
+        Some("states")
+    } else if edges
+        .and_then(|v| usize::try_from(v).ok())
+        .is_none_or(|v| v > limits.model.limits.max_transitions)
+    {
+        Some("transitions")
+    } else if n
+        .checked_add(2)
+        .is_none_or(|v| v > limits.model.max_automaton_states)
+    {
+        Some("automaton")
+    } else if width.is_none_or(|v| v > scalar) {
+        Some("scalar")
+    } else if limits.max_state_edge_visits
+        < crate::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits
+    {
+        Some("visits")
+    } else {
+        None
+    };
+    let eligible = reason.is_none();
     #[cfg(feature = "test-support")]
     StationaryCounts::observe(|counts| {
         counts.eligible += usize::from(eligible);
         counts.ordered += usize::from(!eligible);
+        counts.ordered_reason = counts.ordered_reason.or(reason);
     });
     eligible
 }
@@ -109,6 +134,16 @@ fn transfer(
     let [a, b, c, d] = edges else {
         return Ok(None);
     };
+    // Canonical transition order need not keep all draws for one action
+    // adjacent. Pair a second draw of the same identity, keeping the source
+    // array untouched for evidence and any subsequent diagnostic.
+    let (b, c, d) = if a.action == b.action {
+        (b, c, d)
+    } else if a.action == c.action {
+        (c, b, d)
+    } else {
+        (d, b, c)
+    };
     let (Some(first), Some(second)) = (&a.action, &c.action) else {
         return Ok(None);
     };
@@ -117,6 +152,7 @@ fn transfer(
     }
     let mut healthy = None;
     let mut failed = None;
+    let (c, d) = if a.to == c.to { (c, d) } else { (d, c) };
     for (left, right) in [(a, c), (b, d)] {
         let (Some(left_draw), Some(right_draw)) = (&left.draw, &right.draw) else {
             return Ok(None);

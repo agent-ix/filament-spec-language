@@ -992,7 +992,12 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(false);
         }
         if horizon == 0 {
-            return Ok(self.is_decided(0));
+            return Ok(matches!(
+                self.nodes[0].key.monitor,
+                Some(MonitorState::Formula(FormulaState::Decided(
+                    super::MonitorVerdict::Accept
+                )))
+            ));
         }
         if self.is_decided(0) {
             return Ok(false);
@@ -1005,7 +1010,14 @@ impl Builder<'_, '_, '_, '_> {
         for at in 1..self.nodes.len() {
             let node = &self.nodes[at];
             if node.key.model == self.nodes[0].key.model {
-                if node.truths.as_slice() != [true] {
+                let healthy_control = match node.key.monitor {
+                    Some(MonitorState::Formula(FormulaState::Decided(
+                        super::MonitorVerdict::Accept,
+                    ))) => horizon == 1,
+                    Some(MonitorState::Formula(FormulaState::Running(_))) => horizon > 1,
+                    _ => false,
+                };
+                if !healthy_control || node.truths.as_slice() != [true] {
                     return Ok(false);
                 }
             } else if node.truths.as_slice() != [false]
