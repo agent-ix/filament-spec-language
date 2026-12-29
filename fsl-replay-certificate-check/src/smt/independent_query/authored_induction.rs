@@ -180,7 +180,7 @@ impl Meter<'_> {
         while let Some(node) = pending.pop() {
             self.route.bounds().poll()?;
             let digits = match node {
-                Term::Int(value) | Term::Scale(value, _) => {
+                Term::Int(value) | Term::Scale(value, _) | Term::Quotient(_, value) => {
                     let text = value.to_decimal_text(self.route.bounds(), self.route.storage())?;
                     length_amount(text.as_str().len())
                 }

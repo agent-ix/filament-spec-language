@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-315 "Canonical printing": the `QF_LIA` terms the encoding builds and
+//! FR-315 "Canonical printing": the exact integer terms the encoding builds and
 //! the one printer that writes them.
 //!
 //! A [`Term`] is built through the constructors below. The Boolean constants
@@ -67,7 +67,7 @@ impl Comparison {
     }
 }
 
-/// A linear term of `QF_LIA`.
+/// A linear or nonlinear exact integer term.
 ///
 /// A term nests as deep as the expression it encodes, so its `Drop`,
 /// `Clone`, `PartialEq` and `Debug` and its printing walk it on a heap stack
@@ -105,6 +105,14 @@ pub(super) enum Term {
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
     Scale(Rc<Integer>, Box<Term>),
+    /// `(* l r)` for two non-literal terms.
+    Product(Box<Term>, Box<Term>),
+    /// `(div t n)` for a nonzero literal `n`.
+    Quotient(Box<Term>, Rc<Integer>),
+    /// `(div left right)` for an exact symbolic quotient.
+    Division(Box<Term>, Box<Term>),
+    /// `(mod left right)` for an exact symbolic remainder.
+    Remainder(Box<Term>, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
     Modulo(Box<Term>, Rc<Integer>),
     /// `(ite c t e)`.
@@ -236,6 +244,30 @@ impl Term {
         None
     }
 
+    /// `self * other`, using `Scale` when a factor is literal.
+    #[must_use]
+    pub(super) fn product(self, other: Self) -> Self {
+        if let Self::Int(factor) = &self {
+            return Self::Scale(Rc::clone(factor), Box::new(other));
+        }
+        if let Self::Int(factor) = &other {
+            return Self::Scale(Rc::clone(factor), Box::new(self));
+        }
+        Self::Product(Box::new(self), Box::new(other))
+    }
+
+    /// Integer quotient by a nonzero literal divisor.
+    #[must_use]
+    pub(super) fn quotient(self, divisor: Rc<Integer>) -> Self {
+        Self::Quotient(Box::new(self), divisor)
+    }
+
+    /// Exact integer quotient by a symbolic divisor.
+    #[must_use]
+    pub(super) fn divide(self, divisor: Self) -> Self {
+        Self::Division(Box::new(self), Box::new(divisor))
+    }
+
     /// `self mod divisor` for a literal `divisor` other than zero.
     #[must_use]
     pub(super) fn modulo(self, divisor: Rc<Integer>) -> Self {
@@ -296,6 +328,15 @@ impl Term {
                     out.push(' ');
                     pending.extend([Piece::Text(")"), Piece::Term(inner)]);
                 }
+                Self::Quotient(inner, divisor) => {
+                    out.push_str("(div ");
+                    pending.extend([
+                        Piece::Text(")"),
+                        Piece::Integer(divisor),
+                        Piece::Text(" "),
+                        Piece::Term(inner),
+                    ]);
+                }
                 Self::Modulo(inner, divisor) => {
                     out.push_str("(mod ");
                     pending.extend([
@@ -333,6 +374,10 @@ impl Term {
             Self::Add(_) => "+",
             Self::Subtract(..) | Self::Negate(_) => "-",
             Self::Scale(..) => "*",
+            Self::Product(..) => "*",
+            Self::Quotient(..) => "div",
+            Self::Division(..) => "div",
+            Self::Remainder(..) => "mod",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
             Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => "",
@@ -356,6 +401,10 @@ impl Term {
             Self::Subtract(..) => "Subtract",
             Self::Negate(_) => "Negate",
             Self::Scale(..) => "Scale",
+            Self::Product(..) => "Product",
+            Self::Quotient(..) => "Quotient",
+            Self::Division(..) => "Division",
+            Self::Remainder(..) => "Remainder",
             Self::Modulo(..) => "Modulo",
             Self::If(..) => "If",
         }
@@ -368,11 +417,15 @@ impl Term {
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
-            | Self::Modulo(inner, _) => ([Some(inner.as_ref()), None, None], &[]),
+            | Self::Modulo(inner, _)
+            | Self::Quotient(inner, _) => ([Some(inner.as_ref()), None, None], &[]),
             Self::Implies(left, right)
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
-            | Self::Subtract(left, right) => {
+            | Self::Subtract(left, right)
+            | Self::Product(left, right)
+            | Self::Division(left, right)
+            | Self::Remainder(left, right) => {
                 ([Some(left.as_ref()), Some(right.as_ref()), None], &[])
             }
             Self::If(condition, then, otherwise) => (
@@ -388,6 +441,19 @@ impl Term {
         boxed.into_iter().flatten().chain(listed)
     }
 
+    pub(super) fn has_nonlinear_product(&self) -> bool {
+        let mut pending = vec![self];
+        while let Some(term) = pending.pop() {
+            if matches!(term, Self::Product(..))
+                || matches!(term, Self::Division(_, divisor) | Self::Remainder(_, divisor) if !matches!(divisor.as_ref(), Self::Int(_)))
+            {
+                return true;
+            }
+            pending.extend(term.operands());
+        }
+        false
+    }
+
     /// Move this term out, leaving the leaf `false` in its place.
     pub(crate) fn take(&mut self) -> Self {
         std::mem::replace(self, Self::Cond(false))
@@ -401,13 +467,17 @@ impl Term {
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
-            | Self::Modulo(inner, _) => {
+            | Self::Modulo(inner, _)
+            | Self::Quotient(inner, _) => {
                 out.extend([inner.take()]);
             }
             Self::Implies(left, right)
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
-            | Self::Subtract(left, right) => out.extend([left.take(), right.take()]),
+            | Self::Subtract(left, right)
+            | Self::Product(left, right)
+            | Self::Division(left, right)
+            | Self::Remainder(left, right) => out.extend([left.take(), right.take()]),
             Self::If(condition, then, otherwise) => {
                 out.extend([condition.take(), then.take(), otherwise.take()]);
             }
@@ -427,6 +497,7 @@ impl Term {
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
             | (Self::Modulo(_, left), Self::Modulo(_, right)) => left == right,
+            (Self::Quotient(_, left), Self::Quotient(_, right)) => left == right,
             (Self::And(left), Self::And(right))
             | (Self::Or(left), Self::Or(right))
             | (Self::Add(left), Self::Add(right)) => left.len() == right.len(),
@@ -434,6 +505,9 @@ impl Term {
             | (Self::Implies(..), Self::Implies(..))
             | (Self::Equal(..), Self::Equal(..))
             | (Self::Subtract(..), Self::Subtract(..))
+            | (Self::Product(..), Self::Product(..))
+            | (Self::Division(..), Self::Division(..))
+            | (Self::Remainder(..), Self::Remainder(..))
             | (Self::Negate(_), Self::Negate(_))
             | (Self::If(..), Self::If(..)) => true,
             _ => false,
@@ -453,10 +527,14 @@ impl Term {
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
             Self::Scale(factor, _) => Self::Scale(Rc::clone(factor), Self::boxed(next)),
             Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), Rc::clone(divisor)),
+            Self::Quotient(_, divisor) => Self::Quotient(Self::boxed(next), Rc::clone(divisor)),
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
             Self::Subtract(..) => Self::Subtract(Self::boxed(next), Self::boxed(next)),
+            Self::Product(..) => Self::Product(Self::boxed(next), Self::boxed(next)),
+            Self::Division(..) => Self::Division(Self::boxed(next), Self::boxed(next)),
+            Self::Remainder(..) => Self::Remainder(Self::boxed(next), Self::boxed(next)),
             Self::If(..) => Self::If(Self::boxed(next), Self::boxed(next), Self::boxed(next)),
             Self::And(_) => Self::And(next.collect()),
             Self::Or(_) => Self::Or(next.collect()),
@@ -577,6 +655,18 @@ impl fmt::Debug for Term {
                     name,
                     [DebugField::Value(factor), DebugField::Node(&**inner)],
                 ),
+                Term::Product(left, right) => DebugNode::tuple(
+                    name,
+                    [DebugField::Node(&**left), DebugField::Node(&**right)],
+                ),
+                Term::Quotient(inner, divisor) => DebugNode::tuple(
+                    name,
+                    [DebugField::Node(&**inner), DebugField::Value(divisor)],
+                ),
+                Term::Division(left, right) | Term::Remainder(left, right) => DebugNode::tuple(
+                    name,
+                    [DebugField::Node(&**left), DebugField::Node(&**right)],
+                ),
                 Term::Modulo(inner, divisor) => DebugNode::tuple(
                     name,
                     [DebugField::Node(&**inner), DebugField::Value(divisor)],
@@ -654,7 +744,7 @@ pub(super) fn symbol(name: &str) -> Result<String, SmtEncodingRefusal> {
 /// The most bytes of a canonical script (FR-315 "Size limits").
 pub(super) const MAX_SCRIPT_BYTES: usize = 1 << 28;
 
-/// A `QF_LIA` script: the declarations and the assertions of one query, kept
+/// A `QF_LIA`/`QF_NIA` script: declarations and assertions of one query, kept
 /// in their printed form so that its size is known as it grows.
 #[derive(Clone, Debug)]
 pub(super) struct Script {
@@ -662,6 +752,7 @@ pub(super) struct Script {
     declared: usize,
     max_bytes: u64,
     exceeded: bool,
+    nonlinear: bool,
 }
 
 impl Default for Script {
@@ -671,7 +762,7 @@ impl Default for Script {
 }
 
 impl Script {
-    /// A script with its `(set-logic QF_LIA)` command.
+    /// A script with its `(set-logic QF_LIA)` command, upgraded if needed.
     pub(super) fn new() -> Self {
         Self::with_max_bytes(MAX_SCRIPT_BYTES as u64)
     }
@@ -684,6 +775,7 @@ impl Script {
             text,
             declared: 0,
             max_bytes,
+            nonlinear: false,
         }
     }
 
@@ -706,12 +798,25 @@ impl Script {
     /// Assert `term` after the assertions so far, its literals spelled under
     /// `route`.
     pub(super) fn assert(&mut self, term: &Term, route: &dyn Route) -> Result<(), Stop> {
-        self.assert_text(&term.text(route)?);
+        self.assert_text(&term.text(route)?, term.has_nonlinear_product());
         Ok(())
     }
 
+    fn enable_nonlinear(&mut self) {
+        if !self.nonlinear {
+            let linear = "(set-logic QF_LIA)\n";
+            let nonlinear = "(set-logic QF_NIA)\n";
+            self.text.replace_range(..linear.len(), nonlinear);
+            self.nonlinear = true;
+            self.exceeded |= u64::try_from(self.text.len()).unwrap_or(u64::MAX) > self.max_bytes;
+        }
+    }
+
     /// Assert the already printed term `printed`.
-    pub(super) fn assert_text(&mut self, printed: &str) {
+    pub(super) fn assert_text(&mut self, printed: &str, nonlinear: bool) {
+        if nonlinear {
+            self.enable_nonlinear();
+        }
         if self.exceeded {
             return;
         }
@@ -732,7 +837,7 @@ impl Script {
                 > self.max_bytes
     }
 
-    /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the
+    /// The canonical printing: `(set-logic QF_LIA)` or `QF_NIA`, declarations in the
     /// order given, one `assert` per assertion, then `(check-sat)`.
     pub(super) fn render(mut self) -> Vec<u8> {
         self.text.push_str("(check-sat)\n");

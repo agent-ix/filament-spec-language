@@ -9,7 +9,7 @@ use crate::certificate::smt::independent_query::script::{
     Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES,
 };
 use filament_checked::node::{Arithmetic, CheckedLiteral, Connective, NodeKind, OrderedKind};
-use filament_exact::{length_amount, ArithmeticOperator, Integer, OrderingOperator, Value};
+use filament_exact::{length_amount, ArithmeticOperator, OrderingOperator, Value};
 use filament_semantic_value::{declaration::EqualityOperator, provenance::OccurrenceKey};
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 
@@ -356,7 +356,7 @@ fn combine<C>(
             let right = pop()?;
             let left = pop()?.require(right.kind)?;
             let kind = left.kind;
-            let defined = Term::all([left.defined, right.defined]);
+            let mut defined = Term::all([left.defined, right.defined]);
             let a = left.value;
             let b = right.value;
             let (kind, value) = match node {
@@ -398,7 +398,49 @@ fn combine<C>(
                     let value = match operator {
                         ArithmeticOperator::Add => a.plus(b),
                         ArithmeticOperator::Subtract => a.minus(b),
-                        _ => return Err(Failure::Unencodable),
+                        ArithmeticOperator::Multiply => {
+                            let product = a.product(b);
+                            let factor =
+                                std::rc::Rc::new(crate::certificate::exact_ops::copy_integer(
+                                    grid.factor(),
+                                    meter.route,
+                                )?);
+                            let quotient =
+                                meter.copy(&product)?.quotient(std::rc::Rc::clone(&factor));
+                            let reconstructed = Term::Product(
+                                Box::new(meter.copy(&quotient)?),
+                                Box::new(Term::Int(factor)),
+                            );
+                            defined =
+                                Term::all([defined, meter.copy(&product)?.equal(reconstructed)]);
+                            quotient
+                        }
+                        ArithmeticOperator::Divide => {
+                            let factor =
+                                std::rc::Rc::new(crate::certificate::exact_ops::copy_integer(
+                                    grid.factor(),
+                                    meter.route,
+                                )?);
+                            let numerator = a.product(Term::Int(factor));
+                            let denominator = b;
+                            let zero = Term::Int(std::rc::Rc::new(filament_exact::Integer::zero()));
+                            let nonzero = !meter.copy(&denominator)?.equal(meter.copy(&zero)?);
+                            let quotient =
+                                meter.copy(&numerator)?.divide(meter.copy(&denominator)?);
+                            let safe_quotient = meter
+                                .copy(&nonzero)?
+                                .select(meter.copy(&quotient)?, meter.copy(&zero)?);
+                            let reconstructed = Term::Product(
+                                Box::new(meter.copy(&quotient)?),
+                                Box::new(meter.copy(&denominator)?),
+                            );
+                            defined = Term::all([
+                                defined,
+                                nonzero,
+                                meter.copy(&numerator)?.equal(reconstructed),
+                            ]);
+                            safe_quotient
+                        }
                     };
                     (Exact, value)
                 }
