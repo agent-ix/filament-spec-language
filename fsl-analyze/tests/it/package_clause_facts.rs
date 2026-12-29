@@ -653,7 +653,10 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         &fsl_eval::temporal::PackageAggregateFacts {
             facts: clause.aggregates(),
         },
-        Some(fsl_eval::temporal::PackageUseContext { claim: &claim }),
+        Some(fsl_eval::temporal::PackageUseContext {
+            claim: &claim,
+            package: bare.package(),
+        }),
     );
     assert!(evaluated.stopped.is_none(), "{:?}", evaluated.stopped);
     let evaluation = evaluated

@@ -347,12 +347,7 @@ fn steps_watermark_adapter_matches_the_event_position_automaton() {
     )
     .is_none());
     assert!(settled_step_automaton_trace(Watermark::Inclusive(1), complete, 2,).is_none());
-    assert!(settled_step_automaton_trace(
-        Watermark::HalfOpen { end: 2 },
-        complete,
-        2,
-    )
-    .is_none());
+    assert!(settled_step_automaton_trace(Watermark::HalfOpen { end: 2 }, complete, 2,).is_none());
     assert!(settled_step_automaton_trace(
         Watermark::Inclusive(2),
         ProgressCompleteness::Complete { through: 1 },
@@ -2181,6 +2176,11 @@ fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
     );
     assert_eq!(oracle_text(vector, "expected"), "violated");
     assert!(!expected_acceptance, "the false atom makes always false");
+    let actual_acceptance = accepts(&subject.gba, &word, prefix);
+    assert_eq!(
+        actual_acceptance, expected_acceptance,
+        "the unmutated checked property automaton agrees with the evaluator"
+    );
     assert_ne!(accepts(&mutated, &word, prefix), expected_acceptance);
 }
 

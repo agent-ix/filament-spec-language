@@ -14,13 +14,14 @@
 use crate::context::EvalContext;
 use ix_trace_rs::implements;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
 
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
 use filament_eval::FamilyOutcome;
-use filament_exact::{ObjectReference, Outcome, Rational, Value};
+use filament_exact::{NodeKey, ObjectReference, Outcome, Rational, StorageLease, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -399,9 +400,7 @@ fn activation_at(
     position: usize,
 ) -> super::TimedCarry {
     match clause.activation() {
-        Activation::Origin => {
-            super::TimedCarry::operand_activation(clause.formula(), position)
-        }
+        Activation::Origin => super::TimedCarry::operand_activation(clause.formula(), position),
         Activation::Each { .. } => super::TimedCarry::activation(clause.formula(), position),
     }
 }
@@ -425,11 +424,18 @@ fn enter_timed_activation<L: TemporalLetters + NoteUndefined>(
     ctx: &mut EvalContext<'_>,
     carry: &super::TimedCarry,
 ) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
-    let expired_origin = carry.position_base() > 0 && matches!(clause.activation(), Activation::Origin);
+    let expired_origin =
+        carry.position_base() > 0 && matches!(clause.activation(), Activation::Origin);
     if expired_origin && clause.captures().is_empty() {
         Ok(Some(None))
     } else {
-        enter_activation(clause, letters, activated_at(clause, index), (guarded, !expired_origin), ctx)
+        enter_activation(
+            clause,
+            letters,
+            activated_at(clause, index),
+            (guarded, !expired_origin),
+            ctx,
+        )
     }
 }
 
@@ -671,7 +677,7 @@ pub fn evaluate_observed_timed(
 ) -> ObservedRun {
     let held = carry.as_ref().map_or(0, |carry| carry.stamp_count());
     let shape = timed_shape(held + stamps.len(), loop_start.as_ref());
-    let mut letters = ObservedLetters::over(package, clause, positions, shape);
+    let mut letters = ObservedLetters::over(package, clause, positions, shape, ctx);
     let evaluator_clause = clause.clause();
     let retain_origin = matches!(evaluator_clause.activation(), Activation::Origin)
         && !evaluator_clause.captures().is_empty()
@@ -807,9 +813,8 @@ pub fn evaluate_positions_finite_window(
     ctx: &mut EvalContext<'_>,
 ) -> ObservedWindowRun {
     if let Some(atom) = super::observed_root_atom(clause.clause()) {
-        return CarriedWindow::default().evaluate_observed_root(
-            package, clause, positions, trace, atom, ctx,
-        );
+        return CarriedWindow::default()
+            .evaluate_observed_root(package, clause, positions, trace, atom, ctx);
     }
     evaluate_window_over(package, clause, positions, trace, valuations, ctx)
 }
@@ -843,6 +848,7 @@ fn evaluate_observed_goal(
     (goal, seek, silent_from): (super::engine::Goal, bool, Option<u64>),
     ctx: &mut EvalContext<'_>,
 ) -> ObservedRun {
+    let classes = checked_atom_classes(clause, ctx);
     let mut letters = ObservedLetters {
         package,
         clause,
@@ -853,7 +859,9 @@ fn evaluate_observed_goal(
         undefined: None,
         absent: &[],
         max_window_values: DEFAULT_MAX_WINDOW_VALUES,
-        classes: &[],
+        classes: classes.values,
+        _classes_lease: classes.lease,
+        classes_stop: classes.stop,
         silent_from,
         fixed: BTreeMap::new(),
         active: None,
@@ -1019,7 +1027,9 @@ fn evaluate_window_over(
         undefined: None,
         absent: valuations.absent,
         max_window_values: valuations.max_window_values,
-        classes: valuations.classes,
+        classes: valuations.classes.to_vec(),
+        _classes_lease: None,
+        classes_stop: None,
         silent_from: valuations.silent_from,
         fixed: BTreeMap::new(),
         active: None,
@@ -1175,9 +1185,13 @@ impl CarriedWindow {
             return false;
         }
         if let Some(reading) = undefined.as_ref() {
-            stream.restore_stop(Some(UndefinedEvaluation {
-                at: reading.position, cause: reading.cause.clone(),
-            }), None);
+            stream.restore_stop(
+                Some(UndefinedEvaluation {
+                    at: reading.position,
+                    cause: reading.cause.clone(),
+                }),
+                None,
+            );
         }
         self.observed_root =
             super::finite_window::ObservedRootProgress::resume(summary, stream, positions);
@@ -1204,15 +1218,22 @@ impl CarriedWindow {
         atom: FormulaNodeId,
         ctx: &mut EvalContext<'_>,
     ) -> ObservedWindowRun {
+        let classes = checked_atom_classes(clause, ctx);
         let mut letters = ObservedLetters {
-            package, clause, positions,
+            package,
+            clause,
+            positions,
             empty: ObjectEnvironment::default(),
-            trace: TemporalTrace::Finite { len: u64::try_from(trace.observed()).unwrap_or(u64::MAX) },
+            trace: TemporalTrace::Finite {
+                len: u64::try_from(trace.observed()).unwrap_or(u64::MAX),
+            },
             stopped: None,
             undefined: None,
             absent: &[],
             max_window_values: DEFAULT_MAX_WINDOW_VALUES,
-            classes: &[],
+            classes: classes.values,
+            _classes_lease: classes.lease,
+            classes_stop: classes.stop,
             silent_from: None,
             fixed: BTreeMap::new(),
             active: None,
@@ -1225,12 +1246,21 @@ impl CarriedWindow {
                 None => super::finite_window::ObservedRootProgress::open(clause.clause(), ctx)?,
             };
             let (evaluation, breaches) = carried.evaluate(
-                clause.clause(), atom, trace, &mut letters, self.track_observed_root, ctx,
+                clause.clause(),
+                atom,
+                trace,
+                &mut letters,
+                self.track_observed_root,
+                ctx,
             )?;
-            if self.track_observed_root && evaluation.premises.assessment == super::Assessment::Completed {
-                self.observed_breaches.extend(breaches.into_iter().map(ObservedWindowBreach::Violated));
+            if self.track_observed_root
+                && evaluation.premises.assessment == super::Assessment::Completed
+            {
+                self.observed_breaches
+                    .extend(breaches.into_iter().map(ObservedWindowBreach::Violated));
                 if let Some(undefined) = letters.undefined.as_ref() {
-                    self.observed_breaches.push(ObservedWindowBreach::Undefined(undefined.clone()));
+                    self.observed_breaches
+                        .push(ObservedWindowBreach::Undefined(undefined.clone()));
                 }
                 self.observed_root = Some(carried);
             }
@@ -1240,7 +1270,11 @@ impl CarriedWindow {
             self.undefined.get_or_insert_with(|| undefined.clone());
         }
         ObservedWindowRun {
-            stopped: if result.is_ok() { None } else { letters.stopped },
+            stopped: if result.is_ok() {
+                None
+            } else {
+                letters.stopped
+            },
             undefined: self.undefined.clone(),
             result,
         }
@@ -1332,9 +1366,8 @@ impl CarriedWindow {
                 trace.clause_identity().to_owned(),
                 trace.clock().to_owned(),
             ) {
-                Ok(state) if self.resume.is_some() => {
-                    state.resume_progress(self.resume.take().expect("the carried prefix is present"))
-                }
+                Ok(state) if self.resume.is_some() => state
+                    .resume_progress(self.resume.take().expect("the carried prefix is present")),
                 Ok(state) if trace.position_base() > 0 => {
                     state.resume_suffix(trace.position_base(), trace.origin_stamp())
                 }
@@ -1374,7 +1407,9 @@ impl CarriedWindow {
             undefined: None,
             absent: valuations.absent,
             max_window_values: valuations.max_window_values,
-            classes: valuations.classes,
+            classes: valuations.classes.to_vec(),
+            _classes_lease: None,
+            classes_stop: None,
             silent_from: valuations.silent_from,
             fixed: BTreeMap::new(),
             active: None,
@@ -1564,7 +1599,11 @@ pub(super) struct ObservedLetters<'a> {
     /// The run's bound on values retained by one aggregate window.
     max_window_values: u64,
     /// Each node's atom class (empty: every node is its own atom).
-    classes: &'a [usize],
+    classes: Vec<usize>,
+    /// Storage charged for checked identity classes.
+    _classes_lease: Option<StorageLease>,
+    /// Preparation stop reported before the first position is evaluated.
+    classes_stop: Option<LetterStop>,
     /// The first silent sample, where every `holds` atom reads false.
     silent_from: Option<u64>,
     /// The capture values of each activation, by its position, fixed once
@@ -1577,6 +1616,207 @@ pub(super) struct ObservedLetters<'a> {
     windows: Option<WindowTrace>,
 }
 
+/// The checked condition identity shared by repeated `holds` nodes. Other
+/// formula nodes remain distinct because they do not denote condition reads.
+#[implements("FR-328-AC-1")]
+#[must_use = "the class map holds evaluator-accounted storage for its lifetime"]
+pub struct AtomClasses {
+    pub(crate) values: Vec<usize>,
+    pub(crate) lease: Option<StorageLease>,
+    pub(crate) stop: Option<LetterStop>,
+}
+
+pub(crate) fn checked_atom_classes_from_ids<'a>(
+    formula_nodes: &[FormulaNode],
+    checked_ids: impl Iterator<Item = &'a NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> AtomClasses {
+    let atom_ids = formula_nodes
+        .iter()
+        .zip(checked_ids)
+        .filter_map(|(node, checked_id)| matches!(node, FormulaNode::Holds).then_some(checked_id));
+    checked_atom_classes_with_keys(formula_nodes, atom_ids, ctx)
+}
+
+/// The package-read temporal view points repeated formula uses at the one
+/// checked node stored in its admitted package. Use the borrowed checked-node
+/// references as identity keys so preparation does not copy or re-encode paths.
+pub(crate) fn checked_atom_classes_from_checked_ids<'a>(
+    formula_nodes: &[FormulaNode],
+    checked_ids: impl Iterator<Item = &'a filament_contract_model::CheckedNodeId>,
+    ctx: &mut EvalContext<'_>,
+) -> AtomClasses {
+    checked_atom_classes_with_keys(formula_nodes, checked_ids.map(std::ptr::from_ref), ctx)
+}
+
+fn checked_atom_classes_with_keys<K>(
+    formula_nodes: &[FormulaNode],
+    checked_ids: impl Iterator<Item = K>,
+    ctx: &mut EvalContext<'_>,
+) -> AtomClasses
+where
+    K: Copy + Eq + Hash,
+{
+    let count = formula_nodes.len();
+    let retained_bytes = count.checked_mul(std::mem::size_of::<usize>());
+    let temporary_entry_bytes = std::mem::size_of::<(Option<K>, usize)>()
+        .checked_mul(3)
+        .and_then(|bytes| bytes.checked_add(1));
+    let temporary_bytes = temporary_entry_bytes.and_then(|bytes| count.checked_mul(bytes));
+    let (Some(retained_bytes), Some(temporary_bytes)) = (retained_bytes, temporary_bytes) else {
+        return AtomClasses {
+            values: Vec::new(),
+            lease: None,
+            stop: Some(LetterStop::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: usize::MAX,
+                },
+            )),
+        };
+    };
+    let lease = match ctx
+        .pending()
+        .reserve(u64::try_from(retained_bytes).unwrap_or(u64::MAX))
+    {
+        Ok(lease) => lease,
+        Err(stop) => {
+            let stop = match super::visit::portable(ctx, stop) {
+                Ok(record) => LetterStop::Incomplete(record),
+                Err(filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes,
+                })) => {
+                    LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: requested_bytes,
+                    })
+                }
+                Err(_) => LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "checked-atom-classes-storage",
+                )),
+            };
+            return AtomClasses {
+                values: Vec::new(),
+                lease: None,
+                stop: Some(stop),
+            };
+        }
+    };
+    let _temporary_lease = match ctx
+        .pending()
+        .reserve(u64::try_from(temporary_bytes).unwrap_or(u64::MAX))
+    {
+        Ok(lease) => lease,
+        Err(stop) => {
+            let stop = match super::visit::portable(ctx, stop) {
+                Ok(record) => LetterStop::Incomplete(record),
+                Err(filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes,
+                })) => {
+                    LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: requested_bytes,
+                    })
+                }
+                Err(_) => LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "checked-atom-class-map-storage",
+                )),
+            };
+            return AtomClasses {
+                values: Vec::new(),
+                lease: Some(lease),
+                stop: Some(stop),
+            };
+        }
+    };
+    let mut values = Vec::new();
+    if values.try_reserve_exact(count).is_err() {
+        return AtomClasses {
+            values: Vec::new(),
+            lease: Some(lease),
+            stop: Some(LetterStop::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: retained_bytes,
+                },
+            )),
+        };
+    }
+    values.resize(count, 0);
+    let mut seen = HashMap::<K, usize>::new();
+    if seen.try_reserve(count).is_err() {
+        return AtomClasses {
+            values: Vec::new(),
+            lease: Some(lease),
+            stop: Some(LetterStop::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: temporary_bytes,
+                },
+            )),
+        };
+    }
+    let mut checked_ids = checked_ids;
+    for index in 0..count {
+        if let Err(record) = super::visit::visit(ctx) {
+            return AtomClasses {
+                values: Vec::new(),
+                lease: Some(lease),
+                stop: Some(LetterStop::Incomplete(record)),
+            };
+        }
+        let Some(destination) = values.get_mut(index) else {
+            return AtomClasses {
+                values: Vec::new(),
+                lease: Some(lease),
+                stop: Some(LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "checked-atom-class-index",
+                ))),
+            };
+        };
+        let is_holds = matches!(formula_nodes.get(index), Some(FormulaNode::Holds));
+        *destination = if is_holds {
+            let Some(checked_id) = checked_ids.next() else {
+                return AtomClasses {
+                    values: Vec::new(),
+                    lease: Some(lease),
+                    stop: Some(LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "checked-formula-node-identity-count",
+                    ))),
+                };
+            };
+            *seen.entry(checked_id).or_insert(index)
+        } else {
+            index
+        };
+    }
+    if checked_ids.next().is_some() {
+        return AtomClasses {
+            values: Vec::new(),
+            lease: Some(lease),
+            stop: Some(LetterStop::Fault(InternalFault::new(
+                "temporal.observed",
+                "checked-formula-node-identity-count",
+            ))),
+        };
+    }
+    AtomClasses {
+        values,
+        lease: Some(lease),
+        stop: None,
+    }
+}
+
+fn checked_atom_classes(
+    clause: &CheckedTemporalClauseNode,
+    ctx: &mut EvalContext<'_>,
+) -> AtomClasses {
+    checked_atom_classes_from_ids(
+        clause.clause().formula().nodes(),
+        clause.formula_nodes().iter(),
+        ctx,
+    )
+}
+
 impl<'a> ObservedLetters<'a> {
     /// Letters over `positions` of `trace`, reading no silent sample, absent
     /// valuation or atom class.
@@ -1585,7 +1825,9 @@ impl<'a> ObservedLetters<'a> {
         clause: &'a CheckedTemporalClauseNode,
         positions: ObservedPositions<'a>,
         trace: TemporalTrace,
+        ctx: &mut EvalContext<'_>,
     ) -> Self {
+        let classes = checked_atom_classes(clause, ctx);
         Self {
             package,
             clause,
@@ -1596,7 +1838,9 @@ impl<'a> ObservedLetters<'a> {
             undefined: None,
             absent: &[],
             max_window_values: DEFAULT_MAX_WINDOW_VALUES,
-            classes: &[],
+            classes: classes.values,
+            _classes_lease: classes.lease,
+            classes_stop: classes.stop,
             silent_from: None,
             fixed: BTreeMap::new(),
             active: None,
@@ -1747,6 +1991,9 @@ impl TemporalLetters for ObservedLetters<'_> {
         position: TemporalPosition,
         ctx: &EvalContext<'_>,
     ) -> Result<(), LetterStop> {
+        if let Some(stop) = self.classes_stop.take() {
+            return Err(stop);
+        }
         // The tape caches only letters that already passed admission. Silent
         // extension positions carry no live observation.
         if self.is_silent(position) || self.taped(position).is_some() {
@@ -2337,8 +2584,13 @@ fn push_position(
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampleStop, super::StreamStop> {
     let index = stream.len();
-    let mut letters =
-        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
+    let mut letters = ObservedLetters::over(
+        package,
+        clause,
+        positions,
+        TemporalTrace::Finite { len: 1 },
+        ctx,
+    );
     stream.push(clause.clause(), &mut letters, TemporalPosition::new(0), ctx)?;
     Ok(SampleStop::of(letters, index))
 }
@@ -2359,8 +2611,13 @@ pub fn read_timed_undefined(
     origin_captures: &[Value],
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<FirstUndefined>, LetterStop> {
-    let mut letters =
-        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len });
+    let mut letters = ObservedLetters::over(
+        package,
+        clause,
+        positions,
+        TemporalTrace::Finite { len },
+        ctx,
+    );
     let checked = clause.clause();
     let activation = TemporalPosition::new(activation);
     let at = TemporalPosition::new(at);
@@ -2435,8 +2692,13 @@ fn read_position_stop(
     index: u64,
     ctx: &mut EvalContext<'_>,
 ) -> SampleStop {
-    let mut letters =
-        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
+    let mut letters = ObservedLetters::over(
+        package,
+        clause,
+        positions,
+        TemporalTrace::Finite { len: 1 },
+        ctx,
+    );
     let checked = clause.clause();
     let plan = match super::plan::Plan::new(checked.formula()) {
         Ok(plan) => plan,
@@ -2672,6 +2934,7 @@ pub fn observed_valuation(
     trace: TemporalTrace,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedValuation, ValuationStop> {
+    let classes = checked_atom_classes(clause, ctx);
     let mut letters = ObservedLetters {
         package,
         clause,
@@ -2682,7 +2945,9 @@ pub fn observed_valuation(
         undefined: None,
         absent: &[],
         max_window_values: DEFAULT_MAX_WINDOW_VALUES,
-        classes: &[],
+        classes: classes.values,
+        _classes_lease: classes.lease,
+        classes_stop: classes.stop,
         silent_from: None,
         fixed: BTreeMap::new(),
         active: None,
@@ -2709,9 +2974,12 @@ pub enum PackagePositions<'a> {
 
 #[derive(Clone, Copy)]
 /// The authenticated caller context for package observed-evaluation routes.
+/// The supplied package must be the exact admitted instance used by the evaluator.
 pub struct PackageUseContext<'a> {
     /// The authenticated claim occurrence being consumed.
     pub claim: &'a filament_semantic_value::provenance::OccurrenceKey,
+    /// The admitted package instance that owns the claim.
+    pub package: &'a filament_contract_model::CheckedPackageV2,
 }
 
 /// Inputs for evaluating a package clause over a timestamped finite window.
@@ -2842,6 +3110,9 @@ pub(crate) fn population_refusal_evaluation(refusal: filament_exact::Refusal) ->
 }
 
 struct PackageLetters<'a> {
+    classes: Vec<usize>,
+    _classes_lease: Option<StorageLease>,
+    classes_stop: Option<LetterStop>,
     aggregates: Option<(
         &'a BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
         u64,
@@ -2878,6 +3149,16 @@ impl NoteUndefined for PackageLetters<'_> {
     ) {
         keep_first_undefined(&mut self.undefined, || locus, position, cause);
     }
+}
+
+fn package_atom_classes(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+    ctx: &mut EvalContext<'_>,
+) -> AtomClasses {
+    evaluator.temporal_atom_classes(clause, key, claim, ctx)
 }
 
 impl PackageLetters<'_> {
@@ -3176,6 +3457,9 @@ impl TemporalLetters for PackageLetters<'_> {
         position: TemporalPosition,
         ctx: &EvalContext<'_>,
     ) -> Result<(), LetterStop> {
+        if let Some(stop) = self.classes_stop.take() {
+            return Err(stop);
+        }
         let PackagePositions::Objects { environments, .. } = self.positions else {
             return Ok(());
         };
@@ -3194,6 +3478,13 @@ impl TemporalLetters for PackageLetters<'_> {
             &mut self.stopped,
             ctx,
         )
+    }
+
+    fn atom_class(&self, atom: FormulaNodeId) -> usize {
+        self.classes
+            .get(atom.index())
+            .copied()
+            .unwrap_or(atom.index())
     }
 
     #[implements("FR-531-AC-76")]
@@ -3487,9 +3778,26 @@ fn evaluate_package_finite_window_with_context(
         valuations,
         ctx,
     } = input;
+    if context.is_some_and(|context| !evaluator.matches_package_instance(context.package)) {
+        return ObservedWindowRun {
+            result: Err(TemporalRefusal::PackageInstanceMismatch),
+            stopped: None,
+            undefined: None,
+        };
+    }
     let aggregates = aggregates.map(|facts| (facts.facts, valuations.max_window_values));
+    let classes = package_atom_classes(
+        evaluator,
+        clause,
+        key,
+        context.map(|context| context.claim),
+        ctx,
+    );
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
+            classes: classes.values,
+            _classes_lease: classes.lease,
+            classes_stop: classes.stop,
             aggregates,
             context,
             evaluator,
@@ -3515,7 +3823,11 @@ fn evaluate_package_finite_window_with_context(
             .and_then(|mut root| root.evaluate(clause, atom, trace, &mut letters, false, ctx))
             .map(|(evaluation, _)| super::WindowEvaluationView::Owned(Box::new(evaluation)));
         return ObservedWindowRun {
-            stopped: if result.is_ok() { None } else { letters.inner.stopped },
+            stopped: if result.is_ok() {
+                None
+            } else {
+                letters.inner.stopped
+            },
             undefined: letters.inner.undefined,
             result,
         };
@@ -3711,7 +4023,17 @@ fn package_observed_valuation_with_context(
     ctx: &mut EvalContext<'_>,
     context: Option<PackageUseContext<'_>>,
 ) -> Result<ObservedValuation, ValuationStop> {
+    let classes = package_atom_classes(
+        evaluator,
+        clause,
+        key,
+        context.map(|context| context.claim),
+        ctx,
+    );
     let mut letters = PackageLetters {
+        classes: classes.values,
+        _classes_lease: classes.lease,
+        classes_stop: classes.stop,
         aggregates: None,
         context,
         evaluator,
@@ -3908,7 +4230,27 @@ fn package_positions_run(
         trace,
         ctx,
     } = input;
+    if context.is_some_and(|context| !evaluator.matches_package_instance(context.package)) {
+        return ObservedRun {
+            inactive: false,
+            result: Err(TemporalRefusal::PackageInstanceMismatch),
+            stopped: None,
+            undefined: None,
+            decisive: None,
+            captures: Vec::new(),
+        };
+    }
+    let classes = package_atom_classes(
+        evaluator,
+        clause,
+        key,
+        context.map(|context| context.claim),
+        ctx,
+    );
     let mut letters = PackageLetters {
+        classes: classes.values,
+        _classes_lease: classes.lease,
+        classes_stop: classes.stop,
         aggregates,
         context,
         evaluator,
@@ -3928,9 +4270,12 @@ fn package_positions_run(
     let (result, decisive, inactive) = match (super::observed_root_atom(clause), trace) {
         (Some(atom), TemporalTrace::Finite { len }) => {
             let (result, false_at) = super::evaluate_observed_root(clause, len, &mut letters, ctx);
-            let decisive = false_at.map(|index| Ok(Some(super::engine::DecisiveAtom {
-                atom, position: TemporalPosition::new(index),
-            })));
+            let decisive = false_at.map(|index| {
+                Ok(Some(super::engine::DecisiveAtom {
+                    atom,
+                    position: TemporalPosition::new(index),
+                }))
+            });
             (result, decisive, false)
         }
         _ => super::engine::run_seeking(
@@ -4119,6 +4464,7 @@ pub fn read_anchor_letter(
             captures: &[],
         },
         TemporalTrace::Finite { len },
+        ctx,
     );
     letters.absent = valuations.absent;
     letters.max_window_values = valuations.max_window_values;

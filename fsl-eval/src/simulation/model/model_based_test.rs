@@ -27,10 +27,10 @@ mod graph_reads;
 mod plan_clause;
 mod proposals;
 pub use concrete_coverage::{
-    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_walk_backend,
-    BoundedCoverageClosure,
-    BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop,
-    ConcreteModelEdge, ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
+    assess_bounded_model_coverage, run_guided_model_suite,
+    run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
+    BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
+    ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
     GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
     GuidedWalkProbeReport,
 };
@@ -5594,6 +5594,10 @@ impl ModelTemporalLetters<'_, '_, '_, '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
+    fn atom_class(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> usize {
+        self.letters.atom_class(atom)
+    }
+
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,

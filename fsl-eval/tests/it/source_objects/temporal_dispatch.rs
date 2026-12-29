@@ -5,8 +5,9 @@ use super::*;
 use crate::support::route;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
-    evaluate_observed, evaluate_package_positions_decisive, PackagePositions, TemporalOutcome,
-    TemporalRefusal, TemporalTrace,
+    evaluate_observed, evaluate_package_positions_decisive,
+    evaluate_package_positions_decisive_for_use, PackagePositions, PackagePositionsInput,
+    PackageUseContext, TemporalOutcome, TemporalRefusal, TemporalTrace,
 };
 
 #[test]
@@ -83,6 +84,201 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
         assert!(source.stopped.is_none());
         assert!(run.stopped.is_none());
     });
+}
+
+/// Trace: FR-328-AC-1.
+/// Provenance: QSL-5065.
+///
+/// The admitted source route correlates repeated checked condition identities
+/// even when both reads are at the unobserved next position. The package route
+/// below authenticates the same claim through its own package instance and
+/// runs the native checker directly, with no optional temporal producer.
+#[trace(
+    "FR-328-AC-1",
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FR-531-AC-69",
+    "TC-838"
+)]
+#[test]
+fn temporal_observed_route_correlates_repeated_checked_condition_nodes() {
+    let mut unit = Unit::with_profiles(
+        Twin::Model,
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        "temporal Correlated using inf over (o: M::Order) clock \"model-steps\" on origin {
+            not eventually[1,1] holds(o.size() > 0) or not not eventually[1,1] holds(o.size() > 0)
+        }",
+        crate::TEST_PACKAGE_NAME,
+    );
+    let current = unit.snapshot("current", "current", &POPULATION);
+    let observations = unit.current("V5", &current, "o1").unwrap();
+    let [source] = unit.package.checked().temporal_clauses() else {
+        panic!("one temporal clause")
+    };
+    let environments = [observations.current.unwrap().environment];
+    let result = evaluate_observed(
+        &unit.package,
+        source,
+        &environments,
+        TemporalTrace::Finite { len: 1 },
+        &observations.self_object,
+        &mut route::root(&route::bounds()),
+    );
+    assert!(
+        matches!(result.result, Ok(TemporalOutcome::Holds)),
+        "{:?}",
+        result.result
+    );
+    let key = source.identity();
+    let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
+    reader_dispatch::with_dispatch(&unit, |bare| {
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("the source clause is admitted by its own package instance");
+        let (clause, _) = fsl_semantics::source::package_clause(
+            form,
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the package world is admitted")
+                .types(),
+            CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the package clause is admitted");
+        let run = evaluate_package_positions_decisive_for_use(
+            PackagePositionsInput {
+                evaluator: bare,
+                clause: &clause,
+                key,
+                positions: PackagePositions::Objects {
+                    environments: &environments,
+                    over: &observations.self_object,
+                },
+                trace: TemporalTrace::Finite { len: 1 },
+                ctx: &mut route::root(&route::bounds()),
+            },
+            PackageUseContext {
+                claim: &claim,
+                package: bare.package(),
+            },
+        );
+        assert!(
+            matches!(run.result, Ok(TemporalOutcome::Holds)),
+            "package-backed repeated reads must preserve their shared identity: {:?}; stop={:?}",
+            run.result,
+            run.stopped
+        );
+    });
+}
+
+/// Trace: FR-328-AC-1.
+/// Provenance: QSL-5065.
+///
+/// A checked temporal claim cannot be read through another admitted package
+/// instance when its checked keys and occurrence labels otherwise match.
+#[trace("FR-328-AC-1", "TC-838")]
+#[test]
+fn temporal_package_route_rejects_a_foreign_package_instance() {
+    let source_text = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+    let body = "temporal SizedNow using inf over (o: M::Order) clock \"model-steps\" on origin {
+        always holds(o.size() > 0)
+    }";
+    let mut owner = Unit::with_profiles(Twin::Model, source_text, body, crate::TEST_PACKAGE_NAME);
+    let foreign_body = format!(
+        "{body}\n\
+         temporal Extra using inf over (o: M::Order) clock \"model-steps\" on origin {{
+             always holds(o.size() > 1)
+         }}"
+    );
+    let foreign = Unit::with_profiles(
+        Twin::Model,
+        source_text,
+        &foreign_body,
+        crate::TEST_PACKAGE_NAME,
+    );
+    let current = owner.snapshot("current", "current", &POPULATION);
+    let observations = owner.current("V5", &current, "o1").unwrap();
+    let environments = [observations.current.unwrap().environment];
+    let [source] = owner.package.checked().temporal_clauses() else {
+        panic!("one owner temporal clause")
+    };
+    let claim = OccurrenceKey::new(source.identity().clone(), source.claim().clone());
+    let [foreign_source, _] = foreign.package.checked().temporal_clauses() else {
+        panic!("owner claim remains the first foreign clause")
+    };
+    assert_eq!(foreign_source.identity(), source.identity());
+    assert_eq!(foreign_source.claim(), source.claim());
+    let key = source.identity();
+    let mut foreign_run = None;
+    reader_dispatch::with_dispatch(&owner, |bare| {
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("owner admits its checked temporal claim");
+        let world = bare
+            .world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("owner package world is admitted");
+        let clause = fsl_semantics::source::package_clause(
+            form,
+            world.types(),
+            CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("owner clause is admitted")
+        .0;
+        let use_context = PackageUseContext {
+            claim: &claim,
+            package: bare.package(),
+        };
+        let owner_run = evaluate_package_positions_decisive_for_use(
+            PackagePositionsInput {
+                evaluator: bare,
+                clause: &clause,
+                key,
+                positions: PackagePositions::Objects {
+                    environments: &environments,
+                    over: &observations.self_object,
+                },
+                trace: TemporalTrace::Finite { len: 1 },
+                ctx: &mut route::root(&route::bounds()),
+            },
+            use_context,
+        );
+        assert!(
+            matches!(owner_run.result, Ok(TemporalOutcome::Pending)),
+            "the owner instance must retain the prefix result"
+        );
+        reader_dispatch::with_dispatch(&foreign, |foreign_bare| {
+            foreign_run = Some(evaluate_package_positions_decisive_for_use(
+                PackagePositionsInput {
+                    evaluator: foreign_bare,
+                    clause: &clause,
+                    key,
+                    positions: PackagePositions::Objects {
+                        environments: &environments,
+                        over: &observations.self_object,
+                    },
+                    trace: TemporalTrace::Finite { len: 1 },
+                    ctx: &mut route::root(&route::bounds()),
+                },
+                use_context,
+            ));
+        });
+    });
+    let run = foreign_run.expect("the foreign evaluator runs the native comparison");
+    assert!(
+        matches!(run.result, Err(TemporalRefusal::PackageInstanceMismatch)),
+        "the foreign same-key package instance must be rejected at native comparison: {:?}",
+        run.result
+    );
 }
 
 #[test]

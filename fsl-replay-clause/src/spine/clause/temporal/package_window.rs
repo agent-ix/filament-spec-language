@@ -51,6 +51,7 @@ fn evaluate(
             context.native_join_budget.as_ref().map(|budget| {
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
+                    package: context.package.package(),
                 }
             }),
         )
@@ -59,6 +60,7 @@ fn evaluate(
             window_input,
             fsl_eval::temporal::PackageUseContext {
                 claim: &context.claim,
+                package: context.package.package(),
             },
         )
     } else {
@@ -479,6 +481,7 @@ pub(super) fn run(
                     },
                     fsl_eval::temporal::PackageUseContext {
                         claim: &context.claim,
+                        package: context.package.package(),
                     },
                 )
             } else {
