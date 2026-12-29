@@ -149,6 +149,32 @@ fn orders_package_with_population_bound_and_functions(
             redefines: None,
             position: 0,
         }),
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("Tank/levels"),
+            owner: key("Tank"),
+            value_type: ValueTypeRef::Resolved(
+                filament_exact::StorageBox::admitted(
+                    filament_exact::ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            filament_exact::CollectionKind::Sequence,
+                            filament_exact::ValueType::Integer,
+                            Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
+                        ),
+                        &crate::common::fixture_bounds(),
+                        crate::common::fixture_storage(),
+                    )
+                    .unwrap(),
+                    &crate::common::fixture_bounds(),
+                    crate::common::fixture_storage(),
+                )
+                .unwrap(),
+            ),
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 1,
+        }),
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
             None,
@@ -234,7 +260,7 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
     };
     let pump_type = object_type("Pump").clone();
     let tank_type = object_type("Tank").clone();
-    let (pump, tank) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (pump, tank, levels) = crate::common::with_ctx(&bounds, None, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("navigation".to_owned())],
@@ -252,9 +278,26 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
                 ctx.builder(),
             )
         };
+        let levels = match filament_exact::form(
+            &filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                filament_exact::ValueType::Integer,
+                Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
+            ),
+            vec![0_i64, 1, 2, 3]
+                .into_iter()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .collect(),
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Outcome::Completed(levels) => levels,
+            outcome => panic!("the stored levels are admitted: {outcome:?}"),
+        };
         Ok::<_, filament_exact::Stop>((
             reference(&pump_type, "pump")?,
             reference(&tank_type, "tank")?,
+            levels,
         ))
     })
     .expect("navigation references are admitted");
@@ -305,10 +348,13 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
             (pump.clone(), vec![]),
             (
                 tank.clone(),
-                vec![(
-                    "level",
-                    FieldValue::Present(Value::Integer(Integer::from(10_i64))),
-                )],
+                vec![
+                    (
+                        "level",
+                        FieldValue::Present(Value::Integer(Integer::from(10_i64))),
+                    ),
+                    ("levels", FieldValue::Present(levels)),
+                ],
             ),
         ],
         &[],
@@ -1614,6 +1660,11 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
         (
             "MappedSet",
             "forall(n in map(m in nums(set[0, 1, 2]): 3 - m): n < 1)",
+            2,
+        ),
+        (
+            "StoredFiltered",
+            "forall(n in filter(m in self.home.levels: m > 0): n < 2)",
             2,
         ),
     ] {

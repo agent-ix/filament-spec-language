@@ -56,6 +56,7 @@ struct JitClauseObserver<'p> {
     call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
+    stored_collection_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
     sequence_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
     sequence_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
     computed_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
@@ -170,6 +171,7 @@ impl JitClauseObserver<'_> {
             call_stack: Vec::new(),
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
+            stored_collection_paths: std::collections::BTreeMap::new(),
             sequence_origins: std::collections::BTreeMap::new(),
             sequence_sources: std::collections::BTreeMap::new(),
             computed_origins: std::collections::BTreeMap::new(),
@@ -550,7 +552,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         operand: &ExpressionLocation,
         receiver: &filament_exact::ObjectReference,
         field: &filament_semantic_value::declaration::FieldRef,
-        _value: &Value,
+        value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
         let path = match self.operand_path(operand, exec)? {
@@ -607,6 +609,16 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         self.reserve_path_mapping(location, exec)?;
         let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
         self.source_paths.insert(location.clone(), source_copy);
+        if matches!(value, Value::Collection(_)) {
+            let stored = RuntimeValuePath {
+                observation: self.observation.clone(),
+                subject: ValuePathSubject::Object(receiver.clone()),
+                steps: vec![ValuePathStep::Member(field.name.clone())],
+            };
+            let stored_copy = Self::copy_path(&mut self.report.storage, &stored, exec)?;
+            self.stored_collection_paths
+                .insert(location.clone(), stored_copy);
+        }
         Ok(())
     }
 
@@ -687,9 +699,12 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             })
         })?;
         let source_path = self
-            .source_paths
+            .stored_collection_paths
             .get(indexed_source)
+            .or_else(|| self.source_paths.get(indexed_source))
+            .or_else(|| self.stored_collection_paths.get(source))
             .or_else(|| self.source_paths.get(source))
+            .or_else(|| self.stored_collection_paths.get(source_origin))
             .or_else(|| self.source_paths.get(source_origin));
         let mut value_path = match (source_path, source_occurrence) {
             (Some(path), _) => Self::copy_path(&mut self.report.storage, path, exec)?,
