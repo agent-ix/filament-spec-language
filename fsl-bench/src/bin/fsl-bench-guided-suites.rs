@@ -20,9 +20,8 @@ const SEEDS: [u64; 30] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
     27, 28, 29, 30,
 ];
-const GRAPHWALKER_DEFAULT: &str =
-    "/Users/peter/dev/worktrees/QSL-5090/tools/graphwalker/bin/graphwalker";
-const QUINT_DEFAULT: &str = "/private/tmp/qsl-5090-tools/node_modules/.bin/quint";
+const GRAPHWALKER_DEFAULT: &str = "graphwalker";
+const QUINT_DEFAULT: &str = "quint";
 const QUINT_SOURCE: &str = include_str!("../../models/qsl-5090/Mutex.qnt");
 
 #[implements("FR-1074-AC-4")]
@@ -69,7 +68,7 @@ fn measure() -> Result<(), String> {
     })?;
     let temp = tempdir().map_err(|error| format!("create benchmark tempdir: {error}"))?;
     let graph_path = temp.path().join("Mutex.graphwalker.json");
-    let graph_json = graphwalker_model(&graph);
+    let graph_json = graphwalker_model(&graph, 17);
     std::fs::write(
         &graph_path,
         serde_json::to_vec(&graph_json)
@@ -110,7 +109,7 @@ fn measure() -> Result<(), String> {
         })
         .unwrap_or_else(|| "unavailable".to_owned());
     println!(
-        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_dir={},fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_options=offline,-g,random-edge-coverage-95,-s,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=10000,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,quint_max_steps={}",
+        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_dir={},fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator=random-length-17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=base*100+zero_based_path_index",
         "qsl-5090-mutex3-reset-v1",
         graph.states.len(),
         graph.edges.len(),
@@ -118,10 +117,9 @@ fn measure() -> Result<(), String> {
         artifact_dir.display(),
         source_revision,
         source_hashes,
-        10_000,
     );
     measure_mutation_shrink(&sampler, &artifact_dir)?;
-    println!("kind,seed,candidates,window,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_guided_total_seconds,qsl_selection_seconds,qsl_replay_seconds,qsl_effects_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps");
+    println!("kind,seed,candidates,window,qsl_walk_horizon,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_path_lengths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_guided_total_seconds,qsl_selection_seconds,qsl_replay_seconds,qsl_effects_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_paths,graphwalker_walk_horizon,graphwalker_path_lengths,graphwalker_total_steps,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_paths,quint_walk_horizon,quint_path_lengths,quint_total_steps,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps,restart_policy");
 
     if let Some(window_text) = std::env::var("QSL5090_EXPERIMENT_WINDOW").ok() {
         let window = window_text
@@ -129,10 +127,15 @@ fn measure() -> Result<(), String> {
             .ok()
             .filter(|value| *value > 0)
             .ok_or_else(|| "QSL5090_EXPERIMENT_WINDOW must be a positive integer".to_owned())?;
+        let experiment_kind = if window == 129 {
+            "diagnostic-129x129"
+        } else {
+            "window-experiment"
+        };
         let mut experiment_ratios = Vec::new();
         let mut reached = 0;
         println!(
-            "experiment,kind=window-experiment,candidates=129,walk_horizon=17,window={window},coverage_horizon=7"
+            "experiment,kind={experiment_kind},candidates=129,walk_horizon=17,window={window},coverage_horizon=7,competitor_paths=qsl-candidates,competitor_restart=initial-per-path"
         );
         for seed in SEEDS {
             let qsl = run_native(&system, &sampler, seed, 129, window, &artifact_dir)?;
@@ -142,10 +145,42 @@ fn measure() -> Result<(), String> {
                     qsl.reachable_edges, qsl1907_edges
                 ));
             }
-            let graphwalker_run =
-                graphwalker_steps_to_95(&graphwalker, &graph_path, seed, graph.edges.len())?;
+            if qsl.steps_to_95.is_none() {
+                print_row(
+                    experiment_kind,
+                    &qsl,
+                    None,
+                    0,
+                    0.0,
+                    None,
+                    0,
+                    0.0,
+                    f64::NAN,
+                    None,
+                    None,
+                );
+                continue;
+            }
+            let graphwalker_run = graphwalker_steps_to_95(
+                &graphwalker,
+                &graph_path,
+                &graph,
+                seed,
+                graph.edges.len(),
+                qsl.candidates,
+                qsl.walk_horizon,
+            )?;
             let quint_output = temp.path().join(format!("quint-{seed}.itf.json"));
-            let quint_run = quint_steps_to_95(&quint, &quint_path, &quint_output, seed, &graph)?;
+            let quint_run = quint_steps_to_95(
+                &quint,
+                &quint_path,
+                &quint_output,
+                seed,
+                &graph,
+                qsl.candidates,
+                qsl.walk_horizon,
+            )?;
+            validate_restart_alignment(&qsl, &graphwalker_run, &quint_run)?;
             let ratio = match (
                 qsl.steps_to_95,
                 graphwalker_run.steps_to_95,
@@ -161,7 +196,7 @@ fn measure() -> Result<(), String> {
                 _ => f64::NAN,
             };
             print_row(
-                "window-experiment",
+                experiment_kind,
                 &qsl,
                 graphwalker_run.steps_to_95,
                 graphwalker_run.artifact_bytes,
@@ -170,17 +205,19 @@ fn measure() -> Result<(), String> {
                 quint_run.artifact_bytes,
                 quint_run.elapsed_seconds,
                 ratio,
+                Some(&graphwalker_run),
+                Some(&quint_run),
             );
         }
         if reached == SEEDS.len() {
             let median_ratio = median(&mut experiment_ratios);
             println!(
-                "experiment_summary,kind=window-experiment,candidates=129,walk_horizon=17,window={window},coverage_horizon=7,seeds_reaching_95={reached},median_steps_ratio={median_ratio:.4},target_ratio_le_1.25={}",
+                "experiment_summary,kind={experiment_kind},candidates=129,walk_horizon=17,window={window},coverage_horizon=7,seeds_reaching_95={reached},median_steps_ratio={median_ratio:.4},target_ratio_le_1.25={}",
                 median_ratio <= 1.25
             );
         } else {
             println!(
-                "experiment_summary,kind=window-experiment,candidates=129,walk_horizon=17,window={window},coverage_horizon=7,seeds_reaching_95={reached},seed_count={},median_steps_ratio=not-applicable",
+                "experiment_summary,kind={experiment_kind},candidates=129,walk_horizon=17,window={window},coverage_horizon=7,seeds_reaching_95={reached},seed_count={},median_steps_ratio=not-applicable",
                 SEEDS.len()
             );
         }
@@ -204,7 +241,19 @@ fn measure() -> Result<(), String> {
             }
             minimum_edges = minimum_edges.min(qsl.observed_edges);
             minimum_pairs = minimum_pairs.min(qsl.observed_pairs);
-            print_row("control-11x2", &qsl, None, 0, 0.0, None, 0, 0.0, f64::NAN);
+            print_row(
+                "control-11x2",
+                &qsl,
+                None,
+                0,
+                0.0,
+                None,
+                0,
+                0.0,
+                f64::NAN,
+                None,
+                None,
+            );
         }
         println!(
             "experiment_summary,kind=control-11x2,candidates=11,walk_horizon=17,window=2,coverage_horizon=7,seeds={},min_edges={minimum_edges},min_pairs={minimum_pairs}",
@@ -243,10 +292,26 @@ fn measure() -> Result<(), String> {
         let qsl_steps95 = qsl
             .steps_to_95
             .ok_or_else(|| format!("QSL seed {seed} emitted no 95% prefix"))?;
-        let graphwalker_run =
-            graphwalker_steps_to_95(&graphwalker, &graph_path, seed, graph.edges.len())?;
+        let graphwalker_run = graphwalker_steps_to_95(
+            &graphwalker,
+            &graph_path,
+            &graph,
+            seed,
+            graph.edges.len(),
+            qsl.candidates,
+            qsl.walk_horizon,
+        )?;
         let quint_output = temp.path().join(format!("quint-{seed}.itf.json"));
-        let quint_run = quint_steps_to_95(&quint, &quint_path, &quint_output, seed, &graph)?;
+        let quint_run = quint_steps_to_95(
+            &quint,
+            &quint_path,
+            &quint_output,
+            seed,
+            &graph,
+            qsl.candidates,
+            qsl.walk_horizon,
+        )?;
+        validate_restart_alignment(&qsl, &graphwalker_run, &quint_run)?;
         let graphwalker_steps = graphwalker_run
             .steps_to_95
             .ok_or_else(|| format!("GraphWalker did not reach 95% edge coverage at seed {seed}"))?;
@@ -269,6 +334,8 @@ fn measure() -> Result<(), String> {
             quint_run.artifact_bytes,
             quint_run.elapsed_seconds,
             ratio,
+            Some(&graphwalker_run),
+            Some(&quint_run),
         );
     }
 
@@ -279,7 +346,19 @@ fn measure() -> Result<(), String> {
             return Err("11x2 control denominator differs from frozen graph".to_owned());
         }
         control_seconds.push(qsl.elapsed_seconds);
-        print_row("control-11x2", &qsl, None, 0, 0.0, None, 0, 0.0, f64::NAN);
+        print_row(
+            "control-11x2",
+            &qsl,
+            None,
+            0,
+            0.0,
+            None,
+            0,
+            0.0,
+            f64::NAN,
+            None,
+            None,
+        );
     }
 
     let main_median_ratio = median(&mut main_ratios);
@@ -295,6 +374,11 @@ fn measure() -> Result<(), String> {
         median(&mut main_graphwalker_seconds),
         median(&mut main_quint_seconds),
     );
+    if main_median_ratio > 1.25 {
+        return Err(format!(
+            "QSL-5090 primary 30-seed median step ratio {main_median_ratio:.4} exceeds the 1.25 acceptance ceiling"
+        ));
+    }
     Ok(())
 }
 
@@ -433,16 +517,20 @@ fn print_row(
     quint_bytes: usize,
     quint_seconds: f64,
     ratio: f64,
+    graphwalker: Option<&fsl_bench::guided_suites::CompetitorMeasure>,
+    quint: Option<&fsl_bench::guided_suites::CompetitorMeasure>,
 ) {
     println!(
-        "{kind},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{:.6},{},{},{:.6},{ratio:.4}",
+        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},one-initial-state-trace-per-qsl-candidate",
         qsl.seed,
         qsl.candidates,
         qsl.window,
+        qsl.walk_horizon,
         qsl.observed_edges,
         qsl.reachable_edges,
         qsl.observed_pairs,
         qsl.retained_paths,
+        qsl.path_lengths,
         qsl.emitted_steps,
         qsl.emitted_steps,
         qsl.steps_to_95
@@ -458,10 +546,62 @@ fn print_row(
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         qsl.artifact_path,
         graphwalker_steps.map_or_else(|| "not-reached".to_owned(), |value| value.to_string()),
+        graphwalker.map_or(0, |value| value.path_count),
+        graphwalker.map_or(0, |value| value.walk_horizon),
+        graphwalker.map_or_else(|| "".to_owned(), |value| value.path_lengths.clone()),
+        graphwalker.map_or(0, |value| value.total_steps),
         graphwalker_bytes,
         graphwalker_seconds,
         quint_steps.map_or_else(|| "not-reached".to_owned(), |value| value.to_string()),
+        quint.map_or(0, |value| value.path_count),
+        quint.map_or(0, |value| value.walk_horizon),
+        quint.map_or_else(|| "".to_owned(), |value| value.path_lengths.clone()),
+        quint.map_or(0, |value| value.total_steps),
         quint_bytes,
         quint_seconds,
     );
+}
+
+fn validate_restart_alignment(
+    qsl: &fsl_bench::guided_suites::NativeMeasure,
+    graphwalker: &fsl_bench::guided_suites::CompetitorMeasure,
+    quint: &fsl_bench::guided_suites::CompetitorMeasure,
+) -> Result<(), String> {
+    for (name, competitor) in [("GraphWalker", graphwalker), ("Quint", quint)] {
+        if competitor.path_count != qsl.candidates || competitor.walk_horizon != qsl.walk_horizon {
+            return Err(format!(
+                "{name} restart axis mismatch: paths={} horizon={} vs QSL paths={} horizon={}",
+                competitor.path_count, competitor.walk_horizon, qsl.candidates, qsl.walk_horizon,
+            ));
+        }
+        let lengths = competitor
+            .path_lengths
+            .split('|')
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("parse {name} per-path lengths: {error}"))?;
+        if lengths.len() != qsl.candidates
+            || lengths.iter().any(|length| *length > qsl.walk_horizon)
+        {
+            return Err(format!(
+                "{name} per-path lengths do not match QSL candidate count/horizon: {:?}",
+                lengths
+            ));
+        }
+    }
+    let qsl_lengths = qsl
+        .path_lengths
+        .split('|')
+        .map(str::parse::<usize>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("parse QSL per-path lengths: {error}"))?;
+    if qsl_lengths.len() != qsl.retained_paths
+        || qsl_lengths.iter().any(|length| *length > qsl.walk_horizon)
+    {
+        return Err(format!(
+            "QSL per-path lengths do not match retained path count/horizon: {:?}",
+            qsl_lengths
+        ));
+    }
+    Ok(())
 }

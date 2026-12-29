@@ -60,6 +60,12 @@ pub struct CoverageReplayPath<'a> {
 pub struct BoundedCoverageLimits {
     /// Maximum traversed edges when closing the exact feasible denominator.
     pub horizon: usize,
+    /// Maximum traversed edges in each supplied replay path.
+    ///
+    /// This may exceed `horizon`; the denominator remains the exact bounded
+    /// closure at `horizon`, while submitted longer paths are still replayed
+    /// and any coordinate outside that closure is refused.
+    pub max_path_steps: usize,
     /// Native finite-type position bound.
     pub position_limit: u64,
     /// Maximum root and continuation contexts admitted to the closure frontier.
@@ -249,7 +255,7 @@ fn assess_with_remaining(
         || suite
             .iter()
             .try_fold(0usize, |total, path| {
-                (path.steps.len() <= limits.horizon).then_some(())?;
+                (path.steps.len() <= limits.max_path_steps).then_some(())?;
                 total
                     .checked_add(path.steps.len())
                     .filter(|sum| *sum <= limits.max_suite_steps)

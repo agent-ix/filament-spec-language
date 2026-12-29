@@ -411,7 +411,10 @@ fn select_window(
         CandidateScore,
         super::super::super::DrawnModelSample<'_, '_>,
     )>;
-    let require_replay = verification.needs_replayed_trace();
+    // A stop-at-step shares one ordered evaluator counter with both candidate
+    // draws and replay/effects. Settle eagerly in that context so a later draw
+    // cannot consume the dispatch that belongs to an earlier candidate.
+    let require_replay = verification.needs_replayed_trace() || ctx.has_stop_at_step();
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;

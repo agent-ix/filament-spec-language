@@ -23,7 +23,6 @@ const WALK_HORIZON: usize = 17;
 const COVERAGE_HORIZON: usize = 7;
 const EXPECTED_COVERAGE_EDGES: usize = 67;
 const EXPECTED_COVERAGE_PAIRS: usize = 216;
-const QUINT_MAX_STEPS: usize = 10_000;
 const MODEL_VERSION: &str = "qsl-5090-mutex3-reset-v1";
 
 /// A concrete state in the frozen three-participant mutex model.
@@ -258,6 +257,8 @@ pub struct NativeMeasure {
     pub candidates: usize,
     /// Cases per immutable score window.
     pub window: usize,
+    /// Maximum transitions in each independently selected walk.
+    pub walk_horizon: usize,
     /// Seed used for the candidate sequence.
     pub seed: u64,
     /// End-to-end elapsed wall seconds, including selection and output.
@@ -272,6 +273,8 @@ pub struct NativeMeasure {
     pub retained_paths: usize,
     /// Total transitions emitted across selected paths.
     pub emitted_steps: usize,
+    /// Transition count for each retained path, in artifact order.
+    pub path_lengths: String,
     /// Prefix transitions needed before the selected suite reaches 95% of
     /// the frozen operation-labelled edge denominator.
     pub steps_to_95: Option<usize>,
@@ -294,10 +297,18 @@ pub struct NativeMeasure {
 }
 
 /// One baseline path's prefix, elapsed time and reached-95% disposition.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CompetitorMeasure {
     /// Steps taken until 95% of the frozen edge set was first observed.
     pub steps_to_95: Option<usize>,
+    /// Number of independent traces, each started at the frozen initial state.
+    pub path_count: usize,
+    /// Maximum transitions per independently restarted trace.
+    pub walk_horizon: usize,
+    /// Total transitions emitted across every independently restarted trace.
+    pub total_steps: usize,
+    /// Transition count per independently restarted path, in run order.
+    pub path_lengths: String,
     /// Wall seconds including process startup and result serialization.
     pub elapsed_seconds: f64,
     /// Bytes returned by the competitor as its complete observed path artifact.
@@ -328,6 +339,7 @@ pub fn run_native(
             walk_horizon: WALK_HORIZON,
             coverage: BoundedCoverageLimits {
                 horizon: COVERAGE_HORIZON,
+                max_path_steps: WALK_HORIZON,
                 position_limit: 10_000,
                 max_contexts: 4_096,
                 max_transition_visits: 100_000,
@@ -384,6 +396,12 @@ pub fn run_native(
         return Err("replayed edges or pairs escaped the closed feasible denominator".to_owned());
     }
     let emitted_steps: usize = suite.selected.iter().map(|case| case.steps.len()).sum();
+    let path_lengths = suite
+        .selected
+        .iter()
+        .map(|case| case.steps.len().to_string())
+        .collect::<Vec<_>>()
+        .join("|");
     let threshold = suite
         .coverage
         .feasible_edges
@@ -453,6 +471,7 @@ pub fn run_native(
     Ok(NativeMeasure {
         candidates,
         window,
+        walk_horizon: WALK_HORIZON,
         seed,
         elapsed_seconds: started.elapsed().as_secs_f64(),
         observed_edges: suite.coverage.observed_edges.len(),
@@ -460,6 +479,7 @@ pub fn run_native(
         observed_pairs: suite.coverage.observed_pairs.len(),
         retained_paths: suite.selected.len(),
         emitted_steps,
+        path_lengths,
         steps_to_95,
         artifact_bytes,
         artifact_path: artifact_path.display().to_string(),
@@ -484,7 +504,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Generate the exact finite GraphWalker model consumed by the CLI.
 #[implements("FR-1074-AC-4")]
-pub fn graphwalker_model(graph: &MutexGraph) -> Value {
+pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
     let state_ids: BTreeMap<_, _> = graph
         .states
         .iter()
@@ -494,10 +514,10 @@ pub fn graphwalker_model(graph: &MutexGraph) -> Value {
         .collect();
     json!({"models": [{
         "name": MODEL_VERSION,
-        "generator": "random(edge_coverage(95))",
-        // GraphWalker starts by walking from the named edge. This makes e0
-        // (request1 from the initial state) the first reported transition.
-        "startElementId": "e0",
+        "generator": format!("random(length({walk_horizon}))"),
+        // Every independently generated competitor trace starts at n0, the
+        // frozen initial mutex state, matching each QSL selected walk restart.
+        "startElementId": "n0",
         "vertices": graph.states.iter().enumerate().map(|(index, state)| json!({
             "name": format!("v_o{}_p{}{}{}", state.owner, state.phases[0], state.phases[1], state.phases[2]),
             "id": format!("n{index}"),
@@ -511,56 +531,113 @@ pub fn graphwalker_model(graph: &MutexGraph) -> Value {
     }]})
 }
 
-/// Run GraphWalker once and count its emitted edge prefix to 95% coverage.
+/// Run one GraphWalker trace per QSL candidate, restarting each trace at the
+/// frozen initial vertex and aggregating concrete edges across traces.
 #[implements("FR-1074-AC-4")]
 pub fn graphwalker_steps_to_95(
     executable: &Path,
     model: &Path,
+    graph: &MutexGraph,
     seed: u64,
     edge_count: usize,
+    path_count: usize,
+    walk_horizon: usize,
 ) -> Result<CompetitorMeasure, String> {
     let started = Instant::now();
-    let output = Command::new(executable)
-        .arg("offline")
-        .arg("-g")
-        .arg(model)
-        .arg("-s")
-        .arg(seed.to_string())
-        .output()
-        .map_err(|error| format!("start GraphWalker: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "GraphWalker failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
     let mut visited = BTreeSet::<usize>::new();
     let threshold = edge_count.saturating_mul(95).div_ceil(100);
-    let reader = BufReader::new(output.stdout.as_slice());
     let mut steps = 0;
-    for line in reader.lines() {
-        let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
-        let record: Value = serde_json::from_str(&line)
-            .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
-        if let Some(id) = record.get("currentElementId").and_then(Value::as_str) {
-            if let Some(index) = id.strip_prefix('e').and_then(|index| index.parse().ok()) {
-                steps += 1;
-                visited.insert(index);
+    let mut path_lengths = Vec::with_capacity(path_count);
+    let mut threshold_steps = None;
+    let mut artifact_bytes = 0;
+    for path_index in 0..path_count {
+        let path_seed = restarted_seed(seed, path_index);
+        let output = Command::new(executable)
+            .arg("offline")
+            .arg("-g")
+            .arg(model)
+            .arg("-s")
+            .arg(path_seed.to_string())
+            .output()
+            .map_err(|error| format!("start GraphWalker path {path_index}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "GraphWalker path {path_index} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        artifact_bytes += output.stdout.len();
+        let reader = BufReader::new(output.stdout.as_slice());
+        let mut path_steps = 0;
+        let mut previous_edge = None;
+        for line in reader.lines() {
+            if path_steps >= walk_horizon {
+                break;
+            }
+            let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
+            let record: Value = serde_json::from_str(&line)
+                .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
+            let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(index_text) = id.strip_prefix('e') else {
+                continue;
+            };
+            let index = index_text.parse::<usize>().map_err(|error| {
+                format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
+            })?;
+            let edge = graph.edges.get(index).ok_or_else(|| {
+                format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
+            })?;
+            let expected_source = if path_steps == 0 {
+                MutexState::initial()
+            } else {
+                let previous_id = previous_edge.ok_or_else(|| {
+                    format!("GraphWalker path {path_index} lost its previous edge")
+                })?;
+                graph
+                    .edges
+                    .get(previous_id)
+                    .ok_or_else(|| {
+                        format!("GraphWalker path {path_index} previous edge disappeared")
+                    })?
+                    .target
+                    .to_owned()
+            };
+            if edge.source != expected_source {
+                return Err(format!(
+                    "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
+                    edge.source
+                ));
+            }
+            previous_edge = Some(index);
+            path_steps += 1;
+            steps += 1;
+            visited.insert(index);
+            if threshold_steps.is_none() && visited.len() >= threshold {
+                threshold_steps = Some(steps);
             }
         }
-        if visited.len() >= threshold {
-            return Ok(CompetitorMeasure {
-                steps_to_95: Some(steps),
-                elapsed_seconds: started.elapsed().as_secs_f64(),
-                artifact_bytes: output.stdout.len(),
-            });
+        if path_steps == 0 {
+            return Err(format!(
+                "GraphWalker path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
+            ));
         }
+        path_lengths.push(path_steps.to_string());
     }
     Ok(CompetitorMeasure {
-        steps_to_95: None,
+        steps_to_95: threshold_steps,
+        path_count,
+        walk_horizon,
+        total_steps: steps,
+        path_lengths: path_lengths.join("|"),
         elapsed_seconds: started.elapsed().as_secs_f64(),
-        artifact_bytes: output.stdout.len(),
+        artifact_bytes,
     })
+}
+
+fn restarted_seed(base: u64, path_index: usize) -> u64 {
+    base.saturating_mul(100).saturating_add(path_index as u64)
 }
 
 /// Run Quint's seeded Rust simulation and count exact state-to-state edges.
@@ -571,49 +648,10 @@ pub fn quint_steps_to_95(
     output_path: &Path,
     seed: u64,
     graph: &MutexGraph,
+    path_count: usize,
+    walk_horizon: usize,
 ) -> Result<CompetitorMeasure, String> {
     let started = Instant::now();
-    let output = Command::new(executable)
-        .arg("run")
-        .arg(model)
-        .arg("--seed")
-        .arg(seed.to_string())
-        .arg("--max-samples")
-        .arg("1")
-        .arg("--max-steps")
-        .arg(QUINT_MAX_STEPS.to_string())
-        .arg("--out-itf")
-        .arg(output_path)
-        .arg("--no-invariant")
-        .arg("--verbosity")
-        .arg("0")
-        .env("QUINT_HOME", "/private/tmp/qsl-5090-quint-home")
-        .output()
-        .map_err(|error| format!("start Quint: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Quint failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let itf_bytes =
-        std::fs::read(output_path).map_err(|error| format!("read Quint ITF: {error}"))?;
-    let artifact_bytes = itf_bytes.len();
-    let itf: Value =
-        serde_json::from_slice(&itf_bytes).map_err(|error| format!("parse Quint ITF: {error}"))?;
-    let states = itf
-        .get("states")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "Quint ITF has no states array".to_owned())?
-        .iter()
-        .map(|state| {
-            Some((
-                MutexState::from_quint(state)?,
-                quint_integer(state.get("last")?)?,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| "Quint ITF has an unsupported state value".to_owned())?;
     let edge_indexes: BTreeMap<_, _> = graph
         .edges
         .iter()
@@ -626,25 +664,96 @@ pub fn quint_steps_to_95(
         })
         .collect();
     let mut visited = BTreeSet::new();
-    for (step, pair) in states.windows(2).enumerate() {
-        let (source, _) = pair[0];
-        let (target, operation) = pair[1];
-        let Some(index) = edge_indexes.get(&(source, target, operation)) else {
+    let threshold = graph.edges.len().saturating_mul(95).div_ceil(100);
+    let mut steps = 0;
+    let mut path_lengths = Vec::with_capacity(path_count);
+    let mut threshold_steps = None;
+    let mut artifact_bytes = 0;
+    for path_index in 0..path_count {
+        let path_seed = restarted_seed(seed, path_index);
+        let path_output = output_path.with_file_name(format!(
+            "{}-path-{path_index}.itf.json",
+            output_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("quint")
+        ));
+        let output = Command::new(executable)
+            .arg("run")
+            .arg(model)
+            .arg("--seed")
+            .arg(path_seed.to_string())
+            .arg("--max-samples")
+            .arg("1")
+            .arg("--max-steps")
+            .arg(walk_horizon.to_string())
+            .arg("--out-itf")
+            .arg(&path_output)
+            .arg("--no-invariant")
+            .arg("--verbosity")
+            .arg("0")
+            .env(
+                "QUINT_HOME",
+                std::env::var_os("QUINT_HOME").unwrap_or_else(|| {
+                    std::env::temp_dir()
+                        .join("qsl-5090-quint-home")
+                        .into_os_string()
+                }),
+            )
+            .output()
+            .map_err(|error| format!("start Quint path {path_index}: {error}"))?;
+        if !output.status.success() {
             return Err(format!(
-                "Quint transition is outside frozen graph: {pair:?}"
+                "Quint path {path_index} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
             ));
-        };
-        visited.insert(*index);
-        if visited.len() >= graph.edges.len().saturating_mul(95).div_ceil(100) {
-            return Ok(CompetitorMeasure {
-                steps_to_95: Some(step + 1),
-                elapsed_seconds: started.elapsed().as_secs_f64(),
-                artifact_bytes,
-            });
+        }
+        let itf_bytes =
+            std::fs::read(&path_output).map_err(|error| format!("read Quint ITF: {error}"))?;
+        artifact_bytes += itf_bytes.len();
+        let itf: Value = serde_json::from_slice(&itf_bytes)
+            .map_err(|error| format!("parse Quint ITF: {error}"))?;
+        let states = itf
+            .get("states")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "Quint ITF has no states array".to_owned())?
+            .iter()
+            .map(|state| {
+                Some((
+                    MutexState::from_quint(state)?,
+                    quint_integer(state.get("last")?)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "Quint ITF has an unsupported state value".to_owned())?;
+        let path_steps = states.len().saturating_sub(1).min(walk_horizon);
+        if path_steps == 0 {
+            return Err(format!(
+                "Quint path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
+            ));
+        }
+        path_lengths.push(path_steps.to_string());
+        for pair in states.windows(2).take(path_steps) {
+            let (source, _) = pair[0];
+            let (target, operation) = pair[1];
+            let Some(index) = edge_indexes.get(&(source, target, operation)) else {
+                return Err(format!(
+                    "Quint transition is outside frozen graph: {pair:?}"
+                ));
+            };
+            visited.insert(*index);
+            steps += 1;
+            if threshold_steps.is_none() && visited.len() >= threshold {
+                threshold_steps = Some(steps);
+            }
         }
     }
     Ok(CompetitorMeasure {
-        steps_to_95: None,
+        steps_to_95: threshold_steps,
+        path_count,
+        walk_horizon,
+        total_steps: steps,
+        path_lengths: path_lengths.join("|"),
         elapsed_seconds: started.elapsed().as_secs_f64(),
         artifact_bytes,
     })
