@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::{catalog::CatalogCode, selection::DefinitionRef};
@@ -18,7 +19,7 @@ pub use super::super::super::prepared_walk::guided::{
     GuidedWalkProbeFailure, GuidedWalkProbeLimits,
 };
 use super::super::super::{
-    draw_model_sample_with_memo, finish_drawn_model_sample, ModelFinding, ModelSampleError,
+    draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelSampleError,
     ModelTrace, ModelTransition, SampledRuns, WalkMemo,
 };
 use super::super::proposals::{
@@ -43,7 +44,9 @@ pub struct GuidedSuiteRequest<'a> {
     pub candidate_cases: usize,
     /// Number of positions sharing one frozen committed coverage set.
     pub window_cases: NonZeroUsize,
-    /// The exact closure horizon and complete-suite limits.
+    /// Maximum transitions drawn in each candidate walk.
+    pub walk_horizon: usize,
+    /// Exact coverage-closure horizon and complete-suite limits.
     pub coverage: BoundedCoverageLimits,
     /// Optional scratch-only CPU proposals. The suite's window size applies.
     pub proposals: Option<SeededProposalLimits>,
@@ -73,6 +76,17 @@ pub struct GuidedModelSuite {
     pub stopped: Option<GuidedSuiteStop>,
     /// Scratch diagnostics, separate from admitted coverage.
     pub proposal_stats: SeededProposalStats,
+}
+
+/// Direct timings for candidate selection and selected-path settlement.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GuidedSuiteTimings {
+    /// Native seeded walks and exact score computation over every candidate.
+    pub selection: Duration,
+    /// Native replay of selected paths.
+    pub replay: Duration,
+    /// Native effect evaluation of selected paths.
+    pub effects: Duration,
 }
 
 /// The native suite prefix and its separate comparison disposition.
@@ -128,7 +142,18 @@ pub fn run_guided_model_suite(
     request: GuidedSuiteRequest<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<GuidedModelSuite, BoundedCoverageError> {
-    run_guided(system, request, ctx, &mut ())
+    run_guided(system, request, ctx, &mut (), false).map(|(suite, _)| suite)
+}
+
+/// Run the native guided suite and return direct stage timings for measurement.
+/// Timing excludes exact-denominator closure and does not affect decisions.
+#[implements("FR-1074-AC-4")]
+pub fn run_guided_model_suite_with_timings(
+    system: &ModelSystem<'_>,
+    request: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
+    run_guided(system, request, ctx, &mut (), true)
 }
 
 /// Compare an explicitly supplied prepared-walk backend against the native
@@ -156,7 +181,7 @@ pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
         compared_windows: 0,
         failure: None,
     };
-    let suite = run_guided(system, request, ctx, &mut verification)?;
+    let (suite, _) = run_guided(system, request, ctx, &mut verification, false)?;
     Ok(GuidedWalkProbeReport {
         suite,
         compared_windows: verification.compared_windows,
@@ -279,14 +304,13 @@ fn run_guided(
     request: GuidedSuiteRequest<'_>,
     ctx: &mut EvalContext<'_>,
     verification: &mut impl WindowVerification,
-) -> Result<GuidedModelSuite, BoundedCoverageError> {
+    measure_timings: bool,
+) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
     let count =
         u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
     let window =
         u64::try_from(request.window_cases.get()).map_err(|_| BoundedCoverageError::SuiteLimit)?;
-    let worst_steps = request
-        .candidate_cases
-        .checked_mul(request.coverage.horizon);
+    let worst_steps = request.candidate_cases.checked_mul(request.walk_horizon);
     if request.candidate_cases > request.coverage.max_suite_paths
         || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
     {
@@ -302,6 +326,7 @@ fn run_guided(
         selected: Vec::new(),
         proposal_stats: SeededProposalStats::default(),
     };
+    let mut timings = GuidedSuiteTimings::default();
     let run = request.proposals.map(|limits| {
         ProposalRun::new(SeededProposalLimits {
             window_cases: request.window_cases,
@@ -313,7 +338,7 @@ fn run_guided(
         request.sampler,
         request.seed,
         request.coverage.position_limit,
-        request.coverage.horizon,
+        request.walk_horizon,
         None,
         run.as_ref(),
     );
@@ -322,7 +347,7 @@ fn run_guided(
     let runs = SampledRuns {
         seed: request.seed,
         samples: count,
-        max_steps: request.coverage.horizon,
+        max_steps: request.walk_horizon,
     };
     while start < count && suite.stopped.is_none() {
         let end = start.saturating_add(window).min(count);
@@ -336,6 +361,8 @@ fn run_guided(
             &suite.coverage,
             (&mut proposals, verification),
             &memo,
+            &mut timings,
+            measure_timings,
             ctx,
         );
         if selected.is_ok() && !verification.accept() {
@@ -356,7 +383,7 @@ fn run_guided(
         start = end;
     }
     suite.proposal_stats = run.as_ref().map(ProposalRun::stats).unwrap_or_default();
-    Ok(suite)
+    Ok((suite, timings))
 }
 
 fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
@@ -375,6 +402,8 @@ fn select_window(
     snapshot: &BoundedCoverageReport,
     (proposals, verification): (&mut ProposalCursor<'_, '_>, &mut impl WindowVerification),
     memo: &WalkMemo,
+    timings: &mut GuidedSuiteTimings,
+    measure_timings: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
     let mut best_replayed = None::<ReplayedCandidate>;
@@ -384,6 +413,7 @@ fn select_window(
     )>;
     let require_replay = verification.needs_replayed_trace();
     for ordinal in range {
+        let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
         let proposal = proposals.next(ordinal, count, ctx);
         check_cancel(ctx)?;
@@ -392,7 +422,7 @@ fn select_window(
             request.coverage.position_limit,
             request.sampler,
             (request.seed, ordinal),
-            request.coverage.horizon,
+            request.walk_horizon,
             None,
             Some(memo),
             ctx,
@@ -404,14 +434,18 @@ fn select_window(
         check_cancel(ctx)?;
         proposals.confirm(proposal, &trace);
         let score = CandidateScore::over(ordinal, &trace, snapshot)?;
+        if let Some(started) = selection_started {
+            timings.selection += started.elapsed();
+        }
         if require_replay {
-            let replayed =
-                finish_drawn_model_sample(system, view, trace, None, ctx).map_err(|cause| {
-                    GuidedSuiteStop::Replay {
+            let (replayed, finish_timings) =
+                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
+                    .map_err(|cause| GuidedSuiteStop::Replay {
                         ordinal,
                         cause: Box::new(cause),
-                    }
-                })?;
+                    })?;
+            timings.replay += finish_timings.replay;
+            timings.effects += finish_timings.effects;
             verification.observe(ordinal, &replayed);
             let candidate = ReplayedCandidate::from_score(score, replayed)?;
             if candidate.gain() > (0, 0)
@@ -439,13 +473,14 @@ fn select_window(
     }
     match best_raw {
         Some((score, (view, trace))) => {
-            let replayed =
-                finish_drawn_model_sample(system, view, trace, None, ctx).map_err(|cause| {
-                    GuidedSuiteStop::Replay {
+            let (replayed, finish_timings) =
+                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
+                    .map_err(|cause| GuidedSuiteStop::Replay {
                         ordinal: score.ordinal,
                         cause: Box::new(cause),
-                    }
-                })?;
+                    })?;
+            timings.replay += finish_timings.replay;
+            timings.effects += finish_timings.effects;
             ReplayedCandidate::from_score(score, replayed).map(Some)
         }
         None => Ok(None),

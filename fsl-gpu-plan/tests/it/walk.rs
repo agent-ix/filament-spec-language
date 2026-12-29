@@ -96,6 +96,7 @@ fn guided_request(sampler: &DefinitionRef, horizon: usize, cases: usize) -> Guid
         seed: 719,
         candidate_cases: cases,
         window_cases: NonZeroUsize::new(5).unwrap(),
+        walk_horizon: horizon,
         coverage: BoundedCoverageLimits {
             horizon,
             position_limit: BOUND_POSITIONS,

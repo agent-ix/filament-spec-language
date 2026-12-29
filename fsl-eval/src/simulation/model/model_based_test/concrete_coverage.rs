@@ -19,8 +19,9 @@ use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceSt
 
 mod guided;
 pub use guided::{
-    run_guided_model_suite, run_guided_model_suite_with_walk_backend, GuidedCoverageCase,
-    GuidedModelSuite, GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure,
+    run_guided_model_suite, run_guided_model_suite_with_timings,
+    run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedSuiteTimings, GuidedWalkProbeFailure,
     GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 
@@ -57,7 +58,7 @@ pub struct CoverageReplayPath<'a> {
 /// The horizon and work allowances of one opt-in finite suite.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundedCoverageLimits {
-    /// Maximum traversed edges of any one admissible path.
+    /// Maximum traversed edges when closing the exact feasible denominator.
     pub horizon: usize,
     /// Native finite-type position bound.
     pub position_limit: u64,

@@ -27,7 +27,8 @@ the chosen failure under the current admissibility and causality conditions.
 
 For a separately qualified finite coverage suite, the suite owner derives the
 denominator from the declared criterion and exact reachable domain under the
-same setup, guards and bound. An edge is a concrete enabled transition
+same setup, guards and coverage-closure bound. Candidate walks have a separate
+sampling bound. An edge is a concrete enabled transition
 including its typed identity and concrete endpoints. The transition-pair
 denominator consists of all pairs feasible consecutively on one admitted
 trace. Coverage counts a pair only after native replay observes both edges
@@ -42,7 +43,12 @@ enumeration. A native guided coverage suite SHALL score candidates in one
 committed window against that window's frozen coverage snapshot, by newly
 observed consecutive transition pairs, then newly observed concrete edges,
 then earliest ordinal. The score uses exact feasible edges and pairs from the
-same declared finite closure and bound.
+declared finite closure bound. If a sampled walk contains an edge or pair
+outside that exact closure, it receives no credit and the suite returns the
+typed inconsistency stop. A shorter closure bound may be used with longer
+candidate walks only when every candidate edge and pair is present in the
+exact closure; sampling does not establish additional feasible items or
+unreachability.
 
 Every candidate draw in a window is considered in canonical ordinal order.
 Request-local expansion reuse may share only exact ordered expansion facts
@@ -76,4 +82,4 @@ handling and produce no unverified coverage or witness.
 | FR-1074-AC-1 | For the same bounded model, profile and seed, reversing two accelerator completions preserves case order after boundary partitions, invocation identity, native oracle outcomes and first failure. Changing the recorded initial root or transition ordinal fails replay. | Test |
 | FR-1074-AC-2 | A suite that observes all edges but omits one feasible consecutive pair reports that pair uncovered. With a one-step bound, a pair whose edges can each occur separately within that bound is outside the exact bounded pair denominator. A disabled edge is outside the reachable-edge denominator, and a stopped exact search leaves unresolved denominator items undetermined. | Test |
 | FR-1074-AC-3 | A candidate ending at a truncated expansion follows native settlement. With no decisive counterexample and truncation that leaves the oracle undecided, the case remains incomplete. A malformed device result contributes no coverage. A replayed failing candidate is shrunk on CPU, and the minimized candidate satisfies the original setup and enabledness conditions and fails the same clause. | Test |
-| FR-1074-AC-4 | On a closed finite model, each guided window scores every fully drawn candidate against its one committed coverage snapshot by new consecutive pairs, new concrete edges and earliest ordinal. For a fixed seed, window size, candidate range and bound, pruning effects/replay from a lower-scoring loser preserves the selected ordinal, feasible denominator, all candidate draw stops and the separately run model-based-test oracle/failure/shrink result. A selected trace is replayed before its edges or pairs enter coverage. Reversing ties keeps the lower ordinal. | Test |
+| FR-1074-AC-4 | On a closed finite model, each guided window scores every fully drawn candidate against its one committed coverage snapshot by new consecutive pairs, new concrete edges and earliest ordinal. Candidate sampling and exact-closure bounds are explicit; every scored edge and pair must be present in the closure, even when candidate walks are longer. For a fixed seed, window size, candidate range and both bounds, pruning effects/replay from a lower-scoring loser preserves the selected ordinal, feasible denominator, all candidate draw stops and the separately run model-based-test oracle/failure/shrink result. A selected trace is replayed before its edges or pairs enter coverage. Reversing ties keeps the lower ordinal. | Test |

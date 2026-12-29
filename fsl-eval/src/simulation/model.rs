@@ -105,12 +105,12 @@ mod model_based_test;
 #[cfg(feature = "test-support")]
 pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
-    assess_bounded_model_coverage, run_guided_model_suite,
+    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
     BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
     ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
-    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
-    GuidedWalkProbeReport,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedSuiteTimings, GuidedWalkProbeFailure,
+    GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
@@ -7309,6 +7309,25 @@ pub(super) fn finish_drawn_model_sample(
     omitted_clause: Option<NodeKey>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelSampleError> {
+    finish_drawn_model_sample_timed(system, view, trace, omitted_clause, ctx, false)
+        .map(|(trace, _)| trace)
+}
+
+pub(super) struct ModelSampleTimings {
+    pub(super) replay: std::time::Duration,
+    pub(super) effects: std::time::Duration,
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn finish_drawn_model_sample_timed(
+    system: &ModelSystem<'_>,
+    view: ModelRunView<'_, '_>,
+    trace: Trace<ModelTransition, ModelFinding>,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+    measure_timings: bool,
+) -> Result<(ModelTrace, ModelSampleTimings), ModelSampleError> {
+    let started = measure_timings.then(std::time::Instant::now);
     replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelSampleError::NotSimulated(refusal)
@@ -7321,6 +7340,8 @@ pub(super) fn finish_drawn_model_sample(
             ModelSampleError::FindingComparison(error)
         }
     })?;
+    let replay = started.map_or(std::time::Duration::ZERO, |started| started.elapsed());
+    let started = measure_timings.then(std::time::Instant::now);
     let effects = effects_of_with_omitted_clause(
         system,
         &trace,
@@ -7328,6 +7349,7 @@ pub(super) fn finish_drawn_model_sample(
         view.initial_override.as_ref(),
         ctx,
     )?;
+    let effect_evaluation = started.map_or(std::time::Duration::ZERO, |started| started.elapsed());
     let boundary_partitions = system
         .boundary_partitions(ctx)
         .map_err(NotSimulated::from)?;
@@ -7340,13 +7362,19 @@ pub(super) fn finish_drawn_model_sample(
             .map(|p| (p.sampler.clone(), p.seed, p.trace)),
         max_states: None,
     };
-    Ok(ModelTrace {
-        initial_context,
-        trace,
-        effects,
-        attempted: None,
-        boundary_partitions,
-    })
+    Ok((
+        ModelTrace {
+            initial_context,
+            trace,
+            effects,
+            attempted: None,
+            boundary_partitions,
+        },
+        ModelSampleTimings {
+            replay,
+            effects: effect_evaluation,
+        },
+    ))
 }
 
 pub(super) type DrawnModelSample<'s, 'a> =
