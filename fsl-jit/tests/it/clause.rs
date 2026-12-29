@@ -2160,7 +2160,7 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
 #[test]
 fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
     let functions =
-        "function check_tank using v(t: Reference<M::Tank>): Boolean pure { t.level > 0 }\n";
+        "function tank_level using v(t: Reference<M::Tank>): M::Level pure { t.level }\n";
     for (name, body, declarations) in [
         (
             "reference-binder",
@@ -2169,7 +2169,7 @@ fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
         ),
         (
             "called-frame",
-            "present(self.home) implies check_tank(value(self.home))",
+            "present(self.home) implies tank_level(value(self.home)) = self.home.level",
             functions,
         ),
     ] {
