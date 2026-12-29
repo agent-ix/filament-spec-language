@@ -237,7 +237,7 @@ pub enum TlLoweringError {
     #[error("{0}")]
     StageLimit(fsl_foundation::diagnostic::LimitExceeded),
     /// The route's storage owner or cancellation handle stopped evaluation.
-    #[error(transparent)]
+    #[error("temporal cross-evaluation stopped: {0:?}")]
     Stopped(filament_exact::Stop),
     /// A lowered operator carries no closed step interval.
     #[error("a lowered operator carries a closed step interval")]
@@ -567,7 +567,7 @@ pub(crate) fn lowering_record(
 }
 
 /// Package clause inputs and valuation choices for [`lower_package_clause`].
-pub struct LowerPackageClauseRequest<'a, 'package> {
+pub struct LowerPackageClauseRequest<'a, 'package, 'bounds> {
     /// The package view containing the selected temporal clause.
     pub bare: &'a fsl_package::BarePackage<'package>,
     /// Name of the selected temporal clause.
@@ -585,7 +585,7 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
     /// Trace form used for cross-evaluation.
     pub form: TraceForm,
     /// The caller's bounds, storage owner, cancellation and work context.
-    pub context: &'a mut fsl_eval::context::EvalContext<'a>,
+    pub context: &'a mut fsl_eval::context::EvalContext<'bounds>,
     /// The source-stage limits under which this route was admitted.
     pub source_limits: fsl_cst::SyntaxLimits,
 }
@@ -594,7 +594,7 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
 /// the same evaluator as a source-route valuation.
 #[implements("FR-1039-AC-12")]
 pub fn lower_package_clause(
-    request: LowerPackageClauseRequest<'_, '_>,
+    request: LowerPackageClauseRequest<'_, '_, '_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     let LowerPackageClauseRequest {
         bare,
@@ -1537,7 +1537,7 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         bytes: u64,
     ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
     {
-        let lease = self.context.builder().reserve(bytes).map_err(|stop| {
+        let mut lease = self.context.builder().reserve(bytes).map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
         })?;
