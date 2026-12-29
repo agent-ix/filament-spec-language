@@ -11,9 +11,9 @@ use super::native_expansion::{
     NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
 };
 use super::native_ir::{
-    NativeIrExportError, NativePackedLayoutView, NativePackedLayoutViewError, NativePackedRowError,
-    NativePackedRowShape, NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
-    NativeStateLayout, NativeValueDomain,
+    NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
+    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal, NativeStateLayout,
+    NativeValueDomain,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;

@@ -24,7 +24,7 @@ use crate::route::TestRoot;
 fn new_stored_parent_range<'rows, 'model>(
     system: &'rows fsl_eval::simulation::model::ModelSystem<'model>,
     arena: &'rows fsl_eval::simulation::ModelRowArena,
-    rows: &'rows [NativeStoredParentRow<'rows>],
+    rows: &'rows [NativeStoredParentRow],
     ctx: &EvalContext<'_>,
     global_base: NativeRowOrdinal,
 ) -> NativeStoredParentRange<'rows, 'model> {
@@ -2085,10 +2085,7 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let row = arena
         .intern(&padded_parent)
         .expect("the CPU-owned packed row is retained once");
-    let stored_rows = [NativeStoredParentRow {
-        ordinal: NativeParentOrdinal(41),
-        row: &row,
-    }];
+    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
 
     let mut gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
         binding.clone(),
@@ -2374,10 +2371,7 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let row = arena
         .intern(&padded_parent)
         .expect("the parent row is stored once");
-    let stored_rows = [NativeStoredParentRow {
-        ordinal: NativeParentOrdinal(41),
-        row: &row,
-    }];
+    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
 
     let mut foreign_observer = ForeignBindingObserver {
         binding: foreign_binding,
