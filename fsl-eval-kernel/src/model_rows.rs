@@ -160,7 +160,42 @@ pub enum ModelRowError {
     WrongOwner,
     /// A row handle is not live in the named arena.
     UnknownRow,
+    /// A row tile must contain at least one byte.
+    EmptyTile,
 }
+
+/// A no-copy sequence of bounded byte slices over a row borrowed by an arena.
+///
+/// The iterator is only available inside [`ModelRowArena::with_row_tiles`],
+/// which keeps the row's backing lease alive for the whole callback.
+#[derive(Clone, Debug)]
+pub struct RowTiles<'a> {
+    row: &'a [u8],
+    tile_bytes: usize,
+    next: usize,
+}
+
+impl<'a> Iterator for RowTiles<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let start = self.next;
+        if start >= self.row.len() {
+            return None;
+        }
+        let end = start.saturating_add(self.tile_bytes).min(self.row.len());
+        self.next = end;
+        self.row.get(start..end)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.row.len().saturating_sub(self.next);
+        let count = remaining.div_ceil(self.tile_bytes);
+        (count, Some(count))
+    }
+}
+
+impl ExactSizeIterator for RowTiles<'_> {}
 
 #[derive(Debug)]
 struct ArenaData {
@@ -631,6 +666,30 @@ impl ModelRowArena {
         Ok(use_row(bytes.as_slice()))
     }
 
+    /// Borrow a row as bounded contiguous tiles without copying its bytes.
+    ///
+    /// The backing row and its storage lease remain live until `use_tiles`
+    /// returns. A zero tile size is rejected instead of producing an
+    /// unbounded iterator.
+    #[implements("FR-101-AC-21")]
+    pub fn with_row_tiles<R>(
+        &self,
+        id: &ModelRowId,
+        tile_bytes: usize,
+        use_tiles: impl FnOnce(RowTiles<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        if tile_bytes == 0 {
+            return Err(ModelRowError::EmptyTile);
+        }
+        self.with_row(id, |row| {
+            use_tiles(RowTiles {
+                row,
+                tile_bytes,
+                next: 0,
+            })
+        })
+    }
+
     /// Compare row identity across owners by complete structural bytes.
     #[implements("FR-101-AC-21")]
     pub fn structurally_eq(
@@ -639,15 +698,15 @@ impl ModelRowArena {
         other: &Self,
         right: &ModelRowId,
     ) -> Result<bool, ModelRowError> {
-        if Arc::ptr_eq(&self.data, &other.data) {
-            return Ok(left == right);
-        }
         if !left.belongs_to(&self.owner)
             || !Arc::ptr_eq(&left.data, &self.data)
             || !right.belongs_to(&other.owner)
             || !Arc::ptr_eq(&right.data, &other.data)
         {
             return Err(ModelRowError::WrongOwner);
+        }
+        if Arc::ptr_eq(&self.data, &other.data) {
+            return Ok(left == right);
         }
         let left_first = Arc::as_ptr(&self.data) as usize <= Arc::as_ptr(&other.data) as usize;
         if left_first {
@@ -920,6 +979,29 @@ mod tests {
         assert_eq!(
             right.with_row(&left_a, |_| ()),
             Err(ModelRowError::WrongOwner)
+        );
+        assert_eq!(
+            left.structurally_eq(&right_a, &left, &left_a),
+            Err(ModelRowError::WrongOwner),
+            "same-arena comparison still validates both supplied handles"
+        );
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn row_tiles_are_bounded_and_cover_the_exact_row() {
+        let arena = ModelRowArena::new();
+        let id = arena.intern(b"abcdefghij").expect("row allocation");
+        let tiles = arena
+            .with_row_tiles(&id, 4, |tiles| {
+                assert_eq!(tiles.len(), 3);
+                tiles.map(<[u8]>::to_vec).collect::<Vec<_>>()
+            })
+            .expect("row is live");
+        assert_eq!(tiles, [b"abcd".to_vec(), b"efgh".to_vec(), b"ij".to_vec()]);
+        assert_eq!(
+            arena.with_row_tiles(&id, 0, |_| ()),
+            Err(ModelRowError::EmptyTile)
         );
     }
 

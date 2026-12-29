@@ -12,7 +12,7 @@ use filament_exact::{
     MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
     Value, ValueType,
 };
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -58,6 +58,16 @@ impl PackedModelState {
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
         self._rows.with_row(&self.id, use_row)
+    }
+
+    /// Borrow the packed row as bounded, contiguous, no-copy tiles.
+    #[implements("FR-101-AC-21")]
+    pub fn with_row_tiles<R>(
+        &self,
+        tile_bytes: usize,
+        use_tiles: impl FnOnce(RowTiles<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        self._rows.with_row_tiles(&self.id, tile_bytes, use_tiles)
     }
 }
 
@@ -524,6 +534,7 @@ impl PackedLayout {
                 | ModelRowError::ReferenceOverflow
                 | ModelRowError::WrongOwner
                 | ModelRowError::UnknownRow
+                | ModelRowError::EmptyTile
                 | ModelRowError::InsufficientLease,
             ) => return Ok(None),
         };
@@ -1627,6 +1638,13 @@ mod tests {
         let layout = layout(value_type);
         let original = state_with_value(value);
         let packed = pack(&layout, &original).expect("bounded value packs");
+        let row = packed
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("packed row stays live");
+        let tiles = packed
+            .with_row_tiles(3, |tiles| tiles.map(<[u8]>::to_vec).collect::<Vec<_>>())
+            .expect("packed row tiles stay live");
+        assert_eq!(tiles.concat(), row, "tiles cover the row exactly");
         let restored = unpack(&layout, &packed).expect("bounded value restores");
         assert_eq!(
             pack(&layout, &restored),

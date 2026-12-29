@@ -100,9 +100,21 @@ fn production(c: &mut Criterion) {
                 shared_chunk_tree(rows).1,
             )
         });
+        let candidate_minima = representation_sizes.map(|(count, dense, sparse, tree)| {
+            [
+                ("dense-assigned-id dictionary", dense),
+                ("sparse full-key arena", sparse),
+                ("exact shared chunk tree", tree),
+            ]
+            .into_iter()
+            .min_by_key(|(_, bytes)| *bytes)
+            .map(|(name, bytes)| (count, name, bytes))
+            .expect("the representation set is nonempty")
+        });
         eprintln!(
-            "packed row representation estimates {label}: states,dense_assigned_id_dictionary_bytes,sparse_full_key_arena_bytes,exact_chunk_tree_bytes={representation_sizes:?}, direct_checked_rank_bitmap_minimum_bytes={direct_rank_bitmap_bytes:?}"
+            "packed row representation estimates {label}: states,dense_assigned_id_dictionary_bytes,sparse_full_key_arena_bytes,exact_chunk_tree_bytes={representation_sizes:?}, candidate_minimum_estimated_resident_bytes={candidate_minima:?}, production_representation=sparse_full_key_arena, direct_checked_rank_bitmap_minimum_bytes={direct_rank_bitmap_bytes:?}"
         );
+        let pack_scratch_bound = row_bytes;
         let retained = [1_usize, 100, 1_000].map(|states| {
             let (arena_bytes, handle_bytes) = packed_samples[states - 1];
             (
@@ -110,7 +122,8 @@ fn production(c: &mut Criterion) {
                 native_state_bytes.saturating_mul(states),
                 descriptor_bytes
                     .saturating_add(arena_bytes)
-                    .saturating_add(handle_bytes),
+                    .saturating_add(handle_bytes)
+                    .saturating_add(pack_scratch_bound),
             )
         });
         let crossover =
@@ -122,11 +135,12 @@ fn production(c: &mut Criterion) {
                     let native = native_state_bytes.saturating_mul(states);
                     let packed = descriptor_bytes
                         .saturating_add(*arena_bytes)
-                        .saturating_add(*handle_bytes);
+                        .saturating_add(*handle_bytes)
+                        .saturating_add(pack_scratch_bound);
                     (packed < native).then_some(states)
                 });
         eprintln!(
-            "packed row payload estimate {label}: one_native_payload={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, native_payload_times_count_vs_fresh_production_packed_rows_and_handle_capacity_for_1_100_1000_states={retained:?}, first_packed_payload_crossover_states={crossover:?}, restore_peak=see_packed_row_memory_probe"
+            "packed row payload estimate {label}: one_native_payload={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={pack_scratch_bound}B, native_payload_vs_packed_descriptor_arena_handle_and_scratch_for_1_100_1000_states={retained:?}, first_packed_payload_crossover_states={crossover:?}, restore_peak=see_packed_row_memory_probe"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
