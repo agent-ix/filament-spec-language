@@ -11,6 +11,7 @@ use std::time::Instant;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     run_guided_model_suite_with_timings, BoundedCoverageLimits, GuidedSuiteRequest, ModelSystem,
+    SeededProposalLimits, SeededProposalStats,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -294,6 +295,8 @@ pub struct NativeMeasure {
     pub output_seconds: f64,
     /// Peak resident set size measured by the current process after the run.
     pub peak_rss_kib: Option<u64>,
+    /// Optional CPU proposal diagnostics, separate from native settlement.
+    pub proposal_stats: SeededProposalStats,
 }
 
 /// One baseline path's prefix, elapsed time and reached-95% disposition.
@@ -318,7 +321,6 @@ pub struct CompetitorMeasure {
 }
 
 /// Run one native guided suite and serialize its admitted paths for accounting.
-#[implements("FR-1074-AC-4")]
 pub fn run_native(
     system: &ModelSystem<'_>,
     sampler: &DefinitionRef,
@@ -326,6 +328,34 @@ pub fn run_native(
     candidates: usize,
     window: usize,
     artifact_dir: &Path,
+) -> Result<NativeMeasure, String> {
+    run_native_with_proposals(
+        system,
+        sampler,
+        seed,
+        candidates,
+        window,
+        artifact_dir,
+        None,
+        None,
+    )
+}
+
+/// Run one native guided suite with optional, scratch-only CPU proposals.
+///
+/// Native draws, replay, effects, scoring, and the emitted suite remain the
+/// authority in both arms. `artifact_label` gives paired measurements distinct
+/// durable artifact paths without changing their contents.
+#[implements("FR-1074-AC-4")]
+pub fn run_native_with_proposals(
+    system: &ModelSystem<'_>,
+    sampler: &DefinitionRef,
+    seed: u64,
+    candidates: usize,
+    window: usize,
+    artifact_dir: &Path,
+    artifact_label: Option<&str>,
+    proposals: Option<SeededProposalLimits>,
 ) -> Result<NativeMeasure, String> {
     let bounds = route::bounds(AMPLE);
     let mut context = route::root(&bounds);
@@ -351,7 +381,7 @@ pub fn run_native(
                     .ok_or_else(|| "suite step bound overflow".to_owned())?,
                 max_report_bytes: 16 << 20,
             },
-            proposals: None,
+            proposals,
         },
         &mut context,
     )
@@ -464,8 +494,11 @@ pub fn run_native(
     })?;
     let artifact =
         serde_json::to_vec(&artifact).map_err(|error| format!("serialize artifact: {error}"))?;
-    let artifact_path =
-        artifact_dir.join(format!("mutex3-reset-{seed}-{candidates}x{window}.json"));
+    let artifact_name = match artifact_label {
+        Some(label) => format!("mutex3-reset-{label}-{seed}-{candidates}x{window}.json"),
+        None => format!("mutex3-reset-{seed}-{candidates}x{window}.json"),
+    };
+    let artifact_path = artifact_dir.join(artifact_name);
     fs::write(&artifact_path, &artifact)
         .map_err(|error| format!("write suite artifact {}: {error}", artifact_path.display()))?;
     let artifact_bytes = artifact.len();
@@ -495,6 +528,7 @@ pub fn run_native(
         effects_seconds: timings.effects.as_secs_f64(),
         output_seconds,
         peak_rss_kib: crate::rss::peak_rss_kib(),
+        proposal_stats: suite.proposal_stats,
     })
 }
 
