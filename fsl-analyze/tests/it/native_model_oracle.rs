@@ -1056,7 +1056,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         }) => {}
         Ok(_) => panic!("nonzero row padding must be rejected before preflight"),
         Err(other) => panic!("the packed-row validator reports its exact error: {other:?}"),
-    }
+    };
 }
 
 #[trace("FR-1070-AC-1")]
