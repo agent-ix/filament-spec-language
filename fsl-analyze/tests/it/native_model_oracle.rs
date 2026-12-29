@@ -1194,7 +1194,13 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let mut run_ctx = root.exec();
     let mut session = match range.start_next_parent(&mut run_ctx, u64::MAX, u64::MAX) {
         Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(session)) => session,
-        other => panic!("the stored parent opens its retained session: {other:?}"),
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Complete) => {
+            panic!("the nonempty stored-parent range is not complete")
+        }
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Paused { .. }) => {
+            panic!("unbounded stored-parent preflight does not pause")
+        }
+        Err(error) => panic!("the stored parent opens its retained session: {error:?}"),
     };
 
     let mut events = Vec::new();
