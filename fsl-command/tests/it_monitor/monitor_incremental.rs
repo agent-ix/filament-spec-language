@@ -7581,10 +7581,18 @@ fn qsl_2750_correction_chain(
             ),
         );
         assert_eq!(
-            qsl_2750_report_fields(step.statuses[0].1.record().report()),
-            qsl_2750_report_fields(&prefix),
-            "corrected prefix {index} matches batch"
+            step.statuses.len(),
+            1,
+            "all selected clause events are present"
         );
+        for (name, status) in &step.statuses {
+            assert_eq!(name, "MissingQuantile");
+            assert_eq!(
+                qsl_2750_report_fields(status.record().report()),
+                qsl_2750_report_fields(&prefix),
+                "corrected prefix {index} event, first witness and report match batch"
+            );
+        }
     }
     let step = incremental.assert_progress(assertion, cancel).unwrap();
     let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
@@ -7600,29 +7608,77 @@ fn qsl_2750_correction_chain(
         "corrected finish matches batch"
     );
     assert_eq!(outcome.settlements.len(), 1);
-    assert_eq!(
-        outcome.settlements[0].trigger,
-        fsl_analyze::monitor::SettleTrigger::Finish
-    );
+    if let Some(event_settlement) = step.statuses[0].1.settlement() {
+        assert_eq!(outcome.settlements[0], *event_settlement);
+    } else {
+        assert_eq!(
+            outcome.settlements[0].trigger,
+            fsl_analyze::monitor::SettleTrigger::Finish
+        );
+    }
+    let mut carried = qsl_2750_correction_copy(outcome.records[0].report());
 
+    let relation = RunRelation::Superseding(predecessor.clone());
     settle_correction(
         &mut batch,
-        RunRelation::Superseding(predecessor.clone()),
-        Some(ledger),
+        relation.clone(),
+        Some(ledger.clone()),
         false,
         &wire,
     )
     .expect("corrected result supersedes the original");
+    settle_correction(&mut carried, relation.clone(), Some(ledger), false, &wire)
+        .expect("the carried result accepts the same correction chain");
+    assert_eq!(
+        qsl_2750_correction_fields(&carried),
+        qsl_2750_correction_fields(&batch),
+        "corrected carried and batch verdict, first witness and correction report agree"
+    );
     let correction = batch
         .finite_window
         .as_ref()
         .and_then(|window| window.correction())
         .expect("corrected result records its correction");
-    assert_eq!(correction.relation, RunRelation::Superseding(predecessor));
+    assert_eq!(correction.relation, relation);
     assert_eq!(correction.lineage, 1);
     assert!(correction.ledger["results"]
         .as_array()
         .is_some_and(|rows| !rows.is_empty()));
+}
+
+/// `settle_correction` only mutates `finite_window`. Keep a test-owned copy of
+/// the carried report's correction inputs while omitting unrelated temporal
+/// payloads that deliberately do not implement `Clone`.
+fn qsl_2750_correction_copy(report: &ClauseRunReport) -> ClauseRunReport {
+    ClauseRunReport {
+        binding: report.binding.clone(),
+        disposition: report.disposition.clone(),
+        usage: report.usage.clone(),
+        basis: report.basis.clone(),
+        witness: report.witness.clone(),
+        state_clause_counterexample: None,
+        frame_field_values: report.frame_field_values.clone(),
+        member_reads: report.member_reads.clone(),
+        consequent_source_events: report.consequent_source_events.clone(),
+        ledger: report.ledger.clone(),
+        finite_window: report.finite_window.clone(),
+        counterexample: None,
+        decisive: None,
+        authenticated_temporal_selection: report.authenticated_temporal_selection.clone(),
+        refused_at: report.refused_at,
+    }
+}
+
+fn qsl_2750_correction_fields(report: &ClauseRunReport) -> String {
+    format!(
+        "{:?}",
+        (
+            &report.disposition,
+            &report.basis,
+            &report.witness,
+            &report.finite_window
+        )
+    )
 }
 
 /// Every ClauseRunReport field except usage, which FR-643 explicitly excludes

@@ -5195,7 +5195,7 @@ pub struct FiniteWindowReport {
 }
 
 /// A finite-window report that retains a carried terminal instead of copying it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum FiniteWindowReportView {
     /// The report produced by an ordinary evaluation.
     Owned(FiniteWindowReport),
@@ -5204,7 +5204,7 @@ pub enum FiniteWindowReportView {
 }
 
 /// Attribution beside the original retained finite-window evaluation.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SharedFiniteWindowReport {
     /// The original support, premises, identity and terminal cause.
     pub evaluation: SharedWindowEvaluation,

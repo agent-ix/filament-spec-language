@@ -74,7 +74,7 @@ fn release_monitor_session_retention() {
     let violating = text(2);
     let timed_healthy = r#"{"req":{"boolean":false},"ack":{"boolean":false}}"#;
     let timed_request = r#"{"req":{"boolean":true},"ack":{"boolean":false}}"#;
-    let mut actual = vec![Vec::with_capacity(3); names.len()];
+    let mut actual: Vec<Vec<u64>> = (0..names.len()).map(|_| Vec::with_capacity(3)).collect();
     let mut session = world
         .open(names, kind, binding, DEFAULT_RETAINED_POSITIONS)
         .unwrap();
@@ -83,8 +83,8 @@ fn release_monitor_session_retention() {
     let wall_start = Instant::now();
     let mut allocation_requests = 0_u64;
     let mut allocation_bytes = 0_u64;
-    let mut scratch_peak_bytes = 0_u64;
-    let mut residual_peak_bytes = 0_u64;
+    let mut transient_delta_peak_bytes = 0_u64;
+    let mut net_residual_delta_peak_bytes = 0_u64;
     for position in 0..length {
         let violates = expected.contains(&position);
         let letters = if violates { &violating } else { &healthy };
@@ -168,8 +168,8 @@ fn release_monitor_session_retention() {
             allocation,
             &mut allocation_requests,
             &mut allocation_bytes,
-            &mut scratch_peak_bytes,
-            &mut residual_peak_bytes,
+            &mut transient_delta_peak_bytes,
+            &mut net_residual_delta_peak_bytes,
         );
     }
     if scenario == "progress-end"
@@ -206,8 +206,8 @@ fn release_monitor_session_retention() {
             allocation,
             &mut allocation_requests,
             &mut allocation_bytes,
-            &mut scratch_peak_bytes,
-            &mut residual_peak_bytes,
+            &mut transient_delta_peak_bytes,
+            &mut net_residual_delta_peak_bytes,
         );
         late += started.elapsed();
     }
@@ -219,8 +219,8 @@ fn release_monitor_session_retention() {
         allocation,
         &mut allocation_requests,
         &mut allocation_bytes,
-        &mut scratch_peak_bytes,
-        &mut residual_peak_bytes,
+        &mut transient_delta_peak_bytes,
+        &mut net_residual_delta_peak_bytes,
     );
     let outcome = outcome.expect("session finishes");
     assert!(outcome
@@ -231,7 +231,7 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocation_scratch_peak_bytes={scratch_peak_bytes} allocation_residual_delta_peak_bytes={residual_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
         wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
@@ -240,18 +240,21 @@ fn release_monitor_session_retention() {
     );
 }
 
+/// Record allocator-counter deltas around one call. These are process
+/// allocation marks, not separate journal scratch or residual profiles.
 fn record_allocation_marks(
     info: allocation_counter::AllocationInfo,
     requests: &mut u64,
     bytes: &mut u64,
-    scratch_peak_bytes: &mut u64,
-    residual_peak_bytes: &mut u64,
+    transient_delta_peak_bytes: &mut u64,
+    net_residual_delta_peak_bytes: &mut u64,
 ) {
     *requests = requests.saturating_add(info.count_total);
     *bytes = bytes.saturating_add(info.bytes_total);
     let residual = u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX);
-    *residual_peak_bytes = (*residual_peak_bytes).max(residual);
-    *scratch_peak_bytes = (*scratch_peak_bytes).max(info.bytes_max.saturating_sub(residual));
+    *net_residual_delta_peak_bytes = (*net_residual_delta_peak_bytes).max(residual);
+    *transient_delta_peak_bytes =
+        (*transient_delta_peak_bytes).max(info.bytes_max.saturating_sub(residual));
 }
 
 fn peak_rss_kib() -> Option<u64> {
