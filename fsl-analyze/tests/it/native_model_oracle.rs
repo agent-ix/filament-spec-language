@@ -2681,6 +2681,7 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
     parents: std::sync::atomic::AtomicU64,
+    filtered: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2698,6 +2699,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
         self.parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+
+    fn filtered_frames(&self, count: u64) {
+        self.filtered
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 fn invariant_run(
@@ -2706,6 +2712,15 @@ fn invariant_run(
     limits: ModelCheckLimits,
     compiled: bool,
 ) -> fsl_replay::ModelCheckOutcome {
+    invariant_observed(world, workers, limits, compiled).0
+}
+
+fn invariant_observed(
+    world: &World,
+    workers: usize,
+    limits: ModelCheckLimits,
+    compiled: bool,
+) -> (fsl_replay::ModelCheckOutcome, u64) {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
     subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
@@ -2747,7 +2762,54 @@ fn invariant_run(
     if result.stats().product_edges > 0 {
         assert_eq!(parents > 0, compiled);
     }
-    result
+    (
+        result,
+        probe.filtered.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-120-AC-29")]
+fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
+    let model = Model {
+        package: "test/native-simultaneous",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: ["f0", "f1"]
+            .into_iter()
+            .map(|name| Field {
+                name,
+                range: Some((0, 2)),
+            })
+            .collect(),
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0", "f1"],
+        }],
+    };
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0), ("f1", 1)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Step using v on M::Cell::step { ",
+            "(self.f0 = pre(self.f1) and self.f1 = pre(self.f0)) or ",
+            "(pre(self.f0) = 0 and self.f0 = 1 and self.f1 = 0) or ",
+            "(self.f1 = 2 and self.f0 = 2 and pre(self.f0) = 1) }\n",
+            "invariant Safe using v on M::Cell at current { self.f0 <= 2 }\n",
+        ),
+        &[&cell],
+    );
+    let expected = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    assert_eq!(expected.stats().product_states, 3);
+    assert_eq!(expected.stats().product_edges, 4);
+    for workers in [1, 2, 7] {
+        let (actual, filtered) =
+            invariant_observed(&world, workers, ModelCheckLimits::default(), true);
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        assert_eq!(filtered, 3 * 9 - 4);
+    }
 }
 
 #[test]

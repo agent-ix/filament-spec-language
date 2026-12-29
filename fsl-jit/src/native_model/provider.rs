@@ -147,7 +147,19 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         visit: &mut NativeExpansionVisitor<'_>,
     ) -> Option<Result<u64, NativeExpansionError>> {
         let mut ordinal = NativeExpansionOrdinal(0);
-        let result = self.visit_live_candidates(system, parent, ctx, visit, &mut ordinal);
+        let result = self.visit_live_candidates(system, parent, ctx, visit, &mut ordinal, false);
+        Some(result.map_err(|error| error.at(ordinal)))
+    }
+
+    fn expand_successors(
+        &self,
+        system: &ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        let mut ordinal = NativeExpansionOrdinal(0);
+        let result = self.visit_live_candidates(system, parent, ctx, visit, &mut ordinal, true);
         Some(result.map_err(|error| error.at(ordinal)))
     }
 
@@ -279,6 +291,7 @@ impl PreparedNativeModel {
         ctx: &mut EvalContext<'_>,
         visit: &mut NativeExpansionVisitor<'_>,
         ordinal: &mut NativeExpansionOrdinal,
+        successors_only: bool,
     ) -> Result<u64, RunError> {
         let packed = packed_parent(system, parent, ctx)?;
         let predecessor = packed.as_ref();
@@ -289,7 +302,11 @@ impl PreparedNativeModel {
             predecessor,
             ctx,
             ordinal,
+            successors_only,
             |binding, ordinal, disposition, trial, ctx| {
+                if successors_only && trial.is_none() {
+                    return Ok(());
+                }
                 let (disposition, post_state, writes) = match (disposition, trial) {
                     (NativeExpansionCandidateDisposition::FrameRejected, None) => (
                         NativeExpansionCandidateDisposition::FrameRejected,
@@ -319,6 +336,10 @@ impl PreparedNativeModel {
                     }
                     _ => return Err(broken()),
                 };
+                if successors_only && disposition != NativeExpansionCandidateDisposition::Successor
+                {
+                    return Ok(());
+                }
                 visit(
                     NativeExpansionCandidate {
                         parent: NativeParentOrdinal(0),
@@ -349,6 +370,7 @@ impl PreparedNativeModel {
         predecessor: &[u8],
         ctx: &mut EvalContext<'_>,
         ordinal: &mut NativeExpansionOrdinal,
+        successors_only: bool,
         mut visit: impl FnMut(
             TrialBinding<'_>,
             NativeExpansionOrdinal,
@@ -414,7 +436,7 @@ impl PreparedNativeModel {
                     ctx,
                 )?;
                 if enabled {
-                    for_each_candidate(
+                    let filtered = for_each_candidate(
                         FrameInputs {
                             ir: &self.ir,
                             operation_index,
@@ -427,6 +449,7 @@ impl PreparedNativeModel {
                         &arguments,
                         &mut meter,
                         ordinal,
+                        successors_only,
                         ctx,
                         |trial, candidate_ordinal, ctx| {
                             let trial = if let Some(mut trial) = trial {
@@ -453,6 +476,9 @@ impl PreparedNativeModel {
                             )
                         },
                     )?;
+                    if let Some(probe) = system.input().native_probe() {
+                        probe.filtered_frames(filtered);
+                    }
                 }
             }
         }

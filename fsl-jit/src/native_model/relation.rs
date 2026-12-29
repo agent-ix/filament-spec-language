@@ -15,6 +15,9 @@ use fsl_eval::simulation::{
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod alternatives;
+pub(super) use alternatives::Solutions;
+
 #[derive(Clone, Copy)]
 pub(super) struct FieldRange {
     pub(super) first: u128,
@@ -245,6 +248,7 @@ fn plain(clause: &NativeClause, mut index: usize) -> bool {
 }
 
 pub(super) struct RelationClause {
+    alternatives: Box<[alternatives::Term]>,
     entry: usize,
     nodes: Box<[(usize, usize)]>,
     pre: Box<[bool]>,
@@ -265,6 +269,7 @@ impl RelationClause {
                 roots.len() - 1
             });
         };
+        let alternatives = alternatives::prepare(clause, &pre, meter, &mut retain)?;
         let mut pending = vec![clause.root];
         let mut visited = vec![false; clause.nodes.len()];
         while let Some(index) = pending.pop() {
@@ -302,6 +307,7 @@ impl RelationClause {
         meter_table::<bool>(meter, pre.len())?;
         Ok((
             Self {
+                alternatives,
                 entry,
                 nodes: nodes.into_iter().collect(),
                 pre: pre.into_boxed_slice(),
@@ -324,7 +330,9 @@ pub(super) fn application_ranges(
     arguments: &[u128],
     receiver: u64,
     ctx: &EvalContext<'_>,
-) -> Result<FieldRanges, RunError> {
+    successors_only: bool,
+) -> Result<(FieldRanges, Option<Solutions>), RunError> {
+    let mut solutions = None;
     let mut ranges = FieldRanges::new();
     let mut assignments = BTreeSet::new();
     for (plan, clause) in plans.iter().zip(&operation.postconditions) {
@@ -353,6 +361,13 @@ pub(super) fn application_ranges(
                 .map_err(|_| broken())?;
             ranks.get(plan.nodes[slot].1).copied().ok_or_else(broken)
         };
+        if successors_only
+            && plans.len() == 1
+            && !operation.frame.is_empty()
+            && !plan.alternatives.is_empty()
+        {
+            solutions = alternatives::solve(&plan.alternatives, operation, &binding, value, ctx)?;
+        }
         let mut pending = vec![clause.root];
         while let Some(index) = pending.pop() {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
@@ -404,7 +419,7 @@ pub(super) fn application_ranges(
                 continue;
             }
             if is_equation && !assignments.insert(key) {
-                return Ok(FieldRanges::new());
+                return Ok((FieldRanges::new(), None));
             }
             let count = super::odometer::cardinality(&field.domain).ok_or_else(broken)?;
             let position = match target.right {
@@ -420,7 +435,7 @@ pub(super) fn application_ranges(
                 .intersect(interval);
         }
     }
-    Ok(ranges)
+    Ok((ranges, solutions))
 }
 
 /// A right-hand true guard cannot skip a possibly undefined left operand.

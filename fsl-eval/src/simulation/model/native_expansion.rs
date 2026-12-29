@@ -1655,42 +1655,49 @@ impl ModelSystem<'_> {
         );
         let mut operational = None;
         let mut last_ordinal = None;
-        let result = self.native_expand_live(
-            NativeExpansionParent::Packed(&packed_bytes),
-            ctx,
-            &mut |candidate, ctx| {
-                let ordinal = candidate.ordinal;
-                if !std::ptr::eq(candidate.model.as_ref(), model)
-                    || candidate.predecessor.as_ref() != packed_bytes.as_slice()
-                    || last_ordinal.is_some_and(|last| last >= ordinal)
-                {
-                    operational
-                        .get_or_insert((ordinal, NativeKernelProviderFailure::MalformedOutput));
-                    return Err(ExpansionFailure::fault(BROKEN));
-                }
-                last_ordinal = Some(ordinal);
-                if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
-                    return Ok(());
-                }
-                let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
-                match staged {
-                    Ok(successor) => {
-                        if expansion.successors.try_reserve(1).is_err() {
-                            operational
-                                .get_or_insert((ordinal, NativeKernelProviderFailure::Allocation));
-                            return Err(ExpansionFailure::fault(BROKEN));
+        let result = self
+            .native_successors
+            .get()
+            .ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))?
+            .expand_successors(
+                self,
+                NativeExpansionParent::Packed(&packed_bytes),
+                ctx,
+                &mut |candidate, ctx| {
+                    let ordinal = candidate.ordinal;
+                    if !std::ptr::eq(candidate.model.as_ref(), model)
+                        || candidate.predecessor.as_ref() != packed_bytes.as_slice()
+                        || last_ordinal.is_some_and(|last| last >= ordinal)
+                    {
+                        operational
+                            .get_or_insert((ordinal, NativeKernelProviderFailure::MalformedOutput));
+                        return Err(ExpansionFailure::fault(BROKEN));
+                    }
+                    last_ordinal = Some(ordinal);
+                    if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
+                        return Ok(());
+                    }
+                    let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
+                    match staged {
+                        Ok(successor) => {
+                            if expansion.successors.try_reserve(1).is_err() {
+                                operational.get_or_insert((
+                                    ordinal,
+                                    NativeKernelProviderFailure::Allocation,
+                                ));
+                                return Err(ExpansionFailure::fault(BROKEN));
+                            }
+                            expansion.successors.push(successor);
+                            Ok(())
                         }
-                        expansion.successors.push(successor);
-                        Ok(())
+                        Err(MaterializeError::Semantic(stop)) => Err(stop),
+                        Err(MaterializeError::Provider(failure)) => {
+                            operational.get_or_insert((ordinal, failure));
+                            Err(ExpansionFailure::fault(BROKEN))
+                        }
                     }
-                    Err(MaterializeError::Semantic(stop)) => Err(stop),
-                    Err(MaterializeError::Provider(failure)) => {
-                        operational.get_or_insert((ordinal, failure));
-                        Err(ExpansionFailure::fault(BROKEN))
-                    }
-                }
-            },
-        );
+                },
+            );
         // The visitor's failure value stops enumeration synchronously. The
         // actual operational cause remains with this adapter.
         if let Some((ordinal, failure)) = operational {

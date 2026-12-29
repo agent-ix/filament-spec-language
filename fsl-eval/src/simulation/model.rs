@@ -1777,6 +1777,18 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
+    /// Live consumer that ignores non-successors. Providers may omit their
+    /// payloads, but must preserve every charge, ordinal and stopping point.
+    fn expand_successors(
+        &self,
+        system: &ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        self.expand_live(system, parent, ctx, visit)
+    }
+
     /// Start a retained candidate walk for one packed parent. The returned
     /// cursor owns the provider traversal state and the exclusive route
     /// context borrow, so each call to `next_candidate` continues without

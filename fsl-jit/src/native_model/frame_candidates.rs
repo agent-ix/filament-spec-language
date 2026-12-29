@@ -64,6 +64,15 @@ impl FrameCursor {
         arguments: &[u128],
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, RunError> {
+        Self::prepare(input, arguments, ctx, false).map(|(cursor, _)| cursor)
+    }
+
+    fn prepare(
+        input: &FrameInputs<'_>,
+        arguments: &[u128],
+        ctx: &mut EvalContext<'_>,
+        successors_only: bool,
+    ) -> Result<(Self, Option<super::relation::Solutions>), RunError> {
         let local_count = input
             .operation
             .frame
@@ -85,7 +94,7 @@ impl FrameCursor {
             .get_mut(..arguments.len())
             .ok_or_else(broken)?
             .copy_from_slice(arguments);
-        let ranges = application_ranges(
+        let (ranges, solutions) = application_ranges(
             input.clauses,
             input.clauses.relation(input.operation_index),
             input.ir,
@@ -94,6 +103,7 @@ impl FrameCursor {
             arguments,
             input.receiver,
             ctx,
+            successors_only,
         )?;
         let selection_dimensions = selection_dimensions(
             input.ir,
@@ -104,14 +114,17 @@ impl FrameCursor {
         )?;
         let selections =
             Odometer::new(selection_dimensions.iter().map(|item| item.radix).collect());
-        Ok(Self {
-            locals,
-            ranges,
-            selection_dimensions,
-            selections,
-            fields: Vec::new(),
-            values: None,
-        })
+        Ok((
+            Self {
+                locals,
+                ranges,
+                selection_dimensions,
+                selections,
+                fields: Vec::new(),
+                values: None,
+            },
+            solutions,
+        ))
     }
 
     pub(super) fn advance(&mut self, input: &FrameInputs<'_>) -> Result<bool, RunError> {
@@ -130,23 +143,37 @@ impl FrameCursor {
             for (dimension, digit) in self.selection_dimensions.iter().zip(digits) {
                 self.locals[dimension.slot as usize] = dimension.first + *digit;
             }
-            let Some(intermediate) = input
-                .frames
-                .apply(
-                    input.operation_index,
-                    input.predecessor,
-                    &self.locals,
-                    input.receiver,
-                )
-                .map_err(compile_failure)?
-            else {
-                continue;
+            // Value writes cannot change membership or variant. The original
+            // row already has the final shape, even with overlapping writes.
+            let changed;
+            let intermediate = if input
+                .operation
+                .frame
+                .iter()
+                .all(|action| matches!(action, NativeFrameAction::WriteField { .. }))
+            {
+                input.predecessor
+            } else {
+                let Some(row) = input
+                    .frames
+                    .apply(
+                        input.operation_index,
+                        input.predecessor,
+                        &self.locals,
+                        input.receiver,
+                    )
+                    .map_err(compile_failure)?
+                else {
+                    continue;
+                };
+                changed = row;
+                &changed
             };
             self.fields = field_dimensions(
                 input.ir,
                 input.operation,
                 input.predecessor,
-                &intermediate,
+                intermediate,
                 input.receiver,
                 &self.locals,
                 &self.ranges,
@@ -187,20 +214,29 @@ pub(super) fn for_each_candidate(
     arguments: &[u128],
     meter: &mut NativeCandidateMeter,
     next_charge: &mut NativeExpansionOrdinal,
+    successors_only: bool,
     ctx: &mut EvalContext<'_>,
     mut visit: impl FnMut(
         Option<FrameTrial<'_>>,
         NativeExpansionOrdinal,
         &mut EvalContext<'_>,
     ) -> Result<(), RunError>,
-) -> Result<(), RunError> {
-    let mut frame = FrameCursor::new(&input, arguments, ctx)?;
+) -> Result<u64, RunError> {
+    let (mut frame, solved) = FrameCursor::prepare(&input, arguments, ctx, successors_only)?;
+    let mut filtered = 0;
     while frame.advance(&input)? {
         *next_charge = NativeExpansionOrdinal(u128::from(meter.used()));
         meter.charge(ctx)?;
+        if solved
+            .as_ref()
+            .is_some_and(|rows| !rows.contains(&frame.locals))
+        {
+            filtered += 1;
+            continue;
+        }
         visit(frame.apply(&input)?, *next_charge, ctx)?;
     }
-    Ok(())
+    Ok(filtered)
 }
 
 fn action_last_slot(action: &NativeFrameAction) -> u32 {

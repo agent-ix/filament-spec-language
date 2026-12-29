@@ -279,6 +279,7 @@ struct RouteProbe {
     parents: std::sync::atomic::AtomicU64,
     candidates: std::sync::atomic::AtomicU64,
     materialized: std::sync::atomic::AtomicU64,
+    filtered: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -309,6 +310,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
         self.parents.fetch_add(1, Relaxed);
         self.candidates.fetch_add(charges, Relaxed);
         self.materialized.fetch_add(successors as u64, Relaxed);
+    }
+
+    fn filtered_frames(&self, count: u64) {
+        self.filtered
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -446,6 +452,7 @@ fn qsl_inner(
         "check_excluding_prepare_s": check_elapsed.saturating_sub(prep.elapsed).as_secs_f64(),
         "native_parents": parents, "native_candidates": candidates,
         "native_materializations": probe.materialized.load(Relaxed),
+        "native_filtered_frames": probe.filtered.load(Relaxed),
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
     match outcome {
