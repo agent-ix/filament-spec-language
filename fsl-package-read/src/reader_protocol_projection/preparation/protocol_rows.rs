@@ -475,14 +475,14 @@ mod tests {
         fsl_package_base::CheckedPackage,
         std::sync::Arc<fsl_package_base::Emission>,
     ) {
-        let additions = "1 + ".repeat(count);
+        let additions = " + 1".repeat(count);
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
              profile m = \"filament.model.complete/v1\";\n\
              model M = \"acme/orders\";\n\
              protocol P using p over (input: M::Widget) on origin {{\n\
-             capture chain: Integer = {additions}input.code;\n\
+             capture chain: Integer = input.code{additions};\n\
              role R on M::Widget;\n\
              run sequence Main {{ }}\n\
              finish Done as (answer: Boolean) {{ true }};\n\
