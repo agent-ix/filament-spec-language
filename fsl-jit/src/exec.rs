@@ -2264,6 +2264,41 @@ mod exit_tests {
         )
     }
 
+    /// The fields visible to generated code contain no function pointer or
+    /// kernel table. Keep the check next to the private frame definition so
+    /// additions to the repr(C) layout are included.
+    #[trace("FR-561-AC-4", "FR-568-AC-5")]
+    #[test]
+    fn entry_frame_fields_have_no_function_pointer_or_kernel_table() {
+        fn assert_plain_field_type<T>(_: &T) {
+            let name = std::any::type_name::<T>();
+            assert!(!name.contains("fn("), "function pointer field: {name}");
+            assert!(!name.contains("KernelTable"), "kernel table field: {name}");
+        }
+
+        let package = package();
+        let bounds = bounds();
+        let mut exec = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 28,
+                builder_bytes: 1 << 28,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let frame = EntryFrame::new(&mut exec, package.checker_record(), None, 0, 16);
+        assert_plain_field_type(&frame.failed);
+        assert_plain_field_type(&frame.arguments);
+        assert_plain_field_type(&frame.result);
+        assert_plain_field_type(&frame.state);
+        assert_plain_field_type(&frame.halt);
+        #[cfg(feature = "test-support")]
+        assert_plain_field_type(&frame.checkpoint);
+    }
+
     // Seeded private handoff coverage, not an end-to-end unavailable source evaluation.
     #[trace("FR-1056-AC-3")]
     #[test]

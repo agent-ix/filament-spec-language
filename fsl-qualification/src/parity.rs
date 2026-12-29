@@ -43,6 +43,25 @@ use ix_trace_rs::implements;
 /// integer.
 pub const DEFAULT_PARITY_SEED: u64 = 0x5153_4C2D_4A49_5431;
 
+/// Draw the parser's S1 work-unit bound for one generated source, using a
+/// stable per-index mix so a draw does not depend on generator consumption.
+/// The test-support parity harness uses the six ticket-requested bounds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seeded_source_work_budget(seed: u64, generated_index: u64) -> usize {
+    let mut value = seed
+        .wrapping_add(generated_index.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        .wrapping_add(0xd1b5_4a32_d192_ed03);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((value ^ (value >> 31)) % 6) as usize
+}
+
+/// Deterministic parser work-unit bounds for generated indices `0..count`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seeded_source_work_budgets(seed: u64, count: u64) -> impl Iterator<Item = (u64, usize)> {
+    (0..count).map(move |index| (index, seeded_source_work_budget(seed, index)))
+}
+
 /// The model used by generated Seq invariant parity units.
 const GENERATED_SEQ_MODEL: &[u8] =
     include_bytes!("../../fsl-conformance/cases/counter-package.json");
@@ -3115,6 +3134,100 @@ mod generator_tests {
     };
     use fsl_semantics::model::observation::AdmittedObservations;
     use ix_trace_rs::trace;
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum SourceBudgetObservation {
+        Parsed,
+        Limited {
+            setting: fsl_foundation::Setting,
+            bound: u64,
+            actual: u128,
+        },
+    }
+
+    fn parse_with_source_work_budget(
+        source: &[u8],
+        path: &str,
+        steps: usize,
+    ) -> SourceBudgetObservation {
+        let identity = SourceIdentity::new("seeded-work-budget", path);
+        let mut limits = SpineLimits::default();
+        limits.source = limits.source.with_steps(steps);
+        match parse(
+            &ParseRequest {
+                source: &identity,
+                path,
+                bytes: source,
+            },
+            limits.source,
+            &Cancel::new(),
+        ) {
+            Ok(_) => SourceBudgetObservation::Parsed,
+            Err(FrontEndFailure::Limit(limit) | FrontEndFailure::LimitWithPayload(limit, _)) => {
+                SourceBudgetObservation::Limited {
+                    setting: limit.setting(),
+                    bound: limit.configured_bound(),
+                    actual: limit.actual(),
+                }
+            }
+            Err(failure) => panic!("unexpected parser-budget result: {failure:?}"),
+        }
+    }
+
+    /// TC-780: `seven` is parsed under each requested S1 work-unit bound and
+    /// repeated parses retain the same outcome and exact denied charge.
+    #[trace("TC-780")]
+    #[test]
+    fn seven_source_work_unit_sweep_repeats_the_same_charge_point() {
+        let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction seven using v(): Int[0, 7] pure { 7 }\n";
+        for steps in 0..=5 {
+            let first = parse_with_source_work_budget(source, "seven.native", steps);
+            let repeated = parse_with_source_work_budget(source, "seven.native", steps);
+            assert_eq!(first, repeated, "work_units={steps}");
+            if let SourceBudgetObservation::Limited {
+                setting,
+                bound,
+                actual,
+            } = first
+            {
+                assert_eq!(setting, fsl_foundation::Setting::S1WorkUnits);
+                assert_eq!(actual, u128::from(bound) + 1);
+            }
+        }
+    }
+
+    /// TC-780: the first 1,000 generated sources receive reproducible parser
+    /// work-unit draws, and repeated S1 runs agree on outcomes and charges.
+    #[trace("TC-780")]
+    #[test]
+    fn first_thousand_generated_sources_have_reproducible_work_budget_charges() {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(PARITY_VALUES, &cancel);
+        let route_ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let mut generator = ProgramGenerator::new(DEFAULT_PARITY_SEED);
+        let mut repeated_generator = ProgramGenerator::new(DEFAULT_PARITY_SEED);
+        for (index, steps) in seeded_source_work_budgets(DEFAULT_PARITY_SEED, 1_000) {
+            let (source, _) = generator
+                .unit(index, route_ctx.bounds(), route_ctx.builder())
+                .expect("generated values fit parity bounds");
+            let (repeated_source, _) = repeated_generator
+                .unit(index, route_ctx.bounds(), route_ctx.builder())
+                .expect("repeated generated values fit parity bounds");
+            assert_eq!(source, repeated_source, "generated source {index}");
+            let first =
+                parse_with_source_work_budget(&source, &format!("generated-{index}.native"), steps);
+            let repeated = parse_with_source_work_budget(
+                &repeated_source,
+                &format!("generated-{index}.native"),
+                steps,
+            );
+            assert_eq!(
+                first, repeated,
+                "generated source {index}, work_units={steps}"
+            );
+        }
+    }
 
     #[derive(Clone, Copy)]
     enum KernelMutation {

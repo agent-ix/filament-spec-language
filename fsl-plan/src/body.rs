@@ -3,11 +3,15 @@
 
 use std::collections::HashMap;
 
-use filament_checked::node::{Arithmetic, CaseArm, Connective, NodeId, NodeKind, Slot};
+use filament_checked::integer_division::AdmittedIntegerDivision;
+use filament_checked::node::{
+    Arithmetic, CaseArm, Connective, IntegerDivisionOperator, NodeId, NodeKind, Slot,
+};
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::{
-    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
+    DivisionMember, DivisionProfile, NativeIntegerInterval, NativeIntegerOperation,
+    NativeIntegerPlan, Value, ValueType,
 };
 use fsl_eval::execution::coverage::{CoverageLocation, OutsideCoverage};
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
@@ -354,20 +358,7 @@ impl<'g> Lower<'g, '_, '_> {
                         if let Some((machine, plan, rep)) =
                             native_arithmetic(*operator, self.builder.rep(a), self.builder.rep(b))
                         {
-                            let check = self.operation(
-                                owner,
-                                KernelOp::CheckNative(NativeArithmetic { plan, unary: false }),
-                                args,
-                                operands,
-                            );
-                            let dst = self.builder.allocate(rep);
-                            self.builder.push(Instr::Native {
-                                dst,
-                                check,
-                                machine,
-                                args,
-                            });
-                            dst
+                            self.located_native(owner, machine, plan, args, operands, rep)
                         } else {
                             self.located_kernel(owner, kind, args, operands, result)
                         }
@@ -959,10 +950,17 @@ impl<'g> Lower<'g, '_, '_> {
                 operator,
                 selection,
                 ..
-            } => KernelOp::Divide {
-                operator: *operator,
-                selection: *selection,
-            },
+            } => {
+                if let Some(value) =
+                    self.try_native_remainder(node, *operator, *selection, args, readings)
+                {
+                    return Ok(value);
+                }
+                KernelOp::Divide {
+                    operator: *operator,
+                    selection: *selection,
+                }
+            }
             NodeKind::Order(operator, kind, _, _) => KernelOp::Order {
                 operator: *operator,
                 kind: *kind,
@@ -1190,6 +1188,75 @@ impl<'g> Lower<'g, '_, '_> {
         dst
     }
 
+    #[implements("FR-562-AC-8")]
+    fn try_native_remainder(
+        &mut self,
+        node: CheckedNode<'g>,
+        operator: IntegerDivisionOperator,
+        selection: Option<AdmittedIntegerDivision>,
+        mut args: [Option<SlotId>; 2],
+        mut readings: [Option<CheckedNode<'g>>; 2],
+    ) -> Option<SlotId> {
+        let mut operands = args.map(|argument| argument.map(|slot| self.builder.rep(slot)));
+        let mut literals = [None; 2];
+        // An authored Integer literal has no bounded type. Its checked value
+        // still gives a singleton interval. Keep its original evaluation so
+        // admission and stops occur at the literal before the operation.
+        for (index, (operand, reading)) in operands.iter_mut().zip(readings).enumerate() {
+            if *operand != Some(Rep::Handle) {
+                continue;
+            }
+            let Some(reading) = reading else { continue };
+            let NodeKind::Literal(literal) = reading.kind() else {
+                continue;
+            };
+            let Value::Integer(integer) = &literal.0 else {
+                continue;
+            };
+            if let Some(word) = analysis().to_i64(integer) {
+                let rep = Rep::Int {
+                    low: word,
+                    high: word,
+                };
+                *operand = Some(rep);
+                literals[index] = Some((word, rep));
+            }
+        }
+        let (machine, plan, rep) = native_remainder(operator, selection, operands)?;
+        for (index, literal) in literals.into_iter().enumerate() {
+            if let Some((word, rep)) = literal {
+                args[index] = Some(self.constant(word, rep));
+                readings[index] = None;
+            }
+        }
+        Some(self.located_native(node, machine, plan, args, readings, rep))
+    }
+
+    fn located_native(
+        &mut self,
+        node: CheckedNode<'g>,
+        machine: Machine,
+        plan: NativeIntegerPlan,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+        rep: Rep,
+    ) -> SlotId {
+        let check = self.operation(
+            node,
+            KernelOp::CheckNative(NativeArithmetic { plan, unary: false }),
+            args,
+            readings,
+        );
+        let dst = self.builder.allocate(rep);
+        self.builder.push(Instr::Native {
+            dst,
+            check,
+            machine,
+            args,
+        });
+        dst
+    }
+
     fn operation(
         &mut self,
         node: CheckedNode<'g>,
@@ -1281,6 +1348,59 @@ fn native_arithmetic(
     };
     let plan = NativeIntegerPlan::new(op, None).ok()?;
     Some((machine, plan, rep))
+}
+
+#[implements("FR-562-AC-8")]
+fn native_remainder(
+    operator: IntegerDivisionOperator,
+    selection: Option<AdmittedIntegerDivision>,
+    operands: [Option<Rep>; 2],
+) -> Option<(Machine, NativeIntegerPlan, Rep)> {
+    let [Some(Rep::Int { low: al, high: ah }), Some(Rep::Int { low: bl, high: bh })] = operands
+    else {
+        return None;
+    };
+    if bl <= 0 && bh >= 0 {
+        return None;
+    }
+    let dividend = NativeIntegerInterval::new(i128::from(al), i128::from(ah)).ok()?;
+    let divisor = NativeIntegerInterval::new(i128::from(bl), i128::from(bh)).ok()?;
+    let (machine, law, op) = match operator {
+        IntegerDivisionOperator::Div => return None,
+        IntegerDivisionOperator::Rem => {
+            let law = selection?.profile();
+            (
+                Machine::Remainder(law),
+                law,
+                NativeIntegerOperation::Divide {
+                    profile: law,
+                    member: DivisionMember::Remainder,
+                    dividend,
+                    divisor,
+                },
+            )
+        }
+        IntegerDivisionOperator::Mod => (
+            Machine::Modulo,
+            DivisionProfile::Euclidean,
+            NativeIntegerOperation::Modulo { dividend, divisor },
+        ),
+    };
+    // Widen before taking the absolute value so i64::MIN contributes 2^63.
+    let reach = i128::from(bl).abs().max(i128::from(bh).abs()) - 1;
+    let (low, high) = match law {
+        DivisionProfile::Euclidean => (0, reach),
+        DivisionProfile::Floor if bl > 0 => (0, reach),
+        DivisionProfile::Floor => (-reach, 0),
+        DivisionProfile::Truncating if al >= 0 => (0, reach),
+        DivisionProfile::Truncating if ah <= 0 => (-reach, 0),
+        DivisionProfile::Truncating => (-reach, reach),
+    };
+    let rep = Rep::Int {
+        low: i64::try_from(low).ok()?,
+        high: i64::try_from(high).ok()?,
+    };
+    Some((machine, NativeIntegerPlan::new(op, None).ok()?, rep))
 }
 
 fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {

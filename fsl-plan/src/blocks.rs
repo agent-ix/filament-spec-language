@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::ValueType;
+use filament_exact::{DivisionProfile, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
@@ -109,7 +109,9 @@ pub enum Machine {
     Multiply,
     /// Negate the first signed word.
     Negate,
-    /// Euclidean modulo with a proven positive divisor.
+    /// Remainder under the selected law, with a proven nonzero divisor.
+    Remainder(DivisionProfile),
+    /// Euclidean modulo with a proven nonzero divisor.
     Modulo,
 }
 
