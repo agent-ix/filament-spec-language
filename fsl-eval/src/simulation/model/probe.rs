@@ -18,6 +18,8 @@ pub enum ModelWorkEvent {
     ModelExpansion,
     /// Successors emitted by those raw expansions, including revisits.
     GeneratedSuccessor,
+    /// Candidate-budget units used by completed raw expansions.
+    CompletedCandidateBudgetUse,
 }
 
 /// The analysis layer's probe receives work from its model systems.

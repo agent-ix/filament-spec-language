@@ -4331,8 +4331,13 @@ impl<'a> ModelSystem<'a> {
 
     #[cfg(feature = "engine-probe")]
     fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
+        self.record_work_count(event, u64::try_from(count).unwrap_or(u64::MAX));
+    }
+
+    #[cfg(feature = "engine-probe")]
+    fn record_work_count(&self, event: probe::ModelWorkEvent, count: u64) {
         if let Some(observer) = &self.input.work_observer {
-            observer.record(event, u64::try_from(count).unwrap_or(u64::MAX));
+            observer.record(event, count);
         }
     }
 

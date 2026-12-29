@@ -1242,6 +1242,7 @@ fn main() -> ExitCode {
                                 counters.edges = Metric::Observed { value: work.edges };
                                 Metric::Observed {
                                     value: serde_json::json!({
+                                        "completed_candidate_budget_uses": counts.completed_candidate_budget_uses,
                                         "emitted_successors": counts.generated_successors,
                                         "retained_graph_edges": work.edges,
                                     }),

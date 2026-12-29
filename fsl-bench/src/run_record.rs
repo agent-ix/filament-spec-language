@@ -270,9 +270,9 @@ impl WorkCounters {
             reason: reason.to_owned(),
         };
         Self {
-            candidates: Metric::Observed {
-                value: snapshot.generated_successors,
-            },
+            candidates: unavailable(
+                "the explicit probe counts candidate-budget units and emitted successors separately from raw candidate attempts",
+            ),
             edges: unavailable("the explicit probe does not count accepted unique edges"),
             distinct_states: Metric::Observed {
                 value: snapshot.distinct_model_keys,
