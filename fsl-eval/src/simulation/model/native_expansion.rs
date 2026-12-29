@@ -75,6 +75,7 @@ pub enum NativeExpansionCandidateDisposition {
 /// One ordered candidate event before any accepted state and transition are
 /// materialized. Rejected candidates remain in the event stream for exact
 /// accounting and stable range/continuation identities.
+#[derive(Clone, Debug)]
 pub struct NativeExpansionCandidate {
     /// Stable parent identity in an ordered parent range.
     pub parent: NativeParentOrdinal,
@@ -180,6 +181,7 @@ fn read_packed_bits(bytes: &[u8], start: usize, width: usize) -> Option<u128> {
 }
 
 /// One event in the CPU-owned ordered expansion stream.
+#[derive(Clone, Debug)]
 pub enum NativeExpansionPageEvent {
     /// One invariant result, in checked clause and receiver order.
     Invariant(NativeInvariantOutcome),
@@ -204,7 +206,7 @@ pub struct NativeExpansionPage {
 }
 
 /// Completion state of a resumable native page.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum NativeExpansionPageState {
     /// The caller's page allowance ended; the retained cursor can resume.
     More,
@@ -264,6 +266,7 @@ pub struct NativeExpansionSession<'a> {
     pending_output_bytes: u64,
     pending_scratch_bytes: u64,
     deferred_key_error: Option<NativeTransitionKeyOutcome>,
+    terminal: Option<NativeExpansionPageState>,
 }
 
 /// Ordered parent-range coordinator. It advances across empty parents and
@@ -426,6 +429,7 @@ impl<'a> NativeExpansionSession<'a> {
             pending_output_bytes: 0,
             pending_scratch_bytes: 0,
             deferred_key_error: None,
+            terminal: None,
         })
     }
 
@@ -437,6 +441,9 @@ impl<'a> NativeExpansionSession<'a> {
         max_output_bytes: u64,
         max_scratch_bytes: u64,
     ) -> NativeExpansionSessionPage {
+        if let Some(state) = self.terminal.clone() {
+            return self.finish_page(Vec::new(), state, 0, 0);
+        }
         let mut events = Vec::new();
         let mut output_bytes = 0_u64;
         let mut scratch_bytes = 0_u64;
@@ -445,13 +452,14 @@ impl<'a> NativeExpansionSession<'a> {
             .checked_mul(std::mem::size_of::<NativeExpansionPageEvent>())
             .and_then(|bytes| u64::try_from(bytes).ok())
             .unwrap_or(u64::MAX);
-        if page_storage_bound > max_scratch_bytes {
+        let required_base_scratch = page_storage_bound.saturating_add(self.preflight.scratch_bytes);
+        if required_base_scratch > max_scratch_bytes {
             return self.finish_page(
                 events,
                 NativeExpansionPageState::Paused {
                     required_rows: 1,
                     required_output_bytes: 0,
-                    required_scratch_bytes: page_storage_bound,
+                    required_scratch_bytes: required_base_scratch,
                 },
                 output_bytes,
                 scratch_bytes,
@@ -595,7 +603,7 @@ impl<'a> NativeExpansionSession<'a> {
                     events.push(NativeExpansionPageEvent::Candidate(candidate));
                 }
                 NativeCandidateAdvance::Complete => {
-                    break if let Some(error) = self.deferred_key_error.take() {
+                    break if let Some(error) = self.deferred_key_error.clone() {
                         NativeExpansionPageState::CompleteWithKeyError(error)
                     } else {
                         NativeExpansionPageState::Complete
@@ -614,6 +622,14 @@ impl<'a> NativeExpansionSession<'a> {
                 }
             }
         };
+        if matches!(
+            &state,
+            NativeExpansionPageState::Complete
+                | NativeExpansionPageState::CompleteWithKeyError(_)
+                | NativeExpansionPageState::Stopped(_)
+        ) {
+            self.terminal = Some(state.clone());
+        }
         self.finish_page(events, state, output_bytes, scratch_bytes)
     }
 
@@ -752,7 +768,7 @@ pub struct NativeExpansionRangeSummary {
 }
 
 /// A semantic or provider stop attributed to both parent and global stream position.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeExpansionRangeStop {
     /// Parent whose stream stopped.
     pub parent: NativeParentOrdinal,
@@ -801,6 +817,22 @@ pub struct NativeParentPreflight {
     scratch_bytes: u64,
 }
 
+impl NativeParentPreflight {
+    pub(super) fn new(
+        parent: NativeParentOrdinal,
+        outcomes: Vec<NativeInvariantOutcome>,
+        output_bytes: u64,
+        scratch_bytes: u64,
+    ) -> Self {
+        Self {
+            parent,
+            outcomes,
+            output_bytes,
+            scratch_bytes,
+        }
+    }
+}
+
 /// Result of checking caller bounds before invariant materialization.
 #[derive(Debug)]
 pub enum NativeParentPreflightResult {
@@ -824,7 +856,7 @@ pub enum NativeExpansionParent<'a> {
 }
 
 /// First semantic failure in one parent's native expansion.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeExpansionStop {
     /// Candidate or invocation position at the failure.
     pub ordinal: NativeExpansionOrdinal,
@@ -909,6 +941,12 @@ fn allocation() -> MaterializeError {
 }
 
 impl ModelSystem<'_> {
+    /// Maximum canonical text size used while forming transition identities.
+    #[must_use]
+    pub fn native_transition_text_limit_bytes(&self) -> u64 {
+        frames::text_limit_bytes()
+    }
+
     /// Encode the canonical transition identity from an emitted candidate's
     /// descriptor. This consumes the already selected operation, receiver,
     /// and typed ranks; it never replays a provider odometer or frame walk.
@@ -992,11 +1030,12 @@ impl ModelSystem<'_> {
             .zip(descriptor.argument_ranks)
         {
             let value = native_value_from_ordinal(value_type, &parameter.domain, rank, ctx)
-                .map_err(|error| NativeTransitionKeyError::Stop(error.at(candidate.ordinal)))?;
-            arguments
-                .push(frames::text_of(&value, self.typing()).map_err(|error| {
-                    NativeTransitionKeyError::Stop(error.at(candidate.ordinal))
-                })?);
+                .map_err(|error| {
+                    NativeTransitionKeyError::Stop(semantic(candidate.ordinal, error))
+                })?;
+            arguments.push(frames::text_of(&value, self.typing()).map_err(|error| {
+                NativeTransitionKeyError::Stop(semantic(candidate.ordinal, error))
+            })?);
         }
         let receiver_text = encode::reference_enc(&reference.reference)
             .canonical_text(frames::text_limits())
@@ -1355,8 +1394,17 @@ impl ModelSystem<'_> {
             .pack_state(predecessor, ctx)
             .map_err(|stop| semantic(root, stop))?
             .ok_or_else(|| malformed().at(root))?;
+        let layout = self
+            .packed_layout(ctx)
+            .map_err(|stop| semantic(root, stop))?
+            .ok_or_else(|| malformed().at(root))?;
+        let logical_len = layout.view().map_err(|_| malformed().at(root))?.byte_len;
+        let packed_bytes = packed
+            .with_row_bytes(|bytes| bytes.get(..logical_len).map(<[u8]>::to_vec))
+            .map_err(|_| malformed().at(root))?
+            .ok_or_else(|| malformed().at(root))?;
         let parent = self
-            .native_invariant_outcomes(NativeExpansionParent::Packed(packed.bytes()), ctx)
+            .native_invariant_outcomes(NativeExpansionParent::Packed(&packed_bytes), ctx)
             .ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))??;
         let model = parent.model;
         let mut expansion = ModelExpansion {
@@ -1372,12 +1420,12 @@ impl ModelSystem<'_> {
         let mut operational = None;
         let mut last_ordinal = None;
         let result = self.native_expand_live(
-            NativeExpansionParent::Packed(packed.bytes()),
+            NativeExpansionParent::Packed(&packed_bytes),
             ctx,
             &mut |candidate, ctx| {
                 let ordinal = candidate.ordinal;
                 if !std::ptr::eq(candidate.model.as_ref(), model)
-                    || candidate.predecessor.as_ref() != packed.bytes()
+                    || candidate.predecessor.as_ref() != packed_bytes.as_slice()
                     || last_ordinal.is_some_and(|last| last >= ordinal)
                 {
                     operational
@@ -2256,10 +2304,7 @@ mod range_tests {
 
     #[test]
     fn budget_pause_keeps_a_charged_candidate_pending_without_recharge() {
-        let row = candidate(
-            0,
-            NativeExpansionCandidateDisposition::PreconditionRejected,
-        );
+        let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
         let scratch_bound = candidate_scratch_bound(&row, output_bound);
         let charges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2283,7 +2328,10 @@ mod range_tests {
         )
         .unwrap();
         let paused = session.next_page(1, output_bound - 1, scratch_bound);
-        assert!(matches!(paused.state, NativeExpansionPageState::Paused { .. }));
+        assert!(matches!(
+            paused.state,
+            NativeExpansionPageState::Paused { .. }
+        ));
         assert_eq!(charges.load(std::sync::atomic::Ordering::SeqCst), 1);
         let resumed = session.next_page(1, output_bound, scratch_bound);
         assert_eq!(resumed.events.len(), 1);
@@ -2321,6 +2369,12 @@ mod range_tests {
         assert_eq!(stop.parent, NativeParentOrdinal(7));
         assert_eq!(stop.ordinal, NativeExpansionOrdinal(1));
         assert_eq!(stop.global_ordinal, Some(NativeRowOrdinal(31)));
+        let repeated = session.next_page(1, output_bound, scratch_bound);
+        let NativeExpansionPageState::Stopped(repeated_stop) = repeated.state else {
+            panic!("terminal stop must remain sticky");
+        };
+        assert_eq!(repeated_stop, stop);
+        assert_eq!(repeated.next_global_ordinal, NativeRowOrdinal(31));
     }
 
     #[test]
@@ -2394,7 +2448,7 @@ mod range_tests {
         assert!(matches!(
             stop.failure,
             ExpansionFailure::Stopped(ref record)
-                if record.setting == "expansion.max_candidates"
+                if record.setting.as_deref() == Some("expansion.max_candidates")
         ));
     }
 

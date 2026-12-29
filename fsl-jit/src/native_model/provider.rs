@@ -205,14 +205,14 @@ impl NativeSuccessorKernel for PreparedNativeModel {
 
 /// Keep packed materialization local to the call, or borrow an existing row.
 enum PackedParentBytes<'a> {
-    Owned(fsl_eval::simulation::model::PackedModelState),
+    Owned(Vec<u8>),
     Borrowed(&'a [u8]),
 }
 
 impl AsRef<[u8]> for PackedParentBytes<'_> {
     fn as_ref(&self) -> &[u8] {
         match self {
-            Self::Owned(state) => state.bytes(),
+            Self::Owned(bytes) => bytes,
             Self::Borrowed(bytes) => bytes,
         }
     }
@@ -224,10 +224,16 @@ fn packed_parent<'a>(
     ctx: &EvalContext<'_>,
 ) -> Result<PackedParentBytes<'a>, RunError> {
     match parent {
-        NativeExpansionParent::State(state) => system
-            .pack_state(state, ctx)?
-            .map(PackedParentBytes::Owned)
-            .ok_or_else(broken),
+        NativeExpansionParent::State(state) => {
+            let packed = system.pack_state(state, ctx)?.ok_or_else(broken)?;
+            let layout = system.packed_layout(ctx)?.ok_or_else(broken)?;
+            let logical_len = layout.view().map_err(|_| broken())?.byte_len;
+            let bytes = packed
+                .with_row_bytes(|row| row.get(..logical_len).map(<[u8]>::to_vec))
+                .map_err(|_| broken())?
+                .ok_or_else(broken)?;
+            Ok(PackedParentBytes::Owned(bytes))
+        }
         NativeExpansionParent::Packed(bytes) => Ok(PackedParentBytes::Borrowed(bytes)),
     }
 }
@@ -435,6 +441,7 @@ struct OperationCursor {
     order: ReceiverParameterOrder,
 }
 
+#[derive(Clone)]
 struct InvocationCursor {
     operation_index: usize,
     receiver: u64,
@@ -577,20 +584,22 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             invariants: Vec::new(),
             transition_key: None,
         };
-        candidate.transition_key = Some(
-            match self
-                .system
-                .native_transition_key_for_candidate(&candidate, self.ctx)
-            {
-                Ok(key) => NativeTransitionKeyOutcome::Encoded(key),
-                Err(NativeTransitionKeyError::Encoding(refusal)) => {
-                    NativeTransitionKeyOutcome::Refused(refusal)
-                }
-                Err(NativeTransitionKeyError::Stop(stop)) => {
-                    NativeTransitionKeyOutcome::DeferredStop(stop)
-                }
-            },
-        );
+        if disposition == NativeExpansionCandidateDisposition::Successor {
+            candidate.transition_key = Some(
+                match self
+                    .system
+                    .native_transition_key_for_candidate(&candidate, self.ctx)
+                {
+                    Ok(key) => NativeTransitionKeyOutcome::Encoded(key),
+                    Err(NativeTransitionKeyError::Encoding(refusal)) => {
+                        NativeTransitionKeyOutcome::Refused(refusal)
+                    }
+                    Err(NativeTransitionKeyError::Stop(stop)) => {
+                        NativeTransitionKeyOutcome::DeferredStop(stop)
+                    }
+                },
+            );
+        }
         Ok(candidate)
     }
 
@@ -711,7 +720,11 @@ impl PreparedCandidateCursor<'_, '_, '_> {
             .saturating_add(
                 field_count.saturating_mul(std::mem::size_of::<NativeCandidateWrite>() as u64),
             );
-        let key_limit = self.system.identity_limits().input_bytes;
+        let key_limit = self
+            .system
+            .identity_limits()
+            .input_bytes
+            .max(self.system.native_transition_text_limit_bytes());
         let output = (std::mem::size_of::<NativeExpansionCandidate>() as u64)
             .saturating_add(parameter_count.saturating_mul(16))
             .saturating_add(packed_bytes)
@@ -750,6 +763,30 @@ impl PreparedCandidateCursor<'_, '_, '_> {
         allowance: NativeCandidateAdvanceAllowance,
     ) -> Result<NativeCandidateAdvance, RunError> {
         loop {
+            if self.frame.is_none()
+                && self.charged_invocation.is_none()
+                && self.pending_frame.is_none()
+                && self.operation.is_none()
+                && self.operation_index >= self.prepared.ir.operations.len()
+            {
+                self.done = true;
+                return Ok(NativeCandidateAdvance::Complete);
+            }
+            if self.frame.is_none()
+                && (self.charged_invocation.is_some()
+                    || self.pending_frame.is_some()
+                    || self.operation.is_none())
+            {
+                let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
+                if required_output_bytes > allowance.output_bytes
+                    || required_scratch_bytes > allowance.scratch_bytes
+                {
+                    return Ok(NativeCandidateAdvance::Paused {
+                        required_output_bytes,
+                        required_scratch_bytes,
+                    });
+                }
+            }
             if let Some(pending) = self.charged_invocation.take() {
                 let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
                 if required_output_bytes > allowance.output_bytes
@@ -849,7 +886,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     predecessor: &self.predecessor,
                     receiver: invocation.receiver,
                 };
-                let ordinal = if let Some(ordinal) = self.charged_frame.take() {
+                let ordinal = if let Some(ordinal) = self.charged_frame {
                     ordinal
                 } else {
                     if !frame.advance(&input)? {
@@ -876,6 +913,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     NativeExpansionCandidateDisposition::FrameRejected
                 };
                 let candidate = self.candidate(&invocation, ordinal, disposition, trial)?;
+                self.charged_frame = None;
                 self.frame = Some((invocation, frame));
                 return Ok(NativeCandidateAdvance::Candidate {
                     candidate,

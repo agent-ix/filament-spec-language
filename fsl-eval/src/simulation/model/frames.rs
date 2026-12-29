@@ -738,7 +738,11 @@ mod key_findings;
 
 /// The identity limit every canonical text of a step is written under.
 pub(super) fn text_limits() -> CanonicalLimits {
-    CanonicalLimits::new(identity_limits().input_bytes)
+    CanonicalLimits::new(text_limit_bytes())
+}
+
+pub(super) fn text_limit_bytes() -> u64 {
+    identity_limits().input_bytes
 }
 
 /// `value`'s canonical text.

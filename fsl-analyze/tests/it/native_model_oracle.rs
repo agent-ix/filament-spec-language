@@ -311,6 +311,124 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .filter_map(|row| row.5.as_ref())
         .all(|post| { post[inactive_field_bit / 8] & (1 << (inactive_field_bit % 8)) == 0 }));
 
+    let mut bounded_ctx = root.exec();
+    let mut bounded = system
+        .native_expansion_cursor(
+            NativeParentOrdinal(19),
+            NativeRowOrdinal(0),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut bounded_ctx,
+        )
+        .expect("the bounded cursor is available")
+        .expect("the bounded cursor starts");
+    let (initial_output, initial_scratch) = match bounded
+        .advance_bounded(fsl_eval::simulation::NativeCandidateAdvanceAllowance {
+            output_bytes: 0,
+            scratch_bytes: 0,
+        })
+        .expect("the initial pause is not a stop")
+    {
+        fsl_eval::simulation::NativeCandidateAdvance::Paused {
+            required_output_bytes,
+            required_scratch_bytes,
+        } => (required_output_bytes, required_scratch_bytes),
+        other => panic!("zero allowance must pause before the first row: {other:?}"),
+    };
+    assert!(initial_output > 0 && initial_scratch > 0);
+    drop(bounded);
+
+    let mut charged_ctx = root.exec();
+    let mut charged = system
+        .native_expansion_cursor(
+            NativeParentOrdinal(19),
+            NativeRowOrdinal(0),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut charged_ctx,
+        )
+        .expect("the charged cursor is available")
+        .expect("the charged cursor starts");
+    let first = charged
+        .next_candidate()
+        .expect("the first row has no provider stop")
+        .expect("the first row exists");
+    assert_eq!(first.ordinal.0, 0);
+    assert_eq!(
+        first.disposition,
+        fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
+    );
+    let pause = fsl_eval::simulation::NativeCandidateAdvanceAllowance {
+        output_bytes: 0,
+        scratch_bytes: 0,
+    };
+    let first_pause = charged
+        .advance_bounded(pause)
+        .expect("the next row pauses without stopping");
+    let repeated_pause = charged
+        .advance_bounded(pause)
+        .expect("repeated pause stays resumable");
+    let (required_output_bytes, required_scratch_bytes) = match (&first_pause, &repeated_pause) {
+        (
+            fsl_eval::simulation::NativeCandidateAdvance::Paused {
+                required_output_bytes: first_output,
+                required_scratch_bytes: first_scratch,
+            },
+            fsl_eval::simulation::NativeCandidateAdvance::Paused {
+                required_output_bytes: repeated_output,
+                required_scratch_bytes: repeated_scratch,
+            },
+        ) => {
+            assert_eq!(first_output, repeated_output);
+            assert_eq!(first_scratch, repeated_scratch);
+            (*first_output, *first_scratch)
+        }
+        _ => panic!("both polls must pause at the same pending candidate"),
+    };
+    let resumed = charged
+        .advance_bounded(fsl_eval::simulation::NativeCandidateAdvanceAllowance {
+            output_bytes: required_output_bytes,
+            scratch_bytes: required_scratch_bytes,
+        })
+        .expect("the retained candidate resumes");
+    assert!(matches!(
+        resumed,
+        fsl_eval::simulation::NativeCandidateAdvance::Candidate { candidate, .. }
+            if candidate.ordinal.0 == 1
+    ));
+
+    let mut key_ctx = root.exec();
+    let mut key_cursor = system
+        .native_expansion_cursor(
+            NativeParentOrdinal(20),
+            NativeRowOrdinal(0),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut key_ctx,
+        )
+        .expect("the key cursor is available")
+        .expect("the key cursor starts");
+    let emitted_successor = loop {
+        let candidate = key_cursor
+            .next_candidate()
+            .expect("the candidate-backed key fixture has no stop")
+            .expect("the fixture emits a successor");
+        if candidate.disposition
+            == fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor
+        {
+            break candidate;
+        }
+    };
+    drop(key_cursor);
+    let recomputed_key = system
+        .native_transition_key_for_candidate(&emitted_successor, &mut key_ctx)
+        .expect("the real candidate descriptor encodes canonically");
+    let fsl_eval::simulation::NativeTransitionKeyOutcome::Encoded(emitted_key) = emitted_successor
+        .transition_key
+        .as_ref()
+        .expect("successor carries its canonical key")
+    else {
+        panic!("successor key is encoded");
+    };
+    assert_eq!(recomputed_key.as_ref(), emitted_key.as_ref());
+
     for split in 0..=expected.len() {
         let mut cursor_ctx = root.exec();
         let mut cursor = system

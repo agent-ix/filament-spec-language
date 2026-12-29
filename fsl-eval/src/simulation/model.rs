@@ -1807,8 +1807,9 @@ pub trait NativeCandidateCursor {
     /// Advance the retained walk by at most one charged event.
     fn next_candidate(&mut self) -> Result<Option<NativeExpansionCandidate>, NativeExpansionError>;
 
-    /// Advance only when the provider's conservative preflight bounds fit.
-    /// A pause must not change ordinal, charge, odometer, or frame state.
+    /// Advance under conservative provider bounds. When a discovered candidate
+    /// is charged before a budget pause, the provider retains that exact
+    /// candidate state and must not charge or advance it again on resume.
     fn advance_bounded(
         &mut self,
         allowance: NativeCandidateAdvanceAllowance,
@@ -2944,7 +2945,39 @@ impl<'a> ModelSystem<'a> {
         max_scratch_bytes: u64,
     ) -> Option<Result<NativeParentPreflightResult, NativeExpansionRangeStop>> {
         let kernel = self.native_successors.get()?;
-        let (required_output_bytes, required_scratch_bytes) = kernel.invariant_outcome_bounds()?;
+        let (required_output_bytes, invariant_scratch_bytes) = kernel.invariant_outcome_bounds()?;
+        let parent_bytes = match &parent {
+            NativeExpansionParent::Packed(bytes) => bytes.len() as u64,
+            NativeExpansionParent::State(_) => match self.packed_layout(ctx) {
+                Ok(Some(layout)) => match layout.view() {
+                    // Packing owns a row and the prepared provider then retains
+                    // an Arc copy; both are live at cursor construction.
+                    Ok(view) => (view.byte_len as u64).saturating_mul(2),
+                    Err(_) => {
+                        return Some(Err(native_expansion::range_stop(
+                            parent_ordinal,
+                            global_base.0,
+                            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                                ordinal: NativeExpansionOrdinal(0),
+                                failure: NativeKernelProviderFailure::MalformedOutput,
+                            }),
+                        )));
+                    }
+                },
+                Ok(None) => 0,
+                Err(failure) => {
+                    return Some(Err(native_expansion::range_stop(
+                        parent_ordinal,
+                        global_base.0,
+                        NativeExpansionError::Semantic(NativeExpansionStop {
+                            ordinal: NativeExpansionOrdinal(0),
+                            failure,
+                        }),
+                    )));
+                }
+            },
+        };
+        let required_scratch_bytes = invariant_scratch_bytes.saturating_add(parent_bytes);
         if required_output_bytes > max_output_bytes || required_scratch_bytes > max_scratch_bytes {
             return Some(Ok(NativeParentPreflightResult::Paused {
                 required_output_bytes,
@@ -2969,8 +3002,9 @@ impl<'a> ModelSystem<'a> {
         let scratch_bytes = (findings
             .outcomes
             .capacity()
-            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>()))
-            as u64;
+            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>())
+            as u64)
+            .saturating_add(parent_bytes);
         if output_bytes > required_output_bytes || scratch_bytes > required_scratch_bytes {
             return Some(Err(native_expansion::range_stop(
                 parent_ordinal,
@@ -2982,12 +3016,12 @@ impl<'a> ModelSystem<'a> {
             )));
         }
         Some(Ok(NativeParentPreflightResult::Ready(
-            NativeParentPreflight {
-                parent: parent_ordinal,
-                outcomes: findings.outcomes,
+            native_expansion::NativeParentPreflight::new(
+                parent_ordinal,
+                findings.outcomes,
                 output_bytes,
                 scratch_bytes,
-            },
+            ),
         )))
     }
 
