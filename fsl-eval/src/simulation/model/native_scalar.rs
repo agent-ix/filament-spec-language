@@ -21,6 +21,10 @@ pub struct NativeScalarAction {
 pub trait NativeScalarPlan: Send + Sync {
     /// Initial packed state validated at admission.
     fn root(&self) -> u64;
+    /// Variable field bits, excluding fixed membership and variant.
+    fn key_bits(&self) -> u32;
+    /// Exact dense membership key of a root or successor from this plan.
+    fn dense_key(&self, row: u64) -> u32;
     /// Number of prepared, distinct canonical labels.
     fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
@@ -39,6 +43,12 @@ struct Observed<'a> {
 }
 
 impl NativeScalarPlan for Observed<'_> {
+    fn key_bits(&self) -> u32 {
+        self.inner.key_bits()
+    }
+    fn dense_key(&self, row: u64) -> u32 {
+        self.inner.dense_key(row)
+    }
     fn root(&self) -> u64 {
         self.inner.root()
     }
@@ -77,36 +87,40 @@ impl ModelSystem<'_> {
         root: &ModelSimState,
         invariant: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Option<Box<dyn NativeScalarPlan + '_>> {
-        let kernel = self.native_successors.get()?;
-        if !self.input().permits_untimed_native_invariant() {
-            return None;
+    ) -> Result<Option<Box<dyn NativeScalarPlan + '_>>, super::ModelKeyExpansionError> {
+        let Some(kernel) = self.native_successors.get() else {
+            return Ok(None);
+        };
+        let [clause] = self.clauses.invariants.as_slice() else {
+            return Ok(None);
+        };
+        if clause.name != invariant || !self.input().permits_untimed_native_invariant() {
+            return Ok(None);
         }
-        let clause = self
-            .clauses
-            .invariants
-            .iter()
-            .find(|c| c.name == invariant)?;
-        self.check_package_context_population_bound(root, clause, ctx)
-            .ok()?;
-        let row = self.pack_state(root, ctx).ok()??;
+        self.check_package_context_population_bound(root, clause, ctx)?;
+        let Some(layout) = self.packed_layout(ctx)? else {
+            return Ok(None);
+        };
+        if layout.packed_row_bytes() != 8 {
+            return Ok(None);
+        }
+        let Some(row) = layout.pack(root.state(), ctx.bounds(), ctx.builder())? else {
+            return Ok(None);
+        };
         let word = row
             .with_row_bytes(|bytes| bytes.try_into().ok().map(u64::from_le_bytes))
-            .ok()??;
-        let inner = kernel.scalar_plan(self, word, invariant, ctx)?;
-        match self.input().native_probe() {
-            Some(probe) => {
-                probe.scalar_ready(inner.action_count());
-                Some(Box::new(Observed { inner, probe }))
-            }
-            None => Some(inner),
+            .map_err(|_| super::ModelKeyError::Unsupported("invalid packed root owner"))?
+            .ok_or(super::ModelKeyError::Unsupported(
+                "invalid packed root width",
+            ))?;
+        let Some(inner) = kernel.scalar_plan(self, word, invariant, ctx)? else {
+            return Ok(None);
+        };
+        if let Some(probe) = self.input().native_probe() {
+            probe.scalar_ready(inner.action_count());
+            return Ok(Some(Box::new(Observed { inner, probe })));
         }
-    }
-
-    /// Check the state with the longest decimal fields through the ordinary codec.
-    #[implements("FR-1070-AC-1")]
-    pub fn native_scalar_key_fits(&self, largest: u64, ctx: &EvalContext<'_>) -> bool {
-        matches!(self.native_scalar_state_key(largest, ctx), Ok(Some(_)))
+        Ok(Some(inner))
     }
 
     /// Project a selected witness row from this system's plan. Membership
@@ -145,42 +159,103 @@ impl ModelSystem<'_> {
             })
     }
 
-    /// Prepare a zero-argument label for the sole live receiver.
+    /// Cross-check the immutable export against the admitted application
+    /// table before trusting ordinal-only witness labels.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
+        let [object] = ir.layout.objects.as_slice() else {
+            return false;
+        };
+        let [variant] = object.variants.as_slice() else {
+            return false;
+        };
+        let Some(effective) = variant.effective.as_ref() else {
+            return false;
+        };
+        let [property] = ir.invariants.as_slice() else {
+            return false;
+        };
+        let [selected] = self.clauses.invariants.as_slice() else {
+            return false;
+        };
+        if selected.identity != property.identity || selected.name != property.name {
+            return false;
+        }
+        let apps = self
+            .applications
+            .get(effective)
+            .map(|v| v.as_slice())
+            .unwrap_or_default();
+        if apps.len() != ir.operations.len() {
+            return false;
+        }
+        apps.iter().all(|app| {
+            let Some(op) = ir.operations.iter().find(|op| op.declaration == app.key) else {
+                return false;
+            };
+            if !app.declaration.parameters().is_empty()
+                || app.declaration.result().is_some()
+                || op.operation_text != app.text
+                || !op.parameters.is_empty()
+                || !op.preconditions.is_empty()
+            {
+                return false;
+            }
+            let mut count = 0;
+            for entry in self.input().state_clauses.iter().filter(|entry| {
+                entry
+                    .operation
+                    .as_ref()
+                    .is_some_and(|(owner, name)| owner == &app.declaring && name == &app.name)
+            }) {
+                if entry.observation != super::Observation::Post
+                    || !op
+                        .postconditions
+                        .iter()
+                        .any(|c| c.identity == entry.identity && c.name == entry.name)
+                {
+                    return false;
+                }
+                count += 1;
+            }
+            count == op.postconditions.len()
+                && super::native_export::native_operation_frame(app, &ir.layout, &mut || {
+                    Ok::<(), std::convert::Infallible>(())
+                })
+                .is_ok_and(|frame| frame == op.frame)
+        })
+    }
+
+    /// Prepare a validated zero-argument label for the sole live receiver.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_action(
         &self,
         ir: &NativeModelIr,
         index: usize,
-    ) -> Option<NativeScalarAction> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
+        use super::ModelKeyError;
+        let malformed = || ModelKeyError::Unsupported("malformed scalar action binding");
         let [object] = ir.layout.objects.as_slice() else {
-            return None;
+            return Err(malformed().into());
         };
         let reference = &ir
             .layout
             .references
             .iter()
-            .find(|r| object.contains_reference(r))?
+            .find(|r| object.contains_reference(r))
+            .ok_or_else(malformed)?
             .reference;
-        let op = ir.operations.get(index)?;
-        let application = self
-            .applications
-            .get(reference.object_type())?
-            .iter()
-            .find(|a| a.key == op.declaration)?;
-        if !application.declaration.parameters().is_empty() || !op.parameters.is_empty() {
-            return None;
-        }
-        let receiver = encode::reference_enc(reference)
-            .canonical_text(frames::text_limits())
-            .ok()?;
+        let op = ir.operations.get(index).ok_or_else(malformed)?;
+        let receiver = encode::bounded::reference_text(reference, self.identity_limits(), ctx)?;
         let transition = ModelTransition::new(
-            application.text.clone(),
+            op.operation_text.clone(),
             Some(receiver),
             Vec::new(),
             frames::text_limits(),
         )
-        .ok()?;
-        let key = self.shared_transition_key(&transition).ok()?;
-        Some(NativeScalarAction { key, transition })
+        .map_err(ModelKeyError::Transition)?;
+        let key = self.shared_transition_key(&transition)?;
+        Ok(NativeScalarAction { key, transition })
     }
 }

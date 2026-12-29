@@ -8,6 +8,7 @@
 
 use super::provider::{bind_clause_locals, PreparedNativeModel};
 use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
     NativeFrameAction, NativeFrameObject, NativeLiteral, NativeObservation, NativeScalarAction,
@@ -58,10 +59,20 @@ struct Plan<'a> {
     labels: Vec<NativeScalarAction>,
     invariant: usize,
     locals: Vec<u128>,
+    shift: u32,
+    bits: u32,
 }
 
 #[implements("FR-1070-AC-1")]
 impl NativeScalarPlan for Plan<'_> {
+    fn key_bits(&self) -> u32 {
+        self.bits
+    }
+
+    fn dense_key(&self, row: u64) -> u32 {
+        (row >> self.shift) as u32
+    }
+
     fn root(&self) -> u64 {
         self.root
     }
@@ -97,6 +108,9 @@ impl NativeScalarPlan for Plan<'_> {
 }
 
 fn interval(domain: &Domain) -> Option<(i128, i128)> {
+    if matches!(domain, Domain::Boolean) {
+        return Some((0, 1));
+    }
     let Domain::Integer { lower, upper, .. } = domain else {
         return None;
     };
@@ -181,10 +195,13 @@ fn equality(
         return None;
     }
     let literal = &clause.nodes[right.0];
-    let Expr::Literal(NativeLiteral::Integer(rank)) = literal.expression else {
-        return None;
+    let value = match literal.expression {
+        Expr::Literal(NativeLiteral::Integer(rank)) => {
+            interval(&literal.domain)?.0.checked_add(rank.into())?
+        }
+        Expr::Literal(NativeLiteral::Boolean(value)) => i128::from(value),
+        _ => return None,
     };
-    let value = interval(&literal.domain)?.0.checked_add(rank.into())?;
     let field = fields.iter().find(|f| f.index == field)?;
     Some((pre, encode(field, value)?))
 }
@@ -211,6 +228,9 @@ fn lower(action: &mut Action, clause: &NativeClause, fields: &[NativeFieldLayout
                 if pre {
                     action.guard.merge(bits)?;
                 } else {
+                    if action.write.mask & bits.mask != 0 {
+                        return None;
+                    }
                     action.write.merge(bits)?;
                 }
             }
@@ -261,14 +281,14 @@ fn pure_predicate(clause: &NativeClause) -> bool {
     })
 }
 
-#[implements("FR-1070-AC-1")]
-pub(super) fn prepare<'a>(
-    model: &'a PreparedNativeModel,
-    system: &ModelSystem<'_>,
-    root: u64,
-    invariant: &str,
-    ctx: &EvalContext<'_>,
-) -> Option<Box<dyn NativeScalarPlan + 'a>> {
+struct Shape {
+    shift: u32,
+    bits: u32,
+    largest: u64,
+    actions: Vec<Action>,
+}
+
+fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shape> {
     let ir = &model.ir;
     let [object] = ir.layout.objects.as_slice() else {
         return None;
@@ -276,16 +296,21 @@ pub(super) fn prepare<'a>(
     let [variant] = object.variants.as_slice() else {
         return None;
     };
-    let mut matches = ir
-        .invariants
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.name == invariant);
-    let (property_index, property) = matches.next()?;
-    if matches.next().is_some() || !ir.invariants.iter().all(pure_predicate) {
+    let [property] = ir.invariants.as_slice() else {
+        return None;
+    };
+    if property.name != invariant
+        || !pure_predicate(property)
+        || object.presence_bit != 0
+        || object.variant_bit != 1
+        || variant.effective.is_none()
+    {
         return None;
     }
-    let effective = variant.effective.as_ref()?;
+    let shift = object
+        .variant_bit
+        .checked_add(usize::from(object.variant_width))?;
+    let mut end = shift;
     if ir.layout.bit_len > 64
         || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
         || (variant.declaration != property.locus.declaration
@@ -295,8 +320,21 @@ pub(super) fn prepare<'a>(
     }
     let mut largest = root;
     for field in &variant.fields {
+        if field.optional || field.bit_offset != end {
+            return None;
+        }
+        end = end.checked_add(usize::from(field.bit_width))?;
         let (lo, hi) = interval(&field.domain)?;
-        let longest = if lo.to_string().len() > hi.to_string().len() {
+        let max_rank = u64::try_from(hi.checked_sub(lo)?).ok()?;
+        if end > 64
+            || max_rank.checked_shr(field.bit_width.into())? != 0
+            || ((root >> field.bit_offset) & ((1u64 << field.bit_width) - 1)) > max_rank
+        {
+            return None;
+        }
+        let longest = if matches!(field.domain, Domain::Boolean)
+            || lo.to_string().len() > hi.to_string().len()
+        {
             lo
         } else {
             hi
@@ -304,15 +342,13 @@ pub(super) fn prepare<'a>(
         let bits = encode(field, longest)?;
         largest = (largest & !bits.mask) | bits.value;
     }
-    if !system.native_scalar_key_fits(largest, ctx) {
+    if end != ir.layout.bit_len || end.checked_sub(shift)? > 32 {
         return None;
     }
     u32::try_from(ir.operations.len()).ok()?;
-    let mut pairs = Vec::new();
-    for (index, op) in ir.operations.iter().enumerate() {
-        if !system.native_operation_applies(effective, &op.declaration)
-            || !op.preconditions.is_empty()
-        {
+    let mut actions = Vec::new();
+    for op in &ir.operations {
+        if !op.parameters.is_empty() || !op.preconditions.is_empty() {
             return None;
         }
         let mut frame = 0;
@@ -339,21 +375,69 @@ pub(super) fn prepare<'a>(
         if action.write.mask != frame {
             return None;
         }
-        pairs.push((system.native_scalar_action(ir, index)?, action));
+        actions.push(action);
+    }
+    Some(Shape {
+        shift: shift as u32,
+        bits: (end - shift) as u32,
+        largest,
+        actions,
+    })
+}
+
+#[implements("FR-1070-AC-1")]
+pub(super) fn prepare<'a>(
+    model: &'a PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    root: u64,
+    invariant: &str,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+    let Some(shape) = shape(model, root, invariant) else {
+        return Ok(None);
+    };
+    let ir = &model.ir;
+    let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
+    if !system.native_scalar_matches(ir) {
+        return Err(invalid().into());
+    }
+    system
+        .native_scalar_state_key(shape.largest, ctx)?
+        .ok_or_else(invalid)?;
+    let mut pairs = Vec::new();
+    pairs
+        .try_reserve_exact(shape.actions.len())
+        .map_err(|_| allocation())?;
+    for (index, action) in shape.actions.into_iter().enumerate() {
+        ctx.bounds().poll()?;
+        pairs.push((system.native_scalar_action(ir, index, ctx)?, action));
     }
     pairs.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
     if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
-        return None;
+        return Ok(None);
     }
     let (labels, actions) = pairs.into_iter().unzip();
-    let locals = bind_clause_locals(property, None, &[], ir, 0).ok()?;
-    let invariant = *model.clauses.invariant_indices().get(property_index)?;
-    Some(Box::new(Plan {
+    let locals = bind_clause_locals(&ir.invariants[0], None, &[], ir, 0).map_err(|_| invalid())?;
+    let invariant = *model
+        .clauses
+        .invariant_indices()
+        .first()
+        .ok_or_else(invalid)?;
+    Ok(Some(Box::new(Plan {
         model,
         root,
         actions,
         labels,
         invariant,
         locals,
-    }))
+        shift: shape.shift,
+        bits: shape.bits,
+    })))
+}
+
+fn allocation() -> ModelKeyExpansionError {
+    fsl_eval::simulation::ExpansionFailure::Allocation {
+        requested_bytes: usize::MAX,
+    }
+    .into()
 }

@@ -2685,7 +2685,6 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .push_str("profile val = \"filament.value.complete/v1\";\n");
     source.body = concat!(
         "post Step using v on M::Cell::step { (pre(self.v) = 0 or pre(self.v) = 1) and self.v = 3 }\n",
-        "invariant Always using v on M::Cell at current { self.v <= 3 }\n",
         "invariant Safe using v on M::Cell at current { self.v != 3 }\n",
     ).to_owned();
     let world =
@@ -2710,9 +2709,11 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         .unwrap();
     assert!(system
         .native_scalar_plan(&initial, "Unknown", &mut ctx)
+        .unwrap()
         .is_none());
     let plan = system
         .native_scalar_plan(&initial, "Safe", &mut ctx)
+        .unwrap()
         .unwrap_or_else(|| {
             let ir = system
                 .native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
@@ -2745,6 +2746,9 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     });
     assert_eq!(successors.len(), 1);
     let (action, row) = successors[0];
+    assert_eq!(plan.key_bits(), 2);
+    assert_eq!(plan.dense_key(plan.root()), 0);
+    assert_eq!(plan.dense_key(row), 3);
     let label = plan.action(action).unwrap();
     assert_eq!(
         label.key,
@@ -2785,6 +2789,7 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
         assert!(
             system
                 .native_scalar_plan(initial, "Safe", &mut ctx)
+                .unwrap()
                 .is_none(),
             "{post}"
         );

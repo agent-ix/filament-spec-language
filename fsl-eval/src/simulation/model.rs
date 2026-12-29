@@ -1750,8 +1750,8 @@ pub trait NativeSuccessorKernel: Send + Sync {
         _root: u64,
         _invariant: &str,
         _ctx: &EvalContext<'_>,
-    ) -> Option<Box<dyn NativeScalarPlan + 'a>> {
-        None
+    ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+        Ok(None)
     }
 
     /// Evaluate the model's ordered state invariants for one packed parent,

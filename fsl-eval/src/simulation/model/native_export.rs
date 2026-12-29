@@ -701,7 +701,7 @@ fn native_domain_at<E>(
     }
 }
 
-fn native_operation_frame<E>(
+pub(super) fn native_operation_frame<E>(
     application: &Application<'_>,
     layout: &NativeStateLayout,
     meter: &mut impl FnMut() -> Result<(), E>,

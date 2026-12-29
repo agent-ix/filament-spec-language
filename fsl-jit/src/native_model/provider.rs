@@ -103,9 +103,15 @@ impl NativeSuccessorKernel for PreparedNativeModel {
         root: u64,
         invariant: &str,
         ctx: &EvalContext<'_>,
-    ) -> Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>> {
-        if self.candidate_ceiling? > system.native_candidate_meter().limit() {
-            return None;
+    ) -> Result<
+        Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>>,
+        fsl_eval::simulation::model::ModelKeyExpansionError,
+    > {
+        if !self
+            .candidate_ceiling
+            .is_some_and(|count| count <= system.native_candidate_meter().limit())
+        {
+            return Ok(None);
         }
         super::scalar::prepare(self, system, root, invariant, ctx)
     }

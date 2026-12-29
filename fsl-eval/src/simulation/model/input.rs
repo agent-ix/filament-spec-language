@@ -437,9 +437,36 @@ impl<'a> ModelCheckInput<'a> {
     #[must_use]
     pub fn permits_untimed_native_invariant(&self) -> bool {
         self.timed_models.is_empty()
+            && self.task_sets.iter().all(|sets| {
+                sets.task_sets().is_empty()
+                    && sets.claims().is_empty()
+                    && sets.releases().is_empty()
+            })
+            && self.probabilistic.random_parameters().is_empty()
+            && self.probabilistic.rewards().is_empty()
+            && self.probabilistic.read_rewards().is_empty()
+            && self.probabilistic.workloads().is_empty()
+            && self.probabilistic.delays().is_empty()
             && self.time_sources.is_empty()
             && self.clock_size_places().next().is_none()
             && matches!(&self.terminals, Ok(entries) if entries.is_empty())
+    }
+
+    /// The exact occurrence must be the sole current-state invariant.
+    pub fn matches_native_invariant(
+        &self,
+        name: &str,
+        node: &NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> bool {
+        let mut entries = self.state_clauses.iter().filter(|c| c.operation.is_none());
+        entries.next().is_some_and(|c| {
+            c.invariant
+                && c.name == name
+                && &c.identity == node
+                && &c.claim == claim
+                && matches!(c.observation, Observation::Current)
+        }) && entries.next().is_none()
     }
 
     /// Inject the compiler used to prepare this admitted model's native

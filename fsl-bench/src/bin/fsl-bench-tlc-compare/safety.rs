@@ -383,6 +383,15 @@ fn qsl_inner(
         } else {
             predicate
         };
+        // Keep precisely the property under test. Leaving the baseline
+        // declaration here would introduce a second applicable finding.
+        model.body = model
+            .body
+            .lines()
+            .filter(|line| !line.starts_with("invariant TypeSafety "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        model.body.push('\n');
         model.body.push_str(&format!(
             "invariant {name} using v on M::System at current {{ {predicate} }}\n"
         ));
