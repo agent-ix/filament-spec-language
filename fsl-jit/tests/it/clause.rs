@@ -2252,11 +2252,13 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
             expected.decision(root.location()),
             "{name} decision"
         );
-        if name.starts_with("GuardedAll") {
+        if name == "ContextStoredFilteredWithoutInvocation" {
             assert!(
                 actual.reads().iter().any(|read| read.path.is_none()),
                 "an invocation-less context receiver read has no fabricated path"
             );
+        }
+        if name.starts_with("GuardedAll") {
             let mut pending = vec![root];
             let query = loop {
                 let node = pending
