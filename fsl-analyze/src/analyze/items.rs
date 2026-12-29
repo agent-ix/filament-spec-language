@@ -209,17 +209,38 @@ pub(super) fn run_model_item_with_finite_induction(
                 if let ModelCheckItem::Invariant { clause } = &item.request.item {
                     let root = super::RouteRoot::new(item.value, cancel);
                     let mut exec = root.exec();
-                    let proven = ModelSystem::new(item.request.subject.simulation.clone(), &mut exec)
-                        .is_ok_and(|system| system.proves_finite_induction(clause.node, &exec));
-                    if proven {
-                        use fsl_replay::outcome::accounting::{
-                            AccountingMethod, AccountingSettlement, ItemAccounting,
+                    let proof = match ModelSystem::new(
+                        item.request.subject.simulation.clone(),
+                        &mut exec,
+                    ) {
+                        Ok(system) => match system.proves_finite_induction(clause.node, &exec) {
+                            Ok(proof) => proof,
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(native_construction(stop)))
+                            }
+                        },
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            return Ok(EngineReport::Refused(kernel_stop_refusal(stop)));
+                        }
+                        Err(AdmissionFailure::Recorded(stop)) => {
+                            return Ok(EngineReport::Refused(kernel_stop_refusal(stop)));
+                        }
+                        Err(_) => None,
+                    };
+                    if proof.is_some() {
+                        let report = match fsl_replay::settle_model_check_unchecked(
+                            ModelCheckOutcome::FiniteInduction,
+                            &item.request.limits,
+                            owner,
+                            &mut exec,
+                        ) {
+                            Ok(record) => match record.into_canonical() {
+                                Ok(record) => EngineReport::Model(Box::new(record)),
+                                Err(error) => EngineReport::Refused(Refusal::Identity(error)),
+                            },
+                            Err(error) => EngineReport::Refused(model_settlement_refusal(error)?),
                         };
-                        let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
-                        super::accounting::update(&mut accounting, |core| {
-                            core.set_method(AccountingMethod::Induction, None)
-                        });
-                        return Ok(EngineReport::FiniteInduction.with_accounting(accounting));
+                        return Ok(report);
                     }
                 }
             }
@@ -385,25 +406,28 @@ fn settle_model_item_inner(
         )
         .map(|outcome| (outcome, None))
     };
-    let explored = checked.as_ref().ok().map(|(outcome, _)| outcome.stats());
+    let explored = checked
+        .as_ref()
+        .ok()
+        .and_then(|(outcome, _)| outcome.exploration_stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
                 let (outcome, confirm_finding) = match outcome {
-                    ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
-                        if fingerprinted => (
-                            ModelCheckOutcome::Violated { counterexample, stats },
-                            true,
-                        ),
+                    ModelCheckOutcome::ViolatedUnchecked {
+                        counterexample,
+                        stats,
+                    } if fingerprinted => (
+                        ModelCheckOutcome::Violated {
+                            counterexample,
+                            stats,
+                        },
+                        true,
+                    ),
                     outcome => (outcome, false),
                 };
                 let record = if !evidence_mode.is_checked() && !confirm_finding {
-                    fsl_replay::settle_model_check_unchecked(
-                        outcome,
-                        &limits,
-                        owner,
-                        &mut exec,
-                    )
+                    fsl_replay::settle_model_check_unchecked(outcome, &limits, owner, &mut exec)
                 } else if stutter_closure {
                     let Some(certificate) = certificate.as_ref() else {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
@@ -2113,7 +2137,8 @@ pub fn derived_protocol_item<'a, S>(
             ObligationKind::ProtocolLoopTermination { models, repeat, .. },
             ItemKind::LoopTermination,
         ) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat) {
+            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
+            {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models

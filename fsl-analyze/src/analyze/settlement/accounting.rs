@@ -184,7 +184,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     for (limit, value) in &model.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    let method = if model.method() == fsl_replay::K_INDUCTION {
+    let method = if matches!(model.method(), fsl_replay::K_INDUCTION | "finite-induction") {
         AccountingMethod::Induction
     } else {
         exploration_method(model.value())

@@ -1661,6 +1661,9 @@ impl<'a> AnalyzeReadContext<'a> {
             let (record, reached) = if let Some(record) =
                 self.read_native_finite_induction(&read, kind, index, provider, cross_check.is_some())?
             {
+                if item["accounting"]["method"] != "induction" {
+                    return Err(AnalyzeReadError::Context("/items/accounting/method"));
+                }
                 (record, None)
             } else {
                 let entry = read_analyze_record(

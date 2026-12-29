@@ -84,6 +84,8 @@ Cartesian field masks indexed by one bounded integer field. Each mask
 starts with values of admitted roots and grows by union until stable.
 The solver SHALL admit the complete initial domain, including all roots,
 and preserve the empty-domain disposition.
+The solver SHALL try discriminator fields written by guarded assignments
+in checked layout order.
 
 The supported fragment has one fixed, live receiver, bounded integer
 fields, and parameter-free actions with scalar write frames. The solver
@@ -101,12 +103,18 @@ including the authored no-op and its identity effect. It SHALL establish
 that every valuation of every cell satisfies the checked invariant for
 every applicable receiver.
 
+After inference stabilizes, the solver SHALL verify initial inclusion,
+closure under every applicable original action and implication of the
+invariant in a separate pass within ordinary solving. This verification
+establishes the result.
+
 An unsupported fragment, unproved premise or invalid candidate cover
 selects ordinary exploration and supplies no counterexample. An explicit
-search bound or requested enumeration selects exploration. Ordinary
-requests with default exploration ceilings may use finite induction.
-The request's value limits, deadline and cancellation also apply to
-the finite induction route.
+search bound, an explicit exploration method or a request for enumeration,
+graph or search statistics selects exploration. Ordinary state, transition
+and candidate defaults apply when exploration runs. The request's value
+and actual storage limits, deadline and cancellation apply to finite
+induction. A stop during induction SHALL retain its typed cause.
 
 ## Acceptance Criteria
 

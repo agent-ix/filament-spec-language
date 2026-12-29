@@ -186,6 +186,9 @@ rows below govern requested independent verification.
 
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
+| V-1 | Ordinary `HoldsUnchecked` after exhaustive exploration | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
+| V-1 | Ordinary `FiniteInduction` after the FR-951 verification pass | `proved` | `closed-scope` | `Proved{basis: FiniteInduction, certification: Uncertified}` | success |
+| V-4 | Ordinary `ViolatedUnchecked` with its concrete native finding | `refuted` | `engine-finding` | `Refuted` | violation |
 | V-1 | `Holds{Exhaustive}` whose certificate the core checker accepts | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` | success |
 | V-6 | `Holds{Exhaustive}` whose certificate the core checker rejects | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` | inconclusive |
 | V-4 | `Violated` whose replay settles `reproduced-with-evaluated-witness` | `refuted` | `decisive-counterexample` | `Refuted` | violation |

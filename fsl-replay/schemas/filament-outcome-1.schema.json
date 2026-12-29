@@ -427,9 +427,10 @@
         {
           "if": {"$ref": "#/$defs/finiteInductionPlacement"},
           "then": {
-            "required": ["checking", "request"],
+            "required": ["checking", "request", "accounting"],
             "properties": {
               "checking": {"const": "not-checked"},
+              "accounting": {"required": ["method"], "properties": {"method": {"const": "induction"}, "max_depth": false}},
               "request": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "operation-contract"}}},
               "record": {
                 "required": ["result", "backend", "settled_by"],
@@ -440,6 +441,7 @@
                 "oneOf": [
                   {
                     "required": ["basis", "certification"],
+                    "maxProperties": 5,
                     "properties": {
                       "result": {"const": "proved"},
                       "certification": {"const": "uncertified"},
@@ -449,6 +451,7 @@
                   },
                   {
                     "required": ["cause"],
+                    "maxProperties": 4,
                     "properties": {
                       "result": {"const": "inconclusive"},
                       "cause": {
@@ -467,7 +470,7 @@
                 ]
               }
             },
-            "not": {"anyOf": [{"required": ["certificate"]}, {"required": ["replay"]}, {"required": ["exploration"]}]}
+            "not": {"anyOf": [{"required": ["certificate"]}, {"required": ["counterexample"]}, {"required": ["replay"]}, {"required": ["exploration"]}]}
           }
         },
         {"if": {"required": ["axes"], "properties": {"axes": {"type": "object", "required": ["settlement"], "properties": {"settlement": {"const": "engine-finding"}}}}}, "then": {

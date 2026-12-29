@@ -83,9 +83,77 @@ fn assert_induction(item: &Value) {
     );
     assert_eq!(item["record"]["certification"], "uncertified", "{item}");
     assert_eq!(item["checking"], "not-checked", "{item}");
+    assert_eq!(item["accounting"]["method"], "induction", "{item}");
     assert!(item["record"].get("cause").is_none(), "{item}");
     for field in ["certificate", "counterexample", "exploration", "replay"] {
         assert!(item.get(field).is_none(), "{field}: {item}");
+    }
+}
+
+#[test]
+#[trace("FR-951-AC-5", "FSpec-FR-520-AC-28")]
+fn public_commit_finite_induction_measurement_cases() {
+    use crate::{route, world::World};
+    use fsl_eval::simulation::model::ModelSystem;
+
+    for size in [12, 14] {
+        let fixture = fixture(Family::TwoPhaseCommit, size, Variant::Split);
+        let item = analyze(&fixture, &[None], request("TypeSafety"));
+        assert_induction(&item);
+
+        // Inspect the verifier on the same authored fixture independently of
+        // the timed product request. These are proof checks, not search counts.
+        let world = World::build_with_context(&fixture, &Default::default()).unwrap();
+        let bounds = route::bounds(fsl_foundation::setting::default_value_limits());
+        let mut ctx = route::root(&bounds);
+        let system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+        let ir = system
+            .native_model_ir(&ctx, &mut || bounds.poll())
+            .unwrap()
+            .unwrap();
+        let invariant = ir
+            .invariants
+            .iter()
+            .find(|invariant| invariant.name == "TypeSafety")
+            .unwrap();
+        let proof = system
+            .proves_finite_induction(&invariant.identity, &ctx)
+            .unwrap()
+            .unwrap();
+        let cells: Vec<_> = proof.cells().collect();
+        assert_eq!(cells.len(), 4);
+        for ((cell, masks), expected) in cells.iter().copied().zip([1, 3, 6, 11]) {
+            assert_eq!(masks[proof.discriminator], 1 << cell);
+            for (field, mask) in masks.iter().enumerate() {
+                if field != proof.discriminator {
+                    assert_eq!(*mask, expected);
+                }
+            }
+        }
+        assert_eq!(proof.initial_checks, 1);
+        assert_eq!(proof.identity_checks, 4);
+        assert_eq!(proof.invariant_checks, 4);
+        assert_eq!(proof.preservation_checks, 4 * ir.operations.len());
+        if size == 14 {
+            assert_eq!(proof.preservation_checks, 184);
+            assert_eq!(proof.covered_valuations, Some(4_815_738));
+        }
+        println!(
+            "{}",
+            json!({
+                "size": size,
+                "invariant": format!("{:?}", invariant.identity),
+                "discriminator": proof.discriminator,
+                "masks": cells,
+                "rounds": proof.rounds,
+                "admitted_actions": ir.operations.len(),
+                "initial_checks": proof.initial_checks,
+                "preservation_checks": proof.preservation_checks,
+                "identity_checks": proof.identity_checks,
+                "invariant_checks": proof.invariant_checks,
+                "covered_valuations": proof.covered_valuations.and_then(|count| u64::try_from(count).ok()),
+            })
+        );
     }
 }
 
@@ -154,6 +222,12 @@ fn public_commit_finite_induction_and_fallback_controls() {
     assert_explored(&extra_root);
     assert_eq!(extra_root["record"]["result"], "refuted", "{extra_root}");
 
+    let mut wider_fields = split_commit();
+    wider_fields.integers[0].2 = 64;
+    let wider = analyze(&wider_fields, &[None], request("TypeSafety"));
+    assert_explored(&wider);
+    assert_eq!(wider["record"]["result"], "proved", "{wider}");
+
     let mut changed_noop = split_commit();
     changed_noop.body = changed_noop
         .body
@@ -192,6 +266,7 @@ fn public_commit_finite_induction_and_fallback_controls() {
 
     for option in [
         json!({"engine_set": "linked", "items": [{"claim": "TypeSafety", "temporal": {"max_depth": 1}}]}),
+        json!({"engine_set": "linked", "items": [{"claim": "TypeSafety", "temporal": {"limits": {"max_candidates": 1000000}}}]}),
         json!({"engine_set": "linked", "items": [{"claim": "TypeSafety"}], "evidence": "checked"}),
     ] {
         assert_explored(&analyze(&model, &[None], option));

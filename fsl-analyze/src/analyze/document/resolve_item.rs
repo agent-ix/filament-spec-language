@@ -916,6 +916,13 @@ impl FinishState<'_, '_> {
             Some(ItemForm::Temporal(temporal_item(
                 package, &claim, &temporal,
             )))
+        } else if kind == Capability::OperationContract
+            && super::super::EngineBounds::source_invariant(package, &claim)
+            && (selection.temporal.is_some() || selection.reductions.is_some())
+        {
+            let mut form = temporal_item(package, &claim, &temporal);
+            form.pending_reductions.clone_from(&selection.reductions);
+            Some(ItemForm::Temporal(form))
         } else {
             None
         };
