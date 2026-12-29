@@ -255,7 +255,7 @@ pub(super) fn package_clause_limit_refusal(
 
     crate::analyze::admission(&AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
         catalog: limit.catalog_code(),
-        fields: limit.catalog_fields().unwrap_or_default(),
+        fields: limit.catalog_fields().unwrap_or_default().into(),
         path: Vec::new(),
         kernel: None,
     })))
