@@ -21,6 +21,7 @@ pub trait ExecutorObserver {
     fn sequence_origins(
         &mut self,
         _location: &ExpressionLocation,
+        _element: &ExpressionLocation,
         _indices: &[usize],
         _exec: &EvalContext<'_>,
     ) -> Result<(), Stop> {

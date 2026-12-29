@@ -56,6 +56,7 @@ struct JitClauseObserver<'p> {
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
     sequence_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
+    sequence_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
 }
 
 struct ClauseLocations {
@@ -145,6 +146,7 @@ impl JitClauseObserver<'_> {
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
             sequence_origins: std::collections::BTreeMap::new(),
+            sequence_sources: std::collections::BTreeMap::new(),
         }
     }
 
@@ -350,6 +352,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     fn sequence_origins(
         &mut self,
         location: &ExpressionLocation,
+        element: &ExpressionLocation,
         indices: &[usize],
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
@@ -381,6 +384,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         })?;
         self.report.storage.push(lease);
         self.sequence_origins.insert(location.clone(), saved);
+        self.sequence_sources
+            .insert(location.clone(), element.clone());
         Ok(())
     }
 
@@ -559,7 +564,10 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         };
         let source_origin = self.source_origin(source);
         let source_occurrence = self
-            .occurrence(source)
+            .sequence_sources
+            .get(source_origin)
+            .and_then(|element| self.occurrence(element))
+            .or_else(|| self.occurrence(source))
             .or_else(|| self.occurrence(source_origin));
         let index = self
             .sequence_origins

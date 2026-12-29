@@ -783,7 +783,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::SequencePushData>,
      a,
-     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b) }
+     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b, &record.meta.location) }
 );
 typed_shim!(
     sequence_finish_shim,

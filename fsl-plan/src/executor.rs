@@ -605,6 +605,7 @@ struct SequenceState {
     results: Vec<Value>,
     origins: Vec<usize>,
     origin_storage: Vec<StorageLease>,
+    element_location: Option<ExpressionLocation>,
     next_index: usize,
     last_index: Option<usize>,
 }
@@ -1537,6 +1538,7 @@ impl Executor<'_, '_> {
             results: Vec::new(),
             origins: Vec::new(),
             origin_storage: Vec::new(),
+            element_location: None,
             next_index: 0,
             last_index: None,
         });
@@ -1589,6 +1591,7 @@ impl Executor<'_, '_> {
         operands: [Repr; 2],
         handle: i64,
         value_word: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
@@ -1620,6 +1623,9 @@ impl Executor<'_, '_> {
             .map_err(|_| continuation_allocation(std::mem::size_of::<StorageLease>()))?;
         self.sequences[index].origins.push(source_index);
         self.sequences[index].origin_storage.push(lease);
+        self.sequences[index]
+            .element_location
+            .get_or_insert_with(|| location.clone());
         Ok(handle)
     }
 
@@ -1634,9 +1640,11 @@ impl Executor<'_, '_> {
             .filter(|index| *index < self.sequences.len())
             .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = self.sequences.swap_remove(index);
-        if let Some(observer) = self.observer.as_deref_mut() {
+        if let (Some(observer), Some(element)) =
+            (self.observer.as_deref_mut(), state.element_location.as_ref())
+        {
             observer
-                .sequence_origins(location, &state.origins, self.exec)
+                .sequence_origins(location, element, &state.origins, self.exec)
                 .map_err(Halt::Stop)?;
         }
         let formed = completed(form(
