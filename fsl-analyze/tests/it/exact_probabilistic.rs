@@ -7450,9 +7450,8 @@ fn the_undefined_path_keeps_swept_steps_under_the_same_owner() {
 }
 
 fn assert_undefined_storage(world: &World, claim: &str) {
-    use fsl_analyze::exact_probabilistic::{build_product_with_key_budget, BudgetedProductError};
+    use fsl_analyze::exact_probabilistic::build_product_with_key_budget;
     use fsl_engine_probabilistic::exact_probabilistic::ItemBounds;
-    use fsl_foundation::stop_record::StopCause;
     let plain = digest_of(world, claim, ModelCheckLimits::default());
     let accepts = |bound| {
         let cancel = Cancel::new();
@@ -7474,21 +7473,7 @@ fn assert_undefined_storage(world: &World, claim: &str) {
                 assert!(item.storage().live() > live);
                 Ok(item.storage().peak_live())
             }
-            Err(BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(
-                record,
-            )))) => {
-                assert_eq!(record.cause, StopCause::StorageLimit);
-                assert_eq!(record.bound, Some(bound));
-                Err(*record)
-            }
-            Err(BudgetedProductError::Key(error)) => {
-                let fsl_eval::simulation::model::ModelKeyError::Stopped(stop) = *error else {
-                    panic!("expected a key storage stop")
-                };
-                assert_eq!(stop.cause, StopCause::StorageLimit);
-                assert_eq!(stop.bound, Some(bound));
-                Err(stop)
-            }
+            Err(error) => Err(builder_storage_stop(error, bound)),
             other => panic!("unexpected budgeted result: {other:?}"),
         };
         assert_eq!(item.storage().live(), live);
@@ -7498,6 +7483,120 @@ fn assert_undefined_storage(world: &World, claim: &str) {
     assert_eq!(accepts(peak), Ok(peak));
     let denied = accepts(peak - 1).expect_err("one byte short");
     assert!(denied.needed.is_some());
+}
+
+fn builder_storage_stop(
+    error: fsl_analyze::exact_probabilistic::BudgetedProductError,
+    bound: u64,
+) -> fsl_foundation::stop_record::StopRecord {
+    use fsl_analyze::exact_probabilistic::BudgetedProductError;
+    let record = match error {
+        BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(record))) => {
+            *record
+        }
+        BudgetedProductError::Key(error) => {
+            let fsl_eval::simulation::model::ModelKeyError::Stopped(stop) = *error else {
+                panic!("expected a key storage stop")
+            };
+            stop
+        }
+        BudgetedProductError::Product(ProductRefusal::Expansion(error)) => {
+            let fsl_eval::simulation::ExpansionFailure::Stopped(stop) = *error else {
+                panic!("expected an expansion storage stop")
+            };
+            stop
+        }
+        other => panic!("expected storage denial, got {other:?}"),
+    };
+    assert_eq!(
+        record.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
+    );
+    assert_eq!(record.bound, Some(bound));
+    record
+}
+
+#[test]
+#[trace("FR-741-AC-15", "FR-196-AC-9")]
+fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
+    use fsl_analyze::exact_probabilistic::{
+        build_product_with_key_budget, build_stationary_layer, product_construction_counts,
+        reset_product_construction_counts, ItemBounds, StationaryBuild,
+    };
+    let mut model = prob_world::link(
+        "probabilistic Survive using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.5 [ always[0,100] holds(not m.delivered) ] }",
+    );
+    model.key = concat!(
+        "immutable_object_identity_00000000000000000000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    );
+    model.body = model
+        .body
+        .replace(
+            "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
+            "self.attempts = pre(self.attempts) and self.delivered = (pre(self.delivered) or lost)",
+        )
+        .replace("false: 4 }", "false: 9 }");
+    let world = World::new(&model);
+    let run = |bound, required| {
+        let cancel = Cancel::new();
+        let mut request = world.request("Survive", ModelCheckLimits::default());
+        request.limits.document.storage_bytes = bound;
+        let bounds = ItemBounds::new(&request.limits, &cancel);
+        let item = bounds.exec();
+        let initial = item.storage().live();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let operations = crate::prob_world::native_operations::NativeProbabilityOperations;
+        reset_product_construction_counts();
+        let result = if required {
+            build_stationary_layer(request, identity, &item, &cancel, operations).map(|built| {
+                match built {
+                    StationaryBuild::Ordered(ProbBuild::Built(product), _) => product.states.len(),
+                    StationaryBuild::Layer { .. } => 0,
+                    _ => panic!("expected a closed source or ordered completion"),
+                }
+            })
+        } else {
+            build_product_with_key_budget(request, identity, &item, &cancel, operations).map(
+                |built| match built {
+                    ProbBuild::Built(product) => product.states.len(),
+                    _ => panic!("expected explicit product"),
+                },
+            )
+        }
+        .map_err(|error| builder_storage_stop(error, bound));
+        assert_eq!(item.storage().live(), initial);
+        (
+            result,
+            item.storage().peak_live(),
+            product_construction_counts(),
+        )
+    };
+    let (full, peak, _) = run(crate::route::STORAGE_BYTES, false);
+    assert_eq!(full, Ok(102));
+    assert_eq!(run(crate::route::STORAGE_BYTES, true).0, Ok(0));
+    let (denial, _, ordinary) = run(peak - 1, false);
+    let denied = denial.expect_err("ordinary first denial");
+    for (cap, expected) in [(peak - 1, Err(denied)), (peak, full)] {
+        let (actual, _, counts) = run(cap, true);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            (
+                counts.stationary_layers,
+                counts.stationary_ordered,
+                counts.builds
+            ),
+            (1, 1, 0)
+        );
+        if cap < peak {
+            assert_eq!(
+                (counts.targets, counts.edges, counts.relations),
+                (ordinary.targets, ordinary.edges, ordinary.relations)
+            );
+        }
+    }
 }
 
 /// FR-196-AC-9: the builder returns a complete product when its live storage

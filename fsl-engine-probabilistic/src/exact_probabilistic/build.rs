@@ -148,7 +148,14 @@ test_support_public!(
 struct KeyPolicy {
     identity: IdentityLimits,
     /// Only the stationary entry requests a single closed source layer.
-    stationary: Option<std::cell::Cell<bool>>,
+    stationary: Option<std::cell::Cell<LayerDisposition>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum LayerDisposition {
+    Unsupported,
+    Closed,
+    ContinueOrdered,
 }
 
 /// Retain the semantic monitor while every key is built under the item's
@@ -179,6 +186,8 @@ pub enum StationaryBuild {
     },
     /// An actual first undefined reading still needs native witness replay.
     Undefined(UndefinedPath, Option<Monitor<PropertyAutomaton>>),
+    /// The original traversal continued because workspace could bind.
+    Ordered(ProbBuild, Option<Monitor<PropertyAutomaton>>),
     /// The relation does not establish a stationary survival process.
     Unsupported,
 }
@@ -197,13 +206,17 @@ pub fn build_stationary_layer<'i, N: ProbabilityOperations>(
 ) -> Result<StationaryBuild, BudgetedProductError> {
     let policy = KeyPolicy {
         identity,
-        stationary: Some(std::cell::Cell::new(false)),
+        stationary: Some(std::cell::Cell::new(LayerDisposition::Unsupported)),
     };
     let (built, monitor) =
         build_configured(request, item, cancel, Some(&policy), None, operations)?;
+    let disposition = policy.stationary.map(std::cell::Cell::into_inner);
+    if disposition == Some(LayerDisposition::ContinueOrdered) {
+        return Ok(StationaryBuild::Ordered(built, monitor));
+    }
     Ok(match built {
         ProbBuild::Undefined(path) => StationaryBuild::Undefined(path, monitor),
-        ProbBuild::Built(product) if policy.stationary.is_some_and(|proved| proved.get()) => {
+        ProbBuild::Built(product) if disposition == Some(LayerDisposition::Closed) => {
             let mut states = product.states.into_iter();
             let Some(root) = states.next() else {
                 return Ok(StationaryBuild::Unsupported);
@@ -964,13 +977,25 @@ impl Builder<'_, '_, '_, '_> {
                 starts.push((at, self.bindings[binding].0.clone(), ProbStateId(id)));
             }
         }
-        if let Some(proved) = self
+        if let Some(disposition) = self
             .key_policy
             .and_then(|policy| policy.stationary.as_ref())
         {
-            let closed = starts.len() == 1 && self.stationary_layer()?;
-            proved.set(closed);
-            return Ok(starts);
+            if starts.len() != 1 {
+                return Ok(starts);
+            }
+            if self.stationary_layer()? {
+                disposition.set(LayerDisposition::Closed);
+            }
+            if disposition.get() != LayerDisposition::ContinueOrdered {
+                return Ok(starts);
+            }
+            #[cfg(feature = "test-support")]
+            super::PRODUCT_CONSTRUCTION.with(|counts| {
+                let mut next = counts.get();
+                next.stationary_ordered += 1;
+                counts.set(next);
+            });
         }
         while let Some(at) = self.queue.pop_front() {
             self.poll()?;
@@ -1002,6 +1027,14 @@ impl Builder<'_, '_, '_, '_> {
         if self.is_decided(0) {
             return Ok(false);
         }
+        // Consume the root exactly as ordinary BFS would. If storage is
+        // uncertain, the untouched tail of this queue resumes in order.
+        if self.queue.pop_front() != Some(0) {
+            return Ok(false);
+        }
+        self.poll()?;
+        let storage = self.item.storage();
+        let before = storage.live();
         self.expand(0)?;
         if self.partial || self.nodes.len() != 3 || self.nodes.edge_count() != 4 {
             return Ok(false);
@@ -1037,9 +1070,44 @@ impl Builder<'_, '_, '_, '_> {
             // The finite request has no contract reads after its endpoint.
             return Ok(true);
         }
+        // A later healthy source repeats this identical workload and the same
+        // four charged labels. Only one healthy key is new, the fault key is
+        // interned and both predicate readings are cached. The first layer
+        // retained both keys. Its owner's high water includes scratch already
+        // released by the evaluator before expand returned.
+        let future = storage
+            .live()
+            .checked_sub(before)
+            .and_then(|delta| delta.checked_mul(horizon - 1));
+        let fits = |extra: u64| {
+            future
+                .and_then(|retained| retained.checked_add(storage.peak_live()))
+                .and_then(|peak| peak.checked_add(extra))
+                .is_some_and(|peak| peak <= storage.bound())
+        };
+        let ordered = || {
+            if let Some(disposition) = &policy.stationary {
+                disposition.set(LayerDisposition::ContinueOrdered);
+            }
+            Ok(false)
+        };
+        // The ordinary sweep retains the visited key and its root copy.
+        let key_len = self.nodes[at].key.model.len();
+        let Some(sweep_bytes) = key_len
+            .checked_mul(2)
+            .and_then(|size| size.checked_add(std::mem::size_of::<Vec<u8>>()))
+            .and_then(|size| size.checked_add(std::mem::size_of::<Swept>()))
+            .and_then(|size| u64::try_from(size).ok())
+        else {
+            return ordered();
+        };
+        if !fits(sweep_bytes) {
+            return ordered();
+        }
         self.poll()?;
         let state = &self.nodes[at].model;
         super::observe_relation_construction();
+        let _sweep = self.item.kernel(storage.reserve(sweep_bytes))?;
         let result = self
             .system
             .weighted_steps_with_budget(state, workload, policy.identity, &mut self.item.ctx_mut())
@@ -1050,9 +1118,15 @@ impl Builder<'_, '_, '_, '_> {
                 let [stutter] = steps.as_slice() else {
                     return Ok(false);
                 };
-                Ok(stutter.identity.is_none()
-                    && self.key_bytes(&stutter.post)? == self.nodes[at].key.model
-                    && stutter.probability == *self.item.one()?)
+                // weighted_steps_with_budget emits identity=None only for
+                // its unit-weight stutter on the same model state.
+                if stutter.identity.is_some() {
+                    return Ok(false);
+                }
+                if !fits(0) {
+                    return ordered();
+                }
+                Ok(true)
             }
             Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                 Err(self.undecided_successor(at, undecided))

@@ -163,6 +163,8 @@ pub struct ProductConstructionCounts {
     pub builds: usize,
     /// Invocations restricted to a stationary source layer.
     pub stationary_layers: usize,
+    /// Storage screens that resumed the same BFS queue, including stopped runs.
+    pub stationary_ordered: usize,
     /// Undefined witnesses retained during that same traversal.
     pub retained_undefined: usize,
     /// Successor relation construction calls.

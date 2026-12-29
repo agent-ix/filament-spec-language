@@ -3465,7 +3465,9 @@ pub(super) fn run_package_exact(
     value: ValueLimits,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
-    run_accounted(route, index, request, cancel, value, None, None, None, phases)
+    run_accounted(
+        route, index, request, cancel, value, None, None, None, phases,
+    )
 }
 
 /// The item root of an exact item: it owns the route's execution context and
@@ -3856,22 +3858,31 @@ fn run_product<'a>(
     });
     let through_answer = super::AnalyzePhase::ExactThroughAnswer.begin(phases);
     let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
-    if route == en5::ExactRoute::StationarySurvival && stationary::can_summarize(&cx) {
-        return stationary::run(
-            &cx,
-            request,
-            candidate_budget.as_mut(),
-            exec,
-            accounting,
-            construction,
-            through_answer,
-        );
-    }
-    let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
-        Ok(built) => built,
-        Err(report) => return *report,
+    let built = if route == en5::ExactRoute::StationarySurvival && stationary::can_summarize(&cx) {
+        match stationary::build(&cx, request, candidate_budget.as_mut(), exec, accounting) {
+            Ok(crate::exact_probabilistic::StationaryBuild::Ordered(built, monitor)) => {
+                (built, monitor)
+            }
+            Ok(layer) => {
+                return stationary::run(&cx, layer, exec, accounting, construction, through_answer)
+            }
+            Err(report) => return *report,
+        }
+    } else {
+        match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
+            Ok(built) => built,
+            Err(report) => return *report,
+        }
     };
-    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting, route) {
+    let built = match resolve_build(
+        &cx,
+        &shape,
+        admitted.stopped,
+        built,
+        exec,
+        accounting,
+        route,
+    ) {
         Ok(built) => built,
         Err(report) => return *report,
     };

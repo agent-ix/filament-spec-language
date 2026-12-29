@@ -843,6 +843,7 @@ fn exact_probability_stationary_uses_one_source_layer() {
         assert_eq!(counts.integer_products, products);
         assert_eq!((source.stationary_layers, source.builds), (1, 0));
         assert_eq!(source.relations, horizon.min(2) as usize);
+        assert_eq!(source.stationary_ordered, 0);
         assert_eq!(
             (
                 source.bounded_passes,

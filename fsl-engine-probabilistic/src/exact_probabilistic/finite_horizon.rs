@@ -2192,6 +2192,67 @@ mod tests {
         }
     }
 
+    #[test]
+    #[trace("FR-203-AC-13", "FR-741-AC-16")]
+    fn nofault_half_term_denies_before_the_reduced_root() {
+        let kit = Kit::new();
+        let power = |n: u64| {
+            let base = kit.rational(9_999_999, 10_000_000);
+            kit.item
+                .q(base
+                    .pow(&Integer::from(n), kit.item.bounds(), kit.item.storage())
+                    .expect("reference power"))
+                .expect("funded value")
+        };
+        let values = [power(999), kit.rational(0, 1)];
+        let root = power(1000);
+        let bits = root.denominator().magnitude_bits();
+        assert_eq!(bits, 23_254);
+        let edge = |to, weight| {
+            kit.edge(
+                0,
+                ProductAction::TerminalStutter,
+                to,
+                kit.rational(weight, 20_000_000),
+                kit.rational(0, 1),
+            )
+        };
+        let row = [
+            edge(0, 9_999_999),
+            edge(1, 1),
+            edge(0, 9_999_999),
+            edge(1, 1),
+        ];
+        let edges = row.iter().collect::<Vec<_>>();
+        let mut reference = None;
+        for work in [RowWork::General, RowWork::BoundedEvent(None)] {
+            let tight = fixture::shared_with(Cancel::new(), 5, bits);
+            let Err(FhError::Stopped(denied)) = weighted_value(&edges, &values, tight, work) else {
+                panic!("the first half-term exceeds the reduced root width");
+            };
+            assert_eq!(denied.0.bound, Some(bits));
+            assert_eq!(
+                denied.0.needed.as_ref().expect("needed width").amount,
+                filament_exact::Needed::Exact(bits + 1)
+            );
+            if let Some(expected) = reference.as_ref() {
+                assert_eq!(&denied.0, expected);
+            } else {
+                reference = Some(denied.0);
+            }
+            assert!(
+                tight.visit().is_err(),
+                "four mass visits plus the first term"
+            );
+            let fit = fixture::shared_with(Cancel::new(), 8, bits + 1);
+            assert_eq!(
+                weighted_value(&edges, &values, fit, work).expect("exact fit"),
+                root
+            );
+            assert!(fit.visit().is_err(), "four mass visits plus all four terms");
+        }
+    }
+
     /// A shared item and the constants every product edge carries.
     struct Kit {
         item: &'static ItemExec<'static>,

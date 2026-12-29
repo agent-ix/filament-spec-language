@@ -228,44 +228,69 @@ fn power(base: &Rational, n: u64, exec: &ItemExec<'_>) -> Result<Q, Fail> {
     exec.ratio(&numerator, &denominator)
 }
 
-pub(super) fn run<'a>(
+pub(super) fn build<'a>(
     cx: &ProductCx<'a>,
     request: ProductRequest<'a>,
     candidate: Option<&mut candidate::CandidateBudget<'_, '_>>,
     exec: &'a ItemExec<'a>,
     accounting: &mut accounting::Capture,
-    construction: Option<super::super::AnalyzePhaseInterval<'_>>,
-    through_answer: Option<super::super::AnalyzePhaseInterval<'_>>,
-) -> EngineReport {
+) -> Step<StationaryBuild> {
     let Some(candidate) = candidate else {
-        return unsupported(cx.claim);
+        return stop(unsupported(cx.claim));
     };
-    let Some(n) = horizon(cx.claim) else {
-        return unsupported(cx.claim);
-    };
-    let failure = |error| document_failure_at_claim(error, cx.subject(), cx.claim, exec);
-    let layer = build_stationary_layer(
+    match build_stationary_layer(
         accounting::product(accounting, request),
         candidate.identity,
         exec,
         cx.cancel,
         candidate::NativeProbabilityOperations,
-    );
+    ) {
+        Ok(ordered @ StationaryBuild::Ordered(..)) => {
+            #[cfg(feature = "test-support")]
+            StationaryCounts::observe(|counts| {
+                counts.ordered += 1;
+                counts.ordered_reason = Some("storage");
+            });
+            Ok(ordered)
+        }
+        Ok(other) => Ok(other),
+        Err(BudgetedProductError::Product(error)) => stop(build_refusal(error, cx.subject(), exec)),
+        Err(BudgetedProductError::Key(error)) => stop(document_failure_at_claim(
+            candidate::key_refusal(&exec.ctx(), *error),
+            cx.subject(),
+            cx.claim,
+            exec,
+        )),
+    }
+}
+
+pub(super) fn run<'a>(
+    cx: &ProductCx<'a>,
+    layer: StationaryBuild,
+    exec: &'a ItemExec<'a>,
+    accounting: &mut accounting::Capture,
+    construction: Option<super::super::AnalyzePhaseInterval<'_>>,
+    through_answer: Option<super::super::AnalyzePhaseInterval<'_>>,
+) -> EngineReport {
+    let Some(n) = horizon(cx.claim) else {
+        return unsupported(cx.claim);
+    };
+    let failure = |error| document_failure_at_claim(error, cx.subject(), cx.claim, exec);
     let base = match layer {
-        Ok(StationaryBuild::Layer {
+        StationaryBuild::Layer {
             fault: Some((id, _)),
             edges,
             ..
-        }) if n > 0 => match transfer(&edges, id, exec) {
+        } if n > 0 => match transfer(&edges, id, exec) {
             Ok(Some(base)) => base,
             Ok(None) => return unsupported(cx.claim),
             Err(error) => return failure(candidate::arithmetic_error(error)),
         },
-        Ok(StationaryBuild::Layer { fault: None, .. }) if n == 0 => match exec.one() {
+        StationaryBuild::Layer { fault: None, .. } if n == 0 => match exec.one() {
             Ok(one) => one,
             Err(error) => return failure(candidate::arithmetic_error(error)),
         },
-        Ok(StationaryBuild::Undefined(path, monitor)) => {
+        StationaryBuild::Undefined(path, monitor) => {
             return undefined::run(
                 cx.simulation.clone(),
                 cx.claim,
@@ -279,13 +304,7 @@ pub(super) fn run<'a>(
                 accounting,
             );
         }
-        Ok(_) => return unsupported(cx.claim),
-        Err(BudgetedProductError::Product(error)) => {
-            return build_refusal(error, cx.subject(), exec)
-        }
-        Err(BudgetedProductError::Key(error)) => {
-            return failure(candidate::key_refusal(&exec.ctx(), *error))
-        }
+        _ => return unsupported(cx.claim),
     };
     drop(construction);
     #[cfg(feature = "test-support")]
