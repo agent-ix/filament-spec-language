@@ -136,8 +136,18 @@ fn orders_package_with_population_bound_and_functions(
             key: key("Level"),
             domain: ScalarValueDomain::Integer {
                 lower: 0,
-                upper: 100,
+                upper: 1_000,
             },
+        }),
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("Pump/level"),
+            owner: key("Pump"),
+            value_type: ValueTypeRef::Package(key("Level")),
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 0,
         }),
         DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Tank/level"),
@@ -199,7 +209,7 @@ fn orders_package_with_population_bound_and_functions(
             presence: Presence::Required,
             subsets: Vec::new(),
             redefines: None,
-            position: 0,
+            position: 1,
         }),
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
@@ -270,6 +280,15 @@ fn orders_package_with_population_bound_and_functions(
 }
 
 fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
+    navigation_observations_with_levels(package, &[0, 1, 2, 3], 0, 10)
+}
+
+fn navigation_observations_with_levels(
+    package: &CheckedPackage,
+    level_values: &[i64],
+    receiver_level: i64,
+    level: i64,
+) -> AdmittedObservations {
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let graph = package.checker_record();
     let clause = graph
@@ -310,8 +329,9 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
                 filament_exact::ValueType::Integer,
                 Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
             ),
-            vec![0_i64, 1, 2, 3]
-                .into_iter()
+            level_values
+                .iter()
+                .copied()
                 .map(|value| Value::Integer(Integer::from(value)))
                 .collect(),
             ctx.bounds(),
@@ -326,8 +346,9 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
                 filament_exact::ValueType::Integer,
                 Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
             ),
-            vec![0_i64, 1, 2, 3]
-                .into_iter()
+            level_values
+                .iter()
+                .copied()
                 .map(|value| Value::Integer(Integer::from(value)))
                 .collect(),
             ctx.bounds(),
@@ -390,14 +411,20 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
         [
             (
                 pump.clone(),
-                vec![("levels", FieldValue::Present(pump_levels))],
+                vec![
+                    (
+                        "level",
+                        FieldValue::Present(Value::Integer(Integer::from(receiver_level))),
+                    ),
+                    ("levels", FieldValue::Present(pump_levels)),
+                ],
             ),
             (
                 tank.clone(),
                 vec![
                     (
                         "level",
-                        FieldValue::Present(Value::Integer(Integer::from(10_i64))),
+                        FieldValue::Present(Value::Integer(Integer::from(level))),
                     ),
                     ("levels", FieldValue::Present(levels)),
                 ],
@@ -1335,6 +1362,202 @@ fn assert_witness_records_match(
         (None, None) => {}
         _ => panic!("comparison operand presence differs"),
     }
+}
+
+#[trace("FR-560-AC-7", "FR-265-AC-1", "FR-265-AC-2", "FR-265-AC-3")]
+#[test]
+fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
+    let cases = [
+        (
+            "AllBelow",
+            "forall(n in filter(m in self.home.levels: m > 0): n < 500)",
+            fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
+        ),
+        (
+            "SomeAtLeast",
+            "exists(n in map(m in self.home.levels: m): n >= 500)",
+            fsl_replay_base::proof_result::SettlementBasis::DecisiveWitness,
+        ),
+    ];
+    for (name, body, decisive_basis) in cases {
+        let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
+        let clause = crate::common::name("TankLevel");
+        let prepared = Jit
+            .prepare(
+                &package,
+                &[EntrySelection::clause(clause.clone())],
+                &PrepareLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the named settlement fixture prepares");
+        assert!(prepared.unsupported().is_empty(), "{name}");
+        for (values, expected_basis, expected_result) in [
+            (&[0, 600][..], decisive_basis, name == "SomeAtLeast"),
+            (
+                &[0, 400][..],
+                fsl_replay_base::proof_result::SettlementBasis::ClosedScope,
+                name == "AllBelow",
+            ),
+        ] {
+            let observations = navigation_observations_with_levels(&package, values, 0, 600);
+            let bounds = crate::common::bounds(crate::common::ROOMY);
+            let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+                package.evaluate_clause(&clause, &observations, ctx)
+            })
+            .expect("the interpreter returns the complete clause report");
+            let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+                prepared.evaluate_clause(
+                    &clause,
+                    &observations,
+                    &fsl_eval::execution::CallLimits {
+                        session: filament_eval::SessionLimits::default(),
+                    },
+                    ctx,
+                    bounds.cancel(),
+                )
+            })
+            .expect("the JIT returns the complete clause report");
+            assert_eq!(actual.completed_boolean(), Some(expected_result), "{name}");
+            assert_eq!(actual.completed_boolean(), expected.completed_boolean());
+            let actual_derived = derive_clause_basis(&package, &clause, &mut actual);
+            let expected_derived = derive_clause_basis(&package, &clause, &mut expected);
+            assert_eq!(actual_derived.0, expected_basis, "{name} fixture basis");
+            assert_eq!(actual_derived.0, expected_derived.0, "{name} basis parity");
+            match (&actual_derived.1, &expected_derived.1) {
+                (Some(actual), Some(expected)) => {
+                    assert_witness_records_match(actual, expected);
+                    assert!(actual.quantifier.is_some(), "{name} quantifier occurrence");
+                    assert_eq!(actual.index, Some(1), "{name} source index");
+                    assert!(actual.deciding_comparison.is_none(), "{name} stop basis");
+                }
+                (None, None) => assert_eq!(
+                    expected_basis,
+                    fsl_replay_base::proof_result::SettlementBasis::ClosedScope
+                ),
+                _ => panic!("{name} witness presence differs"),
+            }
+        }
+    }
+
+    let guarded = orders_package_with_population_bound(
+        "self.level > 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &guarded,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the guarded settlement fixture prepares");
+    assert!(prepared.unsupported().is_empty());
+    for (receiver_level, expected_basis) in [
+        (
+            600,
+            fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
+        ),
+        (
+            0,
+            fsl_replay_base::proof_result::SettlementBasis::ClosedScope,
+        ),
+    ] {
+        let observations =
+            navigation_observations_with_levels(&guarded, &[0, 1], receiver_level, 600);
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            guarded.evaluate_clause(&clause, &observations, ctx)
+        })
+        .expect("the interpreter returns the guarded report");
+        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(
+                &clause,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("the JIT returns the guarded report");
+        let actual_derived = derive_clause_basis(&guarded, &clause, &mut actual);
+        let expected_derived = derive_clause_basis(&guarded, &clause, &mut expected);
+        assert_eq!(actual_derived.0, expected_basis);
+        assert_eq!(actual_derived.0, expected_derived.0);
+        match (&actual_derived.1, &expected_derived.1) {
+            (Some(actual), Some(expected)) => {
+                assert_witness_records_match(actual, expected);
+                assert!(actual.quantifier.is_some());
+                assert_eq!(actual.index, Some(1));
+            }
+            (None, None) => assert_eq!(
+                expected_basis,
+                fsl_replay_base::proof_result::SettlementBasis::ClosedScope
+            ),
+            _ => panic!("guarded witness presence differs"),
+        }
+    }
+
+    let comparison = orders_package_with_population_bound(
+        "self.home.level > 0 implies self.home.level = self.level",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &comparison,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the comparison fixture prepares");
+    let observations = navigation_observations_with_levels(&comparison, &[0, 600], 0, 600);
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        comparison.evaluate_clause(&clause, &observations, ctx)
+    })
+    .expect("the interpreter returns the comparison report");
+    let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &clause,
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT returns the comparison report");
+    let actual_derived = derive_clause_basis(&comparison, &clause, &mut actual);
+    let expected_derived = derive_clause_basis(&comparison, &clause, &mut expected);
+    assert_eq!(
+        actual_derived.0,
+        fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample
+    );
+    assert_eq!(actual_derived.0, expected_derived.0);
+    let (Some(actual), Some(expected)) = (&actual_derived.1, &expected_derived.1) else {
+        panic!("the authored equality derives a comparison witness")
+    };
+    assert_witness_records_match(actual, expected);
+    assert!(actual.quantifier.is_none());
+    assert!(actual.index.is_none());
+    assert!(actual.deciding_comparison.is_some());
+    let operands = actual.operands.as_ref().expect("the equality operands");
+    assert!(crate::common::same_value(
+        &operands[0],
+        &Value::Integer(Integer::from(600_i64))
+    ));
+    assert!(crate::common::same_value(
+        &operands[1],
+        &Value::Integer(Integer::from(0_i64))
+    ));
 }
 
 fn compare_population_clause(body: &str, complete: bool) {
