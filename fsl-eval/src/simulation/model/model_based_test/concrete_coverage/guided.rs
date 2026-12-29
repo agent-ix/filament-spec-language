@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::{catalog::CatalogCode, selection::DefinitionRef};
@@ -17,7 +18,10 @@ use super::super::super::prepared_walk::guided::{
 pub use super::super::super::prepared_walk::guided::{
     GuidedWalkProbeFailure, GuidedWalkProbeLimits,
 };
-use super::super::super::{sample_model, ModelSampleError, ModelTrace, SampledRuns};
+use super::super::super::{
+    draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelSampleError,
+    ModelTrace, ModelTransition, SampledRuns, WalkMemo,
+};
 use super::super::proposals::{
     supports_explicit_snapshots, ProposalCursor, ProposalRun, SeededProposalLimits,
     SeededProposalStats,
@@ -40,7 +44,9 @@ pub struct GuidedSuiteRequest<'a> {
     pub candidate_cases: usize,
     /// Number of positions sharing one frozen committed coverage set.
     pub window_cases: NonZeroUsize,
-    /// The exact closure horizon and complete-suite limits.
+    /// Maximum transitions drawn in each candidate walk.
+    pub walk_horizon: usize,
+    /// Exact coverage-closure horizon and complete-suite limits.
     pub coverage: BoundedCoverageLimits,
     /// Optional scratch-only CPU proposals. The suite's window size applies.
     pub proposals: Option<SeededProposalLimits>,
@@ -70,6 +76,17 @@ pub struct GuidedModelSuite {
     pub stopped: Option<GuidedSuiteStop>,
     /// Scratch diagnostics, separate from admitted coverage.
     pub proposal_stats: SeededProposalStats,
+}
+
+/// Direct timings for candidate selection and selected-path settlement.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GuidedSuiteTimings {
+    /// Native seeded walks and exact score computation over every candidate.
+    pub selection: Duration,
+    /// Native replay of selected paths.
+    pub replay: Duration,
+    /// Native effect evaluation of selected paths.
+    pub effects: Duration,
 }
 
 /// The native suite prefix and its separate comparison disposition.
@@ -125,7 +142,18 @@ pub fn run_guided_model_suite(
     request: GuidedSuiteRequest<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<GuidedModelSuite, BoundedCoverageError> {
-    run_guided(system, request, ctx, &mut ())
+    run_guided(system, request, ctx, &mut (), false).map(|(suite, _)| suite)
+}
+
+/// Run the native guided suite and return direct stage timings for measurement.
+/// Timing excludes exact-denominator closure and does not affect decisions.
+#[implements("FR-1074-AC-4")]
+pub fn run_guided_model_suite_with_timings(
+    system: &ModelSystem<'_>,
+    request: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
+    run_guided(system, request, ctx, &mut (), true)
 }
 
 /// Compare an explicitly supplied prepared-walk backend against the native
@@ -153,7 +181,7 @@ pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
         compared_windows: 0,
         failure: None,
     };
-    let suite = run_guided(system, request, ctx, &mut verification)?;
+    let (suite, _) = run_guided(system, request, ctx, &mut verification, false)?;
     Ok(GuidedWalkProbeReport {
         suite,
         compared_windows: verification.compared_windows,
@@ -162,6 +190,10 @@ pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
 }
 
 trait WindowVerification {
+    fn needs_replayed_trace(&self) -> bool {
+        false
+    }
+
     fn start(
         &mut self,
         _system: &ModelSystem<'_>,
@@ -198,6 +230,10 @@ struct VerifyWalk<'a, B: SampledWalkBackend + ?Sized> {
 }
 
 impl<B: SampledWalkBackend + ?Sized> WindowVerification for VerifyWalk<'_, B> {
+    fn needs_replayed_trace(&self) -> bool {
+        true
+    }
+
     fn start(
         &mut self,
         system: &ModelSystem<'_>,
@@ -268,14 +304,13 @@ fn run_guided(
     request: GuidedSuiteRequest<'_>,
     ctx: &mut EvalContext<'_>,
     verification: &mut impl WindowVerification,
-) -> Result<GuidedModelSuite, BoundedCoverageError> {
+    measure_timings: bool,
+) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
     let count =
         u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
     let window =
         u64::try_from(request.window_cases.get()).map_err(|_| BoundedCoverageError::SuiteLimit)?;
-    let worst_steps = request
-        .candidate_cases
-        .checked_mul(request.coverage.horizon);
+    let worst_steps = request.candidate_cases.checked_mul(request.walk_horizon);
     if request.candidate_cases > request.coverage.max_suite_paths
         || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
     {
@@ -291,6 +326,7 @@ fn run_guided(
         selected: Vec::new(),
         proposal_stats: SeededProposalStats::default(),
     };
+    let mut timings = GuidedSuiteTimings::default();
     let run = request.proposals.map(|limits| {
         ProposalRun::new(SeededProposalLimits {
             window_cases: request.window_cases,
@@ -302,15 +338,16 @@ fn run_guided(
         request.sampler,
         request.seed,
         request.coverage.position_limit,
-        request.coverage.horizon,
+        request.walk_horizon,
         None,
         run.as_ref(),
     );
+    let memo = WalkMemo::new();
     let mut start = 0_u64;
     let runs = SampledRuns {
         seed: request.seed,
         samples: count,
-        max_steps: request.coverage.horizon,
+        max_steps: request.walk_horizon,
     };
     while start < count && suite.stopped.is_none() {
         let end = start.saturating_add(window).min(count);
@@ -323,6 +360,9 @@ fn run_guided(
             count,
             &suite.coverage,
             (&mut proposals, verification),
+            &memo,
+            &mut timings,
+            measure_timings,
             ctx,
         );
         if selected.is_ok() && !verification.accept() {
@@ -343,7 +383,7 @@ fn run_guided(
         start = end;
     }
     suite.proposal_stats = run.as_ref().map(ProposalRun::stats).unwrap_or_default();
-    Ok(suite)
+    Ok((suite, timings))
 }
 
 fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
@@ -353,6 +393,7 @@ fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
         .map_or(Ok(()), |cause| Err(GuidedSuiteStop::Cancelled(cause)))
 }
 
+#[implements("FR-1074-AC-2", "FR-1074-AC-4")]
 fn select_window(
     system: &ModelSystem<'_>,
     request: &GuidedSuiteRequest<'_>,
@@ -360,59 +401,112 @@ fn select_window(
     count: u64,
     snapshot: &BoundedCoverageReport,
     (proposals, verification): (&mut ProposalCursor<'_, '_>, &mut impl WindowVerification),
+    memo: &WalkMemo,
+    timings: &mut GuidedSuiteTimings,
+    measure_timings: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
-    let mut best = None::<ReplayedCandidate>;
+    let mut best_replayed = None::<ReplayedCandidate>;
+    let mut best_raw = None::<(
+        CandidateScore,
+        super::super::super::DrawnModelSample<'_, '_>,
+    )>;
+    // A stop-at-step shares one ordered evaluator counter with both candidate
+    // draws and replay/effects. Settle eagerly in that context so a later draw
+    // cannot consume the dispatch that belongs to an earlier candidate.
+    let require_replay = verification.needs_replayed_trace() || ctx.has_stop_at_step();
     for ordinal in range {
+        let selection_started = measure_timings.then(Instant::now);
         check_cancel(ctx)?;
         let proposal = proposals.next(ordinal, count, ctx);
         check_cancel(ctx)?;
-        let trace = sample_model(
+        let (view, trace) = draw_model_sample_with_memo(
             system,
             request.coverage.position_limit,
             request.sampler,
-            request.seed,
-            ordinal,
-            request.coverage.horizon,
+            (request.seed, ordinal),
+            request.walk_horizon,
+            None,
+            Some(memo),
             ctx,
-        );
-        check_cancel(ctx)?;
-        let trace = trace.map_err(|cause| GuidedSuiteStop::Replay {
+        )
+        .map_err(|cause| GuidedSuiteStop::Replay {
             ordinal,
             cause: Box::new(cause),
         })?;
-        proposals.confirm(proposal, &trace.trace);
-        verification.observe(ordinal, &trace);
-        let candidate = ReplayedCandidate::over(ordinal, trace, snapshot)?;
+        check_cancel(ctx)?;
+        proposals.confirm(proposal, &trace);
+        let score = CandidateScore::over(ordinal, &trace, snapshot)?;
+        if let Some(started) = selection_started {
+            timings.selection += started.elapsed();
+        }
+        if require_replay {
+            let (replayed, finish_timings) =
+                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
+                    .map_err(|cause| GuidedSuiteStop::Replay {
+                        ordinal,
+                        cause: Box::new(cause),
+                    })?;
+            timings.replay += finish_timings.replay;
+            timings.effects += finish_timings.effects;
+            verification.observe(ordinal, &replayed);
+            let candidate = ReplayedCandidate::from_score(score, replayed)?;
+            if candidate.gain() > (0, 0)
+                && best_replayed
+                    .as_ref()
+                    .is_none_or(|prior| candidate.gain() > prior.gain())
+            {
+                best_replayed = Some(candidate);
+            }
+            continue;
+        }
         // The entire window borrows the same committed coverage. Walks enter
         // in ordinal order, so a tie keeps the earlier candidate.
-        if candidate.gain() > (0, 0)
-            && best
+        if score.gain() > (0, 0)
+            && best_raw
                 .as_ref()
-                .is_none_or(|prior| candidate.gain() > prior.gain())
+                .is_none_or(|(prior, _)| score.gain() > prior.gain())
         {
-            best = Some(candidate);
+            best_raw = Some((score, (view, trace)));
         }
     }
     check_cancel(ctx)?;
-    Ok(best)
+    if require_replay {
+        return Ok(best_replayed);
+    }
+    match best_raw {
+        Some((score, (view, trace))) => {
+            let (replayed, finish_timings) =
+                finish_drawn_model_sample_timed(system, view, trace, None, ctx, measure_timings)
+                    .map_err(|cause| GuidedSuiteStop::Replay {
+                        ordinal: score.ordinal,
+                        cause: Box::new(cause),
+                    })?;
+            timings.replay += finish_timings.replay;
+            timings.effects += finish_timings.effects;
+            ReplayedCandidate::from_score(score, replayed).map(Some)
+        }
+        None => Ok(None),
+    }
 }
 
-struct ReplayedCandidate {
+struct CandidateScore {
+    ordinal: u64,
     case: GuidedCoverageCase,
     new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     new_pairs: BTreeSet<ConcreteModelPair>,
 }
 
-impl ReplayedCandidate {
+impl CandidateScore {
+    #[implements("FR-1074-AC-4")]
     fn over(
         ordinal: u64,
-        model: ModelTrace,
+        trace: &crate::simulation::Trace<ModelTransition, ModelFinding>,
         snapshot: &BoundedCoverageReport,
     ) -> Result<Self, GuidedSuiteStop> {
-        let trace = model.trace;
         let stopped = trace
             .provenance
+            .as_ref()
             .filter(|provenance| provenance.trace == ordinal)
             .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?
             .stopped;
@@ -426,16 +520,16 @@ impl ReplayedCandidate {
         let mut steps = Vec::<Arc<ConcreteModelEdge>>::with_capacity(trace.steps.len());
         let mut new_edges = BTreeSet::new();
         let mut new_pairs = BTreeSet::new();
-        for step in trace.steps {
+        for step in &trace.steps {
             let source = steps
                 .last()
                 .map_or(&trace.initial, |edge| &edge.target)
                 .clone();
             let edge = ConcreteModelEdge {
                 source,
-                transition: step.transition,
+                transition: step.transition.clone(),
                 ordinal: step.ordinal,
-                target: step.key,
+                target: step.key.clone(),
             };
             let edge = snapshot
                 .feasible_edges
@@ -459,14 +553,54 @@ impl ReplayedCandidate {
             steps.push(edge.clone());
         }
         Ok(Self {
+            ordinal,
             case: GuidedCoverageCase {
                 ordinal,
-                initial: trace.initial,
+                initial: trace.initial.clone(),
                 steps,
                 stopped,
             },
             new_edges,
             new_pairs,
+        })
+    }
+
+    fn gain(&self) -> (usize, usize) {
+        (self.new_pairs.len(), self.new_edges.len())
+    }
+}
+
+struct ReplayedCandidate {
+    case: GuidedCoverageCase,
+    new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    new_pairs: BTreeSet<ConcreteModelPair>,
+}
+
+impl ReplayedCandidate {
+    #[implements("FR-1074-AC-4")]
+    fn from_score(score: CandidateScore, model: ModelTrace) -> Result<Self, GuidedSuiteStop> {
+        if model.trace.initial != score.case.initial
+            || model.trace.steps.len() != score.case.steps.len()
+            || model
+                .trace
+                .steps
+                .iter()
+                .zip(&score.case.steps)
+                .any(|(actual, expected)| {
+                    actual.transition != expected.transition
+                        || actual.ordinal != expected.ordinal
+                        || actual.key != expected.target
+                })
+            || model.trace.provenance.as_ref().is_none_or(|provenance| {
+                provenance.trace != score.ordinal || provenance.stopped != score.case.stopped
+            })
+        {
+            return Err(GuidedSuiteStop::InconsistentCase(score.ordinal));
+        }
+        Ok(Self {
+            case: score.case,
+            new_edges: score.new_edges,
+            new_pairs: score.new_pairs,
         })
     }
 

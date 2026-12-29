@@ -51,6 +51,7 @@ fn scalar_root(world: &mut World, name: &str, value: i64) -> DocumentRef {
 fn limits() -> BoundedCoverageLimits {
     BoundedCoverageLimits {
         horizon: 2,
+        max_path_steps: 2,
         position_limit: 10_000,
         max_contexts: 64,
         max_transition_visits: 256,
@@ -222,6 +223,7 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
                 seed: 7,
                 candidate_cases: 12,
                 window_cases: window,
+                walk_horizon: 2,
                 coverage: limits(),
                 proposals,
             },
@@ -321,6 +323,7 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
                 seed: 7,
                 candidate_cases: 4,
                 window_cases: NonZeroUsize::new(2).unwrap(),
+                walk_horizon: 2,
                 coverage,
                 proposals: None,
             },
@@ -361,4 +364,112 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
     assert_eq!(partial.coverage.feasible_edges.len(), 1);
     assert!(partial.coverage.observed_edges.is_empty());
     assert!(partial.selected.is_empty());
+}
+
+#[trace("FR-1074-AC-4")]
+#[test]
+fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
+    use std::num::NonZeroUsize;
+
+    let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let mut coverage = limits();
+    coverage.horizon = 7;
+    coverage.max_path_steps = 17;
+    coverage.max_contexts = 4_096;
+    coverage.max_transition_visits = 100_000;
+    coverage.max_suite_paths = 4;
+    coverage.max_suite_steps = 4 * 17;
+    let suite = run_guided_model_suite(
+        &system,
+        GuidedSuiteRequest {
+            sampler: &profile,
+            seed: 23,
+            candidate_cases: 4,
+            window_cases: NonZeroUsize::new(2).unwrap(),
+            walk_horizon: 17,
+            coverage,
+            proposals: None,
+        },
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+
+    assert!(suite.stopped.is_none());
+    assert_eq!(
+        suite.coverage.closure,
+        BoundedCoverageClosure::ClosedWithinBound
+    );
+    assert!(suite
+        .coverage
+        .observed_edges
+        .is_subset(&suite.coverage.feasible_edges));
+    assert!(suite
+        .coverage
+        .observed_pairs
+        .is_subset(&suite.coverage.feasible_pairs));
+    assert!(suite.selected.iter().all(|case| case.steps.len() <= 17));
+
+    use fsl_eval::simulation::SimulationTraceStep;
+
+    let selected = suite
+        .selected
+        .first()
+        .expect("the guided suite selected one closed-denominator path");
+    let replay_steps = selected
+        .steps
+        .iter()
+        .map(|edge| SimulationTraceStep {
+            transition: edge.transition.clone(),
+            ordinal: edge.ordinal,
+            key: edge.target.clone(),
+        })
+        .collect::<Vec<_>>();
+    let replay_paths = [CoverageReplayPath {
+        initial: &selected.initial,
+        steps: &replay_steps,
+    }];
+    let replayed = assess_bounded_model_coverage(
+        &system,
+        &replay_paths,
+        coverage,
+        &mut route::root(&route::bounds()),
+    )
+    .expect("a longer replay path is independent from the closure horizon");
+    assert!(replayed.observed_edges.is_subset(&replayed.feasible_edges));
+}
+
+#[trace("FR-1074-AC-4")]
+#[test]
+fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
+    use std::num::NonZeroUsize;
+
+    let mut fixture = scalar_counter(&["inc"], INC);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let suite = run_guided_model_suite(
+        &system,
+        GuidedSuiteRequest {
+            sampler: &profile,
+            seed: 31,
+            candidate_cases: 1,
+            window_cases: NonZeroUsize::new(1).unwrap(),
+            walk_horizon: 3,
+            coverage: limits(),
+            proposals: None,
+        },
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        suite.stopped,
+        Some(GuidedSuiteStop::InconsistentCase(0))
+    ));
+    assert!(suite.coverage.observed_edges.is_empty());
+    assert!(suite.coverage.observed_pairs.is_empty());
+    assert!(suite.selected.is_empty());
 }

@@ -57,11 +57,12 @@ pub mod example_edit_replay;
 pub mod example_phases;
 pub mod external_examples;
 pub mod format_idempotent;
+pub mod guided_suites;
 // Fuzz-only parity oracle for QSL-1958; never a production execution route.
 #[cfg(any(feature = "test-support", test))]
-pub mod jit_differential;
-#[cfg(any(feature = "test-support", test))]
 pub mod grammar_generator;
+#[cfg(any(feature = "test-support", test))]
+pub mod jit_differential;
 pub mod kernel;
 pub mod mc;
 pub mod model;

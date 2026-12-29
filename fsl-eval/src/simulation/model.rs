@@ -111,12 +111,12 @@ mod model_based_test;
 #[cfg(feature = "test-support")]
 pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
-    assess_bounded_model_coverage, run_guided_model_suite,
+    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
     BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
     ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
-    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
-    GuidedWalkProbeReport,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedSuiteTimings, GuidedWalkProbeFailure,
+    GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
@@ -254,8 +254,9 @@ use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
-    ObserverDecision, SampleObservation, SampleRequest,
+    sample_request, sample_request_from_initial_domain_using, sample_request_observed_using,
+    sample_request_until, sample_request_using, ObservedSample, ObserverDecision,
+    SampleObservation, SampleRequest,
 };
 use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
@@ -7650,6 +7651,36 @@ pub(super) fn sample_model_with_omitted_clause(
         omitted_clause.clone(),
         ctx,
     )?;
+    finish_drawn_model_sample(system, view, trace, omitted_clause, ctx)
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn finish_drawn_model_sample(
+    system: &ModelSystem<'_>,
+    view: ModelRunView<'_, '_>,
+    trace: Trace<ModelTransition, ModelFinding>,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelTrace, ModelSampleError> {
+    finish_drawn_model_sample_timed(system, view, trace, omitted_clause, ctx, false)
+        .map(|(trace, _)| trace)
+}
+
+pub(super) struct ModelSampleTimings {
+    pub(super) replay: std::time::Duration,
+    pub(super) effects: std::time::Duration,
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn finish_drawn_model_sample_timed(
+    system: &ModelSystem<'_>,
+    view: ModelRunView<'_, '_>,
+    trace: Trace<ModelTransition, ModelFinding>,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+    measure_timings: bool,
+) -> Result<(ModelTrace, ModelSampleTimings), ModelSampleError> {
+    let started = measure_timings.then(std::time::Instant::now);
     replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelSampleError::NotSimulated(refusal)
@@ -7662,6 +7693,8 @@ pub(super) fn sample_model_with_omitted_clause(
             ModelSampleError::FindingComparison(error)
         }
     })?;
+    let replay = started.map_or(std::time::Duration::ZERO, |started| started.elapsed());
+    let started = measure_timings.then(std::time::Instant::now);
     let effects = effects_of_with_omitted_clause(
         system,
         &trace,
@@ -7669,6 +7702,7 @@ pub(super) fn sample_model_with_omitted_clause(
         view.initial_override.as_ref(),
         ctx,
     )?;
+    let effect_evaluation = started.map_or(std::time::Duration::ZERO, |started| started.elapsed());
     let boundary_partitions = system
         .boundary_partitions(ctx)
         .map_err(NotSimulated::from)?;
@@ -7681,16 +7715,23 @@ pub(super) fn sample_model_with_omitted_clause(
             .map(|p| (p.sampler.clone(), p.seed, p.trace)),
         max_states: None,
     };
-    Ok(ModelTrace {
-        initial_context,
-        trace,
-        effects,
-        attempted: None,
-        boundary_partitions,
-    })
+    Ok((
+        ModelTrace {
+            initial_context,
+            trace,
+            effects,
+            attempted: None,
+            boundary_partitions,
+        },
+        ModelSampleTimings {
+            replay,
+            effects: effect_evaluation,
+        },
+    ))
 }
 
-type DrawnModelSample<'s, 'a> = (ModelRunView<'s, 'a>, Trace<ModelTransition, ModelFinding>);
+pub(super) type DrawnModelSample<'s, 'a> =
+    (ModelRunView<'s, 'a>, Trace<ModelTransition, ModelFinding>);
 
 #[implements("FR-1074-AC-1", "FR-1074-AC-3")]
 fn draw_model_sample<'s, 'a>(
@@ -7700,6 +7741,29 @@ fn draw_model_sample<'s, 'a>(
     (seed, trace): (u64, u64),
     max_steps: usize,
     omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
+    draw_model_sample_with_memo(
+        system,
+        position_limit,
+        sampler,
+        (seed, trace),
+        max_steps,
+        omitted_clause,
+        None,
+        ctx,
+    )
+}
+
+#[implements("FR-1074-AC-4")]
+pub(super) fn draw_model_sample_with_memo<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    (seed, trace): (u64, u64),
+    max_steps: usize,
+    omitted_clause: Option<NodeKey>,
+    memo: Option<&WalkMemo>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     check_model_bounds(system, position_limit, ctx)?;
@@ -7731,23 +7795,34 @@ fn draw_model_sample<'s, 'a>(
             .ok_or(NotSimulated::EmptyInitial)?,
         );
     }
-    let trace = if system.initial_domain {
-        crate::simulation::sample::sample_request_from_initial_domain(
+    let request = SampleRequest {
+        domains: &roots,
+        types: system.types,
+        position_limit,
+        sampler,
+        seed,
+        trace,
+        max_steps,
+        identity: identity_limits(),
+    };
+    let trace = match (system.initial_domain, memo) {
+        (true, Some(memo)) => sample_request_from_initial_domain_using(
             &view,
-            SampleRequest {
-                domains: &roots,
-                types: system.types,
-                position_limit,
-                sampler,
-                seed,
-                trace,
-                max_steps,
-                identity: identity_limits(),
-            },
+            request,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
             &mut *ctx,
-        )
-    } else {
-        sample_request(
+        ),
+        (true, None) => {
+            crate::simulation::sample::sample_request_from_initial_domain(&view, request, &mut *ctx)
+        }
+        (false, Some(memo)) => sample_request_using(
+            &view,
+            request,
+            |_, _| false,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+            &mut *ctx,
+        ),
+        (false, None) => sample_request(
             &view,
             &roots,
             system.types,
@@ -7758,7 +7833,7 @@ fn draw_model_sample<'s, 'a>(
             max_steps,
             identity_limits(),
             &mut *ctx,
-        )
+        ),
     }?;
     Ok((view, trace))
 }

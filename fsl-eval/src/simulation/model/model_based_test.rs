@@ -27,12 +27,12 @@ mod graph_reads;
 mod plan_clause;
 mod proposals;
 pub use concrete_coverage::{
-    assess_bounded_model_coverage, run_guided_model_suite,
+    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
     BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
     ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
-    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
-    GuidedWalkProbeReport,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedSuiteTimings, GuidedWalkProbeFailure,
+    GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
 pub(super) use proposals::ProposalRun;

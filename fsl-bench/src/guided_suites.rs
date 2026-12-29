@@ -1,0 +1,776 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Frozen mutex(3) fixture and guided-suite measurements for QSL-5090.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::Command;
+use std::time::Instant;
+
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::simulation::model::{
+    run_guided_model_suite_with_timings, BoundedCoverageLimits, GuidedSuiteRequest, ModelSystem,
+};
+use ix_trace_rs::implements;
+use serde_json::{json, Value};
+
+use crate::route;
+use crate::world::{Model, Operation, World, WorldError, AMPLE};
+
+const PARTICIPANTS: usize = 3;
+const WALK_HORIZON: usize = 17;
+const COVERAGE_HORIZON: usize = 7;
+const EXPECTED_COVERAGE_EDGES: usize = 67;
+const EXPECTED_COVERAGE_PAIRS: usize = 216;
+const MODEL_VERSION: &str = "qsl-5090-mutex3-reset-v1";
+
+/// A concrete state in the frozen three-participant mutex model.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct MutexState {
+    /// Current owner, or zero when the lock is free.
+    pub owner: u8,
+    /// Participant phases: zero idle, one waiting, two critical.
+    pub phases: [u8; PARTICIPANTS],
+}
+
+impl MutexState {
+    fn initial() -> Self {
+        Self {
+            owner: 0,
+            phases: [0; PARTICIPANTS],
+        }
+    }
+
+    fn from_quint(state: &Value) -> Option<Self> {
+        Some(Self {
+            owner: quint_integer(state.get("owner")?)?,
+            phases: [
+                quint_integer(state.get("p1")?)?,
+                quint_integer(state.get("p2")?)?,
+                quint_integer(state.get("p3")?)?,
+            ],
+        })
+    }
+}
+
+fn quint_integer(value: &Value) -> Option<u8> {
+    value
+        .get("#bigint")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse().ok())
+        .or_else(|| value.as_u64().and_then(|value| u8::try_from(value).ok()))
+}
+
+/// One named application in the frozen graph.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct MutexEdge {
+    /// Frozen operation identity.
+    pub operation: String,
+    /// Admitted source state.
+    pub source: MutexState,
+    /// Admitted target state.
+    pub target: MutexState,
+}
+
+/// Reachable, operation-labelled graph for mutex(3) with a guarded reset.
+#[derive(Clone, Debug)]
+pub struct MutexGraph {
+    /// States in deterministic breadth-first discovery order.
+    pub states: Vec<MutexState>,
+    /// Enabled operation edges in deterministic source/participant order.
+    pub edges: Vec<MutexEdge>,
+}
+
+/// Build the frozen graph by exhaustively expanding the initial state.
+#[implements("FR-1074-AC-4")]
+pub fn mutex_graph() -> MutexGraph {
+    let initial = MutexState::initial();
+    let mut states = vec![initial];
+    let mut indexes = BTreeMap::from([(initial, 0_usize)]);
+    let mut pending = VecDeque::from([initial]);
+    let mut edges = Vec::new();
+    while let Some(source) = pending.pop_front() {
+        for (operation, target) in mutex_successors(source) {
+            edges.push(MutexEdge {
+                operation,
+                source,
+                target,
+            });
+            if !indexes.contains_key(&target) {
+                let index = states.len();
+                indexes.insert(target, index);
+                states.push(target);
+                pending.push_back(target);
+            }
+        }
+    }
+    MutexGraph { states, edges }
+}
+
+fn mutex_successors(state: MutexState) -> Vec<(String, MutexState)> {
+    let mut successors = Vec::with_capacity(10);
+    for participant in 0..PARTICIPANTS {
+        let number = participant + 1;
+        if state.phases[participant] == 0 {
+            let mut target = state;
+            target.phases[participant] = 1;
+            successors.push((format!("request{number}"), target));
+        }
+        if state.owner == 0 && state.phases[participant] == 1 {
+            let mut target = state;
+            target.owner = u8::try_from(number).expect("three participants fit u8");
+            target.phases[participant] = 2;
+            successors.push((format!("enter{number}"), target));
+        }
+        if state.owner == u8::try_from(number).expect("three participants fit u8")
+            && state.phases[participant] == 2
+        {
+            let mut target = state;
+            target.owner = 0;
+            target.phases[participant] = 0;
+            successors.push((format!("exit{number}"), target));
+        }
+    }
+    if state != MutexState::initial() {
+        successors.push(("reset".to_owned(), MutexState::initial()));
+    }
+    successors
+}
+
+/// Build the equivalent native FSL package and initial snapshot.
+#[implements("FR-1074-AC-4")]
+pub fn mutex_world(parser: &fsl_cst::ParserContext) -> Result<World, WorldError> {
+    mutex_world_variant(parser, false)
+}
+
+/// Build the intentional double-entry mutation by removing only enter2's
+/// owner-free premise while preserving its phase and frame contracts.
+#[implements("FR-1074-AC-4")]
+pub fn broken_mutex_world(parser: &fsl_cst::ParserContext) -> Result<World, WorldError> {
+    mutex_world_variant(parser, true)
+}
+
+fn mutex_world_variant(
+    parser: &fsl_cst::ParserContext,
+    allow_second_owner: bool,
+) -> Result<World, WorldError> {
+    let mut operations = Vec::with_capacity(10);
+    let mut clauses = String::new();
+    for participant in 1..=PARTICIPANTS {
+        let phase = format!("p{participant}");
+        for (name, modifies) in [
+            (format!("request{participant}"), vec![phase.clone()]),
+            (
+                format!("enter{participant}"),
+                vec!["owner".to_owned(), phase.clone()],
+            ),
+            (
+                format!("exit{participant}"),
+                vec!["owner".to_owned(), phase.clone()],
+            ),
+        ] {
+            operations.push(Operation {
+                name: name.clone(),
+                parameters: Vec::new(),
+                modifies: modifies.clone(),
+            });
+            match name.as_str() {
+                "request1" | "request2" | "request3" => {
+                    clauses.push_str(&format!(
+                        "pre {name}Pre using v on M::Mutex::{name} {{ self.{phase} = 0 }}\n\
+                         post {name}Post using v on M::Mutex::{name} {{ self.{phase} = 1 }}\n"
+                    ));
+                }
+                _ if name.starts_with("enter") => {
+                    let owner_premise = if allow_second_owner && name == "enter2" {
+                        ""
+                    } else {
+                        "self.owner = 0 and "
+                    };
+                    clauses.push_str(&format!(
+                        "pre {name}Pre using v on M::Mutex::{name} {{ {owner_premise}self.{phase} = 1 }}\n\
+                         post {name}Post using v on M::Mutex::{name} {{ self.owner = {participant} and self.{phase} = 2 }}\n"
+                    ));
+                }
+                _ => {
+                    clauses.push_str(&format!(
+                        "pre {name}Pre using v on M::Mutex::{name} {{ self.owner = {participant} and self.{phase} = 2 }}\n\
+                         post {name}Post using v on M::Mutex::{name} {{ self.owner = 0 and self.{phase} = 0 }}\n"
+                    ));
+                }
+            }
+        }
+    }
+    operations.push(Operation {
+        name: "reset".to_owned(),
+        parameters: Vec::new(),
+        modifies: vec!["owner", "p1", "p2", "p3"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    });
+    clauses.push_str(
+        "pre ResetPre using v on M::Mutex::reset { self.owner != 0 or self.p1 != 0 or self.p2 != 0 or self.p3 != 0 }\n\
+         post ResetPost using v on M::Mutex::reset { self.owner = 0 and self.p1 = 0 and self.p2 = 0 and self.p3 = 0 }\n",
+    );
+    let package = "bench/qsl-5090";
+    let model = Model {
+        package: package.to_owned(),
+        object: "Mutex".to_owned(),
+        population: "locks".to_owned(),
+        symmetric: false,
+        integers: vec![("Owner".to_owned(), 0, 3), ("Phase".to_owned(), 0, 2)],
+        fields: vec![
+            ("owner".to_owned(), format!("ix://{package}/Owner")),
+            ("p1".to_owned(), format!("ix://{package}/Phase")),
+            ("p2".to_owned(), format!("ix://{package}/Phase")),
+            ("p3".to_owned(), format!("ix://{package}/Phase")),
+        ],
+        operations,
+        profiles: String::new(),
+        body: if allow_second_owner {
+            format!(
+                "{clauses}\ninvariant MutualExclusion using v on M::Mutex at current {{ (self.p1 != 2 or self.p2 != 2) and (self.p1 != 2 or self.p3 != 2) and (self.p2 != 2 or self.p3 != 2) }}\n"
+            )
+        } else {
+            clauses
+        },
+        objects: vec![(
+            "mutex".to_owned(),
+            vec![
+                ("owner".to_owned(), 0),
+                ("p1".to_owned(), 0),
+                ("p2".to_owned(), 0),
+                ("p3".to_owned(), 0),
+            ],
+        )],
+        unrelated: 0,
+    };
+    World::build_with_context(&model, parser)
+}
+
+/// Native guided-suite result, with the serialized selected-path artifact size.
+#[derive(Clone, Debug)]
+pub struct NativeMeasure {
+    /// Candidate count submitted to native selection.
+    pub candidates: usize,
+    /// Cases per immutable score window.
+    pub window: usize,
+    /// Maximum transitions in each independently selected walk.
+    pub walk_horizon: usize,
+    /// Seed used for the candidate sequence.
+    pub seed: u64,
+    /// End-to-end elapsed wall seconds, including selection and output.
+    pub elapsed_seconds: f64,
+    /// Number of distinct replay-authenticated reachable edges observed.
+    pub observed_edges: usize,
+    /// Exact reachable-edge denominator under the declared bound.
+    pub reachable_edges: usize,
+    /// Number of distinct replay-authenticated consecutive pairs observed.
+    pub observed_pairs: usize,
+    /// Number of selected trace rows retained in the emitted artifact.
+    pub retained_paths: usize,
+    /// Total transitions emitted across selected paths.
+    pub emitted_steps: usize,
+    /// Transition count for each retained path, in artifact order.
+    pub path_lengths: String,
+    /// Prefix transitions needed before the selected suite reaches 95% of
+    /// the frozen operation-labelled edge denominator.
+    pub steps_to_95: Option<usize>,
+    /// Serialized JSON bytes emitted for the suite artifact.
+    pub artifact_bytes: usize,
+    /// Persistent, complete emitted suite artifact path.
+    pub artifact_path: String,
+    /// Combined native suite selection, walk, replay and effects time.
+    pub guided_total_seconds: f64,
+    /// Candidate native walk and exact score time from the guided scorer.
+    pub selection_seconds: f64,
+    /// Selected-path native replay time from the guided scorer.
+    pub replay_seconds: f64,
+    /// Selected-path native effect evaluation time from the guided scorer.
+    pub effects_seconds: f64,
+    /// Serialization and durable artifact-write time.
+    pub output_seconds: f64,
+    /// Peak resident set size measured by the current process after the run.
+    pub peak_rss_kib: Option<u64>,
+}
+
+/// One baseline path's prefix, elapsed time and reached-95% disposition.
+#[derive(Clone, Debug)]
+pub struct CompetitorMeasure {
+    /// Steps taken until 95% of the frozen edge set was first observed.
+    pub steps_to_95: Option<usize>,
+    /// Number of independent traces, each started at the frozen initial state.
+    pub path_count: usize,
+    /// Maximum transitions per independently restarted trace.
+    pub walk_horizon: usize,
+    /// Total transitions emitted across every independently restarted trace.
+    pub total_steps: usize,
+    /// Transition count per independently restarted path, in run order.
+    pub path_lengths: String,
+    /// Wall seconds including process startup and result serialization.
+    pub elapsed_seconds: f64,
+    /// Bytes returned by the competitor as its complete observed path artifact.
+    pub artifact_bytes: usize,
+}
+
+/// Run one native guided suite and serialize its admitted paths for accounting.
+#[implements("FR-1074-AC-4")]
+pub fn run_native(
+    system: &ModelSystem<'_>,
+    sampler: &DefinitionRef,
+    seed: u64,
+    candidates: usize,
+    window: usize,
+    artifact_dir: &Path,
+) -> Result<NativeMeasure, String> {
+    let bounds = route::bounds(AMPLE);
+    let mut context = route::root(&bounds);
+    let started = Instant::now();
+    let (suite, timings) = run_guided_model_suite_with_timings(
+        system,
+        GuidedSuiteRequest {
+            sampler,
+            seed,
+            candidate_cases: candidates,
+            window_cases: std::num::NonZeroUsize::new(window)
+                .ok_or_else(|| "guided window must be positive".to_owned())?,
+            walk_horizon: WALK_HORIZON,
+            coverage: BoundedCoverageLimits {
+                horizon: COVERAGE_HORIZON,
+                max_path_steps: WALK_HORIZON,
+                position_limit: 10_000,
+                max_contexts: 4_096,
+                max_transition_visits: 100_000,
+                max_suite_paths: candidates,
+                max_suite_steps: candidates
+                    .checked_mul(WALK_HORIZON)
+                    .ok_or_else(|| "suite step bound overflow".to_owned())?,
+                max_report_bytes: 16 << 20,
+            },
+            proposals: None,
+        },
+        &mut context,
+    )
+    .map_err(|error| format!("guided suite refused: {error:?}"))?;
+    let guided_total_seconds = started.elapsed().as_secs_f64();
+    if suite.stopped.is_some() {
+        return Err(format!(
+            "guided suite stopped: {:?}; closure={:?}; feasible_edges={}; feasible_pairs={}",
+            suite.stopped,
+            suite.coverage.closure,
+            suite.coverage.feasible_edges.len(),
+            suite.coverage.feasible_pairs.len(),
+        ));
+    }
+    if !matches!(
+        suite.coverage.closure,
+        fsl_eval::simulation::model::BoundedCoverageClosure::ClosedWithinBound
+    ) {
+        return Err(format!(
+            "exact denominator did not close: {:?}",
+            suite.coverage.closure
+        ));
+    }
+    if suite.coverage.feasible_edges.len() != EXPECTED_COVERAGE_EDGES
+        || suite.coverage.feasible_pairs.len() != EXPECTED_COVERAGE_PAIRS
+    {
+        return Err(format!(
+            "closed denominator differs from frozen graph: edges={} (expected {}), pairs={} (expected {})",
+            suite.coverage.feasible_edges.len(),
+            EXPECTED_COVERAGE_EDGES,
+            suite.coverage.feasible_pairs.len(),
+            EXPECTED_COVERAGE_PAIRS,
+        ));
+    }
+    if !suite
+        .coverage
+        .observed_edges
+        .is_subset(&suite.coverage.feasible_edges)
+        || !suite
+            .coverage
+            .observed_pairs
+            .is_subset(&suite.coverage.feasible_pairs)
+    {
+        return Err("replayed edges or pairs escaped the closed feasible denominator".to_owned());
+    }
+    let emitted_steps: usize = suite.selected.iter().map(|case| case.steps.len()).sum();
+    let path_lengths = suite
+        .selected
+        .iter()
+        .map(|case| case.steps.len().to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    let threshold = suite
+        .coverage
+        .feasible_edges
+        .len()
+        .saturating_mul(95)
+        .div_ceil(100);
+    let mut seen_edges = BTreeSet::new();
+    let mut prefix_steps = 0;
+    let mut steps_to_95 = None;
+    for case in &suite.selected {
+        let mut source = case.initial.as_bytes().to_vec();
+        for step in &case.steps {
+            prefix_steps += 1;
+            let edge = (
+                source.clone(),
+                step.transition.operation().to_owned(),
+                step.target.as_bytes().to_vec(),
+            );
+            seen_edges.insert(edge);
+            source = step.target.as_bytes().to_vec();
+            if seen_edges.len() >= threshold {
+                steps_to_95 = Some(prefix_steps);
+                break;
+            }
+        }
+        if steps_to_95.is_some() {
+            break;
+        }
+    }
+    let artifact = json!({
+        "model": MODEL_VERSION,
+        "seed": seed,
+        "candidates": candidates,
+        "window": window,
+        "walk_horizon": WALK_HORIZON,
+        "coverage_horizon": COVERAGE_HORIZON,
+        "reachable_edges": suite.coverage.feasible_edges.len(),
+        "replayed_edges": suite.coverage.observed_edges.len(),
+        "replayed_pairs": suite.coverage.observed_pairs.len(),
+        "selected": suite.selected.iter().map(|case| json!({
+            "ordinal": case.ordinal,
+            "initial": hex(case.initial.as_bytes()),
+            "stopped": format!("{:?}", case.stopped),
+            "steps": case.steps.iter().map(|edge| json!({
+                "source": hex(edge.source.as_bytes()),
+                "operation": edge.transition.operation(),
+                "ordinal": edge.ordinal,
+                "target": hex(edge.target.as_bytes()),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    });
+    let output_started = Instant::now();
+    fs::create_dir_all(artifact_dir).map_err(|error| {
+        format!(
+            "create artifact directory {}: {error}",
+            artifact_dir.display()
+        )
+    })?;
+    let artifact =
+        serde_json::to_vec(&artifact).map_err(|error| format!("serialize artifact: {error}"))?;
+    let artifact_path =
+        artifact_dir.join(format!("mutex3-reset-{seed}-{candidates}x{window}.json"));
+    fs::write(&artifact_path, &artifact)
+        .map_err(|error| format!("write suite artifact {}: {error}", artifact_path.display()))?;
+    let artifact_bytes = artifact.len();
+    let output_seconds = output_started.elapsed().as_secs_f64();
+    Ok(NativeMeasure {
+        candidates,
+        window,
+        walk_horizon: WALK_HORIZON,
+        seed,
+        elapsed_seconds: started.elapsed().as_secs_f64(),
+        observed_edges: suite.coverage.observed_edges.len(),
+        reachable_edges: suite.coverage.feasible_edges.len(),
+        observed_pairs: suite.coverage.observed_pairs.len(),
+        retained_paths: suite.selected.len(),
+        emitted_steps,
+        path_lengths,
+        steps_to_95,
+        artifact_bytes,
+        artifact_path: artifact_path.display().to_string(),
+        guided_total_seconds,
+        selection_seconds: timings.selection.as_secs_f64(),
+        replay_seconds: timings.replay.as_secs_f64(),
+        effects_seconds: timings.effects.as_secs_f64(),
+        output_seconds,
+        peak_rss_kib: crate::rss::peak_rss_kib(),
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        result.push(char::from(HEX[usize::from(byte >> 4)]));
+        result.push(char::from(HEX[usize::from(byte & 0xf)]));
+    }
+    result
+}
+
+/// Generate the exact finite GraphWalker model consumed by the CLI.
+#[implements("FR-1074-AC-4")]
+pub fn graphwalker_model(graph: &MutexGraph, walk_horizon: usize) -> Value {
+    let state_ids: BTreeMap<_, _> = graph
+        .states
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, state)| (state, format!("n{index}")))
+        .collect();
+    json!({"models": [{
+        "name": MODEL_VERSION,
+        "generator": format!("random(length({walk_horizon}))"),
+        // Every independently generated competitor trace starts at n0, the
+        // frozen initial mutex state, matching each QSL selected walk restart.
+        "startElementId": "n0",
+        "vertices": graph.states.iter().enumerate().map(|(index, state)| json!({
+            "name": format!("v_o{}_p{}{}{}", state.owner, state.phases[0], state.phases[1], state.phases[2]),
+            "id": format!("n{index}"),
+        })).collect::<Vec<_>>(),
+        "edges": graph.edges.iter().enumerate().map(|(index, edge)| json!({
+            "name": format!("e_{}", edge.operation),
+            "id": format!("e{index}"),
+            "sourceVertexId": state_ids.get(&edge.source),
+            "targetVertexId": state_ids.get(&edge.target),
+        })).collect::<Vec<_>>(),
+    }]})
+}
+
+/// Run one GraphWalker trace per QSL candidate, restarting each trace at the
+/// frozen initial vertex and aggregating concrete edges across traces.
+#[implements("FR-1074-AC-4")]
+pub fn graphwalker_steps_to_95(
+    executable: &Path,
+    model: &Path,
+    graph: &MutexGraph,
+    seed: u64,
+    edge_count: usize,
+    path_count: usize,
+    walk_horizon: usize,
+) -> Result<CompetitorMeasure, String> {
+    let started = Instant::now();
+    let mut visited = BTreeSet::<usize>::new();
+    let threshold = edge_count.saturating_mul(95).div_ceil(100);
+    let mut steps = 0;
+    let mut path_lengths = Vec::with_capacity(path_count);
+    let mut threshold_steps = None;
+    let mut artifact_bytes = 0;
+    for path_index in 0..path_count {
+        let path_seed = restarted_seed(seed, path_index);
+        let output = Command::new(executable)
+            .arg("offline")
+            .arg("-g")
+            .arg(model)
+            .arg("-s")
+            .arg(path_seed.to_string())
+            .output()
+            .map_err(|error| format!("start GraphWalker path {path_index}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "GraphWalker path {path_index} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        artifact_bytes += output.stdout.len();
+        let reader = BufReader::new(output.stdout.as_slice());
+        let mut path_steps = 0;
+        let mut previous_edge: Option<usize> = None;
+        for line in reader.lines() {
+            if path_steps >= walk_horizon {
+                break;
+            }
+            let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
+            let record: Value = serde_json::from_str(&line)
+                .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
+            let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(index_text) = id.strip_prefix('e') else {
+                continue;
+            };
+            let index = index_text.parse::<usize>().map_err(|error| {
+                format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
+            })?;
+            let edge = graph.edges.get(index).ok_or_else(|| {
+                format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
+            })?;
+            let expected_source = if path_steps == 0 {
+                MutexState::initial()
+            } else {
+                let previous_id = previous_edge.ok_or_else(|| {
+                    format!("GraphWalker path {path_index} lost its previous edge")
+                })?;
+                graph
+                    .edges
+                    .get(previous_id)
+                    .ok_or_else(|| {
+                        format!("GraphWalker path {path_index} previous edge disappeared")
+                    })?
+                    .target
+                    .to_owned()
+            };
+            if edge.source != expected_source {
+                return Err(format!(
+                    "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
+                    edge.source
+                ));
+            }
+            previous_edge = Some(index);
+            path_steps += 1;
+            steps += 1;
+            visited.insert(index);
+            if threshold_steps.is_none() && visited.len() >= threshold {
+                threshold_steps = Some(steps);
+            }
+        }
+        if path_steps == 0 {
+            return Err(format!(
+                "GraphWalker path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
+            ));
+        }
+        path_lengths.push(path_steps.to_string());
+    }
+    Ok(CompetitorMeasure {
+        steps_to_95: threshold_steps,
+        path_count,
+        walk_horizon,
+        total_steps: steps,
+        path_lengths: path_lengths.join("|"),
+        elapsed_seconds: started.elapsed().as_secs_f64(),
+        artifact_bytes,
+    })
+}
+
+fn restarted_seed(base: u64, path_index: usize) -> u64 {
+    base.saturating_mul(100).saturating_add(path_index as u64)
+}
+
+/// Run Quint's seeded Rust simulation and count exact state-to-state edges.
+#[implements("FR-1074-AC-4")]
+pub fn quint_steps_to_95(
+    executable: &Path,
+    model: &Path,
+    output_path: &Path,
+    seed: u64,
+    graph: &MutexGraph,
+    path_count: usize,
+    walk_horizon: usize,
+) -> Result<CompetitorMeasure, String> {
+    let started = Instant::now();
+    let edge_indexes: BTreeMap<_, _> = graph
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(index, edge)| {
+            (
+                (edge.source, edge.target, operation_number(&edge.operation)),
+                index,
+            )
+        })
+        .collect();
+    let mut visited = BTreeSet::new();
+    let threshold = graph.edges.len().saturating_mul(95).div_ceil(100);
+    let mut steps = 0;
+    let mut path_lengths = Vec::with_capacity(path_count);
+    let mut threshold_steps = None;
+    let mut artifact_bytes = 0;
+    for path_index in 0..path_count {
+        let path_seed = restarted_seed(seed, path_index);
+        let path_output = output_path.with_file_name(format!(
+            "{}-path-{path_index}.itf.json",
+            output_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("quint")
+        ));
+        let output = Command::new(executable)
+            .arg("run")
+            .arg(model)
+            .arg("--seed")
+            .arg(path_seed.to_string())
+            .arg("--max-samples")
+            .arg("1")
+            .arg("--max-steps")
+            .arg(walk_horizon.to_string())
+            .arg("--out-itf")
+            .arg(&path_output)
+            .arg("--no-invariant")
+            .arg("--verbosity")
+            .arg("0")
+            .env(
+                "QUINT_HOME",
+                std::env::var_os("QUINT_HOME").unwrap_or_else(|| {
+                    std::env::temp_dir()
+                        .join("qsl-5090-quint-home")
+                        .into_os_string()
+                }),
+            )
+            .output()
+            .map_err(|error| format!("start Quint path {path_index}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Quint path {path_index} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let itf_bytes =
+            std::fs::read(&path_output).map_err(|error| format!("read Quint ITF: {error}"))?;
+        artifact_bytes += itf_bytes.len();
+        let itf: Value = serde_json::from_slice(&itf_bytes)
+            .map_err(|error| format!("parse Quint ITF: {error}"))?;
+        let states = itf
+            .get("states")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "Quint ITF has no states array".to_owned())?
+            .iter()
+            .map(|state| {
+                Some((
+                    MutexState::from_quint(state)?,
+                    quint_integer(state.get("last")?)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "Quint ITF has an unsupported state value".to_owned())?;
+        let path_steps = states.len().saturating_sub(1).min(walk_horizon);
+        if path_steps == 0 {
+            return Err(format!(
+                "Quint path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
+            ));
+        }
+        path_lengths.push(path_steps.to_string());
+        for pair in states.windows(2).take(path_steps) {
+            let (source, _) = pair[0];
+            let (target, operation) = pair[1];
+            let Some(index) = edge_indexes.get(&(source, target, operation)) else {
+                return Err(format!(
+                    "Quint transition is outside frozen graph: {pair:?}"
+                ));
+            };
+            visited.insert(*index);
+            steps += 1;
+            if threshold_steps.is_none() && visited.len() >= threshold {
+                threshold_steps = Some(steps);
+            }
+        }
+    }
+    Ok(CompetitorMeasure {
+        steps_to_95: threshold_steps,
+        path_count,
+        walk_horizon,
+        total_steps: steps,
+        path_lengths: path_lengths.join("|"),
+        elapsed_seconds: started.elapsed().as_secs_f64(),
+        artifact_bytes,
+    })
+}
+
+fn operation_number(operation: &str) -> u8 {
+    match operation {
+        "request1" => 1,
+        "enter1" => 2,
+        "exit1" => 3,
+        "request2" => 4,
+        "enter2" => 5,
+        "exit2" => 6,
+        "request3" => 7,
+        "enter3" => 8,
+        "exit3" => 9,
+        "reset" => 10,
+        _ => 0,
+    }
+}
