@@ -514,7 +514,7 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
     assert_eq!(
         solved.values[product.initial[0].2.index()],
         fsl_analyze::exact_probabilistic::ExtRational::Finite(
-            fsl_replay_base::test_support::fixture_boxed_rational(391, 400)
+            item.small(391, 400).expect("fixture probability")
         )
     );
     assert!(produce_witness(

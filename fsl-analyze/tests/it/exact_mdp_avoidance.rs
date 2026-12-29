@@ -2,7 +2,7 @@
 //! Exact qualitative avoidance on unrestricted finite MDP products.
 
 use crate::route::TestRoot;
-use filament_exact::{StorageBox, Value};
+use filament_exact::{Integer, StorageBox, Value};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
     decide_reachability_threshold, ExactProbLimits, ExtRational, ItemExec, LongRunResult, MonitorVerdict,
@@ -11,12 +11,14 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::test_support::{
-    fixture_bounds, fixture_boxed_rational, fixture_identifier, fixture_storage,
+    fixture_bounds, fixture_identifier, fixture_storage,
 };
 use ix_trace_rs::trace;
 
 fn ratio(n: u64, d: u64) -> Q {
-    fixture_boxed_rational(n, d)
+    crate::prob_world::item_exec(&ExactProbLimits::default())
+        .ratio(&Integer::from(n), &Integer::from(d))
+        .expect("fixture probability")
 }
 
 fn rewards(cost: Option<i64>) -> Rewards {

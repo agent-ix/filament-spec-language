@@ -890,7 +890,7 @@ mod charge_tests {
 
     /// `s0 -> {s1, s2}` (both positive), `s1 -> s3`, and `s3 -> s1` with
     /// probability zero.
-    fn chain() -> ProbProduct {
+    fn chain(item: &ItemExec<'_>) -> ProbProduct {
         let state = |model| ProbKey {
             binding: None,
             model: vec![model],
@@ -917,11 +917,8 @@ mod charge_tests {
             action: None,
             draw: None,
             to: ids[to],
-            probability: fsl_replay_base::test_support::fixture_boxed_rational(
-                u64::try_from(probability).expect("fixture probabilities are nonnegative"),
-                1,
-            ),
-            elapsed: fsl_replay_base::test_support::fixture_boxed_rational(0, 1),
+            probability: item.small(probability, 1).expect("fixture probability"),
+            elapsed: item.zero().expect("fixture elapsed time"),
             rewards: StorageBox::admitted(
                 Vec::new(),
                 fsl_replay_base::test_support::fixture_bounds(),
@@ -953,7 +950,7 @@ mod charge_tests {
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let mut budget = CandidateBudget::new(limits, &exec);
-        pass(&chain(), &mut budget, &exec)
+        pass(&chain(&exec), &mut budget, &exec)
     }
 
     /// `reached` from `s0` stopping at the target `s2` takes up the four
@@ -1002,7 +999,7 @@ mod charge_tests {
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let mut budget = CandidateBudget::new(limits, &exec);
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let product = chain();
+        let product = chain(&exec);
         let start = product.ids().next().expect("a start state");
         assert!(matches!(
             reached(&product, start, &[false; 4], &mut budget),

@@ -37,10 +37,8 @@ pub const MAX_STATE_EDGE_VISITS: &str = "exact_prob.max_state_edge_visits";
 /// An exact rational used by the probability product or solver. Native
 /// pairs are inline. Large working values may be shared; explicitly
 /// retained large values carry their owner.
-#[derive(Debug)]
 pub struct Q(RationalStorage);
 
-#[derive(Debug)]
 enum RationalStorage {
     Inline(Rational),
     Working(ValueArc<Rational>),
@@ -130,6 +128,18 @@ impl PartialEq for Q {
 }
 
 impl Eq for Q {}
+
+impl std::hash::Hash for Q {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(self.as_ref(), state);
+    }
+}
+
+impl std::fmt::Debug for Q {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_ref(), formatter)
+    }
+}
 
 /// A retained scheduled identity: shared, leased, cloned without allocating.
 pub type Sid = StorageBox<fsl_eval::simulation::model::ScheduledIdentity>;
@@ -304,6 +314,16 @@ impl<'a> ItemExec<'a> {
         let copy = self.kernel(value.checked_copy(self.bounds, &self.storage))?;
         self.boxed(copy)
             .map(|value| Q(RationalStorage::Retained(value)))
+    }
+
+    /// Transfer a rational into a retained format that uses a shared box.
+    pub(super) fn box_retained_rational(&self, value: &Q) -> Result<StorageBox<Rational>, Fail> {
+        match &value.0 {
+            RationalStorage::Retained(value) => Ok(value.clone()),
+            RationalStorage::Inline(_) | RationalStorage::Working(_) => {
+                self.boxed(self.copy_rational(value)?)
+            }
+        }
     }
 
     /// One exact rational operation under the item's bounds.

@@ -835,18 +835,16 @@ fn on_each_window_document<'a>(
                     window_initial,
                     document,
                 });
-                let post_value = super::arithmetic::owned_copy(exec, &post_value)
-                    .and_then(|value| exec.boxed(value))
-                    .map_err(|fail| {
-                        WindowDocumentFailure::Document(match fail {
-                            crate::exact_probabilistic::Fail::Stopped(stop) => {
-                                fsl_replay::ProbabilityDocumentError::Stopped(stop)
-                            }
-                            crate::exact_probabilistic::Fail::Kernel(_) => {
-                                fsl_replay::ProbabilityDocumentError::Malformed
-                            }
-                        })
-                    })?;
+                let post_value = exec.copy(&post_value).map_err(|fail| {
+                    WindowDocumentFailure::Document(match fail {
+                        crate::exact_probabilistic::Fail::Stopped(stop) => {
+                            fsl_replay::ProbabilityDocumentError::Stopped(stop)
+                        }
+                        crate::exact_probabilistic::Fail::Kernel(_) => {
+                            fsl_replay::ProbabilityDocumentError::Malformed
+                        }
+                    })
+                })?;
                 post_values.push((activation.id, post_value));
             }
             let reset = reset_certificate(
