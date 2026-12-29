@@ -240,12 +240,12 @@ fn orders_package_with_population_bound_and_home_option(
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
             None,
-            end("Pump", "home"),
             if optional_home {
-                optional_end("Tank", "pump")
+                optional_end("Pump", "home")
             } else {
-                end("Tank", "pump")
+                end("Pump", "home")
             },
+            end("Tank", "pump"),
             RelationshipDirection::Undirected,
             false,
         )),
