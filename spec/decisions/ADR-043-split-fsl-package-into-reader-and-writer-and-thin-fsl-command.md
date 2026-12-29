@@ -214,6 +214,97 @@ the other types that do not name the wire; the emission records, refusal
 records, provisions and wire limits are `std`-only, as they are today. The
 reader and writer require `std`.
 
+### Artifact lifetimes across emission, strict read and replay
+
+This design keeps the existing crate ranks and admission stages. It defines
+the contract for the artifact lifetime change. The existing implementation
+continues to be the reference until the parity and measurement controls in
+[NFR-160](../non-functional/NFR-160-measure-artifact-owner-lifetimes.md) pass.
+
+**Writer.** `fsl-package-write` resolves all counts, links, and canonical
+order before publishing the affected sections. After those facts settle, it
+streams rows already in canonical order into the existing canonical writer.
+It buffers only groups whose order still needs to be resolved, retains their
+original duplicate and tie rules, and releases each group and its sort
+scratch after its last use. It keeps the original emission work and output
+checks, first refusal and attempted count. The final byte sequence, source
+maps, sidecars, and evidence stay available through the existing emission
+owner. A refused or stopped emission publishes no partial package.
+
+**Strict read.** `fsl-package-base` holds immutable backing records for bytes,
+validated text spans and source witnesses that the reader can share.
+`fsl-package-read` builds its dense node ranges and text index during the
+existing ordered admission. Each range or span is private to the instance
+that validated it. Check range arithmetic, table bounds and text boundaries
+before lending it. Canonical structural keys and occurrence roles and
+ordinals remain the authorities at the wire and between owners. A dense
+ordinal, a text offset or identical bytes from a second read cannot establish
+ownership. Source witnesses still join to the exact admitted package and
+dependency occurrence they describe, with the original regions and owner.
+Share witness backing only after the existing source identity and provision
+checks establish that both consumers can borrow that backing.
+`filament-exact` links and the facts owned by `fsl-semantics-check` keep
+their identities and semantics.
+
+Strict read still validates every row, including unused rows, and reports
+the original first denial. It retains verified immutable facts and releases
+parse and index-building scratch once validation and publication complete.
+Only consumer object materialization may wait for `evaluation_view`. The
+view stays a separate fallible stage that borrows the existing read owner and
+applies its own checks, ordered diagnostics and limits. Keep a source graph or
+emission witness live for as long as an existing consumer still borrows it.
+Sharing a validated immutable representation can avoid copies and end the
+lifetime of an otherwise unused owner. It cannot sever an outstanding
+source, admission, link, or evidence borrow.
+
+**Replay.** The `fsl-replay-spine` request owner shares its immutable inputs
+within the same request, including original bytes needed to replay or
+authenticate an observation. It releases decoder and handoff scratch at the
+last use. Request decoding and replay execution remain separately measured
+operations. The reader owns reusable clause-root metadata, keyed by the
+exact admitted read owner and complete checked occurrence (structural node
+key, role, and ordinal). A successful entry may retain the resolved root,
+`over` key and ordered capture-parameter identities. Any view or selection
+context used to derive an entry must still match on lookup. Replacing the
+owner expires all its entries, including entries for an identical second
+read. Reject foreign handles through the existing owner check. Entries never
+establish re-admission, trace authentication or a result. The caller still
+checks the step's clocks, capture bindings, sources and trace, including on
+a hit. The independent checker reconstructs its own authority from the
+canonical original evidence, without a producer's offsets, lookup cache,
+truths or decisions.
+
+**Bounds and release.** Retained bytes have one physical owner under the
+existing storage ledgers. Reserve for actual allocations before growth,
+including spare capacity and overlapping old and new buffers. Keep the
+existing caller bounds and storage allowance authoritative. Apply the
+reference route's deterministic admission checks, with their original
+order, attempted counts and loci, even when sharing avoids the allocation
+that formerly accompanied a check. Check the same caller's live allowance
+at each such point, with the same charge and release ordering. These
+logical admission checks need no allocation of discarded scratch. Report
+the contractual accounting fields unchanged and measure actual live bytes,
+allocation requests and RSS separately. If an actual allocation fails after
+admission, return the existing typed allocator stop at that allocation.
+
+A clause-root metadata hit is subject to the same deterministic checks as
+a cold lookup, including the storage checks for resolving the root and its
+ordered capture parameters. The lookup applies those checks under the
+current caller's allowance and polls its cancellation at the original check
+points before returning the metadata. A denied hit leaves the existing
+entry intact. Cache publication happens only after complete validation under
+the current bounds. A refusal or cancellation releases unfinished scratch
+and leaves no new entry visible to a consumer. Drop backing allocations
+and associated leases at the last authorized use. Sharing is confined to
+one owner and request. There is no cross-request interner.
+
+**Transport.** Canonical package and public replay formats are unchanged.
+Measure the private benchmark worker's request file, decode and replay
+separately from shipped bytes. Consider a framed attachment only when
+measured repeated worker JSON expansion warrants it under NFR-160. Such an
+attachment provisions the same immutable bytes to the same request
+admission and checker. It establishes no independent authority.
+
 ### FR-1051 classes
 
 | Crate | Class | Row |
