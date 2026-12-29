@@ -465,27 +465,32 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     assert_eq!(actual.sources().len(), ordinary.sources().len());
 }
 
-#[test]
-#[trace("TC-638", "FR-203-AC-42")]
-fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
-    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+fn profile_exact_request(
+    path: &std::path::Path,
+    row: &str,
+    items: usize,
+) -> fsl_command::command::RunResult {
+    use fsl_analyze::exact_probabilistic::{
+        product_construction_counts, reset_product_construction_counts,
+    };
+    use fsl_command::command::{
+        self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
+    };
 
-    let (_case, path) = finite_probability_case();
-    let ordinary = command::analyze_with_providers_and_limits(
-        &path,
-        RunLimits::default(),
-        &CommandLimits::analyze(),
-        &mut crate::negotiation::Fr290,
-        Vec::new(),
-        &ProviderOptions::default(),
-        &Cancel::new(),
-    )
-    .expect("ordinary exact probability analyze");
-    assert_eq!(results(ordinary.value.as_value()), ["proved"]);
+    reset_product_construction_counts();
+    fsl_replay::ExactRowCounts::take();
     let phases = std::cell::RefCell::new(Vec::new());
-    let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event);
+    let mut routes = Vec::new();
+    let answer = std::cell::Cell::new(None);
+    let started = std::time::Instant::now();
+    let observe = |event: AnalyzePhaseObservation| {
+        if event.phase == AnalyzePhase::ExactEvidence {
+            answer.set(Some(started.elapsed().saturating_sub(event.elapsed)));
+        }
+        phases.borrow_mut().push(event);
+    };
     let observed = command::with_analyze_execution_observing_phases(
-        &path,
+        path,
         RunLimits::default(),
         &CommandLimits::analyze(),
         &mut crate::negotiation::Fr290,
@@ -493,42 +498,59 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
         &ProviderOptions::default(),
         &Cancel::new(),
         &observe,
-        |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
+        |execution| {
+            execution.execute_observing_routes_and_phases(
+                &mut |receipt| {
+                    assert_eq!(
+                        receipt.backend.map(|backend| backend.as_str()),
+                        Some("en-5")
+                    );
+                    routes.push(receipt.stage);
+                },
+                &observe,
+            )
+        },
     )
     .expect("admit exact probability analyze")
     .expect("execute exact probability analyze");
-
-    assert_eq!(
-        ordinary.exit_code, 0,
-        "the exact probability fixture must settle proved"
+    let wall = started.elapsed();
+    let production = product_construction_counts();
+    let checking = fsl_replay::ExactRowCounts::take();
+    eprintln!(
+        "QSL-5088 row={row} last_answer_ns={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
+        answer.get().expect("exact evidence boundary").as_nanos(), wall.as_nanos()
     );
-    assert!(initial_exact_value_is(
-        &observed.value.as_value()["items"][0],
-        "391",
-        "400"
-    ));
-    assert_eq!(observed.value.as_value(), ordinary.value.as_value());
-    assert_eq!(observed.exit_code, ordinary.exit_code);
-    let phases = phases.into_inner();
-    for phase in [
-        AnalyzePhase::ExactProductConstruction,
-        AnalyzePhase::SparseRepeatedMatrix,
-        AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
-    ] {
-        assert!(
-            phases.iter().any(|event| event.phase == phase),
-            "missing elapsed-time event for {phase:?}: {phases:?}"
-        );
+    assert_eq!(
+        routes,
+        [
+            AnalyzeRouteStage::Attempted,
+            AnalyzeRouteStage::Admitted,
+            AnalyzeRouteStage::NativeEntry,
+            AnalyzeRouteStage::NativeReturned { refused: false },
+        ]
+        .repeat(items)
+    );
+    assert_eq!(production.bounded_passes, items);
+    assert_eq!(production.interval_retries, 0);
+    assert!(production.prefix_rows > 0 && production.prefix_edges >= production.prefix_rows);
+    assert_eq!(checking.checks, items);
+    assert_eq!(checking.misses, 0);
+    assert!(checking.checked > 0);
+    assert_eq!(checking.written, checking.checked);
+    if items == 1 {
+        assert_eq!(checking.ordinary, 0);
+        assert!(checking.verified > 0);
+    } else {
+        // The two Deliver extrema have genuine nondeterministic choices.
+        assert!(checking.ordinary > 0);
     }
+    let phases = phases.into_inner();
     assert_eq!(
         phases
             .iter()
             .filter(|event| event.phase == AnalyzePhase::IndependentChecking)
             .count(),
-        1,
-        "the positive certificate reaches one checker boundary: {phases:?}"
+        items,
     );
     for phase in [
         AnalyzePhase::ExactProductConstruction,
@@ -542,20 +564,25 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
             .filter(|event| event.phase == phase)
             .map(|event| event.elapsed)
             .sum::<std::time::Duration>();
+        assert!(
+            !elapsed.is_zero(),
+            "{row} has no elapsed interval for {phase:?}: {phases:?}"
+        );
         eprintln!(
-            "QSL-5088 row=DeliverEven phase={phase:?} elapsed_ns={}",
+            "QSL-5088 row={row} phase={phase:?} elapsed_ns={}",
             elapsed.as_nanos()
         );
     }
+    observed
 }
 
 #[test]
 #[trace("TC-638", "FR-203-AC-42")]
-fn exact_probability_deliver_scheduler_extrema_match_the_field() {
+fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
     use fsl_command::command::{self, CommandLimits};
 
-    let (_case, path) = deliver_scheduler_bounds_case();
-    let outcome = command::analyze_with_providers_and_limits(
+    let (_case, path) = finite_probability_case();
+    let ordinary = command::analyze_with_providers_and_limits(
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
@@ -564,7 +591,27 @@ fn exact_probability_deliver_scheduler_extrema_match_the_field() {
         &ProviderOptions::default(),
         &Cancel::new(),
     )
-    .expect("analyze Deliver scheduler extrema");
+    .expect("ordinary exact probability analyze");
+    assert_eq!(results(ordinary.value.as_value()), ["proved"]);
+    let observed = profile_exact_request(&path, "DeliverEven", 1);
+    assert_eq!(
+        ordinary.exit_code, 0,
+        "the exact probability fixture must settle proved"
+    );
+    assert!(initial_exact_value_is(
+        &observed.value.as_value()["items"][0],
+        "391",
+        "400"
+    ));
+    assert_eq!(observed.value.as_value(), ordinary.value.as_value());
+    assert_eq!(observed.exit_code, ordinary.exit_code);
+}
+
+#[test]
+#[trace("TC-638", "FR-203-AC-42")]
+fn exact_probability_deliver_scheduler_extrema_match_the_field() {
+    let (_case, path) = deliver_scheduler_bounds_case();
+    let outcome = profile_exact_request(&path, "Deliver", 2);
     assert_eq!(results(outcome.value.as_value()), ["proved", "proved"]);
     assert!(initial_exact_value_is(
         &outcome.value.as_value()["items"][0],
@@ -583,91 +630,24 @@ fn exact_probability_deliver_scheduler_extrema_match_the_field() {
 #[trace("TC-638", "FR-203-AC-42")]
 #[ignore = "QSL-5088 large sparse profile is run explicitly, not on the default integration path"]
 fn exact_probability_observer_reports_large_sparse_control() {
-    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
-
     let (_case, path) = large_sparse_probability_case();
-    let phases = std::cell::RefCell::new(Vec::new());
-    let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event);
-    let started = std::time::Instant::now();
-    let observed = command::with_analyze_execution_observing_phases(
-        &path,
-        RunLimits::default(),
-        &CommandLimits::analyze(),
-        &mut crate::negotiation::Fr290,
-        Vec::new(),
-        &ProviderOptions::default(),
-        &Cancel::new(),
-        &observe,
-        |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
-    )
-    .expect("admit the large sparse probability analyze")
-    .expect("execute the large sparse probability analyze");
+    let observed = profile_exact_request(&path, "LargeSparse", 1);
     assert_eq!(results(observed.value.as_value()), ["proved"]);
-    eprintln!(
-        "QSL-5088 row=LargeSparse end_to_end_ns={}",
-        started.elapsed().as_nanos()
-    );
     assert!(initial_exact_value_is(
         &observed.value.as_value()["items"][0],
         "1",
         "1"
     ));
     assert_eq!(observed.exit_code, 0);
-    let phases = phases.into_inner();
-    for phase in [
-        AnalyzePhase::ExactProductConstruction,
-        AnalyzePhase::SparseRepeatedMatrix,
-        AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
-    ] {
-        let elapsed = phases
-            .iter()
-            .filter(|event| event.phase == phase)
-            .map(|event| event.elapsed)
-            .sum::<std::time::Duration>();
-        assert!(
-            !elapsed.is_zero(),
-            "no elapsed interval for {phase:?}: {phases:?}"
-        );
-        eprintln!(
-            "QSL-5088 row=LargeSparse phase={phase:?} elapsed_ns={}",
-            elapsed.as_nanos()
-        );
-    }
 }
 
 #[test]
 #[trace("TC-638", "FR-203-AC-42")]
 #[ignore = "QSL-5088 NoFault size ladder is run explicitly, not on the default integration path"]
 fn exact_probability_observer_profiles_nofault_size_ladder() {
-    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
-
     for attempt_count in [10, 100, 300, 1000] {
         let (_case, path) = no_fault_probability_case(attempt_count);
-        let phases = std::cell::RefCell::new(Vec::new());
-        let observe = |event: AnalyzePhaseObservation| {
-            eprintln!(
-                "QSL-5088 row=NoFault-{attempt_count} phase={:?} elapsed_ns={}",
-                event.phase,
-                event.elapsed.as_nanos()
-            );
-            phases.borrow_mut().push(event);
-        };
-        let started = std::time::Instant::now();
-        let observed = command::with_analyze_execution_observing_phases(
-            &path,
-            RunLimits::default(),
-            &CommandLimits::analyze(),
-            &mut crate::negotiation::Fr290,
-            Vec::new(),
-            &ProviderOptions::default(),
-            &Cancel::new(),
-            &observe,
-            |execution| execution.execute_observing_routes_and_phases(&mut |_| {}, &observe),
-        )
-        .expect("admit NoFault probability analyze")
-        .expect("execute NoFault probability analyze");
+        let observed = profile_exact_request(&path, &format!("NoFault-{attempt_count}"), 1);
         assert_eq!(results(observed.value.as_value()), ["proved"]);
         let expected_numerator = decimal_power(9_999_999, attempt_count);
         let expected_denominator = decimal_power(10_000_000, attempt_count);
@@ -676,32 +656,7 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
             &expected_numerator,
             &expected_denominator
         ));
-        eprintln!(
-            "QSL-5088 row=NoFault-{attempt_count} end_to_end_ns={}",
-            started.elapsed().as_nanos()
-        );
-        let phases = phases.into_inner();
-        for phase in [
-            AnalyzePhase::ExactProductConstruction,
-            AnalyzePhase::SparseRepeatedMatrix,
-            AnalyzePhase::ExactRationalSolve,
-            AnalyzePhase::ExactEvidence,
-            AnalyzePhase::IndependentChecking,
-        ] {
-            let elapsed = phases
-                .iter()
-                .filter(|event| event.phase == phase)
-                .map(|event| event.elapsed)
-                .sum::<std::time::Duration>();
-            assert!(
-                !elapsed.is_zero(),
-                "NoFault-{attempt_count} has no elapsed interval for {phase:?}: {phases:?}"
-            );
-            eprintln!(
-                "QSL-5088 row=NoFault-{attempt_count} phase={phase:?} elapsed_ns={}",
-                elapsed.as_nanos()
-            );
-        }
+        assert_eq!(observed.exit_code, 0);
     }
 }
 

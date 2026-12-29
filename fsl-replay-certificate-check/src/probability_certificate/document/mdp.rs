@@ -116,6 +116,17 @@ pub(in crate::probability_certificate) fn read_probability_proof_document_in_sco
     cancel: &Cancel,
     work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    read_proof_with_rows(bytes, limits, cancel, work, RowHints::None)
+}
+
+#[implements("FR-203-AC-29")]
+fn read_proof_with_rows(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
+    hints: RowHints<'_>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     let cyclic_mdp = matches!(
         profile_dispatch(bytes, limits, cancel)?,
         ProfileDispatch::CyclicMdp | ProfileDispatch::CyclicMdpReward
@@ -128,7 +139,7 @@ pub(in crate::probability_certificate) fn read_probability_proof_document_in_sco
     ProbabilityCheck::within(work, &own_bounds, |meter| {
         let mut fairness = Vec::new();
         let mut positive_infinity_values = Vec::new();
-        let document = read_document_profile(
+        let document = read_document_profile_in_role(
             bytes,
             limits,
             cancel,
@@ -137,6 +148,8 @@ pub(in crate::probability_certificate) fn read_probability_proof_document_in_sco
             Some(&mut fairness),
             &mut 0,
             Some(&mut positive_infinity_values),
+            false,
+            hints,
         )?;
         Ok(ProbabilityProofDocument {
             document,
@@ -188,7 +201,20 @@ fn write_probability_proof_document_in_scope(
         &document.fairness,
         &document.positive_infinity_values,
     )?;
-    read_probability_proof_document_in_scope(&bytes, limits, cancel, work)?;
+    let base = &document.document;
+    let hints = if !document.cyclic_mdp
+        && !document.fair_mdp
+        && !base.cyclic_dtmc
+        && document.fairness.is_empty()
+        && base.timed.is_none()
+        && base.reward.is_none()
+        && base.event.is_none()
+    {
+        RowHints::Writer(&base.values)
+    } else {
+        RowHints::None
+    };
+    read_proof_with_rows(&bytes, limits, cancel, work, hints)?;
     Ok(bytes)
 }
 

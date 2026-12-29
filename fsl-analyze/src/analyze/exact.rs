@@ -6169,14 +6169,19 @@ fn settle_certificate<'exec>(
     drop(evidence);
     let checked = bytes.and_then(|bytes| {
         let checking = super::AnalyzePhase::IndependentChecking.begin(cx.phases);
-        let checked = checker.check_document_as(
-            claims,
-            item,
-            &bytes,
-            fsl_replay::CertificateRole::Claim,
-            accounting::document(accounting, document_limits),
-            cancel,
-        );
+        let limits = accounting::document(accounting, document_limits);
+        let checked = if bounded_formula.is_some() && !shape.bounded_fair {
+            checker.check_exact_claim_with_rows(claims, item, &bytes, &certificate, limits, cancel)
+        } else {
+            checker.check_document_as(
+                claims,
+                item,
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                limits,
+                cancel,
+            )
+        };
         drop(checking);
         checked
     });

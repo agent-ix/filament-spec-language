@@ -258,6 +258,33 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
+    /// Check exact claim bytes against this subject. The typed certificate
+    /// can supply a canonical rational only for an identical parsed wire pair.
+    ///
+    /// # Errors
+    /// The same document refusals as [`Self::check_document_as`].
+    #[implements("FR-201-AC-11")]
+    pub fn check_exact_claim_with_rows(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        certificate: &ExactProbabilityCertificate,
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> Check {
+        super::document::check_with_certificate_rows(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            CertificateRole::Claim,
+            limits,
+            cancel,
+            Some(certificate),
+        )
+    }
+
     /// The `_with_work_scope` form of [`Self::check_document_as`].
     ///
     /// # Errors

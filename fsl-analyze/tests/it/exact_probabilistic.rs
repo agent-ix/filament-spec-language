@@ -5515,7 +5515,7 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
 /// monitor into EN-5's bounded product. A raw model self-cycle at the first
 /// loss therefore has a distinct remaining-horizon key, while the exact
 /// eventual and always values match their independent finite-horizon cases.
-#[trace("TC-631", "FR-196-AC-17", "FR-196-AC-9")]
+#[trace("TC-631", "FR-196-AC-17", "FR-196-AC-9", "FR-201-AC-11")]
 #[test]
 fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
     use base64::Engine as _;
@@ -5692,6 +5692,60 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     let claim = eventual.claim("WithinTwo");
     let identity = claim_identity(claim).expect("claim identity");
+    let typed = fsl_replay::ExactProbabilityCertificate {
+        values: fsl_replay::read_probability_certificate(certificate, limits, &Cancel::new())
+            .expect("admit the original wire values")
+            .values,
+    };
+    let with_rows = |bytes: &[u8], rows: &fsl_replay::ExactProbabilityCertificate| {
+        eventual.checker().check_exact_claim_with_rows(
+            eventual.package.checked().probabilistic_model().claims(),
+            &identity,
+            bytes,
+            rows,
+            limits,
+            &Cancel::new(),
+        )
+    };
+    assert!(matches!(
+        with_rows(certificate, &typed),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+    let mut altered = original.clone();
+    assert!(!altered["objective"]["targets"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    altered["objective"]["targets"] = serde_json::json!([]);
+    assert!(matches!(
+        with_rows(&serde_json::to_vec(&altered).unwrap(), &typed),
+        Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)
+    ));
+    let mut forged = original.clone();
+    let row = forged["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["value"]["numerator"] == "3" && row["value"]["denominator"] == "4")
+        .expect("the initial value is 3/4");
+    row["value"] = serde_json::json!({"numerator":"1","denominator":"1"});
+    let forged = serde_json::to_vec(&forged).unwrap();
+    let matching_forgery = fsl_replay::ExactProbabilityCertificate {
+        values: fsl_replay::read_probability_certificate(&forged, limits, &Cancel::new())
+            .expect("the forged value is canonical")
+            .values,
+    };
+    for rows in [&typed, &matching_forgery] {
+        assert!(matches!(
+            with_rows(&forged, rows),
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: fsl_replay::ProbabilityCertificateRule::InequalityFails,
+                    ..
+                }
+            ))
+        ));
+    }
     let checked = |document: &serde_json::Value| {
         eventual.checker().check_document(
             eventual.package.checked().probabilistic_model().claims(),

@@ -167,6 +167,14 @@ pub struct ProductConstructionCounts {
     pub edges: usize,
     /// FR-202 best-first path-set searches started.
     pub path_searches: usize,
+    /// Acyclic bounded-event passes started.
+    pub bounded_passes: usize,
+    /// Exact action rows and contributions completed by the prefix operation.
+    pub prefix_rows: usize,
+    /// Admitted edges accumulated in those rows.
+    pub prefix_edges: usize,
+    /// Bounded-event passes retried at interval precision.
+    pub interval_retries: usize,
 }
 
 #[cfg(feature = "test-support")]

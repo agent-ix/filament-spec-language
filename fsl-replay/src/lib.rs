@@ -1563,8 +1563,8 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, ProductKeyMembershipProbe,
-    RewardProbabilityPhase,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, ExactRowCounts,
+    ProductKeyMembershipProbe, RewardProbabilityPhase,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};

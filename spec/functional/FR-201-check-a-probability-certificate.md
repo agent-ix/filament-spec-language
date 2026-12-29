@@ -202,6 +202,15 @@ exact value one. It does not inspect operations, draws, transitions or guards.
   supplied `probabilistic.certificate` under that profile and preserve typed
   acceptance or rejection. This selector alone writes no certificate. With both omitted,
   EN-5 writes no certificate and invokes no independent checker.
+- When the opted-in checker receives a typed certificate alongside canonical
+  bytes, it MAY copy a reduced rational under its own storage owner only after
+  admitting the matching key and both identical integer parts from the wire.
+  Missing or mismatched typed rows SHALL use ordinary wire validation. No typed
+  value establishes a judgement. For a bounded exact single-choice row, the
+  checker SHALL verify the offered value against the ordered sum of
+  source-derived probabilities times offered successor values, including
+  looking up zero-weight successors. All target, ranking and threshold checks
+  still apply.
 - For an opted-in writing request, an exact value yields an `Exact`
   certificate; a dyadic interval yields a `Lower` and an `Upper` certificate;
   a long-run result yields a

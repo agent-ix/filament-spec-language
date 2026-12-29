@@ -142,10 +142,10 @@ pub fn decide_bounded_event(
     limits: &ExactProbLimits,
     item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
-    decide_bounded_event_observing_sparse_work(product, bound, limits, item, None)
+    decide_event(product, bound, limits, item, RowWork::General)
 }
 
-/// Decide a bounded event and optionally report time spent in repeated sparse
+/// Decide an untimed bounded event and optionally report time spent in repeated sparse
 /// row-times-vector expectation work. Each reported duration covers one action
 /// row and its exact or interval weighted sum; the observer does not affect the
 /// solver's budgets or control flow.
@@ -156,6 +156,23 @@ pub fn decide_bounded_event_observing_sparse_work(
     limits: &ExactProbLimits,
     item: &ItemExec<'_>,
     observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<FhResult, FhError> {
+    decide_event(
+        product,
+        bound,
+        limits,
+        item,
+        RowWork::BoundedEvent(observe_sparse_work),
+    )
+}
+
+#[implements("FR-197-AC-1", "FR-197-AC-3")]
+fn decide_event(
+    product: &ProbProduct,
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
+    work: RowWork<'_>,
 ) -> Result<FhResult, FhError> {
     let mut terminal = vec![None; product.states.len()];
     for (state, verdict) in &product.decided {
@@ -182,7 +199,7 @@ pub fn decide_bounded_event_observing_sparse_work(
         limits.max_policy_iterations,
         Dense::new(limits),
         item,
-        observe_sparse_work,
+        work,
     )
 }
 
@@ -216,7 +233,7 @@ pub fn decide_terminal_values(
         limits.max_policy_iterations,
         Dense::new(limits),
         item,
-        None,
+        RowWork::General,
     )
 }
 
@@ -261,8 +278,23 @@ pub fn backward_induction(
         u64::MAX,
         Dense::unlimited(),
         item,
-        None,
+        RowWork::General,
     )
+}
+
+#[derive(Clone, Copy)]
+enum RowWork<'a> {
+    General,
+    BoundedEvent(Option<&'a dyn Fn(std::time::Duration)>),
+}
+
+impl<'a> RowWork<'a> {
+    fn observer(self) -> Option<&'a dyn Fn(std::time::Duration)> {
+        match self {
+            Self::General => None,
+            Self::BoundedEvent(observer) => observer,
+        }
+    }
 }
 
 #[allow(
@@ -281,7 +313,7 @@ fn backward_induction_with_policy_limit(
     max_policy_iterations: u64,
     dense: Dense,
     item: &ItemExec<'_>,
-    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
+    work: RowWork<'_>,
 ) -> Result<FhResult, FhError> {
     if terminal.len() != product.states.len()
         || precision_bits == 0
@@ -313,7 +345,7 @@ fn backward_induction_with_policy_limit(
         max_rational_bits,
         (precision_bits, max_precision_bits),
         item,
-        observe_sparse_work,
+        work,
     )?;
     Ok(match result {
         FhResult::Exact { values, policy } => FhResult::Exact {
@@ -1540,7 +1572,7 @@ pub fn decide_measure_exact(
         &order,
         max_rational_bits,
         item,
-        None,
+        RowWork::General,
     )?;
     Ok(FhResult::Exact {
         values: exact.values,
@@ -1557,9 +1589,17 @@ fn induction(
     max_rational_bits: u64,
     (precision_bits, max_precision_bits): (u32, u32),
     item: &ItemExec<'_>,
-    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
+    work: RowWork<'_>,
 ) -> Result<FhResult, FhError> {
     let (order, _lease) = topological_order(product, item)?;
+    #[cfg(feature = "test-support")]
+    if matches!(work, RowWork::BoundedEvent(_)) {
+        super::PRODUCT_CONSTRUCTION.with(|counts| {
+            let mut next = counts.get();
+            next.bounded_passes += 1;
+            counts.set(next);
+        });
+    }
     // An exact value over the rational size bound is not an error here: the
     // pass is redone in outward-rounded dyadic intervals.
     match exact_pass(
@@ -1569,7 +1609,7 @@ fn induction(
         &order,
         max_rational_bits,
         item,
-        observe_sparse_work,
+        work,
     ) {
         Ok(exact) => {
             return Ok(FhResult::Exact {
@@ -1581,6 +1621,14 @@ fn induction(
         Err(error) => return Err(error),
     }
 
+    #[cfg(feature = "test-support")]
+    if matches!(work, RowWork::BoundedEvent(_)) {
+        super::PRODUCT_CONSTRUCTION.with(|counts| {
+            let mut next = counts.get();
+            next.interval_retries += 1;
+            counts.set(next);
+        });
+    }
     let mut bits = precision_bits;
     loop {
         let intervals = interval_pass(
@@ -1590,7 +1638,7 @@ fn induction(
             &order,
             bits,
             item,
-            observe_sparse_work,
+            work.observer(),
         )?;
         let mut ambiguous = false;
         for (_, _, initial) in &product.initial {
@@ -1642,8 +1690,9 @@ fn exact_pass(
     order: &[ProbStateId],
     max_rational_bits: u64,
     item: &ItemExec<'_>,
-    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
+    work: RowWork<'_>,
 ) -> Result<ExactValues, FhError> {
+    let observe_sparse_work = work.observer();
     // The vectors are leased while the pass fills them; each stored value is
     // its own lease, held until its last owner drops.
     let _lease = reserve(
@@ -1670,7 +1719,7 @@ fn exact_pass(
         let mut selected: Option<(usize, Q)> = None;
         for (choice_index, edges) in choices.iter().enumerate() {
             let started = observe_sparse_work.map(|_| std::time::Instant::now());
-            let value = weighted_value(edges, &values, item);
+            let value = weighted_value(edges, &values, item, work);
             if let (Some(observe), Some(started)) = (observe_sparse_work, started) {
                 observe(started.elapsed());
             }
@@ -1955,14 +2004,43 @@ fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
     }
 }
 
-fn weighted_value(edges: &[&ProbEdge], values: &[Q], item: &ItemExec<'_>) -> Result<Q, FhError> {
+#[implements("FR-197-AC-1", "FR-197-AC-3", "FR-203-AC-42")]
+fn weighted_value(
+    edges: &[&ProbEdge],
+    values: &[Q],
+    item: &ItemExec<'_>,
+    work: RowWork<'_>,
+) -> Result<Q, FhError> {
     validate_probability_mass(edges, item)?;
     let mut sum = item.zero()?;
     for edge in edges {
         item.visit()?;
         let value = values.get(edge.to.index()).ok_or(FhError::InvalidState)?;
-        let term = item.mul(&edge.probability, value)?;
-        sum = item.add(&sum, &term)?;
+        sum = match work {
+            RowWork::General => {
+                let term = item.mul(&edge.probability, value)?;
+                item.add(&sum, &term)?
+            }
+            RowWork::BoundedEvent(_) => {
+                let next = item.finish(filament_exact::evaluate_rational_product_prefix(
+                    &sum,
+                    &edge.probability,
+                    value,
+                    item.bounds(),
+                    item.storage(),
+                ))?;
+                item.q(next)?
+            }
+        };
+    }
+    #[cfg(feature = "test-support")]
+    if matches!(work, RowWork::BoundedEvent(_)) {
+        super::PRODUCT_CONSTRUCTION.with(|counts| {
+            let mut next = counts.get();
+            next.prefix_rows += 1;
+            next.prefix_edges += edges.len();
+            counts.set(next);
+        });
     }
     Ok(sum)
 }
@@ -2085,6 +2163,34 @@ mod tests {
     use super::*;
     use filament_exact::Cancel;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-197-AC-1", "FR-203-AC-13")]
+    fn bounded_prefix_matches_ordered_values_and_visit_stops() {
+        let kit = Kit::new();
+        let product = kit.product();
+        let edges = product.edges.iter().collect::<Vec<_>>();
+        let values = [kit.rational(0, 1), kit.rational(1, 2), kit.rational(3, 4)];
+        for (visits, bits, cancelled) in
+            [(4, 64, false), (3, 64, false), (4, 2, false), (4, 64, true)]
+        {
+            let run = |work| {
+                let cancel = Cancel::new();
+                let item = fixture::shared_with(cancel.clone(), visits, bits);
+                if cancelled {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                }
+                weighted_value(&edges, &values, item, work)
+            };
+            let reference = run(RowWork::General);
+            if visits == 4 && bits == 64 && !cancelled {
+                assert_eq!(reference, Ok(kit.rational(2, 3)));
+            } else {
+                assert!(reference.is_err());
+            }
+            assert_eq!(run(RowWork::BoundedEvent(None)), reference);
+        }
+    }
 
     /// A shared item and the constants every product edge carries.
     struct Kit {
@@ -2432,7 +2538,7 @@ mod tests {
             0,
             Dense::unlimited(),
             kit.item,
-            None,
+            RowWork::General,
         );
         assert_eq!(result.err(), Some(FhError::PolicyIterationLimit));
     }
@@ -2572,7 +2678,7 @@ mod tests {
             10_000,
             Dense::unlimited(),
             kit.item,
-            None,
+            RowWork::General,
         );
         match result {
             Ok(FhResult::Exact { values, policy }) => (values, policy),

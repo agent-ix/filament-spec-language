@@ -17,6 +17,46 @@ pub(super) fn rational(value: i64) -> Rational {
 #[cfg(feature = "test-support")]
 thread_local! {
     static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static EXACT_ROWS: std::cell::Cell<ExactRowCounts> = std::cell::Cell::new(ExactRowCounts::default());
+}
+
+/// Test-only work completed in the actual document reader and checker.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExactRowCounts {
+    /// Exact checks receiving typed rows alongside the bytes.
+    pub checks: usize,
+    /// Successfully verified source-backed single-choice equations.
+    pub verified: usize,
+    /// Nonterminal rows checked with ordinary arithmetic.
+    pub ordinary: usize,
+    /// Canonical pairs reused in the writer's self-read.
+    pub written: usize,
+    /// Canonical pairs reused during independent checking.
+    pub checked: usize,
+    /// Supplied rows whose key or rational did not match the wire.
+    pub misses: usize,
+}
+
+#[cfg(feature = "test-support")]
+impl ExactRowCounts {
+    /// Read and clear this thread's counters.
+    pub fn take() -> Self {
+        EXACT_ROWS.take()
+    }
+
+    fn observe(update: impl FnOnce(&mut Self)) {
+        let mut counts = EXACT_ROWS.get();
+        update(&mut counts);
+        EXACT_ROWS.set(counts);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RowHints<'a> {
+    None,
+    Writer(&'a [ExactProbabilityValue]),
+    Checker(&'a [ExactProbabilityValue]),
 }
 
 /// Test-only access to the product-key membership count on the current thread.
@@ -1052,6 +1092,18 @@ fn ratio_checked(
     cancel: &Cancel,
     probability: bool,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    read_ratio(wire, bits, meter, cancel, probability, None)
+}
+
+#[implements("FR-201-AC-11")]
+fn read_ratio(
+    wire: WireRational,
+    bits: u64,
+    meter: &ProbabilityCheck<'_>,
+    cancel: &Cancel,
+    probability: bool,
+    hint: Option<&Rational>,
+) -> Result<Rational, ProbabilityDocumentError> {
     for (index, text) in [&wire.numerator, &wire.denominator].into_iter().enumerate() {
         let text = if index == 0 && !probability {
             text.strip_prefix('-').unwrap_or(text)
@@ -1089,7 +1141,14 @@ fn ratio_checked(
         ));
     }
     poll(cancel)?;
-    let value = meter.ratio(&numerator, &denominator)?;
+    // A typed rational proves only that this exact pair is reduced. The
+    // reader still admits both wire integers and owns the retained copy.
+    let value = match hint {
+        Some(value) if value.numerator() == &numerator && value.denominator() == &denominator => {
+            meter.copy(value)?
+        }
+        _ => meter.ratio(&numerator, &denominator)?,
+    };
     // A reducible fraction is not its canonical spelling.
     if *value.numerator() != numerator
         || *value.denominator() != denominator
@@ -1256,6 +1315,7 @@ fn read_document_profile(
         storage,
         positive_infinity_values,
         false,
+        RowHints::None,
     )
 }
 
@@ -1272,6 +1332,7 @@ fn read_document_profile_in_role(
     storage: &mut u64,
     positive_infinity_values: Option<&mut Vec<ProbabilityProductKey>>,
     general_activation: bool,
+    hints: RowHints<'_>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let allow_fair = fairness.is_some();
     poll(cancel)?;
@@ -1674,7 +1735,7 @@ fn read_document_profile_in_role(
     let mut values = Vec::new();
     let mut infinity_keys = Vec::new();
     let mut value_keys = Vec::new();
-    for row in wire.values {
+    for (index, row) in wire.values.into_iter().enumerate() {
         poll(cancel)?;
         let state = activation::decode_profile_key(
             &row.state,
@@ -1687,10 +1748,26 @@ fn read_document_profile_in_role(
         )?;
         value_keys.push(state.clone());
         match row.value {
-            WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
-                state,
-                value: if signed_unit_profile {
+            WireExpectedValue::Rational(value) => {
+                let value = if signed_unit_profile {
                     signed_unit_ratio(value, limits.scalar_bits, meter, cancel)?
+                } else if !reward_profile && !extended_timed_value_profile {
+                    let hint = match hints {
+                        RowHints::None => None,
+                        RowHints::Writer(rows) | RowHints::Checker(rows) => rows
+                            .get(index)
+                            .filter(|row| row.state == state)
+                            .map(|row| &row.value),
+                    };
+                    let parsed = read_ratio(value, limits.scalar_bits, meter, cancel, true, hint)?;
+                    #[cfg(feature = "test-support")]
+                    ExactRowCounts::observe(|counts| match hints {
+                        RowHints::None => {}
+                        _ if hint != Some(&parsed) => counts.misses += 1,
+                        RowHints::Writer(_) => counts.written += 1,
+                        RowHints::Checker(_) => counts.checked += 1,
+                    });
+                    parsed
                 } else {
                     reward_ratio(
                         value,
@@ -1699,8 +1776,9 @@ fn read_document_profile_in_role(
                         meter,
                         cancel,
                     )?
-                },
-            }),
+                };
+                values.push(ExactProbabilityValue { state, value });
+            }
             WireExpectedValue::PositiveInfinity(marker)
                 if !general_activation
                     && marker.positive_infinity
@@ -2242,6 +2320,21 @@ pub(crate) fn check_probability_certificate_document_as(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_with_certificate_rows(system, claims, item, bytes, role, limits, cancel, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-11")]
+pub(super) fn check_with_certificate_rows(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    role: CertificateRole,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    certificate: Option<&ExactProbabilityCertificate>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_document_with_control(
         system,
         claims,
@@ -2253,6 +2346,9 @@ pub(crate) fn check_probability_certificate_document_as(
         &super::reward::RewardControl::new(cancel),
         &fairness::Control::new(cancel),
         None,
+        certificate.map_or(RowHints::None, |certificate| {
+            RowHints::Checker(&certificate.values)
+        }),
     )
 }
 
@@ -2280,6 +2376,7 @@ pub(crate) fn check_probability_certificate_document_as_with_work_scope(
         &super::reward::RewardControl::new(cancel),
         &fairness::Control::new(cancel),
         Some(work),
+        RowHints::None,
     )
 }
 
@@ -2347,6 +2444,7 @@ pub(crate) fn check_cyclic_reward_probability_certificate_observing(
         &control,
         &fairness::Control::new(cancel),
         None,
+        RowHints::None,
     )
 }
 
@@ -2374,6 +2472,7 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
         &super::reward::RewardControl::new(cancel),
         &control,
         None,
+        RowHints::None,
     )
 }
 
@@ -2391,6 +2490,7 @@ fn check_document_with_control(
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
     work: Option<&ProbabilityCheck<'_>>,
+    hints: RowHints<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
@@ -2419,6 +2519,7 @@ fn check_document_with_control(
             control,
             fair_control,
             work,
+            hints,
         )?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
             if offer.side.is_some() {
@@ -2502,6 +2603,7 @@ fn check_document_bytes(
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
     work: Option<&ProbabilityCheck<'_>>,
+    hints: RowHints<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
     let dispatch = profile_dispatch(bytes, limits, cancel)?;
@@ -2619,7 +2721,11 @@ fn check_document_bytes(
         let mut fairness_records = Vec::new();
         let mut positive_infinity_values = Vec::new();
         let mut storage = 0;
-        let document = match read_document_profile(
+        #[cfg(feature = "test-support")]
+        if matches!(hints, RowHints::Checker(_)) {
+            ExactRowCounts::observe(|counts| counts.checks += 1);
+        }
+        let document = match read_document_profile_in_role(
             bytes,
             limits,
             cancel,
@@ -2628,6 +2734,8 @@ fn check_document_bytes(
             Some(&mut fairness_records),
             &mut storage,
             Some(&mut positive_infinity_values),
+            false,
+            hints,
         ) {
             Ok(document) => document,
             Err(error) => return document_admission_error(error),
@@ -2795,25 +2903,27 @@ fn check_document_bytes(
         let certificate = ExactProbabilityCertificate {
             values: document.values,
         };
-        let (values, named, partial) = match certificate_values(
+        let (values, subset) = match certificate_values(
             &graph,
             &certificate,
             cancel,
             bound_side == Some(SubsystemBoundKind::Lower),
             meter,
         )? {
-            CertificateValues::Complete(values) => {
-                let named = values.keys().cloned().collect::<BTreeSet<_>>();
-                (values, named, false)
-            }
-            CertificateValues::Partial { values, named } => (values, named, true),
+            CertificateValues::Complete(values) => (values, None),
+            CertificateValues::Partial { values, named } => (values, Some(named)),
             CertificateValues::Rejected(rejection) => {
                 return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
             }
         };
         // FR-1042 "Document": over the explored part, or a subset of the whole
         // graph, a ranking has rows for named states only.
-        if (explored || partial) && ranks.keys().any(|key| !named.contains(key)) {
+        let partial = subset.is_some();
+        let named = |key: &ProbabilityProductKey| match &subset {
+            Some(keys) => keys.contains(key),
+            None => values.contains_key(key),
+        };
+        if (explored || partial) && ranks.keys().any(|key| !named(key)) {
             return Ok(malformed_ranking());
         }
         let reward_upper = reward.is_some() && bound_side == Some(SubsystemBoundKind::Upper);
@@ -2823,7 +2933,7 @@ fn check_document_bytes(
         for (key, state) in graph
             .states
             .iter()
-            .filter(|(key, _)| ranked && named.contains(*key))
+            .filter(|(key, _)| ranked && (!partial || named(key)))
         {
             if !ranks.contains_key(key) {
                 return Ok(
@@ -2853,10 +2963,7 @@ fn check_document_bytes(
         if let Some(expected) =
             bounded_ranks.filter(|_| ranked && !progress_ranked && !partial_unbounded)
         {
-            for (key, actual) in expected
-                .iter()
-                .filter(|(key, _)| !partial || named.contains(*key))
-            {
+            for (key, actual) in expected.iter().filter(|(key, _)| !partial || named(key)) {
                 poll(cancel)?;
                 if ranks.get(key) != Some(actual) {
                     return Ok(rejected(
@@ -2881,7 +2988,7 @@ fn check_document_bytes(
         for (key, state) in graph
             .states
             .iter()
-            .filter(|(key, _)| progress_checked && (!partial || named.contains(*key)))
+            .filter(|(key, _)| progress_checked && (!partial || named(key)))
         {
             poll(cancel)?;
             if partial && values.get(key).is_some_and(|value| value.is_zero()) {
@@ -2894,7 +3001,7 @@ fn check_document_bytes(
                     state,
                     *rank,
                     &ranks,
-                    partial.then_some(&named),
+                    subset.as_ref(),
                     None,
                     meter,
                     cancel,
@@ -2929,12 +3036,16 @@ fn check_document_bytes(
             }
         }
         let mut check = check_document_equalities(EqualityCheck {
+            verify_supplied_rows: matches!(hints, RowHints::Checker(_))
+                && dispatch == ProfileDispatch::Exact
+                && !document.cyclic_dtmc
+                && bound_side.is_none(),
             graph: &graph,
             values: &values,
             objective,
             bound: &bound,
             relation,
-            named: &named,
+            named: subset.as_ref(),
             reward: reward.as_ref(),
             limits,
             cancel,
@@ -3347,12 +3458,13 @@ fn check_dtmc_expected_reward_exact(
 }
 
 struct EqualityCheck<'a, 'control, 'c> {
+    verify_supplied_rows: bool,
     graph: &'a CheckerGraph,
     values: &'a BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
     bound: &'a Bound,
     relation: ValueRelation,
-    named: &'a BTreeSet<ProbabilityProductKey>,
+    named: Option<&'a BTreeSet<ProbabilityProductKey>>,
     reward: Option<&'a super::reward::RewardGraph>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
@@ -3421,6 +3533,7 @@ fn check_document_equalities(
     input: EqualityCheck<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let EqualityCheck {
+        verify_supplied_rows,
         graph,
         values,
         objective,
@@ -3435,13 +3548,14 @@ fn check_document_equalities(
     } = input;
     for (key, state) in &graph.states {
         super::reward::visit(cancel, meter)?;
-        if !named.contains(key) {
+        if named.is_some_and(|keys| !keys.contains(key)) {
             continue;
         }
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         // Exact admits each product and prefix under the check's scalar cap.
         // Keep the separate document checks when its cap is stricter.
-        if state.terminal.is_none()
+        if verify_supplied_rows
+            && state.terminal.is_none()
             && reward.is_none()
             && relation == ValueRelation::Exact
             && meter.bounds().limits().integer_bits <= limits.scalar_bits
@@ -3453,6 +3567,8 @@ fn check_document_equalities(
                         key.clone(),
                     ));
                 }
+                #[cfg(feature = "test-support")]
+                ExactRowCounts::observe(|counts| counts.verified += 1);
                 continue;
             }
         }
@@ -3460,6 +3576,8 @@ fn check_document_equalities(
             Some(true) => meter.integer(i64::from(reward.is_none()))?,
             Some(false) => meter.integer(0)?,
             None => {
+                #[cfg(feature = "test-support")]
+                ExactRowCounts::observe(|counts| counts.ordinary += 1);
                 if state.choices.is_empty()
                     || objective == ProbabilityObjective::Workload && state.choices.len() != 1
                 {
@@ -4049,6 +4167,46 @@ mod tests {
 
     #[trace("FR-201-AC-9")]
     #[test]
+    fn exact_probability_typed_rows_never_replace_wire_validation() {
+        let cancel = Cancel::new();
+        let limits = limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let typed = document();
+        let read = |wire: &[u8], hints| {
+            let meter = ProbabilityCheck::start(&bounds);
+            read_document_profile_in_role(
+                wire, limits, &cancel, &meter, false, None, &mut 0, None, false, hints,
+            )
+        };
+        let altered = mutate(|v| {
+            v["values"][0]["value"] = json!({"numerator":"1","denominator":"2"});
+        });
+        let reducible = mutate(|v| {
+            v["values"][0]["value"] = json!({"numerator":"2","denominator":"2"});
+        });
+        let mut wrong_key = document();
+        wrong_key.values[0].state = fixture_key(1);
+        for hints in [
+            RowHints::None,
+            RowHints::Checker(&[]),
+            RowHints::Checker(&wrong_key.values),
+            RowHints::Checker(&typed.values),
+            RowHints::Writer(&typed.values),
+        ] {
+            assert_eq!(read(&bytes(), hints).unwrap(), typed);
+            assert_eq!(
+                read(&altered, hints).unwrap().values[0].value,
+                fixture_rational(1, 2)
+            );
+            assert!(matches!(
+                read(&reducible, hints),
+                Err(ProbabilityDocumentError::Malformed)
+            ));
+        }
+    }
+
+    #[trace("FR-201-AC-9")]
+    #[test]
     fn exact_probability_certificate_round_trips() {
         let mut original = document();
         original.identity = ObligationIdentity::new(
@@ -4489,6 +4647,111 @@ mod tests {
 
     #[trace("FR-201-AC-11")]
     #[test]
+    fn single_choice_exact_row_preserves_stops_and_measures_live_storage() {
+        let root = fixture_key(0);
+        let target = fixture_key(1);
+        let wide = Rational::from_parts(
+            &Integer::one(),
+            &fsl_replay_base::test_support::fixture_integer(
+                "1606938044258990275541962092341162602522202993782792835301376",
+            ),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
+        let values = BTreeMap::from([(target.clone(), wide)]);
+        let value = &values[&target];
+        let choice = vec![ProbabilityEdge {
+            target,
+            probability: rational(1),
+        }];
+        let graph = CheckerGraph {
+            initial_states: vec![root.clone()],
+            initial: root.clone(),
+            actions_by_state: None,
+            states: BTreeMap::new(),
+            scheduler_actions: Default::default(),
+        };
+        let run = |verify: bool, storage_bytes, visits, cancelled| {
+            let cancel = Cancel::new();
+            let limits = ProbabilityDocumentLimits {
+                scalar_bits: 256,
+                storage_bytes,
+                state_edge_visits: visits,
+                ..limits()
+            };
+            let bounds = ProbabilityBounds::new(&limits, &cancel);
+            let meter = ProbabilityCheck::start(&bounds);
+            let control = super::super::reward::RewardControl::new(&cancel);
+            if cancelled {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+            let result = if verify {
+                EqualityCheck {
+                    verify_supplied_rows: true,
+                    graph: &graph,
+                    values: &values,
+                    objective: ProbabilityObjective::Workload,
+                    bound: &Bound::AtLeast(rational(0)),
+                    relation: ValueRelation::Exact,
+                    named: None,
+                    reward: None,
+                    limits,
+                    cancel: &cancel,
+                    meter: &meter,
+                    control: &control,
+                }
+                .exact_action_holds(&choice, value)
+            } else {
+                meter.visit_edges(choice.len()).and_then(|()| {
+                    action_sum(
+                        &root, 0, &choice, &values, None, limits, &cancel, &meter, &control,
+                    )
+                    .map(|sum| &sum == value)
+                })
+            };
+            assert_eq!(meter.storage().live(), 0);
+            result
+        };
+        for (visits, cancelled) in [(0, false), (1, true)] {
+            let stop = |verify| match run(verify, 4096, visits, cancelled) {
+                Err(ProbabilityDocumentError::Stopped(stop)) => stop,
+                other => panic!("expected the first route stop, got {other:?}"),
+            };
+            assert_eq!(stop(true), stop(false));
+        }
+        for verify in [false, true] {
+            // Advance to each denied live total. The final successful cap
+            // is the peak, since every preceding smaller cap refused.
+            let mut cap = 0;
+            loop {
+                match run(verify, cap, 1, false) {
+                    Ok(true) => break,
+                    Err(ProbabilityDocumentError::Stopped(stop)) => {
+                        assert_eq!(stop.setting, Some("exact_prob.storage_bytes"));
+                        assert_eq!(stop.bound, Some(cap));
+                        let Some(filament_exact::Needed::Exact(next)) =
+                            stop.needed.map(|n| n.amount)
+                        else {
+                            panic!("missing live total: {stop:?}")
+                        };
+                        assert!(next > cap && next <= 4096);
+                        cap = next;
+                    }
+                    other => panic!("unexpected equality outcome: {other:?}"),
+                }
+            }
+            assert!(cap > 0);
+            assert!(matches!(run(verify, cap - 1, 1, false),
+                Err(ProbabilityDocumentError::Stopped(stop))
+                if stop.setting == Some("exact_prob.storage_bytes") && stop.bound == Some(cap - 1)
+                    && stop.needed.map(|n| n.amount) == Some(filament_exact::Needed::Exact(cap))));
+            eprintln!("QSL-5088 verify={verify} peak_live_bytes={cap} final_live_bytes=0");
+        }
+    }
+
+    #[trace("FR-201-AC-11")]
+    #[test]
     fn single_choice_exact_row_checks_supplied_equality_and_zero_edge_target() {
         let root = fixture_key(0);
         let target = fixture_key(1);
@@ -4532,12 +4795,13 @@ mod tests {
                      values: &BTreeMap<ProbabilityProductKey, Rational>,
                      named: &BTreeSet<ProbabilityProductKey>| {
             check_document_equalities(EqualityCheck {
+                verify_supplied_rows: true,
                 graph,
                 values,
                 objective: ProbabilityObjective::Workload,
                 bound: &Bound::AtLeast(fraction(1, 2)),
                 relation: ValueRelation::Exact,
-                named,
+                named: Some(named),
                 reward: None,
                 limits,
                 cancel: &cancel,
@@ -4620,12 +4884,13 @@ mod tests {
             let control = super::super::reward::RewardControl::new(&cancel);
             let bound = Bound::AtLeast(rational(1));
             check_document_equalities(EqualityCheck {
+                verify_supplied_rows: true,
                 graph,
                 values,
                 objective: ProbabilityObjective::Minimum,
                 bound: &bound,
                 relation: ValueRelation::Exact,
-                named,
+                named: Some(named),
                 reward: None,
                 limits,
                 cancel: &cancel,
