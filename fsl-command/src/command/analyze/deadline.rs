@@ -89,8 +89,54 @@ pub(in crate::command) const DEFAULT_DEADLINE_MS: u64 =
     };
 
 enum TimerMessage {
+    Arm(TimerWindow),
     Shorten(Duration),
+    ReuseForStream,
     Finished,
+    Shutdown,
+}
+
+struct TimerWindow {
+    clock: MonotonicClock,
+    limit: Duration,
+    state: Arc<AtomicU8>,
+}
+
+fn run_timer(messages: std::sync::mpsc::Receiver<TimerMessage>, cancel: Cancel) {
+    let mut armed: Option<TimerWindow> = None;
+    let mut reusable = false;
+    loop {
+        let message = match &armed {
+            Some(window) => {
+                let wait = window.limit.saturating_sub(window.clock.elapsed());
+                if wait.is_zero() {
+                    expire(&window.state, &cancel);
+                    armed = None;
+                    continue;
+                }
+                match messages.recv_timeout(wait) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            None => match messages.recv() {
+                Ok(message) => message,
+                Err(_) => break,
+            },
+        };
+        match message {
+            TimerMessage::Arm(window) => armed = Some(window),
+            TimerMessage::Shorten(earlier) => {
+                if let Some(window) = &mut armed {
+                    window.limit = window.limit.min(earlier);
+                }
+            }
+            TimerMessage::ReuseForStream => reusable = true,
+            TimerMessage::Finished if reusable => armed = None,
+            TimerMessage::Finished | TimerMessage::Shutdown => break,
+        }
+    }
 }
 
 const ACTIVE: u8 = 0;
@@ -360,34 +406,54 @@ impl<'a> RouteDeadline<'a> {
         Self::start_at(self.cancel, self.clock.restart(), self.limit.get())
     }
 
+    /// Run one scalar monitor call on the intake worker after intake commits.
+    /// The worker waits unarmed while the caller reads the next record.
+    #[implements("FR-644-AC-37")]
+    pub(in crate::command) fn run_stream_window<T>(
+        &self,
+        work: impl FnOnce(&RouteDeadline<'_>) -> T,
+    ) -> T {
+        debug_assert!(self.worker.is_some());
+        debug_assert_ne!(self.state.load(Ordering::Acquire), ACTIVE);
+        Self::arm(
+            self.cancel,
+            self.clock.restart(),
+            self.limit.get(),
+            self.timer.clone(),
+            None,
+        )
+        .run(work)
+    }
+
     fn start_at(cancel: &'a Cancel, clock: MonotonicClock, limit: Duration) -> Self {
         let (timer, messages) = channel();
-        let state = Arc::new(AtomicU8::new(ACTIVE));
-        let worker_state = state.clone();
         let handle = cancel.clone();
-        let worker_clock = clock.clone();
-        let worker = std::thread::spawn(move || {
-            let mut limit = limit;
-            loop {
-                let wait = limit.saturating_sub(worker_clock.elapsed());
-                if wait.is_zero() {
-                    expire(&worker_state, &handle);
-                    break;
-                }
-                match messages.recv_timeout(wait) {
-                    Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        });
+        let worker = std::thread::spawn(move || run_timer(messages, handle));
+        Self::arm(cancel, clock, limit, timer, Some(worker))
+    }
+
+    fn arm(
+        cancel: &'a Cancel,
+        clock: MonotonicClock,
+        limit: Duration,
+        timer: Sender<TimerMessage>,
+        worker: Option<std::thread::JoinHandle<()>>,
+    ) -> Self {
+        // A delayed expiry races only with the commit of its original window.
+        // A new window never makes an older terminal state active again.
+        let state = Arc::new(AtomicU8::new(ACTIVE));
+        let _ = timer.send(TimerMessage::Arm(TimerWindow {
+            clock: clock.clone(),
+            limit,
+            state: state.clone(),
+        }));
         let deadline = Self {
             clock,
             limit: Cell::new(limit),
             cancel,
             timer,
             state,
-            worker: Some(worker),
+            worker,
         };
         deadline.poll();
         deadline
@@ -492,19 +558,26 @@ impl<'a> RouteDeadline<'a> {
         self.commit_at(DeadlineCheckpoint::Elapsed);
     }
 
+    /// Finish scalar monitor intake but keep its worker for subsequent calls.
+    pub(in crate::command) fn finish_window_for_stream(&self) {
+        let _ = self.timer.send(TimerMessage::ReuseForStream);
+        self.finish_window();
+    }
+
     fn finish(&self) {
         self.commit_at(DeadlineCheckpoint::Elapsed);
     }
 
     fn finish_after_poll(&self) {
-        if self
+        let previous = self
             .state
-            .compare_exchange(ACTIVE, FINISHED, Ordering::AcqRel, Ordering::Acquire)
-            == Err(EXPIRED)
-        {
+            .compare_exchange(ACTIVE, FINISHED, Ordering::AcqRel, Ordering::Acquire);
+        if previous == Err(EXPIRED) {
             self.cancel.cancel(CancelCause::Deadline);
         }
-        let _ = self.timer.send(TimerMessage::Finished);
+        if previous != Err(FINISHED) {
+            let _ = self.timer.send(TimerMessage::Finished);
+        }
     }
 }
 
@@ -512,6 +585,7 @@ impl Drop for RouteDeadline<'_> {
     fn drop(&mut self) {
         self.finish();
         if let Some(worker) = self.worker.take() {
+            let _ = self.timer.send(TimerMessage::Shutdown);
             let _ = worker.join();
         }
     }
@@ -587,6 +661,45 @@ mod tests {
         assert_eq!(cancel.cause(), None);
         deadline.shorten(Some(1_000));
         assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    }
+
+    #[test]
+    #[trace("FR-644-AC-37")]
+    fn monitor_stream_windows_rearm_after_idle_and_commit() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+
+        let clock = Arc::new(AtomicU64::new(0));
+        let clock_read = Arc::clone(&clock);
+        super::with_fake_now(
+            Arc::new(move |_| Duration::from_millis(clock_read.load(Ordering::Acquire))),
+            || {
+                let cancel = Cancel::new();
+                let root = super::RouteDeadline::start(&cancel, Duration::from_millis(100));
+                root.finish_window_for_stream();
+                clock.store(1_000, Ordering::Release);
+                root.run_stream_window(|window| {
+                    assert_eq!(window.remaining(), Duration::from_millis(100));
+                    clock.store(1_099, Ordering::Release);
+                    assert_eq!(
+                        window.commit_at(super::DeadlineCheckpoint::MonitorRecord(0)),
+                        None
+                    );
+                    clock.store(1_200, Ordering::Release);
+                    window.poll();
+                    assert_eq!(cancel.cause(), None);
+                });
+                root.run_stream_window(|window| {
+                    assert_eq!(window.remaining(), Duration::from_millis(100));
+                    clock.store(1_300, Ordering::Release);
+                    let give_up = Instant::now() + Duration::from_secs(30);
+                    while cancel.cause().is_none() && Instant::now() < give_up {
+                        std::thread::yield_now();
+                    }
+                    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+                });
+            },
+        );
     }
 
     struct NoNegotiation;
@@ -1561,7 +1674,7 @@ mod tests {
         let mut found = Vec::new();
         crate_timers(&source, &mut found);
         let timer = source.join("command/analyze/deadline.rs");
-        assert_eq!(found, [(timer, "start_at".to_owned())]);
+        assert_eq!(found, [(timer, "run_timer".to_owned())]);
     }
 
     #[test]
