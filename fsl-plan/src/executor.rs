@@ -2846,17 +2846,25 @@ impl Executor<'_, '_> {
 
     /// Borrow the checked argument words for a call frame.
     ///
-    /// The returned slice is the frame's mutable argument storage. Backends
-    /// that need a native address must keep that conversion in their private
-    /// boundary layer.
+    /// The returned slice is the frame's mutable argument storage. A backend
+    /// that needs an immediate process-local dispatch word can use
+    /// [`Self::run_frame_address`].
     pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
-        let index =
-            usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
-        let slots = self
-            .call_slots
-            .get_mut(index)
-            .ok_or(Halt::Fault("executor-call-frame-index"))?;
-        Ok(slots.as_mut_slice())
+        frame_slots_mut(&mut self.call_slots, frame_word)
+    }
+
+    /// Return the checked argument storage address for immediate backend dispatch.
+    ///
+    /// The address is process-local and remains valid only while this frame's
+    /// argument storage remains live and unchanged. It is not a portable plan
+    /// value and must not be serialized or retained after the frame is closed.
+    ///
+    /// # Errors
+    /// Returns a fault for an invalid frame index or an address that does not
+    /// fit the executor's signed runtime word.
+    #[implements("FR-1059-AC-11")]
+    pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
+        frame_address_word(&mut self.call_slots, frame_word)
     }
 
     pub(crate) fn frame_word(&self, frame: i64, position: usize) -> Option<i64> {
@@ -2959,6 +2967,24 @@ impl Executor<'_, '_> {
     }
 }
 
+fn frame_slots_mut(call_slots: &mut [Vec<i64>], frame_word: i64) -> Result<&mut [i64], Halt> {
+    let index =
+        usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+    call_slots
+        .get_mut(index)
+        .map(Vec::as_mut_slice)
+        .ok_or(Halt::Fault("executor-call-frame-index"))
+}
+
+fn frame_address_word(call_slots: &mut [Vec<i64>], frame_word: i64) -> Result<i64, Halt> {
+    let slots = frame_slots_mut(call_slots, frame_word)?;
+    address_word(slots.as_mut_ptr() as usize)
+}
+
+fn address_word(address: usize) -> Result<i64, Halt> {
+    i64::try_from(address).map_err(|_| Halt::Fault("executor-call-frame-address"))
+}
+
 #[cfg(test)]
 mod backend_conformance {
     use super::*;
@@ -2967,6 +2993,36 @@ mod backend_conformance {
         StorageBudget, StorageClass, UniverseId,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-1059-AC-11")]
+    #[test]
+    fn frame_address_is_the_checked_frame_words_address() {
+        let mut frames = vec![vec![17, 23, 42]];
+        let expected = i64::try_from(frames[0].as_mut_ptr() as usize)
+            .expect("the test process address fits the runtime word");
+
+        assert_eq!(frame_address_word(&mut frames, 0), Ok(expected));
+        assert_eq!(
+            frame_address_word(&mut frames, -1),
+            Err(Halt::Fault("executor-call-frame-index"))
+        );
+        assert_eq!(
+            frame_address_word(&mut frames, 1),
+            Err(Halt::Fault("executor-call-frame-index"))
+        );
+        frames.push(Vec::new());
+        assert!(frame_address_word(&mut frames, 1).is_ok());
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[trace("FR-1059-AC-11")]
+    #[test]
+    fn frame_address_refuses_when_the_pointer_does_not_fit_the_runtime_word() {
+        assert_eq!(
+            address_word(usize::MAX),
+            Err(Halt::Fault("executor-call-frame-address"))
+        );
+    }
 
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
     #[test]

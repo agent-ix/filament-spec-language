@@ -72,6 +72,15 @@ implement those operations and frame semantics. The child SHALL use the
 projected plan data and linked executor without checking source, lowering a
 checked entry again or invoking a different evaluation backend.
 
+The shared executor SHALL expose a checked `run_frame_address` adapter for
+immediate backend dispatch of a prepared call frame. It SHALL return the
+process-local address of the first argument word as a signed 64-bit runtime
+word, and SHALL reject an invalid frame index or an address that does not fit
+that word. For an empty frame the returned address SHALL NOT be dereferenced.
+For a non-empty frame the address is valid only while the frame's argument
+storage remains live and unchanged. It SHALL NOT be serialized in the archive
+projection or PL-3 messages.
+
 The package digest SHALL be SHA-256 of the exact E5 package bytes. The
 plan digest SHALL be SHA-256 of the ASCII prefix `filament.aot-plan/v1`
 followed by a zero byte and the exact canonical plan projection bytes.
@@ -143,7 +152,7 @@ reproducibility to the admitted inputs.
   before accepting the result. The child boundary exposes no Rust layout
   or Cranelift calling convention.
 - The parent SHALL retain its existing storage owner and caller bounds across
-  calls. Before starting a child, the parent SHALL derive the child's byte
+  calls. When the parent starts a child, the parent SHALL derive the child's byte
   limit and deadline from its remaining allowance and reserve the child byte
   limit with that owner. The request SHALL carry that cap and deadline with the
   applicable value-size, live-frame and search bounds. The parent SHALL hold
@@ -182,6 +191,7 @@ reproducibility to the admitted inputs.
 | FR-1059-AC-8 | With a pre-existing reservation in the caller's storage owner and a partially elapsed deadline, successive calls receive byte caps and deadlines derived from the remaining caller allowance. The parent holds each cap against that owner while the child runs and releases it after the child returns or is reaped. The child enforces its assigned byte cap and deadline. Changing a well-formed usage report changes only diagnostics. A malformed, duplicate or cancelled response publishes no evaluation and releases the reservation after reaping the child; any retained result is admitted against the existing owner. | Test |
 | FR-1059-AC-9 | A crate generated from an admitted package-only handoff builds and executes with no source files or source resolver, matching the interpreter for the same entry. A selected entry whose runtime data requires unavailable import or extension authority returns a typed unsupported refusal naming the construct and checked location, without emitting a crate for that entry. | Test |
 | FR-1059-AC-10 | Preparing an otherwise admitted crate with a toolchain target incompatible with the host returns a typed preparation failure before publishing an executable. No evaluation child launches. | Test |
+| FR-1059-AC-11 | For a prepared call frame, `run_frame_address` returns the signed runtime word holding the first argument word's process-local address. A negative or out-of-range frame index returns a fault, and an address that cannot fit the signed runtime word returns a fault. An empty frame's returned address is not dereferenced. No frame address appears in the archive projection or PL-3 messages. | Test |
 
 ## Dependencies
 
