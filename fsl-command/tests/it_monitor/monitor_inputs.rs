@@ -1045,7 +1045,10 @@ fn timestamped_snapshot_late_origin_cancellation_and_resume_keep_object_binding(
         panic!("the c2-only origin must be refused against the c1 clause");
     };
     assert_eq!(clause, "Window");
-    assert_eq!(failure.catalog.cause(), "wrong-role-mapping");
+    let AdmissionFailure::Refused(record) = *failure else {
+        panic!("the foreign origin must be refused by role mapping");
+    };
+    assert_eq!(record.catalog.cause(), "wrong-role-mapping");
     assert_eq!(
         cancelled.checkpoint().unwrap().as_bytes(),
         before_foreign_origin.as_bytes(),

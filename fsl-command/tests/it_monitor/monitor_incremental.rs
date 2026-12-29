@@ -126,6 +126,23 @@ impl<'a> MonitorSession<'a> {
         })
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_test_later_slot_tape_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_later_slot_tape_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
     pub(crate) fn assert_progress(
         &mut self,
         progress: impl AssertionArgument,
