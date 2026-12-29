@@ -1450,6 +1450,10 @@ struct CrossEvaluationHost<'a> {
     values: &'a [Vec<bool>],
 }
 
+const CROSS_EVALUATION_MAX_WORK: u64 = 1_000_000;
+const CROSS_EVALUATION_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const CROSS_EVALUATION_MAX_COMPLETIONS: u64 = 1_000_000;
+
 impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
     type Payload = ();
 
@@ -1593,6 +1597,7 @@ fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
 }
 
 /// Evaluates all activated positions through one prepared plan and binding.
+#[implements("FR-757-AC-2")]
 fn shared_verdicts(
     formula: &LoweredFormula<'_>,
     values: &[Vec<PropositionId>],
@@ -1633,7 +1638,7 @@ fn shared_verdicts(
             .iter()
             .map(|node| {
                 use InfiniteNodeKind as I;
-                match node.kind {
+                Ok(match node.kind {
                     I::False => DiscreteNodeKind::False,
                     I::True => DiscreteNodeKind::True,
                     I::Proposition { proposition } => DiscreteNodeKind::Atom {
@@ -1713,7 +1718,7 @@ fn shared_verdicts(
                         left: u64::from(left.0),
                         right: u64::from(right.0),
                     },
-                }
+                })
             })
             .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?,
     };
@@ -1773,12 +1778,12 @@ fn shared_verdicts(
         ExecutionRegistryIdentity::new(1),
         PreparationLimits {
             graph: DiscreteGraphLimits {
-                max_nodes: u64::MAX,
-                max_atom_slots: u64::MAX,
-                max_work: u64::MAX,
+                max_nodes: CROSS_EVALUATION_MAX_WORK,
+                max_atom_slots: CROSS_EVALUATION_MAX_WORK,
+                max_work: CROSS_EVALUATION_MAX_WORK,
             },
-            max_work: u64::MAX,
-            max_plan_bytes: u64::MAX,
+            max_work: CROSS_EVALUATION_MAX_WORK,
+            max_plan_bytes: CROSS_EVALUATION_MAX_BYTES,
         },
         &mut host,
     )
@@ -1796,7 +1801,7 @@ fn shared_verdicts(
         stream,
         ExecutionLimits {
             max_carried_positions: last.saturating_add(1),
-            max_storage_bytes: u64::MAX,
+            max_storage_bytes: CROSS_EVALUATION_MAX_BYTES,
         },
         &mut host,
     )
@@ -1812,9 +1817,7 @@ fn shared_verdicts(
                     progressed: true,
                     counted_edge: true,
                     active: true,
-                    #[cfg(feature = "infinite-trace")]
                     closes_loop: false,
-                    #[cfg(feature = "infinite-trace")]
                     loop_start: None,
                 },
                 &mut host,
@@ -1835,9 +1838,7 @@ fn shared_verdicts(
                     progressed: true,
                     counted_edge: false,
                     active: true,
-                    #[cfg(feature = "infinite-trace")]
                     closes_loop: true,
-                    #[cfg(feature = "infinite-trace")]
                     loop_start: Some(loop_start),
                 },
                 &mut host,
@@ -1852,10 +1853,10 @@ fn shared_verdicts(
         anchors,
         tl_mltl::discrete::DistanceMode::Position,
         DiscreteEvaluationLimits {
-            max_diagnostic_polls: u64::MAX,
-            max_work: u64::MAX,
-            max_completions: u64::MAX,
-            max_scratch_bytes: u64::MAX,
+            max_diagnostic_polls: CROSS_EVALUATION_MAX_WORK,
+            max_work: CROSS_EVALUATION_MAX_WORK,
+            max_completions: CROSS_EVALUATION_MAX_COMPLETIONS,
+            max_scratch_bytes: CROSS_EVALUATION_MAX_BYTES,
         },
         &mut host,
     )
