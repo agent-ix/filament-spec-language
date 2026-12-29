@@ -180,24 +180,29 @@ struct CoverageSet {
     outgoing: OutgoingRows,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 struct OutgoingRows {
     states: Vec<StateKey>,
     edges: Vec<Arc<ConcreteModelEdge>>,
     offsets: Vec<usize>,
-    indices: std::collections::BTreeMap<StateKey, usize>,
 }
 
 impl OutgoingRows {
-    fn begin(&mut self, state: &StateKey) -> bool {
-        if self.indices.contains_key(state) {
-            return false;
+    fn begin(&mut self, state: &StateKey, remaining: &mut usize) -> Option<bool> {
+        if self.states.iter().any(|existing| existing == state) {
+            return Some(false);
         }
-        let index = self.states.len();
-        self.indices.insert(state.clone(), index);
+        let key_bytes = state.as_bytes().len();
+        *remaining = remaining.checked_sub(key_bytes)?;
+        if !reserve_rows(&mut self.states, 1, remaining)
+            || !reserve_rows(&mut self.offsets, 2, remaining)
+        {
+            *remaining = remaining.saturating_add(key_bytes);
+            return None;
+        }
         self.states.push(state.clone());
         self.offsets.push(self.edges.len());
-        true
+        Some(true)
     }
 
     fn finish(&mut self) {
@@ -205,18 +210,45 @@ impl OutgoingRows {
     }
 
     fn choices(&self, state: &StateKey) -> Option<&[Arc<ConcreteModelEdge>]> {
-        let index = *self.indices.get(state)?;
-        if self.states.get(index)? != state {
-            return None;
-        }
+        let index = self.states.iter().position(|existing| existing == state)?;
         let start = *self.offsets.get(index)?;
         let end = *self.offsets.get(index + 1)?;
         self.edges.get(start..end)
     }
 
-    fn append(&mut self, edge: Arc<ConcreteModelEdge>) {
+    fn append(&mut self, edge: Arc<ConcreteModelEdge>, remaining: &mut usize) -> Option<()> {
+        if !reserve_rows(&mut self.edges, 1, remaining) {
+            return None;
+        }
         self.edges.push(edge);
+        Some(())
     }
+}
+
+fn reserve_rows<T>(rows: &mut Vec<T>, additional: usize, remaining: &mut usize) -> bool {
+    let Some(minimum_bytes) = additional.checked_mul(size_of::<T>()) else {
+        return false;
+    };
+    let Some(after_minimum) = remaining.checked_sub(minimum_bytes) else {
+        return false;
+    };
+    let before = rows.capacity();
+    if rows.try_reserve_exact(additional).is_err() {
+        return false;
+    }
+    let Some(allocated_bytes) = rows
+        .capacity()
+        .saturating_sub(before)
+        .checked_mul(size_of::<T>())
+    else {
+        return false;
+    };
+    let extra_bytes = allocated_bytes.saturating_sub(minimum_bytes);
+    let Some(after_allocation) = after_minimum.checked_sub(extra_bytes) else {
+        return false;
+    };
+    *remaining = after_allocation;
+    true
 }
 
 impl CoverageSet {
@@ -413,7 +445,10 @@ fn close(
     // the native state. A shared state key alone cannot merge two paths.
     while let Some(current) = pending.pop_front() {
         cancelled(ctx)?;
-        let new_row = feasible.outgoing.begin(&current.key);
+        let new_row = feasible
+            .outgoing
+            .begin(&current.key, bytes)
+            .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
         let successors = match order::expand(&view, &current.state, identity_limits(), ctx)
             .map_err(BoundedCoverageStop::Ordering)?
         {
@@ -446,7 +481,10 @@ fn close(
                 .record(edge, current.incoming.as_ref(), bytes)
                 .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
             if new_row {
-                feasible.outgoing.append(edge.clone());
+                feasible
+                    .outgoing
+                    .append(edge.clone(), bytes)
+                    .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
             }
             if current.remaining > 1 {
                 if contexts == limits.max_contexts {
