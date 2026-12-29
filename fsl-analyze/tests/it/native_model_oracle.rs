@@ -1301,7 +1301,7 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
     let root = TestRoot::new();
     let mut setup_ctx = root.exec();
     let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+        "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("reference-bearing model JSON");
     let object = model["constructs"]
@@ -1439,7 +1439,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                     &mut expected_ctx,
                     &mut |candidate, _| {
                         writes.push(candidate.writes.clone());
-                        Ok::<(), std::convert::Infallible>(())
+                        Ok::<(), fsl_eval::simulation::ExpansionFailure>(())
                     },
                 )
                 .expect("prepared provider supports exact expansion")
