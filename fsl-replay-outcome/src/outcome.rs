@@ -6215,6 +6215,7 @@ fn validate_producer_stop_item(
             && (record.len() != 4
                 || !nested_cause
                 || item.get("cause").is_some()
+                || !record.contains_key("result")
                 || !record.contains_key("diagnostic")))
         || cause.get("kind").and_then(serde_json::Value::as_str) != Some("stopped")
         || record.get("settled_by").and_then(serde_json::Value::as_str) != Some("disposition")
@@ -12703,6 +12704,20 @@ mod source_use_readback_tests {
             "a seed field cannot substitute for the historical nested cause"
         );
         assert!(validate_producer_stop_item(&forged_legacy, 0).is_err());
+
+        let mut misplaced_result = legacy.clone();
+        let record_result = misplaced_result["record"]
+            .as_object_mut()
+            .unwrap()
+            .remove("result")
+            .expect("historical result starts in the record");
+        misplaced_result["result"] = record_result;
+        misplaced_result["record"]["seed"] = json!("forged");
+        assert!(
+            !schema.is_valid(&misplaced_result),
+            "item result cannot substitute for the historical record result"
+        );
+        assert!(validate_producer_stop_item(&misplaced_result, 0).is_err());
 
         let mut unknown_owner =
             source_use_item("emit.use_location_storage", "source_declaration", true);
