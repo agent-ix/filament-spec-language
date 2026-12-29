@@ -162,13 +162,12 @@ pub struct FamilyResultOwner<'a> {
 /// family-result registry is kept separate because its dynamic producer types
 /// are erased behind semantic traits.
 pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<filament_exact::Value>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::ValueType>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::loss::ValueLoss>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::location::ExpressionLocation>
     + filament_eval::result_wire::ResultLeaf<filament_exact::Location>
     + filament_eval::result_wire::ResultLeaf<filament_exact::NodeKey>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::Stop>
     + filament_eval::result_wire::ResultLeaf<filament_exact::StopRecord>
-    + filament_eval::result_wire::ResultLeaf<filament_exact::CheckedInvariantCause>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
     + filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
@@ -261,13 +260,12 @@ macro_rules! forward_leaf {
 
 forward_leaf!(
     filament_exact::Value,
+    filament_exact::ValueType,
     filament_semantic_value::loss::ValueLoss,
     filament_semantic_value::location::ExpressionLocation,
     filament_exact::Location,
     filament_exact::NodeKey,
-    filament_exact::Stop,
     filament_exact::StopRecord,
-    filament_exact::CheckedInvariantCause,
     filament_semantic_value::call::InputRefusal,
     filament_eval::CallAdmissionFailure,
     filament_semantic_value::declaration::EnvironmentFailure,
@@ -275,6 +273,110 @@ forward_leaf!(
     filament_semantic_value::supplied_stop::UnsupportedHelperStop,
     filament_eval::UnsupportedEntry,
 );
+
+impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<filament_exact::Stop>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::Stop,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let object = filament_exact::native_result_wire::encode_stop(
+            value,
+            self.family.bounds,
+            self.family.storage,
+        )
+        .map_err(exact_result_wire_error)?;
+        write_exact_object(&object, self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::Stop, filament_eval::result_wire::ResultWireError> {
+        let text = canonical_text(value, scope)?;
+        filament_exact::native_result_wire::decode_stop(
+            &text,
+            scope.bounds(),
+            scope.storage(),
+        )
+        .map_err(exact_result_wire_error)
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_exact::CheckedInvariantCause>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_exact::CheckedInvariantCause,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let object = filament_exact::native_result_wire::encode_checked_invariant_cause(
+            *value,
+            self.family.bounds,
+            self.family.storage,
+        )
+        .map_err(exact_result_wire_error)?;
+        write_exact_object(&object, self.family.bounds, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_exact::CheckedInvariantCause, filament_eval::result_wire::ResultWireError>
+    {
+        let text = canonical_text(value, scope)?;
+        filament_exact::native_result_wire::decode_checked_invariant_cause(
+            &text,
+            scope.bounds(),
+            scope.storage(),
+        )
+        .map_err(exact_result_wire_error)
+    }
+}
+
+fn exact_result_wire_error(
+    error: filament_exact::native_result_wire::NativeResultWireError,
+) -> filament_eval::result_wire::ResultWireError {
+    use filament_exact::native_result_wire::NativeResultWireError;
+    match error {
+        NativeResultWireError::Invalid => filament_eval::result_wire::ResultWireError::Invalid,
+        NativeResultWireError::Stopped(stop) => {
+            filament_eval::result_wire::ResultWireError::Stopped(stop)
+        }
+    }
+}
+
+fn write_exact_object<S: Sink + ?Sized>(
+    object: &filament_exact::JsonObject,
+    bounds: &Bounds,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    bounds.poll()?;
+    let document = filament_canonical::read(
+        object.canonical_text().as_bytes(),
+        filament_exact::length_amount(object.canonical_text().len()),
+    )
+    .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+    use filament_canonical::Encode;
+    document.root().encode_into(writer)?;
+    Ok(())
+}
+
+fn canonical_text(
+    value: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<String, filament_eval::result_wire::ResultWireError> {
+    let mut bytes = Vec::new();
+    filament_canonical::encode(&mut bytes, &value, filament_canonical::Limits::new(u64::MAX))?;
+    scope.retain_bytes(bytes.len())?;
+    String::from_utf8(bytes).map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
+}
 
 impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
     for NativeResultOwners<'_, L>
