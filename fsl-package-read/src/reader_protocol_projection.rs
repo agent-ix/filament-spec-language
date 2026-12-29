@@ -442,6 +442,11 @@ impl ReaderProtocolProjection {
         self.nodes.get(index).map(|node| &node.kind)
     }
 
+    /// Original admitted catalog identity for the conversion at this exact node.
+    pub fn conversion_operation(&self, index: usize) -> Option<&'static str> {
+        self.nodes.get(index)?.conversion_operation
+    }
+
     /// The declaration key of the alias the source wrote as the type argument
     /// of the application at `index`, when it wrote one.
     pub fn type_argument(&self, index: usize) -> Option<&str> {
@@ -4699,6 +4704,15 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 return Err(self.unsupported_form(id, &node.node_tag, &node.semantic_form));
             }
         };
+        let conversion_operation = match (&kind, &node.body) {
+            (NodeKind::ConvertText(..), CheckedTerm::Application { operation, .. }) => Some(
+                operation
+                    .identity()
+                    .and_then(filament_checked::node::admitted_text_conversion_operation)
+                    .ok_or_else(|| fault("reader-text-conversion-has-catalog-identity"))?,
+            ),
+            _ => None,
+        };
         let type_argument = match &node.body {
             CheckedTerm::Application { operation, .. } => {
                 operation.read().ok().and_then(|read| match read.member {
@@ -4727,6 +4741,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             absorbed: None,
             use_absorbed: None,
             type_argument,
+            conversion_operation,
             occurrence,
             captured_body: false,
             selected_region: None,
@@ -8563,6 +8578,7 @@ pub struct ReaderProjectedNode {
     /// The declaration key of the alias the source wrote as this aggregate's
     /// type argument (FSpec FR-322 "Named type arguments").
     type_argument: Option<Box<str>>,
+    conversion_operation: Option<&'static str>,
 }
 
 impl ReaderProjectedNode {
@@ -8578,6 +8594,7 @@ impl ReaderProjectedNode {
             absorbed: None,
             use_absorbed: None,
             type_argument: None,
+            conversion_operation: None,
             occurrence: None,
             captured_body: false,
             selected_region: None,

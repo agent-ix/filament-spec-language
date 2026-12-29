@@ -393,6 +393,7 @@ pub fn run_package_finite_subject<'request, 'package>(
             context.native_join_budget.as_ref().map(|shared| {
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
+                    package: context.package.package(),
                 }
             }),
         )
@@ -408,6 +409,7 @@ pub fn run_package_finite_subject<'request, 'package>(
             },
             fsl_eval::temporal::PackageUseContext {
                 claim: &context.claim,
+                package: context.package.package(),
             },
         )
     } else {

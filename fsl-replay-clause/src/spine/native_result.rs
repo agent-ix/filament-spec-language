@@ -580,8 +580,8 @@ impl ClauseDispositionWire for Disposition {
                         },
                     });
                 }
-                CallOutcome::Undefined { reason, .. } => {
-                    result.outcome = Some(Outcome::undefined(reason));
+                CallOutcome::Undefined { reason, detail, .. } => {
+                    result.outcome = Some(Outcome::undefined_with_detail(reason, *detail));
                 }
                 CallOutcome::Incomplete(incomplete) => {
                     result.outcome = Some(Outcome::stopped(&incomplete.stop, wire)?);

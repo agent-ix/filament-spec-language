@@ -180,11 +180,17 @@ fn cause_json(
     storage: &filament_exact::StorageBudget,
 ) -> Result<serde_json::Value, BoundedModelResultWriteError> {
     match cause {
-        Cause::UndefinedEvaluation { at, cause } => Ok(serde_json::json!({
-            "type": "undefined-evaluation",
-            "where": { "locus": locus_json(&at.locus, bounds, output, storage)? },
-            "cause": cause,
-        })),
+        Cause::UndefinedEvaluation { at, cause, detail } => {
+            let mut written = serde_json::json!({
+                "type": "undefined-evaluation",
+                "where": { "locus": locus_json(&at.locus, bounds, output, storage)? },
+                "cause": cause,
+            });
+            if let Some(detail) = detail {
+                written["detail"] = json(detail)?;
+            }
+            Ok(written)
+        }
         _ => json(cause),
     }
 }
@@ -480,6 +486,13 @@ pub enum Cause {
         at: UndefinedWhere,
         /// The catalogued reason.
         cause: String,
+        /// The required scalar index for a malformed number.
+        #[serde(
+            default,
+            deserialize_with = "fsl_foundation::serde_object::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
     },
 }
 
@@ -1153,6 +1166,9 @@ pub enum PresenceError {
     /// The `cause` does not belong to the `result`.
     #[error("unexpected member `cause` for this `result`")]
     CauseForResult,
+    /// A malformed-number cause lacks its scalar index or another cause carries it.
+    #[error("only `malformed-number` carries required `cause.detail.scalar_index`")]
+    UndefinedDetail,
 }
 
 impl PresenceError {
@@ -1229,6 +1245,11 @@ impl ModelBasedTestResultRecord {
         }
         let unsupported = self.result == ModelBasedTestEvidence::Unsupported;
         present("diagnostic", self.diagnostic.is_some(), unsupported)?;
+        if let Some(Cause::UndefinedEvaluation { cause, detail, .. }) = &self.cause {
+            if (cause == "malformed-number") != detail.is_some() {
+                return Err(PresenceError::UndefinedDetail);
+            }
+        }
         let cause_result = match self.cause {
             None => None,
             Some(Cause::NoEvaluatedCase) => Some(ModelBasedTestEvidence::Inconclusive),

@@ -430,7 +430,10 @@ fn evaluate_snapshots(
                 positions,
                 timing,
                 ctx,
-                &context.claim,
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
+                    package: context.package.package(),
+                },
             ),
             None => fsl_eval::temporal::evaluate_package_timed(
                 input.evaluator,
@@ -455,6 +458,7 @@ fn evaluate_snapshots(
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
+                    package: context.package.package(),
                 },
             ),
             None => fsl_eval::temporal::evaluate_package_positions_decisive(

@@ -199,6 +199,12 @@ pub enum Outcome {
     },
     Undefined {
         reason: String,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
     },
     /// FR-286's common stop, with its caller-owned occurrence projection.
     Stopped {
@@ -263,8 +269,17 @@ pub fn stop_limit_name(record: &fsl_foundation::stop_record::StopRecord) -> &'st
 impl Outcome {
     #[doc(hidden)]
     pub fn undefined(reason: &str) -> Self {
+        Self::undefined_with_detail(reason, None)
+    }
+
+    #[doc(hidden)]
+    pub fn undefined_with_detail(
+        reason: &str,
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
+    ) -> Self {
         Self::Undefined {
             reason: reason.to_owned(),
+            detail,
         }
     }
 

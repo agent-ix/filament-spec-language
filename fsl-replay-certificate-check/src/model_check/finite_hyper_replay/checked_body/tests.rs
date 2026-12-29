@@ -5,7 +5,7 @@ use crate::exec_fixture::Root;
 use crate::spine::{self, ParseRequest, SpineLimits};
 use crate::{DependencyInput, SourceIdentity};
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Cancel, CancelCause, Outcome, Value};
+use filament_exact::{Cancel, CancelCause, LimitKind, Needed, Outcome, Stop, Value, ValueLimits};
 use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::{intake::ModelPackageInput, object_environment::ObjectEnvironment};
 use ix_trace_rs::trace;
@@ -183,4 +183,54 @@ fn finite_body_foreign_graph_refuses_before_any_evaluation() {
     assert!(matches!(result, Err(CallFailure::Admission(payload))
         if matches!(payload.as_ref(),filament_eval::CallAdmissionFailure::Refused(record)
             if record.record.catalog == filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input","foreign-checked-expression"))));
+}
+
+#[trace("FR-049-AC-6")]
+#[test]
+fn finite_body_bytes_concat_propagates_the_original_result_bound_stop() {
+    let checked = checked("", "length(concat(Bytes(\"00\"), Bytes(\"ff\"))) = 2");
+    let package = checked.package();
+    let full_root = Root::new();
+    let mut full_context = full_root.ctx();
+    let full_expression = package
+        .checker_record()
+        .finite_hyper_expression("Det", full_context.bounds(), full_context.builder())
+        .expect("expression lookup is bounded")
+        .expect("actual checked body");
+    boolean(
+        super::evaluate(
+            package,
+            &full_expression,
+            arguments(0),
+            &ObjectEnvironment::default(),
+            full_context.exec_mut(),
+        ),
+        true,
+    );
+
+    let cancel = Cancel::new();
+    let root = Root::with_limits(
+        ValueLimits {
+            text_input_bytes: 1,
+            ..crate::exec_fixture::LIMITS
+        },
+        &cancel,
+    );
+    let mut context = root.ctx();
+    let result = super::evaluate(
+        package,
+        &full_expression,
+        arguments(0),
+        &ObjectEnvironment::default(),
+        context.exec_mut(),
+    )
+    .expect("the admitted body returns its evaluation outcome");
+    assert!(matches!(
+        result.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 1,
+            needed: Needed::Exact(2),
+        }))
+    ));
 }

@@ -601,6 +601,7 @@ impl std::ops::Not for Term {
     fn not(self) -> Self {
         match self {
             Self::Cond(value) => Self::Cond(!value),
+            Self::Bool(value) => Self::Bool(!value),
             other => Self::Not(Box::new(other)),
         }
     }

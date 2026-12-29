@@ -102,6 +102,7 @@ use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckRecord, Operation, OutcomeDiagnostic, OutcomeDocument,
     OutcomeItem, OutcomeStage, ProofRefusalCause, TerminalRecord, TerminalValue,
 };
+use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
@@ -6159,7 +6160,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
 fn undefined_cause(
     kind: Option<&CounterexampleKind>,
     value: Option<&value_check::ValueCounterexample>,
-) -> Option<(String, String)> {
+) -> Option<(String, String, Option<MalformedNumberDetail>)> {
     if let Some(undefined) = value.and_then(|found| found.reproduced.violation().undefined.as_ref())
     {
         return Some((
@@ -6170,6 +6171,7 @@ fn undefined_cause(
                 undefined.locus.origin().ordinal()
             ),
             undefined.reason.to_owned(),
+            undefined.detail,
         ));
     }
     match kind? {
@@ -6180,6 +6182,7 @@ fn undefined_cause(
                 evaluation.site.state_key.hex()
             ),
             fsl_replay::undefined_reason(&evaluation.cause).to_owned(),
+            MalformedNumberDetail::from_cause(&evaluation.cause),
         )),
         CounterexampleKind::Formula
         | CounterexampleKind::Deadlock
@@ -6192,7 +6195,7 @@ fn undefined_cause(
 impl Counterexample {
     /// Where and why this counterexample's claim evaluation was undefined,
     /// when it was.
-    fn undefined_cause(&self) -> Option<(String, String)> {
+    fn undefined_cause(&self) -> Option<(String, String, Option<MalformedNumberDetail>)> {
         match self {
             Self::Refinement(counterexample) => undefined_cause(Some(&counterexample.kind), None),
             Self::Temporal { counterexample, .. } => {

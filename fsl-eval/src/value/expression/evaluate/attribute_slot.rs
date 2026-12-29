@@ -37,7 +37,10 @@ pub fn admitted_attribute_slot<'o>(
         Halt::Stop(stop) => AdmittedAttributeSlotError::Stop(stop),
         Halt::Family(family) => AdmittedAttributeSlotError::Family(family),
         Halt::Fault(fault) => AdmittedAttributeSlotError::Fault(fault),
-        Halt::Located(_) | Halt::Unavailable { .. } | Halt::Diagnostic(_) => {
+        Halt::Located(_)
+        | Halt::MalformedNumber { .. }
+        | Halt::Unavailable { .. }
+        | Halt::Diagnostic(_) => {
             AdmittedAttributeSlotError::Fault(InternalFault::new(
                 "FR-106",
                 "attribute-slot-admission-halt-is-covered",

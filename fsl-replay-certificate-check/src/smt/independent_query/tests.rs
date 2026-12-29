@@ -44,6 +44,15 @@ fn checker_normalization_removes_constant_and_duplicate_boolean_operands() {
 }
 
 #[test]
+#[trace("FR-315-AC-56")]
+fn checker_folds_negated_boolean_literals_like_the_producer() {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
+    assert_eq!(Term::literal(true).not().text(&exec).unwrap(), "false");
+    assert_eq!(Term::literal(false).not().text(&exec).unwrap(), "true");
+}
+
+#[test]
 #[trace("FR-315-AC-44")]
 fn checker_script_counts_the_closing_command_at_the_exact_byte_boundary() {
     let root = crate::exec_fixture::Root::new();

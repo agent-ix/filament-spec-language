@@ -51,6 +51,15 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// location it does not hold.
     fn location(self) -> Option<&'a Location>;
 
+    /// Original checked catalog identity for a text conversion.
+    fn conversion_operation(self) -> Option<&'static str> {
+        let NodeKind::ConvertText(target, operand) = self.kind() else {
+            return None;
+        };
+        filament_checked::node::text_conversion_operation(self.at(*operand).value_type(), target)
+            .ok()
+    }
+
     /// The exact owning checked arena and node, available on the source route.
     fn checked_node(self) -> Option<EvaluatorCheckedNode<'a>> {
         None

@@ -6,6 +6,7 @@
 use crate::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
 use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
+use fsl_replay_base::shared_wire::diagnostic::{read_undefined_with_detail, MalformedNumberDetail};
 use std::collections::BTreeMap;
 
 #[cfg(test)]
@@ -76,8 +77,15 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 /// family reason with the empty payload (the outcome carries no `fields`).
 #[doc(hidden)]
 pub fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
+    read_undefined_cause(reason, None)
+}
+
+fn read_undefined_cause(
+    reason: &str,
+    detail: Option<MalformedNumberDetail>,
+) -> Option<TemporalUndefinedCause> {
     use fsl_eval::temporal::UndefinedCause;
-    match fsl_replay_base::shared_wire::diagnostic::read_undefined_reason(reason)? {
+    match read_undefined_with_detail(reason, detail)? {
         UndefinedCause::Kernel(cause) => Some(TemporalUndefinedCause::Kernel(cause)),
         UndefinedCause::Family(record) => Some(TemporalUndefinedCause::Family(record)),
         UndefinedCause::InsufficientData(_) => None,
@@ -86,7 +94,7 @@ pub fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
 
 fn counterexample_wire(
     counterexample: &ObservedTemporalCounterexample,
-    reason: Option<&'static str>,
+    reason: Option<(&'static str, Option<MalformedNumberDetail>)>,
 ) -> Result<CounterexampleWire, NativeRunResultError> {
     if counterexample.omitted_prefix.is_some() && counterexample.loop_start.is_some() {
         return Err(NativeRunResultError::Counterexample);
@@ -108,7 +116,14 @@ fn counterexample_wire(
         (ObservedTemporalKind::Formula, None) => {
             CounterexampleKindRead::Formula(FormulaTag::Formula)
         }
-        (ObservedTemporalKind::UndefinedEvaluation { locus, .. }, Some(cause)) => {
+        (ObservedTemporalKind::UndefinedEvaluation { locus, cause }, Some(expected)) => {
+            if (
+                crate::undefined_reason(cause),
+                MalformedNumberDetail::from_cause(cause),
+            ) != expected
+            {
+                return Err(NativeRunResultError::Counterexample);
+            }
             let omitted = counterexample
                 .omitted_prefix
                 .map_or(0, std::num::NonZeroU64::get);
@@ -126,7 +141,7 @@ fn counterexample_wire(
                     document: DocumentRefWire::from(document),
                     locus: locus.into(),
                 },
-                cause: cause.to_owned(),
+                cause: expected.0.to_owned(),
             })
         }
         _ => return Err(NativeRunResultError::Counterexample),
@@ -332,7 +347,7 @@ impl From<&TemporalIndeterminateReason> for ReasonWire {
 #[implements("FR-330-AC-21")]
 fn model_wire(
     counterexample: &crate::ModelClauseCounterexample,
-    reason: Option<&'static str>,
+    reason: Option<(&'static str, Option<MalformedNumberDetail>)>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let encode = |counterexample| {
         crate::outcome::counterexample::model_clause_wire(counterexample).map_err(|error| {
@@ -346,8 +361,11 @@ fn model_wire(
     };
     let evaluation = match (&counterexample.behaviour.kind, reason) {
         (CounterexampleKind::Formula, None) => return encode(counterexample),
-        (CounterexampleKind::UndefinedEvaluation(evaluation), Some(reason))
-            if crate::undefined_reason(&evaluation.cause) == reason =>
+        (CounterexampleKind::UndefinedEvaluation(evaluation), Some(expected))
+            if (
+                crate::undefined_reason(&evaluation.cause),
+                MalformedNumberDetail::from_cause(&evaluation.cause),
+            ) == expected =>
         {
             evaluation
         }
@@ -384,7 +402,7 @@ fn model_wire(
 fn checked_counterexample(
     counterexample: Option<&crate::ClauseRunCounterexample>,
     at: u64,
-    reason: Option<&'static str>,
+    reason: Option<(&'static str, Option<MalformedNumberDetail>)>,
 ) -> Result<CounterexampleWire, NativeRunResultError> {
     let counterexample = counterexample.ok_or(NativeRunResultError::Counterexample)?;
     match counterexample {
@@ -429,7 +447,9 @@ pub fn item_counterexample(
             ..
         } => return Ok(None),
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
-        TemporalVerdict::Undefined { at, cause } => (*at, Some(cause.reason())),
+        TemporalVerdict::Undefined { at, cause } => {
+            (*at, Some((cause.reason(), cause.malformed_number_detail())))
+        }
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
             let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
                 &evaluation.as_inner().verdict
@@ -441,7 +461,10 @@ pub fn item_counterexample(
             }
             (
                 undefined.at.index(),
-                Some(crate::undefined_reason(&undefined.cause)),
+                Some((
+                    crate::undefined_reason(&undefined.cause),
+                    MalformedNumberDetail::from_cause(&undefined.cause),
+                )),
             )
         }
         TemporalVerdict::Inactive
@@ -504,9 +527,15 @@ pub fn verdict_wire(
             (
                 TemporalWire::Undefined {
                     position: *at,
-                    counterexample: Some(checked(*at, Some(reason))?),
+                    counterexample: Some(checked(
+                        *at,
+                        Some((reason, cause.malformed_number_detail())),
+                    )?),
                 },
-                Some(Outcome::undefined(reason)),
+                Some(Outcome::undefined_with_detail(
+                    reason,
+                    cause.malformed_number_detail(),
+                )),
             )
         }
         TemporalVerdict::Pending => (TemporalWire::Pending, None),
@@ -577,9 +606,15 @@ pub fn verdict_wire(
             (
                 TemporalWire::Undefined {
                     position: undefined.at.index(),
-                    counterexample: Some(checked(undefined.at.index(), Some(reason))?),
+                    counterexample: Some(checked(
+                        undefined.at.index(),
+                        Some((reason, MalformedNumberDetail::from_cause(&undefined.cause))),
+                    )?),
                 },
-                Some(Outcome::undefined(reason)),
+                Some(Outcome::undefined_with_detail(
+                    reason,
+                    MalformedNumberDetail::from_cause(&undefined.cause),
+                )),
             )
         }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
@@ -975,6 +1010,16 @@ impl ProgressValueRead {
 }
 
 impl TemporalRecord {
+    /// Attach typed diagnostic detail from the validated outer outcome.
+    #[implements("FSpec-FR-364-AC-8", "FSpec-FR-478-AC-13")]
+    pub(super) fn bind_outcome_diagnostic(&mut self, outcome: Option<&Outcome>) {
+        if let (Self::Undefined { counterexample, .. }, Some(Outcome::Undefined { detail, .. })) =
+            (self, outcome)
+        {
+            counterexample.diagnostic_detail = *detail;
+        }
+    }
+
     /// The typed FR-502 contradiction a `progress-contradicted` record
     /// restores.
     pub fn contradiction(&self) -> Option<ProgressContradiction> {
@@ -1039,7 +1084,7 @@ impl TemporalRecord {
                 counterexample,
             } => TemporalVerdict::Undefined {
                 at: *position,
-                cause: undefined_cause(counterexample.undefined_reason()?)?,
+                cause: counterexample.undefined_cause()?,
             },
             Self::InsufficientData {
                 position,
@@ -1193,6 +1238,8 @@ pub struct CounterexampleRead {
     #[serde(deserialize_with = "nullable")]
     interval: Option<IntervalRead>,
     trace_position: u64,
+    #[serde(skip)]
+    diagnostic_detail: Option<MalformedNumberDetail>,
 }
 
 impl CounterexampleRead {
@@ -1262,9 +1309,11 @@ impl CounterexampleRead {
 
     /// The undefined-evaluation envelope's `cause`; `None` for a formula
     /// counterexample.
-    fn undefined_reason(&self) -> Option<&str> {
+    fn undefined_cause(&self) -> Option<TemporalUndefinedCause> {
         match &self.kind {
-            CounterexampleKindRead::Undefined(envelope) => Some(&envelope.cause),
+            CounterexampleKindRead::Undefined(envelope) => {
+                read_undefined_cause(&envelope.cause, self.diagnostic_detail)
+            }
             CounterexampleKindRead::Formula(_) => None,
         }
     }
@@ -1680,10 +1729,10 @@ pub(super) fn validate_temporal(
         )),
     };
     let undefined = |expected: Option<&str>| match outcome {
-        Some(Outcome::Undefined { reason })
+        Some(Outcome::Undefined { reason, detail })
             if expected.map_or(!is_insufficient_data(reason), |expected| reason == expected) =>
         {
-            Ok(reason.as_str())
+            Ok((reason.as_str(), *detail))
         }
         _ => Err(invalid(
             "disposition.outcome",
@@ -1769,11 +1818,11 @@ pub(super) fn validate_temporal(
             position,
             counterexample,
         } => {
-            let reason = undefined(None)?;
-            if undefined_cause(reason).is_none() {
+            let (reason, detail) = undefined(None)?;
+            if read_undefined_cause(reason, detail).is_none() {
                 return Err(invalid(
-                    "disposition.outcome.reason",
-                    "unknown undefined reason",
+                    "disposition.outcome",
+                    "unknown undefined reason or invalid detail",
                 ));
             }
             validate_counterexample(counterexample, *position, Some(reason))?;
@@ -1784,7 +1833,12 @@ pub(super) fn validate_temporal(
             }
         }
         TemporalRecord::InsufficientData { .. } => {
-            undefined(Some(INSUFFICIENT_DATA))?;
+            if undefined(Some(INSUFFICIENT_DATA))?.1.is_some() {
+                return Err(invalid(
+                    "disposition.outcome.detail",
+                    "insufficient-data has no malformed-number detail",
+                ));
+            }
             unavailable(Category::Undefined)
         }
         TemporalRecord::Pending {}
@@ -1971,7 +2025,7 @@ pub(super) fn refuse_temporal_only_outcome(
     outcome: Option<&Outcome>,
 ) -> Result<(), NativeRunReadError> {
     match outcome {
-        Some(Outcome::Undefined { reason }) if is_insufficient_data(reason) => Err(invalid(
+        Some(Outcome::Undefined { reason, .. }) if is_insufficient_data(reason) => Err(invalid(
             "disposition.outcome.reason",
             "insufficient-data is read in the insufficient-data row only",
         )),
@@ -2325,5 +2379,34 @@ mod shared_family_projection_tests {
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
             ))
         ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13", "FSpec-FR-331-AC-87")]
+    fn owned_temporal_counterexample_keeps_index_in_the_outer_outcome() {
+        use fsl_eval::temporal::{TemporalPosition, UndefinedCause, UndefinedEvaluation};
+
+        let (bounds, storage) = resources();
+        let evaluated = TemporalOutcome::Undefined(UndefinedEvaluation {
+            at: TemporalPosition::new(1),
+            cause: UndefinedCause::Kernel(filament_exact::Undefined::MalformedNumber {
+                scalar_index: 3,
+            }),
+        });
+        let counterexample = serde_json::json!({
+            "kind": {
+                "type": "undefined-evaluation",
+                "cause": "malformed-number",
+            }
+        });
+        let result = crate::spine::temporal_disposition_json(
+            Ok(evaluated),
+            Some(counterexample.clone()),
+            &mut owner(1_000_000),
+            fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
+        )
+        .unwrap();
+        assert_eq!(result["outcome"]["detail"]["scalar_index"], "3");
+        assert_eq!(result["temporal"]["counterexample"], counterexample);
     }
 }

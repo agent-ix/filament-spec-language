@@ -427,10 +427,10 @@ fn a_hyper_step_writes_its_post_state_as_a_state_object() {
 /// FSpec FR-400 `UndefinedEvaluation`: `where.state_keys` is one State
 /// object per component. `[1,[]]` is `WzEsW11d` and `[2,[]]` is
 /// `WzIsW11d`.
-#[trace("FSpec-FR-400")]
+#[trace("FSpec-FR-400", "FSpec-FR-364-AC-8")]
 #[test]
 fn a_hyper_undefined_locus_writes_state_objects() {
-    let counterexample = crate::HyperCounterexample {
+    let mut counterexample = crate::HyperCounterexample {
         kind: crate::HyperCounterexampleKind::Undefined(crate::HyperUndefined {
             position: 0,
             state_keys: vec![key(1), key(2)],
@@ -450,6 +450,19 @@ fn a_hyper_undefined_locus_writes_state_objects() {
     assert_eq!(
         wire["undefined"]["where"]["state_keys"],
         json!([{"key": "WzEsW11d"}, {"key": "WzIsW11d"}])
+    );
+    let mut legacy = wire;
+    legacy["undefined"]["cause"] = json!("malformed-number");
+    let crate::HyperCounterexampleKind::Undefined(undefined) = &mut counterexample.kind else {
+        panic!("the fixture is an undefined hyperproperty witness");
+    };
+    undefined.cause = fsl_eval::temporal::UndefinedCause::Kernel(Undefined::MalformedNumber {
+        scalar_index: 3,
+    });
+    let indexed = hyper_counterexample_wire(&counterexample, Some(&claim())).expect("spelled");
+    assert_eq!(
+        fsl_foundation::canonical_json::encode_value(&indexed).unwrap(),
+        fsl_foundation::canonical_json::encode_value(&legacy).unwrap()
     );
 }
 

@@ -27,7 +27,9 @@ Step 18 verifies FR-255-AC-82.
    bound and run it again with the row's setting raised to fit it. Exercise
    the limits type's builder method, the replay request's `stage_limits`
    for each stage that replay runs, and the settings operation with
-   `<name>=<value>`.
+   `<name>=<value>`. Skip rows marked `TBD(measurement; draft-only)` in this
+   default sweep; they have no published caller default and are not admitted
+   until calibration, as specified by FR-1070 and FR-255-AC-83.
 2. Call the settings operation with `s9.nodes=1`, with `s3.nodes=ten`, with
    `s3.nodes=-1`, and with `s3.nodes=5` and `s3.nodes=6` together.
 3. Compile a unit with no limit configured and read the checked package's
@@ -165,6 +167,8 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   requires `monitor.max_activations`, the value reaches only
   `MonitorTarget.max_activations` / `activation_capacity`, and the setting is
   unavailable without a target; `replay.input_bytes` reaches the reader only.
+  Rows marked draft-only have no default and do not admit a caller route until
+  calibration qualifies their values; FR-255-AC-83 covers those native limits.
 - Step 13: a targetless monitor charges no preparation work or storage. With a
   target, the exact measured work and storage bounds admit preparation, each
   one-short bound refuses before reading records with `stage_limit_exceeded`

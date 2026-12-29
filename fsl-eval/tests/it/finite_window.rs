@@ -1825,6 +1825,28 @@ fn a_correlated_atom_lifts_over_its_one_valuation() {
     };
 }
 
+/// Trace: FR-501-AC-35.
+/// Provenance: QSL-5065.
+///
+/// The closed 12-cell control and the 13-cell boundary both have only exact
+/// common completions: every missing value is shared by `p` and `not p`.
+#[trace("TC-1295", "FR-501-AC-35")]
+#[test]
+fn correlated_missing_cell_tautologies_remain_exact_at_thirteen_cells() {
+    for cells in [12_u64, 13] {
+        let last = cells - 1;
+        let clause = origin(&format!("always[0,{last}] (holds(p) or not holds(p))"));
+        let stamps: Vec<u64> = (0..cells).collect();
+        let absent = vec!["absent"; usize::try_from(cells).expect("small fixture")];
+        let closed = request(rows(&stamps, &absent), last, Some(last));
+
+        assert!(
+            matches!(verdict(&clause, &closed), WindowVerdict::Holds),
+            "all {cells} shared missing-cell completions satisfy the tautologies"
+        );
+    }
+}
+
 /// FR-501 "Verdicts": a history cutoff is `MissingHistory` only when the
 /// window reaches before the trace and the history present does not already
 /// decide; `once`, `historically` and `since` over activations at later

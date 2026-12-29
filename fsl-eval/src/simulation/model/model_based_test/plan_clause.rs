@@ -202,6 +202,10 @@ impl ModelTemporalLetters<'_, '_, '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
+    fn atom_class(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> usize {
+        self.letters.atom_class(atom)
+    }
+
     #[implements("FSpec-FR-370-AC-23", "FR-1012-AC-18")]
     fn begin_position(
         &mut self,

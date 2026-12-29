@@ -229,6 +229,8 @@ pub enum TemporalSmtFailure {
     Evidence(TemporalSmtEvidenceError),
     /// A native model observation refused during recovery of an exact trace.
     ExactRecovery(Box<fsl_eval::smt::ExactModelFailure>),
+    /// Native replay of a decoded SMT transition stopped or refused.
+    NativeReplay(fsl_eval::simulation::ExpansionFailure),
 }
 
 #[derive(Debug)]
@@ -576,12 +578,31 @@ impl BoundSmtProofRequest<'_> {
             .reserve(filament_exact::length_amount(entries.len()).saturating_mul(128))
             .map_err(stop)?;
         let mut values = std::collections::BTreeMap::new();
+        let mut end_markers = std::collections::BTreeMap::new();
+        let mut has_post_copy = false;
         for entry in &entries {
             let Some((name, sort, value)) = model_definition(entry) else {
                 return Ok(None);
             };
             let name = model_symbol(name);
-            if !name.starts_with("s0.") {
+            has_post_copy |= name.starts_with("s1.");
+            if name == "h0" || name == "h1" {
+                let Ok(value) =
+                    parse_scalar_value(value, SCALAR_MODEL_MAX_DIGITS, exec).map_err(stop)?
+                else {
+                    return Ok(None);
+                };
+                let Value::Boolean(value) = value else {
+                    return Ok(None);
+                };
+                if sort.is_some_and(|sort| sort != "Bool")
+                    || end_markers.insert(name.to_owned(), value).is_some()
+                {
+                    return Ok(None);
+                }
+                continue;
+            }
+            if !name.starts_with("s0.") && !name.starts_with("s1.") {
                 continue;
             }
             let Ok(value) =
@@ -592,7 +613,7 @@ impl BoundSmtProofRequest<'_> {
             if !matches!(
                 (sort, &value),
                 (None, _) | (Some("Int"), Value::Integer(_)) | (Some("Bool"), Value::Boolean(_))
-            ) || values.insert(name, value).is_some()
+            ) || values.insert(name.to_owned(), value).is_some()
             {
                 return Ok(None);
             }
@@ -628,10 +649,19 @@ impl BoundSmtProofRequest<'_> {
             exec,
         )
         .map_err(TemporalSmtFailure::Encoding)?;
+        let prefix = match (live_first_step(&end_markers, has_post_copy), initial_state) {
+            (Some(false), Some(_)) => Vec::new(),
+            (Some(true), Some(initial_state)) => {
+                one_step_model_prefix(&system, initial_state, &values, exec)?
+                    .into_iter()
+                    .collect()
+            }
+            _ => return Ok(None),
+        };
         Ok(initial_state.map(|initial_state| {
             Box::new(TemporalCounterexample {
                 initial_state,
-                prefix: Vec::new(),
+                prefix,
                 over_binding: Some(instance.clone()),
                 fairness: Vec::new(),
                 kind: fsl_replay::CounterexampleKind::Formula,
@@ -642,6 +672,235 @@ impl BoundSmtProofRequest<'_> {
                 closure_stutters: Vec::new(),
             })
         }))
+    }
+}
+
+/// Recover one uniquely identified native step from a one-step scalar SMT
+/// model. The transition's operation arguments come from FR-315's operation
+/// tuple, and its post-state comes from the native expansion of that exact
+/// transition. Ambiguous or unsupported models remain undecoded.
+fn one_step_model_prefix(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    initial_index: usize,
+    values: &std::collections::BTreeMap<String, filament_exact::Value>,
+    exec: &mut EvalContext<'_>,
+) -> Result<Option<fsl_replay::ModelStep>, TemporalSmtFailure> {
+    use fsl_eval::simulation::TransitionSystem as _;
+    let Some(initial) = system
+        .try_initial(exec)
+        .map_err(TemporalSmtFailure::NativeReplay)?
+        .into_iter()
+        .nth(initial_index)
+    else {
+        return Ok(None);
+    };
+    let symbolic = system
+        .symbolic(exec)
+        .map_err(TemporalSmtFailure::Encoding)?;
+    let post = fsl_eval::smt::model_state_copy(
+        system,
+        initial_index,
+        1,
+        |name| values.get(model_symbol(name)),
+        exec,
+    )
+    .map_err(TemporalSmtFailure::Encoding)?;
+    let Some(post) = post else { return Ok(None) };
+    let (_, post_state) = system
+        .state_key(&post, system.identity_limits(), exec)
+        .map_err(|error| {
+            TemporalSmtFailure::Subject(PolicyStateError::from(
+                fsl_eval::simulation::model::ModelKeyError::from(error),
+            ))
+        })?;
+
+    for (receiver_index, object) in symbolic.objects.iter().enumerate() {
+        for (operation_index, operation) in object.operations.iter().enumerate() {
+            let mut candidates = Vec::new();
+            candidates.try_reserve_exact(1).map_err(|_| {
+                TemporalSmtFailure::NativeReplay(
+                    fsl_eval::simulation::ExpansionFailure::Allocation {
+                        requested_bytes: std::mem::size_of::<Vec<filament_exact::Value>>(),
+                    },
+                )
+            })?;
+            candidates.push(Vec::new());
+            for (parameter_index, ((_, value_type), domain)) in operation
+                .parameters
+                .iter()
+                .zip(&operation.domains)
+                .enumerate()
+            {
+                let symbol = format!("s0.a{receiver_index}.o{operation_index}.p{parameter_index}");
+                let choices = match domain {
+                    fsl_eval::simulation::model::ParameterValues::Values(finite) => finite,
+                    fsl_eval::simulation::model::ParameterValues::Unbounded
+                    | fsl_eval::simulation::model::ParameterValues::TooMany(_) => {
+                        let Some(value) = values.get(&symbol) else {
+                            candidates.clear();
+                            break;
+                        };
+                        let argument = match (value_type, value) {
+                            (
+                                filament_exact::ValueType::Boolean,
+                                filament_exact::Value::Boolean(value),
+                            ) => filament_exact::Value::Boolean(*value),
+                            (
+                                filament_exact::ValueType::Integer
+                                | filament_exact::ValueType::Int(_),
+                                filament_exact::Value::Integer(value),
+                            ) => filament_exact::Value::Integer(
+                                value.checked_copy(exec.bounds(), exec.builder()).map_err(
+                                    |stop| {
+                                        TemporalSmtFailure::Subject(PolicyStateError::from(stop))
+                                    },
+                                )?,
+                            ),
+                            _ => {
+                                candidates.clear();
+                                break;
+                            }
+                        };
+                        let mut singleton = Vec::new();
+                        singleton.try_reserve_exact(1).map_err(|_| {
+                            TemporalSmtFailure::NativeReplay(
+                                fsl_eval::simulation::ExpansionFailure::Allocation {
+                                    requested_bytes: std::mem::size_of::<filament_exact::Value>(),
+                                },
+                            )
+                        })?;
+                        singleton.push(argument);
+                        // Keep the symbolic argument as a one-choice dimension.
+                        let expanded = expand_parameter_choices(candidates, &singleton, exec)?;
+                        candidates = expanded;
+                        continue;
+                    }
+                };
+                candidates = expand_parameter_choices(candidates, choices, exec)?;
+                if candidates.is_empty() {
+                    break;
+                }
+            }
+            for arguments in candidates {
+                let Ok(transition) = operation.transition(&object.reference, &arguments) else {
+                    continue;
+                };
+                let cases = system
+                    .operation_cases_for_transition(&initial, &transition, &|_| true, exec)
+                    .map_err(TemporalSmtFailure::NativeReplay)?;
+                let Some(cases) = cases else { continue };
+                for applied in cases.steps {
+                    let (_, key) = system
+                        .state_key(&applied.post, system.identity_limits(), exec)
+                        .map_err(|error| {
+                            TemporalSmtFailure::Subject(PolicyStateError::from(
+                                fsl_eval::simulation::model::ModelKeyError::from(error),
+                            ))
+                        })?;
+                    if key == post_state {
+                        return Ok(Some(fsl_replay::ModelStep {
+                            transition: applied.transition,
+                            post_state,
+                            delay: None,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Add one parameter's admissible choices to the current argument tuples.
+/// The choices are either the encoder's small finite dimension or the one
+/// solver value for a symbolic dimension. Every allocation failure retains
+/// its requested byte count as a native expansion failure.
+fn expand_parameter_choices(
+    candidates: Vec<Vec<filament_exact::Value>>,
+    choices: &[filament_exact::Value],
+    exec: &mut EvalContext<'_>,
+) -> Result<Vec<Vec<filament_exact::Value>>, TemporalSmtFailure> {
+    use fsl_eval::simulation::ExpansionFailure;
+    let count = candidates.len().saturating_mul(choices.len());
+    let allocation = |requested_bytes| {
+        TemporalSmtFailure::NativeReplay(ExpansionFailure::Allocation { requested_bytes })
+    };
+    let mut expanded = Vec::new();
+    expanded.try_reserve_exact(count).map_err(|_| {
+        allocation(count.saturating_mul(std::mem::size_of::<Vec<filament_exact::Value>>()))
+    })?;
+    for prefix in candidates {
+        for value in choices {
+            let argument_count = prefix.len().saturating_add(1);
+            let mut arguments = Vec::new();
+            arguments.try_reserve_exact(argument_count).map_err(|_| {
+                allocation(
+                    argument_count.saturating_mul(std::mem::size_of::<filament_exact::Value>()),
+                )
+            })?;
+            for prior in &prefix {
+                arguments.push(
+                    filament_exact::Value::checked_copy(prior, exec.bounds(), exec.builder())
+                        .map_err(|stop| {
+                            TemporalSmtFailure::Subject(PolicyStateError::from(stop))
+                        })?,
+                );
+            }
+            arguments.push(
+                filament_exact::Value::checked_copy(value, exec.bounds(), exec.builder())
+                    .map_err(|stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop)))?,
+            );
+            expanded.push(arguments);
+        }
+    }
+    Ok(expanded)
+}
+
+/// Whether position zero has a live transition, using the query's explicit
+/// end markers. A true h1 marks padding and must never decode s1 as a step.
+fn live_first_step(
+    markers: &std::collections::BTreeMap<String, bool>,
+    has_post_copy: bool,
+) -> Option<bool> {
+    if markers.get("h0") == Some(&true) {
+        return None;
+    }
+    match markers.get("h1") {
+        Some(true) => Some(false),
+        Some(false) => Some(true),
+        None => Some(has_post_copy),
+    }
+}
+
+#[cfg(test)]
+mod linked_model_decode_tests {
+    use super::live_first_step;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn explicit_h1_end_marker_does_not_create_a_transition() {
+        let markers = BTreeMap::from([("h0".to_owned(), false), ("h1".to_owned(), true)]);
+        assert_eq!(live_first_step(&markers, true), Some(false));
+    }
+
+    #[test]
+    fn explicit_live_h1_marker_allows_transition_recovery() {
+        let markers = BTreeMap::from([("h0".to_owned(), false), ("h1".to_owned(), false)]);
+        assert_eq!(live_first_step(&markers, true), Some(true));
+    }
+
+    #[test]
+    fn missing_or_invalid_initial_end_marker_refuses_decode() {
+        assert_eq!(
+            live_first_step(&BTreeMap::from([("h0".to_owned(), true)]), true),
+            None
+        );
+        assert_eq!(
+            live_first_step(&BTreeMap::new(), false),
+            Some(false),
+            "legacy position-zero models remain decodable"
+        );
+        assert_eq!(live_first_step(&BTreeMap::new(), true), Some(true));
     }
 }
 
@@ -913,6 +1172,18 @@ pub(super) fn finish(
                 | TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Subject(
                     PolicyStateError::Stopped(stop),
                 )) => crate::analyze::items::kernel_stop_refusal(stop),
+                TemporalSmtFailure::NativeReplay(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+                ) => crate::analyze::items::kernel_stop_refusal(stop),
+                TemporalSmtFailure::NativeReplay(
+                    fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
+                ) => Refusal::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                },
+                TemporalSmtFailure::NativeReplay(
+                    fsl_eval::simulation::ExpansionFailure::Fault(code),
+                ) => Refusal::Failed(code),
                 TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Identity(stop)) => {
                     crate::analyze::items::kernel_stop_refusal(stop)
                 }

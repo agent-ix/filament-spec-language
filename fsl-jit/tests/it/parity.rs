@@ -9,6 +9,49 @@ use ix_trace_rs::trace;
 
 use crate::common::{int, interpreted, jitted, package_with_mode, prepare, rational, ROOMY};
 
+#[trace("FR-563-AC-23", "FSpec-FR-478-AC-13")]
+#[test]
+fn malformed_text_conversion_keeps_catalog_identity_in_jit_stop() {
+    use crate::common::{admitted_text, bounds, interpreted_over, jitted_over};
+    use filament_eval::{FamilyOutcome, SessionLimits};
+    use filament_exact::{Outcome, SemanticStop, Stop, Undefined, Value};
+
+    let package = package_with_mode(
+        "function parse using v(x: Text[0, 8; nfc]): Int[0, 99] pure { convert<Int[0, 99]>(x) }",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let prepared = prepare(&package, &["parse"]);
+    let Outcome::Completed(text) = admitted_text(b"5x") else {
+        panic!("the spelling is a valid Text value");
+    };
+    let arguments = [Value::Text(text)];
+    let bounds = bounds(ROOMY);
+    let expected = interpreted_over(&package, "parse", &arguments, &bounds, None).unwrap();
+    let actual = jitted_over(
+        &prepared,
+        "parse",
+        &arguments,
+        &bounds,
+        SessionLimits::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(actual.location, expected.location);
+    assert!(actual.location.is_some());
+    for evaluation in [actual, expected] {
+        assert!(matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::MalformedNumber { scalar_index: 1 },
+            ))))
+        ));
+        assert_eq!(
+            evaluation.stop.unwrap().operation,
+            Some("filament.op.text.to_integer")
+        );
+    }
+}
+
 #[trace("FR-563-AC-23", "FR-093-AC-67")]
 #[test]
 fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {

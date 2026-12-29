@@ -10,6 +10,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-126
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-390
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-255
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/ADR-018
@@ -31,15 +33,16 @@ returns a typed refusal if it is invoked for an unsupported model.
 ## Inputs
 
 FR-1070 extends FR-126's `ModelCheckRequest` for the native EN-1 provider
-with one request member:
+with request members for preparation and resident execution:
 
 ```rust
 pub native_prepare_limits: NativePreparationLimits,
+pub native_execution_limits: NativeExecutionLimitsV1,
 ```
 
-The extension is defined here; FR-126's base request remains unchanged. The
-member is read only after the EN-1 router selects the native provider. It does
-not affect reference-engine requests or protocol subjects.
+The extensions are defined here; FR-126's base request remains unchanged.
+Both members are read only after the EN-1 router selects the native provider.
+They do not affect reference-engine requests or protocol subjects.
 
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
@@ -54,6 +57,11 @@ not affect reference-engine requests or protocol subjects.
   `model_check.native_prepare_code_bytes`; their independent defaults are
   16777216 visits and 67108864 bytes.
 - The request cancellation handle for native-kernel preparation.
+- The request's `native_execution_limits` value, which independently bounds
+  resident candidate-tile rows and bytes, staged-output slots and bytes, merge
+  workspace bytes, and outstanding parent/task descriptors. These limits are
+  owned by the EN-1 consumer; they do not alter the candidate expansion API or
+  its event encoding.
 - The existing exact reference implementation for parity and replay checks.
 - A published admission profile enumerating supported constructs, value
   domains, and typed refusal cases.
@@ -97,6 +105,93 @@ pub enum NativePreparationFailure {
     Cancelled(CancelCause),
 }
 ```
+
+The resident consumer limit fields are:
+
+```rust
+pub struct NativeExecutionLimitsV1 {
+    pub candidate_tile_rows: u64,
+    pub candidate_tile_bytes: u64,
+    pub staged_output_slots: u64,
+    pub staged_output_bytes: u64,
+    pub merge_workspace_bytes: u64,
+    pub parent_task_descriptors: u64,
+}
+```
+
+The six fields independently bound the maximum simultaneously resident
+resources named by their fields. `candidate_tile_bytes` includes pinned
+immutable parent bytes, candidate rows, variable keys, diagnostic payloads,
+and candidate events owned by candidate tiles. `staged_output_bytes` includes
+staged successors, keys, findings, and diagnostics. `merge_workspace_bytes`
+includes merge records, variable edge keys, continuation state, and replay
+bookkeeping. Every retained byte is charged to exactly one live owner while
+resident; parent bytes pinned by a suspended continuation remain charged until
+that parent closes or its staged expansion is discarded. The descriptor limit
+counts outstanding parent and task descriptors. Empty parents retire without
+retaining one descriptor per parent.
+
+These bounds SHALL be finite and independent of a parent's total fanout and
+the breadth-first level width. The consumer SHALL NOT require all successors
+of one parent or an entire level to be resident at once. Candidate preparation
+and ordered admission SHALL progress without candidate spill files while
+resident resources are sufficient; this does not replace FSL FR-126-AC-34's
+caller-selected frontier and seen-set spill route. Bounded backpressure may
+suspend a producer while the consumer drains or merges retained output;
+suspension is not a semantic stop. FR-390 owns the canonical full-parent
+barrier and observable edge prefix. This consumer contract does not add or
+change a provider method, candidate enumerator, event field, or replay
+mechanism.
+
+After empty-parent and horizon checks establish the next required resource,
+the consumer SHALL reserve every tile, merge, output, and descriptor resource
+needed by the earliest unfinished canonical parent before later parents use
+the remaining capacity. Later physical completion SHALL NOT occupy that
+reservation or prevent canonical-head progress. Zero capacity SHALL NOT stop
+a request that needs no resource; the first actual use that cannot fit within
+its own bound SHALL stop before retention. A capacity stop uses FR-286's
+common `StopRecord`; it is not a logical candidate charge and cannot become a
+proof, refutation, fallback, or permission to omit a suffix.
+
+Capacity and cancellation arbitration follows this canonical order at the
+consumer boundary:
+
+1. Complete empty-parent and horizon handling, then poll cancellation at the
+   existing FR-101 checkpoint. If no bounded resource is needed, no capacity
+   stop is possible.
+2. Before candidate evaluation, check only fixed resources required to start
+   that work, in `NativeExecutionLimitsV1` field order:
+   `candidate_tile_rows`, `candidate_tile_bytes`, `staged_output_slots`,
+   `staged_output_bytes`, `merge_workspace_bytes`,
+   `parent_task_descriptors`. Do not reserve output for a candidate until its
+   result establishes that output is required. A fixed-resource denial is a
+   coordinator stop at that canonical boundary and emits no candidate event
+   or logical candidate charge.
+3. Evaluate the candidate and preserve the existing EN-1 semantic charge and
+   failure order. A logical charge denial at its owner point wins over a
+   value-dependent capacity denial at the same candidate sub-event.
+4. When a value establishes a retained size, check that size at the existing
+   resource owner's point and before retention. When a candidate first
+   requires staged output, check `staged_output_slots` before
+   `staged_output_bytes`; this order also decides when both are insufficient.
+   A value-dependent denial preserves only the semantic charge deltas reached
+   before that check and emits no post-state/finding, output slot, edge, or
+   discovery.
+
+The first selected stop is authoritative. Publishing it enters quiescing: no
+new candidate evaluation may begin, and in-flight work may finish only
+privately; it publishes no later event, charge, finding, edge, or discovery.
+Physical completion order cannot change the selected stop or canonical
+position. A preparation stop before the full parent expansion is validated
+discards staged edges and parent-local findings while preserving any state
+finding already settled at that parent's canonical state position. An
+admission stop after preparation retains exactly the canonical edge prefix
+already admitted and leaves the parent open. FR-390 defines the state-graph
+observation boundaries for these two cases.
+
+The default values for these six caller limits remain
+`TBD(measurement; draft-only)` until pre-shipping calibration establishes
+finite values and caller configuration. No draft default admits a route.
 
 ## Permanent finite execution boundary
 
@@ -158,8 +253,11 @@ range in each parent's candidate stream, before guard, clause, or relation
 evaluation. `expand` SHALL continue inside one high-fanout parent when a
 candidate range ends; it SHALL not treat a chunk boundary as a parent or
 semantic boundary. `Scratch` is caller-owned and request-local. `EventSink`
-receives events in reference order and can stop admission; no later candidate
-may be evaluated after a sink stop or admitted stop.
+receives events in reference order and can stop its serial `expand` call; that
+call evaluates no later candidate after a sink stop or an admitted candidate
+stop. The coordinator may already have other tiles in flight. When it selects a global stop, those
+in-flight tiles may finish privately, but the coordinator publishes no later
+event or semantic effect.
 
 Every `StepEventV1` SHALL carry a `CandidatePosV1` (parent ordinal and
 operation, receiver, argument, membership, field, and result positions as
@@ -331,7 +429,7 @@ common stop record and the setting name listed above.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1070-AC-1 | For every supported finite-layout fixture, packed state encoding is injective over the declared domain and native results match EN-1's counts, verdict, canonical order, and limit outcome. | Test |
+| FR-1070-AC-1 | For every supported finite-layout fixture, packed state encoding is injective over the declared domain and, with sufficient native resident capacity, native results match EN-1's counts, verdict, canonical order, and semantic limit outcome. Native resident-capacity stops are native-route controls: they preserve the canonical prefix and typed stop, while reference requests do not read `NativeExecutionLimitsV1`. | Test |
 | FR-1070-AC-2 | For each construct outside the native profile, the router selects the exact reference engine; direct native preparation returns a stable typed refusal with source locus and starts no search. | Test |
 | FR-1070-AC-3 | Every native counterexample fixture replays through the existing runtime to the same verdict and ordered trace. | Test |
 | FR-1070-AC-4 | Requests that require liveness, fairness, symmetry, or product exploration reach their current exact EN-1 implementations until that capability has separate parity evidence and explicit admission. | Inspection |
@@ -344,8 +442,10 @@ common stop record and the setting name listed above.
 | FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
+| FR-1070-AC-14 | Vary one parent's candidate fanout and the number of empty parents independently, including a single heavy parent and a reversed diamond. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits, including pinned parents, variable keys, diagnostics, and continuation bytes. A bounded producer may suspend while output drains and resumes without a stop, duplicate event, repeated logical charge, or changed candidate position. Record physical execution work. With candidate spill unavailable and each resource's minimum tile/page/merge/descriptor capacity available, a fanout larger than both one tile and total staged-output capacity completes without exceeding any resident limit; no case requires all successors resident at once. | Test (TC-1169) |
+| FR-1070-AC-15 | Force later parents to complete physically before the canonical head while all later output slots are occupied; the earliest unfinished parent still progresses with each resource its next tile/merge/output/descriptor needs reserved. A zero bound with no demand after empty/horizon handling produces no stop; at first actual use it stops before retention. At matched canonical checkpoints, cancellation during preparation, private bounded-page work, and admission preserves the same charge prefix, FR-286 stop record, frontier, open/closed status, and evidence as the one-worker reference. At a fixed preflight where multiple required capacities fail, the first field in `NativeExecutionLimitsV1` order wins. At one candidate sub-event, a fixed-resource denial precedes evaluation and its charge; a value-dependent denial follows reached semantic charges and loses to a logical charge denial at that point. When one candidate simultaneously requires an output slot and bytes and both bounds are insufficient, the slot denial wins. After stop publication, no new candidate begins and in-flight work publishes no effects. | Test (TC-1169) |
 
 ## Dependencies
 
-- **Upstream**: [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md), [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md), [FR-126](./FR-126-check-a-finite-model.md), [FR-255](./FR-255-name-the-setting-that-raises-a-reached-limit.md), [ADR-018](../decisions/ADR-018-temporal-properties-over-every-behaviour.md).
+- **Upstream**: [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md), [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md), [FR-126](./FR-126-check-a-finite-model.md), [FR-255](./FR-255-name-the-setting-that-raises-a-reached-limit.md), [FSpec FR-390](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/analysis/FR-390-analyze-state-graph-claims.md), [ADR-018](../decisions/ADR-018-temporal-properties-over-every-behaviour.md).
 - **Downstream**: [NFR-147](../non-functional/NFR-147-measure-the-packed-native-model-explorer.md).
