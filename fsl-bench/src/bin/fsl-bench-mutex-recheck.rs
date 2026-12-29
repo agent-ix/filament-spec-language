@@ -18,6 +18,7 @@ use fsl_replay::{
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     time::Instant,
@@ -28,6 +29,8 @@ const PAIRS: usize = 5;
 const WALL_SECONDS: u64 = 600;
 const MODE: &str = "--finite-child";
 const MUTATIONS: &str = "--known-mutations";
+const PRODUCT_FIXTURE: &str = "--product-fixture";
+const OWNERSHIP_CLAIM: &str = "OwnerAgreement";
 const THEOREM: &str = include_str!("../../models/qsl-5084/MutexOwnership.tla");
 const MISSING_OWNER_ASSIGNMENT: &str = "owner' = i";
 const REFERENCE_ARGS: [&str; 5] = [
@@ -38,17 +41,26 @@ const REFERENCE_ARGS: [&str; 5] = [
     "MutexOwnership.tla",
 ];
 
+fn ownership_predicate(size: usize, receiver: &str) -> String {
+    // pc[i] = "critical" corresponds to phase 2; native participants are
+    // zero-indexed field names but their owner identities are one-indexed.
+    (0..size)
+        .map(|i| {
+            format!(
+                "({receiver}.participant{i} != 2 or {receiver}.owner = {})",
+                i + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
 fn finite(size: usize) -> Result<Value, String> {
     let started = Instant::now();
     let mut model = fixture(Family::Mutex, size, Variant::Split);
-    // pc[i] = "critical" corresponds to phase 2; native participants are
-    // zero-indexed field names but their owner identities are one-indexed.
-    let ownership = (0..size)
-        .map(|i| format!("(self.participant{i} != 2 or self.owner = {})", i + 1))
-        .collect::<Vec<_>>()
-        .join(" and ");
+    let ownership = ownership_predicate(size, "self");
     model.body.push_str(&format!(
-        "invariant OwnerAgreement using v on M::System at current {{ {ownership} }}\n"
+        "invariant {OWNERSHIP_CLAIM} using v on M::System at current {{ {ownership} }}\n"
     ));
     let world = World::build_with_context(&model, &ParserContext::new())
         .map_err(|error| format!("mutex fixture: {error:?}"))?;
@@ -57,7 +69,7 @@ fn finite(size: usize) -> Result<Value, String> {
         .checked()
         .state_clauses()
         .iter()
-        .find(|clause| clause.name() == "OwnerAgreement")
+        .find(|clause| clause.name() == OWNERSHIP_CLAIM)
         .map(InvariantClause::of)
         .ok_or("missing checked OwnerAgreement")?;
     let limits = ModelCheckLimits {
@@ -409,6 +421,89 @@ fn matrix(program: &Path) -> Result<bool, String> {
     Ok(parity)
 }
 
+fn write_product_fixture(family: &str, size: usize, directory: &Path) -> Result<bool, String> {
+    let (model, claim) = match family {
+        "mutex" if SIZES.contains(&size) => {
+            let mut model = fixture(Family::Mutex, size, Variant::Split);
+            let ownership = ownership_predicate(size, "system");
+            model
+                .profiles
+                .push_str("profile paths = \"filament.temporal.infinite-trace/v1\";\n");
+            model.body.push_str(&format!(
+                "temporal {OWNERSHIP_CLAIM} using paths over (system: M::System) \
+                 clock \"model-steps\" on origin {{ always holds({ownership}) }}\n"
+            ));
+            (model, OWNERSHIP_CLAIM)
+        }
+        "ring" if (2..=4).contains(&size) => (
+            fsl_bench::mc::ring(
+                size,
+                4,
+                false,
+                "temporal Bounded using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+                 { always holds(c.v <= 3) }\n",
+            ),
+            "Bounded",
+        ),
+        _ => return Err("expected mutex size 3, 5, or 7, or ring size 2, 3, or 4".into()),
+    };
+    let source = |file: &str, role: &str, document: &str| {
+        json!({
+            "file": file,
+            "authority": "bench",
+            "identity": format!("qsl-5069-{family}-{size}-{role}"),
+            "document": document,
+            "formal_revision": 1,
+        })
+    };
+    let request = |item| {
+        json!({
+            "format": "native-analyze/1",
+            "request": {
+                "engine_set": "linked",
+                "program": {"source": source("program.fsl", "source", "ProofSubject")},
+                "models": [{"format": "semantic-ir/2.0.0",
+                    "source": source("model.json", "model", "ProofModel")}],
+                "documents": [{"file": "start.json"}],
+                "items": [item],
+            }
+        })
+    };
+    let ordinary = request(json!({"claim": claim}));
+    let required = request(json!({"claim": claim, "backend": "en-1"}));
+    let files = [
+        ("program.fsl", model.unit().into_bytes()),
+        ("model.json", model.document()),
+        ("start.json", model.snapshot()),
+        (
+            "analyze.json",
+            serde_json::to_vec_pretty(&ordinary).map_err(|error| error.to_string())?,
+        ),
+        (
+            "analyze-en-1.json",
+            serde_json::to_vec_pretty(&required).map_err(|error| error.to_string())?,
+        ),
+    ];
+    fs::create_dir(directory).map_err(|error| format!("create {directory:?}: {error}"))?;
+    for (name, bytes) in files {
+        let path = directory.join(name);
+        fs::File::create_new(&path)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|error| format!("write {path:?}: {error}"))?;
+    }
+    println!(
+        "{}",
+        json!({
+            "fixture": family, "size": size, "claim": claim,
+            "ordinary": ["fsl", "analyze", directory.join("analyze.json").to_str()
+                .ok_or("expected a UTF-8 fixture directory")?, "--format", "json"],
+            "required_en_1": ["fsl", "analyze", directory.join("analyze-en-1.json").to_str()
+                .ok_or("expected a UTF-8 fixture directory")?, "--format", "json"],
+        })
+    );
+    Ok(true)
+}
+
 fn main() -> ExitCode {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let result = match args.as_slice() {
@@ -423,8 +518,18 @@ fn main() -> ExitCode {
             known_mutations();
             Ok(true)
         }
+        [mode, family, size, directory] if mode == PRODUCT_FIXTURE => {
+            match (family.to_str(), size.to_str().and_then(|n| n.parse().ok())) {
+                (Some(family), Some(size)) if directory.to_str().is_some() => {
+                    write_product_fixture(family, size, Path::new(directory))
+                }
+                _ => Err("expected --product-fixture <mutex|ring> <n> <UTF-8 directory>".into()),
+            }
+        }
         [binary] => matrix(&PathBuf::from(binary)),
-        _ => Err("usage: fsl-bench-mutex-recheck <pinned-tlapm-path>".into()),
+        _ => Err("usage: fsl-bench-mutex-recheck <pinned-tlapm-path> | \
+             --product-fixture <mutex|ring> <n> <new-directory>"
+            .into()),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
