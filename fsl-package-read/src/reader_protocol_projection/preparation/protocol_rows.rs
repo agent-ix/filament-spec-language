@@ -97,18 +97,28 @@ impl<'a> LocationPathCache<'a> {
             .saturating_add(LocationAdmission::CHILD_LINK_BYTES);
     }
 
-    fn pop_to(&mut self, mut last: Location, depth: usize, funded: bool) -> Location {
+    fn pop_to(
+        &mut self,
+        mut last: Location,
+        depth: usize,
+        admission: &Admission<'_>,
+    ) -> Result<Location, BuildError> {
+        let credit = admission.0.is_some().then_some(self.index_credit);
         while last.depth() > depth {
+            if last.depth() % 64 == 0 {
+                admission.work(0)?;
+            }
             let parent = last.parent().expect("each link has its original parent");
             self.links.remember(
                 parent.chain_address(),
                 last.last_index().expect("a nonroot link has an index"),
                 last,
-                funded.then_some(self.index_credit),
-            );
+                credit,
+                admission,
+            )?;
             last = parent;
         }
-        last
+        Ok(last)
     }
 }
 
@@ -159,26 +169,32 @@ impl ParentOrdinalIndex {
         self.slots()[slot].as_ref().map(|entry| &entry.location)
     }
 
-    fn grow(&mut self, credit: Option<usize>) -> bool {
+    fn grow(
+        &mut self,
+        credit: Option<usize>,
+        admission: &Admission<'_>,
+    ) -> Result<bool, BuildError> {
         let next = (self.slots().len() * 2).min(PATH_INDEX_MAX_BUCKETS);
         // The new allocation overlaps the old heap allocation during rehash.
         let bytes = (self.slots.capacity() + next) * std::mem::size_of::<Option<CachedLocation>>();
         if credit.is_some_and(|admitted| bytes > admitted) {
-            return false;
+            return Ok(false);
         }
+        admission.work(0)?;
         let mut slots = Vec::new();
         if slots.try_reserve_exact(next).is_err() {
-            return false;
+            return Ok(false);
         }
         slots.resize_with(next, || None);
         let previous = std::mem::replace(&mut self.slots, slots);
         let inline = std::mem::replace(&mut self.inline, std::array::from_fn(|_| None));
         for entry in inline.into_iter().chain(previous).flatten() {
+            admission.work(0)?;
             let (slot, found) = self.probe(entry.parent, entry.ordinal);
             debug_assert!(!found, "rehash retains unique parent/ordinal keys");
             self.slots[slot] = Some(entry);
         }
-        true
+        Ok(true)
     }
 
     fn remember(
@@ -187,12 +203,13 @@ impl ParentOrdinalIndex {
         ordinal: usize,
         location: Location,
         credit: Option<usize>,
-    ) {
+        admission: &Admission<'_>,
+    ) -> Result<(), BuildError> {
         if self.len >= PATH_INDEX_MAX_ENTRIES || self.probe(parent, ordinal).1 {
-            return;
+            return Ok(());
         }
-        if self.len + 1 > self.slots().len() / 2 && !self.grow(credit) {
-            return;
+        if self.len + 1 > self.slots().len() / 2 && !self.grow(credit, admission)? {
+            return Ok(());
         }
         let (slot, found) = self.probe(parent, ordinal);
         debug_assert!(!found, "the key was absent before insertion");
@@ -202,6 +219,7 @@ impl ParentOrdinalIndex {
             location,
         });
         self.len += 1;
+        Ok(())
     }
 }
 
@@ -317,7 +335,14 @@ mod tests {
         let mut remember = |ordinal, credit| {
             cache
                 .links
-                .remember(None, ordinal, root.child(ordinal), Some(credit));
+                .remember(
+                    None,
+                    ordinal,
+                    root.child(ordinal),
+                    Some(credit),
+                    &Admission(None),
+                )
+                .unwrap_or_else(|_| panic!("a test without provision does not stop"));
             cache.links.slots().len()
         };
         assert_eq!(remember(0, 0), 4);
@@ -336,6 +361,46 @@ mod tests {
                 Some(ordinal)
             );
         }
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn cache_maintenance_retains_original_cancellation() {
+        use super::super::caller::PreparationCaller;
+        use filament_exact::{Cancel, CancelCause};
+
+        let cancel = Cancel::new();
+        let (bounds, storage) =
+            fsl_package_base::V2ReadLimits::bounded(1 << 30).execution_resources(&cancel);
+        let mut cache = LocationPathCache::new("Claim");
+        let stack = Location::at(Origin::Expression, &[0; 128]);
+        cancel.cancel(CancelCause::Requested);
+        let expected = crate::bare_slot::BareProtocolPreparationError::from(
+            crate::wire_id::WireGraphPreparationError::from(
+                bounds.poll().expect_err("the original caller is cancelled"),
+            ),
+        );
+        let caller = PreparationCaller::borrowing(&bounds, &storage);
+        let admission = Admission(Some(&caller));
+        assert!(matches!(
+            cache.pop_to(stack, 0, &admission),
+            Err(BuildError::Preparation)
+        ));
+        assert_eq!(
+            format!("{:?}", caller.take_failure()),
+            format!("{:?}", Some(&expected))
+        );
+        let caller = PreparationCaller::borrowing(&bounds, &storage);
+        let admission = Admission(Some(&caller));
+        assert!(matches!(
+            cache.links.grow(None, &admission),
+            Err(BuildError::Preparation)
+        ));
+        assert_eq!(
+            format!("{:?}", caller.take_failure()),
+            format!("{:?}", Some(&expected))
+        );
+        assert!(cache.links.slots.is_empty());
     }
 
     #[trace("FR-226-AC-13")]
@@ -527,7 +592,9 @@ mod tests {
         (package, emission)
     }
 
-    fn protocol_row_read_refusal(mutate: impl FnOnce(&mut serde_json::Value)) -> String {
+    fn protocol_row_read_defect(
+        mutate: impl FnOnce(&mut serde_json::Value),
+    ) -> Result<crate::evaluation_view::ViewFailure, String> {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
              profile m = \"filament.model.complete/v1\";\n\
@@ -579,16 +646,23 @@ mod tests {
                 let legacy = read.evaluation_view_with_legacy_paths(&bounds, &storage);
                 let cached = match cached {
                     Ok(_) => panic!("the mutated package must refuse"),
-                    Err(error) => format!("{error:?}"),
+                    Err(error) => error,
                 };
                 let legacy = match legacy {
                     Ok(_) => panic!("the mutated package must refuse under legacy paths"),
-                    Err(error) => format!("{error:?}"),
+                    Err(error) => error,
                 };
-                assert_eq!(cached, legacy, "legacy and cached refusal must agree");
-                return cached;
+                assert_eq!(format!("{cached:?}"), format!("{legacy:?}"));
+                Ok(cached)
             }
-            Err(error) => return format!("{error:?}"),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    }
+
+    fn protocol_row_read_refusal(mutate: impl FnOnce(&mut serde_json::Value)) -> String {
+        match protocol_row_read_defect(mutate) {
+            Ok(defect) => format!("{defect:?}"),
+            Err(defect) => defect,
         }
     }
 
@@ -658,20 +732,46 @@ mod tests {
     #[trace("FR-383-AC-39")]
     #[test]
     fn full_reader_reports_first_protocol_owner_refusal() {
-        let refusal = protocol_row_read_refusal(|value| {
-            let rows = protocol_rows_mutated(value);
-            let other = rows
-                .iter()
-                .position(|row| row["application"] != rows[0]["application"])
-                .expect("fixture provides a second independent owner refusal");
-            rows[0]["location"]["origin"]["name"] = serde_json::json!("Other");
-            rows[other]["location"]["origin"]["name"] = serde_json::json!("Another");
-        });
-        assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
-        assert!(
-            refusal.contains("index: 0"),
-            "the first key is preserved: {refusal}"
+        use crate::evaluation_view::ViewFailure;
+
+        let read = |left, right| {
+            let defect = protocol_row_read_defect(|value| {
+                let rows = protocol_rows_mutated(value);
+                let other = rows
+                    .iter()
+                    .position(|row| row["application"] != rows[0]["application"])
+                    .expect("fixture provides a second independent owner refusal");
+                if left {
+                    rows[0]["location"]["origin"]["name"] = serde_json::json!("Other");
+                }
+                if right {
+                    rows[other]["location"]["origin"]["name"] = serde_json::json!("Another");
+                }
+            });
+            let Ok(ViewFailure::Unsupported(refusal)) = defect else {
+                panic!(
+                    "both altered owners are admitted as rows but refuse projection: {defect:?}"
+                );
+            };
+            assert_eq!(refusal.package(), "mutations");
+            assert!(matches!(
+                refusal.reason(),
+                UnsupportedReason::MissingLocationProjection(_)
+            ));
+            refusal
+        };
+        let left = read(true, false);
+        let right = read(false, true);
+        let left_key = left.locus().key().expect("the left refusal names a node");
+        let right_key = right.locus().key().expect("the right refusal names a node");
+        assert_ne!(
+            left_key, right_key,
+            "the first-key control has competing loci"
         );
+        let expected = if left_key < right_key { left } else { right };
+        // The typed equality includes the original node, package, origin,
+        // unpaired visit index and original pointer, not just the reason kind.
+        assert_eq!(read(true, true), expected);
     }
 
     #[trace("FR-226-AC-13")]
@@ -971,7 +1071,6 @@ impl Admission<'_> {
             return Ok(location);
         }
 
-        let funded = self.0.is_some();
         let mut previous = cache.last.take();
         let mut location = Location::root(Origin::Expression);
         for (depth, ordinal) in original.path.iter().enumerate() {
@@ -986,7 +1085,7 @@ impl Admission<'_> {
                 continue;
             }
             if let Some((_, last)) = previous.take() {
-                location = cache.pop_to(last, depth, funded);
+                location = cache.pop_to(last, depth, self)?;
             }
             location = match cache.links.get(location.chain_address(), at) {
                 Some(link) => {
@@ -997,7 +1096,7 @@ impl Admission<'_> {
             };
         }
         if let Some((_, last)) = previous {
-            location = cache.pop_to(last, original.path.len(), funded);
+            location = cache.pop_to(last, original.path.len(), self)?;
         }
 
         // The cached handles never carry owner text. Only this returned
