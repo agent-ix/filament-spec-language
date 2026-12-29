@@ -140,7 +140,7 @@ fn release_monitor_session_retention() {
             position
         };
         let start = Instant::now();
-        let mut operation = || {
+        let operation = || {
             let first = session.step(observation, &cancel).unwrap();
             let asserted = should_assert.then(|| {
                 session
