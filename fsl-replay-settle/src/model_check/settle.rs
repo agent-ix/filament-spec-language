@@ -861,6 +861,48 @@ pub fn settle_model_check_observing(
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    settle_observed_model_product(outcome, request, output_owner, ctx, observe)
+        .map(SettlementProduct::into_record)
+}
+
+/// Settle an EN-1 outcome and move out the original closure only when the
+/// independent checker certified it. The ordinary result retains its receipt.
+///
+/// # Errors
+/// Preserves the original settlement error.
+#[implements("FR-621-AC-53")]
+pub fn settle_model_check_retaining_accepted_closure(
+    outcome: ModelCheckOutcome,
+    request: ModelSettlementRequest<'_, '_>,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+    observe: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<
+    (
+        ModelCheckRecord,
+        Option<fsl_replay_base::model_check::outcome::ClosureCertificate>,
+    ),
+    ModelCheckSettlementError,
+> {
+    let SettlementProduct { record, source } =
+        settle_observed_model_product(outcome, request, output_owner, ctx, observe)?;
+    let closure = match source {
+        RetainedModelCheckSource::Holds {
+            certificate: ProofCertificate::Closure(closure),
+            ..
+        } if record.checker() == Some(CertificateChecker::Closure) => Some(closure),
+        _ => None,
+    };
+    Ok((record, closure))
+}
+
+fn settle_observed_model_product(
+    outcome: ModelCheckOutcome,
+    request: ModelSettlementRequest<'_, '_>,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+    observe: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<SettlementProduct<ModelTransition>, ModelCheckSettlementError> {
     settle_model_check_product(
         outcome,
         request.limits,
@@ -889,7 +931,6 @@ pub fn settle_model_check_observing(
         },
     )
     .map_err(|failure| failure.1)
-    .map(SettlementProduct::into_record)
 }
 
 /// Settle an independently supplied closure certificate against the selected
