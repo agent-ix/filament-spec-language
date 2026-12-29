@@ -1304,21 +1304,22 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
         "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("reference-bearing model JSON");
-    let version_number = model["types"]
+    let config_version = model["types"]
         .as_array_mut()
         .expect("model types")
         .iter_mut()
-        .find(|value_type| value_type["identity"] == "ix://example/config-version/VersionNumber")
-        .expect("bounded version-number type");
-    let max_constraint = version_number["constraints"]
+        .find(|object| object["identity"] == "ix://example/config-version/ConfigVersion")
+        .expect("reference-bearing object type");
+    for operation in config_version["operations"]
         .as_array_mut()
-        .expect("version-number constraints")
-        .iter_mut()
-        .find(|constraint| {
-            constraint["identity"] == "ix://example/config-version/VersionNumber/constraints/max"
-        })
-        .expect("version-number maximum");
-    max_constraint["operands"]["value"] = serde_json::Value::String("2".to_owned());
+        .expect("model operations")
+    {
+        let operation = operation.as_object_mut().expect("operation object");
+        let _ = operation.remove("returns");
+        operation["frame"]["modifies"] = serde_json::Value::Array(vec![serde_json::Value::String(
+            "ix://example/config-version/ConfigVersion/parent".to_owned(),
+        )]);
+    }
     let model_bytes = serde_json::to_vec(&model).expect("model with bounded finite operation");
     let models = fsl_model_intake::package_input(
         [model_bytes.as_slice()],
@@ -1530,7 +1531,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 .population
                 .node
                 .ends_with("/config_history"));
-            assert!(delta.writes()[0].field().node.ends_with("/versionNumber"));
+            assert!(delta.writes()[0].field().node.ends_with("/parent"));
             page_origin_deltas.push((delta.ordinal().0, format!("{:?}", delta.indices())));
         }
         for event in &page.events {
