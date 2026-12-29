@@ -55,7 +55,7 @@ struct Member<'a> {
 impl<'a> MemberSource<'a, (), ()> for Member<'a> {
     type Declarations = CheckedTypes;
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         self.types
     }
 

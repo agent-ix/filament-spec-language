@@ -309,7 +309,7 @@ impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
 impl<'a> MemberSource<'a, String, ()> for Member<'a> {
     type Declarations = NoDeclarations;
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         &NoDeclarations
     }
 

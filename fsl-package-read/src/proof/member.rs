@@ -210,7 +210,7 @@ impl<'a, Snapshot, Abi> MemberSource<'a, Snapshot, Abi> for CheckedProofMember<'
         Some(self.source)
     }
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         &self.declarations
     }
 

@@ -588,7 +588,7 @@ where
 {
     type Declarations = ObservedDeclarations<'a, Job::Declarations>;
 
-    fn declarations(&'a self) -> &'a Self::Declarations {
+    fn declarations(&self) -> &Self::Declarations {
         &self.domains
     }
     fn selection(&self) -> Option<MemberOrigin<'a>> {
