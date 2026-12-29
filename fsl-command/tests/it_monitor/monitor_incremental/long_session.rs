@@ -68,7 +68,16 @@ fn release_monitor_session_retention() {
         ),
         _ => panic!("unknown monitor scenario {scenario}"),
     };
-    fsl_replay_base::transactions::reset_capacity_profile();
+    let profile_enabled = std::env::var("FSL_MONITOR_PROFILE").as_deref() == Ok("1");
+    if profile_enabled {
+        fsl_replay_base::transactions::reset_capacity_profile();
+        fsl_eval::temporal::test_support::reset_capacity_profile();
+        fsl_analyze::monitor_session::reset_mark_prior_allocation_profile();
+    } else {
+        fsl_replay_base::transactions::disable_capacity_profile();
+        fsl_eval::temporal::test_support::disable_capacity_profile();
+        fsl_analyze::monitor_session::disable_mark_prior_allocation_profile();
+    }
     let world = world_source(&source);
     let cancel = Cancel::new();
     let healthy = text(0);
@@ -225,18 +234,30 @@ fn release_monitor_session_retention() {
     );
     let outcome = outcome.expect("session finishes");
     let journal_profile = fsl_replay_base::transactions::capacity_profile();
-    assert_eq!(
-        journal_profile.current_residual_mark_capacity_bytes, 0,
-        "all owned journal residual capacity is released when each call commits"
-    );
-    if scenario.starts_with("timestamp-") {
+    let tape_profile = fsl_eval::temporal::test_support::capacity_profile();
+    let mark_profile = fsl_analyze::monitor_session::mark_prior_allocation_profile();
+    if profile_enabled {
+        assert_eq!(
+            journal_profile.current_residual_mark_capacity_bytes, 0,
+            "all owned vector journal capacity is released when each call commits"
+        );
+        assert_eq!(
+            tape_profile.current_residual_mark_capacity_bytes, 0,
+            "all owned tape journal capacity is released when each call commits"
+        );
+        assert_eq!(
+            mark_profile.current_live_bytes, 0,
+            "all allocated mark/Prior payloads are released when each call commits"
+        );
+    }
+    if profile_enabled && scenario.starts_with("timestamp-") {
         assert!(
             journal_profile.residual_mark_capacity_bytes > 0,
-            "timestamped calls reserve owned journal residual capacity"
+            "timestamped calls reserve owned vector journal capacity"
         );
         assert!(
             journal_profile.scratch_capacity_bytes > 0,
-            "timestamped calls reserve undo, ordering or projection scratch"
+            "timestamped calls reserve vector journal sort or projection scratch"
         );
     }
     assert!(outcome
@@ -247,12 +268,16 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} journal_residual_mark_capacity_peak_bytes={} journal_scratch_capacity_peak_bytes={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} vector_journal_residual_capacity_peak_bytes={} vector_journal_scratch_capacity_peak_bytes={} tape_journal_residual_capacity_peak_bytes={} tape_journal_scratch_capacity_peak_bytes={} mark_prior_live_allocated_peak_bytes={} mark_prior_construction_scratch_peak_bytes={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
         wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
         journal_profile.residual_mark_capacity_bytes,
         journal_profile.scratch_capacity_bytes,
+        tape_profile.residual_mark_capacity_bytes,
+        tape_profile.scratch_capacity_bytes,
+        mark_profile.peak_live_bytes,
+        mark_profile.peak_construction_scratch_bytes,
         peak_rss_kib(),
         outcome.records.iter().map(|record| record.category).collect::<Vec<_>>(),
     );

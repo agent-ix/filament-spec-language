@@ -56,6 +56,8 @@ mod position;
 mod steps;
 mod stream;
 mod tape;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 #[cfg(test)]
 pub(crate) mod testing;
 mod tick_monitor;

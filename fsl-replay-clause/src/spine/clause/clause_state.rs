@@ -4419,6 +4419,36 @@ impl<'a> ClauseState<'a> {
                         seen_permutation.swaps(),
                     )
                     .map_err(tape_journal_refusal)?;
+                #[cfg(feature = "test-support")]
+                {
+                    let replacement_bytes = replacements
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<(usize, Seen, Option<String>)>())
+                        .saturating_add(
+                            replacements
+                                .iter()
+                                .map(|(_, seen, text)| {
+                                    seen.fingerprint
+                                        .as_ref()
+                                        .map_or(0, |value| value.capacity())
+                                        .saturating_add(seen.reference.identity.capacity())
+                                        .saturating_add(
+                                            seen.absent
+                                                .capacity()
+                                                .saturating_mul(std::mem::size_of::<u64>()),
+                                        )
+                                        .saturating_add(
+                                            text.as_ref().map_or(0, |value| value.capacity()),
+                                        )
+                                })
+                                .fold(0_usize, usize::saturating_add),
+                        );
+                    fsl_replay_base::transactions::record_scratch_capacity(
+                        replacement_bytes
+                            .saturating_add(seen_permutation.scratch_capacity_bytes())
+                            .saturating_add(tape_permutation.scratch_capacity_bytes()),
+                    );
+                }
                 mark.seen_journal
                     .apply_permutation(&mut self.seen, seen_permutation);
                 mark.tape_journal

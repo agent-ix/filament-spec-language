@@ -12,6 +12,8 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
+#[cfg(feature = "test-support")]
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -69,6 +71,100 @@ const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState
 const LEGACY_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
 const RETAINED_POSITIONS_SETTING: &str = Setting::MonitorRetainedPositions.name();
 const NODE_COUNT_LIMIT: &str = "node count";
+
+/// Actual allocator bytes retained by mark/Prior construction in an isolated
+/// test-support run. Counts include nested String/Vec payloads and allocator
+/// overhead as observed by `allocation-counter`.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MarkPriorAllocationProfile {
+    /// Current net bytes retained by marks and Prior rows.
+    pub current_live_bytes: i64,
+    /// Maximum live mark/Prior bytes observed during the profile.
+    pub peak_live_bytes: u64,
+    /// Maximum temporary bytes allocated and released within a construction
+    /// measurement, computed as `bytes_max - max(bytes_current, 0)`.
+    pub peak_construction_scratch_bytes: u64,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default)]
+struct MarkPriorProfileState {
+    profile: MarkPriorAllocationProfile,
+    enabled: bool,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static MARK_PRIOR_PROFILE: Cell<MarkPriorProfileState> = const {
+        Cell::new(MarkPriorProfileState {
+            profile: MarkPriorAllocationProfile {
+                current_live_bytes: 0,
+                peak_live_bytes: 0,
+                peak_construction_scratch_bytes: 0,
+            },
+            enabled: false,
+        })
+    };
+}
+
+/// Reset and enable isolated mark/Prior allocation profiling.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn reset_mark_prior_allocation_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        state.set(MarkPriorProfileState {
+            profile: MarkPriorAllocationProfile::default(),
+            enabled: true,
+        })
+    });
+}
+
+/// Disable isolated mark/Prior allocation profiling.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn disable_mark_prior_allocation_profile() {
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.enabled = false;
+        state.set(current);
+    });
+}
+
+/// Read the mark/Prior allocation profile for this thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn mark_prior_allocation_profile() -> MarkPriorAllocationProfile {
+    MARK_PRIOR_PROFILE.with(|state| state.get().profile)
+}
+
+#[cfg(feature = "test-support")]
+fn with_mark_prior_allocations(operation: impl FnOnce()) {
+    if MARK_PRIOR_PROFILE.with(|state| !state.get().enabled) {
+        operation();
+        return;
+    }
+    let info = allocation_counter::measure(operation);
+    MARK_PRIOR_PROFILE.with(|state| {
+        let mut current = state.get();
+        current.profile.current_live_bytes = current
+            .profile
+            .current_live_bytes
+            .saturating_add(info.bytes_current);
+        current.profile.peak_live_bytes = current
+            .profile
+            .peak_live_bytes
+            .max(u64::try_from(current.profile.current_live_bytes.max(0)).unwrap_or(u64::MAX));
+        let transient = info
+            .bytes_max
+            .saturating_sub(u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX));
+        current.profile.peak_construction_scratch_bytes = current
+            .profile
+            .peak_construction_scratch_bytes
+            .max(transient);
+        state.set(current);
+    });
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1645,7 +1741,11 @@ impl<'a> MonitorSession<'a> {
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
         R: FnMut(usize, &mut ClauseMark),
     {
-        let mut priors = Vec::with_capacity(self.slots.len());
+        let mut priors = Vec::new();
+        #[cfg(feature = "test-support")]
+        with_mark_prior_allocations(|| priors.reserve_exact(self.slots.len()));
+        #[cfg(not(feature = "test-support"))]
+        priors.reserve_exact(self.slots.len());
         let mut ledger = self.ledger.clone();
         let advanced = self
             .advance_slots(
@@ -1665,6 +1765,9 @@ impl<'a> MonitorSession<'a> {
         match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {
+                #[cfg(feature = "test-support")]
+                with_mark_prior_allocations(|| self.rollback(priors));
+                #[cfg(not(feature = "test-support"))]
                 self.rollback(priors);
                 Err(failure)
             }
@@ -1746,15 +1849,47 @@ impl<'a> MonitorSession<'a> {
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let slot = &mut self.slots[index];
-            let mark = slot
-                .state
-                .as_ref()
-                .map(|state| match position {
-                    Some(position) => state.mark_for_observation(position.stamp, context),
-                    None => state.mark(context),
-                })
-                .transpose()
-                .map_err(|refusal| clause_failure(refusal, context))?;
+            let mut mark_result = None;
+            #[cfg(feature = "test-support")]
+            with_mark_prior_allocations(|| {
+                mark_result = Some(
+                    slot.state
+                        .as_ref()
+                        .map(|state| match position {
+                            Some(position) => state.mark_for_observation(position.stamp, context),
+                            None => state.mark(context),
+                        })
+                        .transpose()
+                        .map_err(|refusal| clause_failure(refusal, context)),
+                );
+            });
+            #[cfg(not(feature = "test-support"))]
+            {
+                mark_result = Some(
+                    slot.state
+                        .as_ref()
+                        .map(|state| match position {
+                            Some(position) => state.mark_for_observation(position.stamp, context),
+                            None => state.mark(context),
+                        })
+                        .transpose()
+                        .map_err(|refusal| clause_failure(refusal, context)),
+                );
+            }
+            let mark = mark_result.expect("mark construction was measured or executed")?;
+            #[cfg(feature = "test-support")]
+            with_mark_prior_allocations(|| {
+                priors.push(Prior {
+                    record: None,
+                    settlement: slot.settlement.clone(),
+                    limited: slot.limited,
+                    usage: slot.usage.clone(),
+                    mark,
+                    dropped: None,
+                    progress: slot.progress.as_ref().map(ClauseProgress::mark),
+                });
+            });
+            #[cfg(not(feature = "test-support"))]
             priors.push(Prior {
                 record: None,
                 settlement: slot.settlement.clone(),
@@ -2237,10 +2372,16 @@ impl<'a> MonitorSession<'a> {
         let changed = match comparison {
             Ok(changed) => changed,
             Err(failure) => {
+                #[cfg(feature = "test-support")]
+                with_mark_prior_allocations(|| self.rollback(priors));
+                #[cfg(not(feature = "test-support"))]
                 self.rollback(priors);
                 return Err(failure);
             }
         };
+        #[cfg(feature = "test-support")]
+        with_mark_prior_allocations(|| drop(priors));
+        #[cfg(not(feature = "test-support"))]
         drop(priors);
         if ledger.is_some() {
             self.ledger = ledger;

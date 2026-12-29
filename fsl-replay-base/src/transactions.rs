@@ -37,6 +37,7 @@ thread_local! {
             current_residual_mark_capacity_bytes: 0,
             scratch_capacity_bytes: 0,
         }) };
+    static TRANSACTION_CAPACITY_PROFILE_ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Reset transaction capacity profiling on the current test thread.
@@ -44,6 +45,14 @@ thread_local! {
 #[doc(hidden)]
 pub fn reset_capacity_profile() {
     TRANSACTION_CAPACITY_PROFILE.with(|profile| profile.set(TransactionCapacityProfile::default()));
+    TRANSACTION_CAPACITY_PROFILE_ENABLED.with(|enabled| enabled.set(true));
+}
+
+/// Disable capacity profiling without changing transaction behavior.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn disable_capacity_profile() {
+    TRANSACTION_CAPACITY_PROFILE_ENABLED.with(|enabled| enabled.set(false));
 }
 
 /// Return the transaction capacity high-water profile for the current test
@@ -57,16 +66,23 @@ pub fn capacity_profile() -> TransactionCapacityProfile {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn adjust_live_residual_mark_capacity(old_bytes: usize, new_bytes: usize) {
+    if !TRANSACTION_CAPACITY_PROFILE_ENABLED.with(Cell::get) {
+        return;
+    }
     TRANSACTION_CAPACITY_PROFILE.with(|profile| {
         let mut current = profile.get();
-        let live =
-            usize::try_from(current.current_residual_mark_capacity_bytes).unwrap_or(usize::MAX);
         let live = if new_bytes >= old_bytes {
-            live.saturating_add(new_bytes - old_bytes)
+            current
+                .current_residual_mark_capacity_bytes
+                .checked_add(u64::try_from(new_bytes - old_bytes).unwrap_or(u64::MAX))
+                .expect("profiled residual mark capacity does not overflow")
         } else {
-            live.saturating_sub(old_bytes - new_bytes)
+            current
+                .current_residual_mark_capacity_bytes
+                .checked_sub(u64::try_from(old_bytes - new_bytes).unwrap_or(u64::MAX))
+                .expect("profiled residual mark capacity is released exactly once")
         };
-        current.current_residual_mark_capacity_bytes = u64::try_from(live).unwrap_or(u64::MAX);
+        current.current_residual_mark_capacity_bytes = live;
         current.residual_mark_capacity_bytes = current
             .residual_mark_capacity_bytes
             .max(current.current_residual_mark_capacity_bytes);
@@ -77,6 +93,9 @@ pub fn adjust_live_residual_mark_capacity(old_bytes: usize, new_bytes: usize) {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn record_scratch_capacity(bytes: usize) {
+    if !TRANSACTION_CAPACITY_PROFILE_ENABLED.with(Cell::get) {
+        return;
+    }
     TRANSACTION_CAPACITY_PROFILE.with(|profile| {
         let mut current = profile.get();
         current.scratch_capacity_bytes = current
@@ -122,6 +141,8 @@ pub struct VecJournal<T> {
     undo: Vec<Undo<T>>,
     #[cfg(feature = "test-support")]
     profiled_capacity_bytes: usize,
+    #[cfg(feature = "test-support")]
+    nested_undo_capacity_bytes: usize,
 }
 
 #[cfg(feature = "test-support")]
@@ -173,6 +194,13 @@ impl PreparedVecPermutation {
     pub fn swaps(&self) -> &[(usize, usize)] {
         &self.swaps
     }
+
+    /// Capacity retained by the prepared inverse swaps.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        vector_capacity_bytes(&self.swaps)
+    }
 }
 
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), JournalError> {
@@ -211,6 +239,8 @@ impl<T> VecJournal<T> {
             undo: Vec::new(),
             #[cfg(feature = "test-support")]
             profiled_capacity_bytes: 0,
+            #[cfg(feature = "test-support")]
+            nested_undo_capacity_bytes: 0,
         }
     }
 
@@ -223,9 +253,17 @@ impl<T> VecJournal<T> {
 
     #[cfg(feature = "test-support")]
     fn update_capacity_profile(&mut self) {
-        let current = self.capacity_bytes();
+        let current =
+            vector_capacity_bytes(&self.undo).saturating_add(self.nested_undo_capacity_bytes);
         adjust_live_residual_mark_capacity(self.profiled_capacity_bytes, current);
         self.profiled_capacity_bytes = current;
+    }
+
+    #[cfg(feature = "test-support")]
+    fn record_nested_undo_capacity(&mut self, undo: &Undo<T>) {
+        self.nested_undo_capacity_bytes = self
+            .nested_undo_capacity_bytes
+            .saturating_add(undo_nested_capacity_bytes(undo));
     }
 
     /// Capacity owned by this undo journal, including nested undo row
@@ -235,19 +273,7 @@ impl<T> VecJournal<T> {
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacity_bytes(&self) -> usize {
-        vector_capacity_bytes(&self.undo).saturating_add(
-            self.undo
-                .iter()
-                .map(|undo| match undo {
-                    Undo::Removed { rows, .. } => vector_capacity_bytes(rows),
-                    Undo::Filtered { rows, .. } | Undo::FilteredInPlace { rows, .. } => {
-                        vector_capacity_bytes(rows)
-                    }
-                    Undo::Sorted { swaps, .. } => vector_capacity_bytes(swaps),
-                    Undo::Inserted { .. } | Undo::Replaced { .. } => 0,
-                })
-                .fold(0_usize, usize::saturating_add),
-        )
+        vector_capacity_bytes(&self.undo).saturating_add(self.nested_undo_capacity_bytes)
     }
 
     /// Reserve journal entries before applying a multi-row mutation.
@@ -336,6 +362,8 @@ impl<T> VecJournal<T> {
             rows,
         });
         #[cfg(feature = "test-support")]
+        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
     }
@@ -392,6 +420,8 @@ impl<T> VecJournal<T> {
             original_len,
             rows: removed,
         });
+        #[cfg(feature = "test-support")]
+        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
@@ -452,6 +482,8 @@ impl<T> VecJournal<T> {
             rows: removed,
             make_default: T::default,
         });
+        #[cfg(feature = "test-support")]
+        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
         #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
@@ -658,6 +690,8 @@ impl<T> VecJournal<T> {
             swaps: prepared.swaps,
         });
         #[cfg(feature = "test-support")]
+        self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        #[cfg(feature = "test-support")]
         self.update_capacity_profile();
     }
 
@@ -759,6 +793,11 @@ impl<T> VecJournal<T> {
             rows: removed,
         });
         #[cfg(feature = "test-support")]
+        {
+            self.record_nested_undo_capacity(&self.undo[self.undo.len().saturating_sub(2)]);
+            self.record_nested_undo_capacity(self.undo.last().expect("just pushed undo row"));
+        }
+        #[cfg(feature = "test-support")]
         self.update_capacity_profile();
         Ok(())
     }
@@ -768,6 +807,12 @@ impl<T> VecJournal<T> {
     #[implements("FR-643-AC-29")]
     pub fn rollback_to(&mut self, values: &mut Vec<T>, checkpoint: usize) {
         for undo in self.undo.drain(checkpoint..).rev() {
+            #[cfg(feature = "test-support")]
+            {
+                self.nested_undo_capacity_bytes = self
+                    .nested_undo_capacity_bytes
+                    .saturating_sub(undo_nested_capacity_bytes(&undo));
+            }
             match undo {
                 Undo::Removed { at, rows } => drop(values.splice(at..at, rows)),
                 Undo::Filtered { original_len, rows } => {
@@ -832,6 +877,18 @@ impl<T> VecJournal<T> {
 }
 
 #[cfg(feature = "test-support")]
+fn undo_nested_capacity_bytes<T>(undo: &Undo<T>) -> usize {
+    match undo {
+        Undo::Removed { rows, .. } => vector_capacity_bytes(rows),
+        Undo::Filtered { rows, .. } | Undo::FilteredInPlace { rows, .. } => {
+            vector_capacity_bytes(rows)
+        }
+        Undo::Sorted { swaps, .. } => vector_capacity_bytes(swaps),
+        Undo::Inserted { .. } | Undo::Replaced { .. } => 0,
+    }
+}
+
+#[cfg(feature = "test-support")]
 impl<T> Drop for VecJournal<T> {
     fn drop(&mut self) {
         adjust_live_residual_mark_capacity(self.profiled_capacity_bytes, 0);
@@ -843,6 +900,48 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{JournalError, JournalPushError, VecJournal};
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn capacity_profile_tracks_transfer_partial_rollback_and_drop() {
+        use super::{capacity_profile, reset_capacity_profile};
+
+        reset_capacity_profile();
+        let mut first_values = vec![0_u64, 1, 2, 3];
+        let mut second_values = vec![9_u64, 7, 8];
+        let mut first = VecJournal::new(&first_values);
+        let mut second = VecJournal::new(&second_values);
+
+        first.remove(&mut first_values, 1..3).unwrap();
+        let first_owned = first.capacity_bytes();
+        assert!(first_owned > 0);
+
+        let mark = second.checkpoint();
+        let prepared = second
+            .prepare_move_to(&second_values, 0..second_values.len(), 0, 2)
+            .unwrap();
+        second.apply_permutation(&mut second_values, prepared);
+        assert!(
+            second.capacity_bytes() > 0,
+            "prepared swaps transfer to journal ownership"
+        );
+        assert!(capacity_profile().current_residual_mark_capacity_bytes as usize >= first_owned);
+
+        second.rollback_to(&mut second_values, mark);
+        assert_eq!(second_values, [9, 7, 8]);
+        assert_eq!(second.capacity_bytes(), 0);
+        assert_eq!(
+            capacity_profile().current_residual_mark_capacity_bytes as usize,
+            first.capacity_bytes(),
+            "partial rollback releases only the second owner's residual mark"
+        );
+
+        first.rollback(&mut first_values);
+        assert_eq!(first_values, [0, 1, 2, 3]);
+        assert_eq!(capacity_profile().current_residual_mark_capacity_bytes, 0);
+        drop((first, second));
+        assert_eq!(capacity_profile().current_residual_mark_capacity_bytes, 0);
+    }
 
     #[test]
     #[trace("FR-643-AC-29")]
