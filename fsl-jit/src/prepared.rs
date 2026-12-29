@@ -49,6 +49,7 @@ struct JitClauseObserver<'p> {
     visible_locations: std::collections::BTreeSet<ExpressionLocation>,
     report: NativeClauseReport,
     last_path: Option<RuntimeValuePath>,
+    source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
 }
 
 impl JitClauseObserver<'_> {
@@ -78,6 +79,7 @@ impl JitClauseObserver<'_> {
             visible_locations,
             report: NativeClauseReport::default(),
             last_path: None,
+            source_paths: std::collections::BTreeMap::new(),
         }
     }
 
@@ -169,6 +171,10 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 .map(|path| copy_runtime_path(path, exec))
                 .transpose()?,
         });
+        if let Some(path) = &path {
+            self.source_paths
+                .insert(location.clone(), copy_runtime_path(path, exec)?);
+        }
         self.last_path = path;
         Ok(())
     }
@@ -194,6 +200,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             location: location.clone(),
             path: Some(read_path),
         });
+        self.source_paths
+            .insert(location.clone(), copy_runtime_path(&path, exec)?);
         self.last_path = Some(path);
         Ok(())
     }
@@ -243,26 +251,25 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         else {
             return Ok(());
         };
-        let value_path = RuntimeValuePath {
-            observation: self.observation.clone(),
-            subject: ValuePathSubject::Built(source_occurrence),
-            steps: vec![ValuePathStep::Index(u64::try_from(index).map_err(
-                |_| {
-                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Unrepresentable,
-                    })
-                },
-            )?)],
+        let index = u64::try_from(index).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let mut value_path = match self.source_paths.get(source) {
+            Some(path) => copy_runtime_path(path, exec)?,
+            None => RuntimeValuePath {
+                observation: self.observation.clone(),
+                subject: ValuePathSubject::Built(source_occurrence),
+                steps: Vec::new(),
+            },
         };
+        value_path.steps.push(ValuePathStep::Index(index));
         self.report.stops.push((
             location.clone(),
             StopReport {
                 quantifier,
-                index: u64::try_from(index).map_err(|_| {
-                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Unrepresentable,
-                    })
-                })?,
+                index,
                 element: Self::copy(element, exec)?,
                 value_path,
             },
