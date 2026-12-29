@@ -36,9 +36,10 @@ A `native-analyze/1` item naming a refinement declaration SHALL request
 FR-144's refinement item: the mapping is evaluated at every reachable
 concrete state (FR-140), its safety half is decided on the explicit-state
 product (FR-142) and its liveness half under the abstract fairness
-(FR-143), with auxiliary and history variables (FR-138), a simulation
-certificate (FR-149) and counterexample replay (FR-145). A wrong mapping
-compiles, and only this item finds it.
+(FR-143), with auxiliary and history variables (FR-138). A checked
+request independently verifies the simulation certificate (FR-149) or
+replays the counterexample (FR-145). A wrong mapping compiles, and only
+this item finds it.
 
 ### Decisions
 
@@ -126,15 +127,17 @@ compiles, and only this item finds it.
 
 ## Outputs
 
-- `record`: `proved` with the simulation certificate, `certified` once
-  FR-149's core checker accepts it; `refuted` with the refinement failure
+- `record`: `proved` with `uncertified` in ordinary execution, or with the
+  simulation certificate and `certified` once a requested check accepts it;
+  `refuted` with the refinement failure
   part (`unmapped-step`, `mapping-undefined`, `abstract-step-disabled`,
   `liveness`) of FSpec FR-331's `RefinementFailure`, or, at position 0,
   `InitialNotAbstract{initial}`; `incomplete` with cause
   `limit-reached{limit, value, setting}` when the initial enumeration or the
   product reaches a budget.
-- `counterexample`: the concrete path with the abstract image of each state,
-  replayed by FR-145; the per-step simulation records of FR-146 travel in it.
+- `counterexample`: the concrete path with the abstract image of each state
+  and the per-step simulation records of FR-146. A requested independent
+  replay retains the FR-145 result.
 
 ## Behavior
 
@@ -158,6 +161,8 @@ compiles, and only this item finds it.
   `invalid-input`.
 
 ## Acceptance Criteria
+
+The certificate and independent replay controls select checked evidence.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|

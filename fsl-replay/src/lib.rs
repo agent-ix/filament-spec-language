@@ -1336,6 +1336,7 @@ pub use model_check::refinement_replay::{
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
+    settle_refinement_with_evidence_mode, settle_refinement_without_finding,
     RefinementHalfValue, RefinementRecord, RetainedRefinementTraceSettlement,
 };
 pub use model_check::replay::native_wire::SeparatingWitnessRecordWire;

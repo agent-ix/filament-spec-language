@@ -75,6 +75,7 @@ use fsl_eval::simulation::{
     ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
     TransitionSystem,
 };
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::certificate::simulation::vocabulary::{
@@ -294,6 +295,7 @@ pub fn check_refinement(
 #[doc(hidden)]
 pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
+    evidence_mode: EvidenceMode,
     packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
@@ -301,9 +303,10 @@ pub fn check_refinement_with_accounting(
     #[cfg(feature = "test-support")]
     let _observed = fsl_eval::simulation::model::begin_product_observation();
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let result = check_with(
+    let result = check_with_evidence(
         request,
         abstract_classes,
+        evidence_mode,
         packing_workspace_bytes,
         Some(accounting),
         ctx,
@@ -319,7 +322,9 @@ pub fn check_refinement_with_probe_counters(
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let result = check_with_probe(request, abstract_classes, None, None, Some(probe), ctx);
+    let result = check_with_probe(
+        request, abstract_classes, EvidenceMode::Checked, None, None, Some(probe), ctx,
+    );
     settle_refinement_stop(result, ctx)
 }
 
@@ -359,11 +364,25 @@ fn check_with(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    check_with_evidence(
+        request, classes_of, EvidenceMode::Checked, packing_workspace_bytes, accounting, ctx,
+    )
+}
+
+fn check_with_evidence(
+    request: RefinementCheckRequest<'_>,
+    classes_of: ClassesOf,
+    evidence_mode: EvidenceMode,
+    packing_workspace_bytes: Option<u64>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
     #[cfg(feature = "engine-probe")]
     {
         return check_with_probe(
             request,
             classes_of,
+            evidence_mode,
             packing_workspace_bytes,
             accounting,
             None,
@@ -374,6 +393,7 @@ fn check_with(
     check_with_inner(
         request,
         classes_of,
+        evidence_mode,
         packing_workspace_bytes,
         accounting,
         ctx,
@@ -384,6 +404,7 @@ fn check_with(
 fn check_with_probe(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
+    evidence_mode: EvidenceMode,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     probe: Option<&super::probe::ModelCheckProbe>,
@@ -392,6 +413,7 @@ fn check_with_probe(
     check_with_inner(
         request,
         classes_of,
+        evidence_mode,
         packing_workspace_bytes,
         accounting,
         probe,
@@ -402,6 +424,7 @@ fn check_with_probe(
 fn check_with_inner(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
+    evidence_mode: EvidenceMode,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -416,6 +439,7 @@ fn check_with_inner(
                 &request,
                 world,
                 classes_of,
+                evidence_mode,
                 packing_workspace_bytes,
                 accounting,
                 #[cfg(feature = "engine-probe")]
@@ -429,10 +453,12 @@ fn check_with_inner(
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-126-AC-34")]
+#[allow(clippy::too_many_arguments, reason = "Bind evidence policy alongside the selected world")]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
     classes_of: ClassesOf,
+    evidence_mode: EvidenceMode,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -456,6 +482,7 @@ fn check_with_world(
                 request,
                 systems,
                 classes_of,
+                evidence_mode,
                 packing_workspace_bytes,
                 accounting,
                 #[cfg(feature = "engine-probe")]
@@ -527,10 +554,12 @@ fn check_with_world(
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-137-AC-3", "FR-136-AC-15")]
 #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
+#[allow(clippy::too_many_arguments, reason = "Bind evidence policy alongside the admitted systems")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
     classes_of: ClassesOf,
+    evidence_mode: EvidenceMode,
     packing_workspace_bytes: Option<u64>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -689,6 +718,9 @@ fn check_opened(
                 },
             },
             Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
+            Ok(()) if !evidence_mode.is_checked() => {
+                SafetyOutcome::HoldsUncertified { stats: run.stats() }
+            }
             Ok(()) => match run.certificate_positions(ctx) {
                 Ok(positions) => {
                     certificate_stats = Some(run.stats());
