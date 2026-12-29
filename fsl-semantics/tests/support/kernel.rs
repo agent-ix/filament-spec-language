@@ -58,11 +58,11 @@ pub(crate) fn node_key(
 }
 
 pub(crate) fn interval(lower: Integer, upper: Integer) -> Result<IntegerInterval, Stop> {
-    IntegerInterval::construct(lower, upper, &bounds(), &storage())
+    IntegerInterval::construct(lower, upper, &bounds())
 }
 
 pub(crate) fn rational(numerator: Integer, denominator: Integer) -> Result<Rational, Stop> {
-    Rational::from_parts(&numerator, &denominator, &bounds(), &storage())
+    Rational::from_parts(&numerator, &denominator, &bounds())
 }
 
 pub(crate) fn whole(value: Integer) -> Rational {
@@ -197,7 +197,6 @@ pub(crate) fn decimal(coefficient: Integer, scale: u32) -> Decimal {
         coefficient,
         scale,
         &bounds(),
-        &storage(),
     ))
 }
 
@@ -208,7 +207,7 @@ pub(crate) fn integer_text(value: &Integer) -> String {
 
 /// The integer a canonical decimal spelling names.
 pub(crate) fn parse_integer(text: &str) -> Integer {
-    built(Integer::parse_canonical(text, &bounds(), &storage()))
+    built(Integer::parse_canonical(text, &bounds()))
 }
 
 /// A rational spelled `numerator/denominator`.

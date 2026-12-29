@@ -207,7 +207,6 @@ fn offered_for(
                 &numerator,
                 &denominator,
                 fixture_bounds(),
-                fixture_storage(),
             )
             .expect("fixture rational is admissible");
             (key, value, rank.as_u64().unwrap())

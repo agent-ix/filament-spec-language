@@ -944,7 +944,6 @@ impl<'a> Converter<'a, '_> {
                     numerator,
                     denominator,
                     self.run.bounds(),
-                    self.run.storage(),
                 );
                 let rational = self.built(parameter, rational)?;
                 if self.position != 0 {
@@ -964,7 +963,7 @@ impl<'a> Converter<'a, '_> {
                 let decimal = coefficient
                     .checked_copy(bounds, storage)
                     .and_then(|coefficient| {
-                        Decimal::from_coefficient(coefficient, scale, bounds, storage)
+                        Decimal::from_coefficient(coefficient, scale, bounds)
                     });
                 let decimal = self.built(parameter, decimal)?;
                 let inside =
@@ -1329,7 +1328,6 @@ impl<'a> Converter<'a, '_> {
                     numerator,
                     denominator,
                     self.run.bounds(),
-                    self.run.storage(),
                 );
                 self.built(parameter, rational)
             }
@@ -1338,8 +1336,8 @@ impl<'a> Converter<'a, '_> {
             QuantityMagnitude::Decimal { coefficient, scale } => {
                 let exponent = scale.to_u64().ok_or_else(|| self.wrong(parameter))?;
                 let (bounds, storage) = (self.run.bounds(), self.run.storage());
-                let rational = Integer::power_of_ten(exponent, bounds, storage)
-                    .and_then(|power| Rational::from_parts(coefficient, &power, bounds, storage));
+                let rational = Integer::power_of_ten(exponent, bounds)
+                    .and_then(|power| Rational::from_parts(coefficient, &power, bounds));
                 self.built(parameter, rational)
             }
         }

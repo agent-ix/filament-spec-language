@@ -1777,7 +1777,7 @@ fn native_integer(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Integer, RecordFailure> {
-    Integer::parse_canonical(spelling, bounds, storage).map_err(|stop| match stop {
+    Integer::parse_canonical(spelling, bounds).map_err(|stop| match stop {
         Stop::Semantic(SemanticStop::IntegerSpelling) => {
             admission_record(Code::InvalidRuntimeInput, "invalid-value").into()
         }
@@ -1797,7 +1797,6 @@ fn interval_contains(
         OrderingOperator::GreaterOrEqual,
         OrderedOperands::Integers(value, interval.lower()),
         bounds,
-        storage,
     ))?;
     if !above {
         return Ok(false);
@@ -1806,7 +1805,6 @@ fn interval_contains(
         OrderingOperator::LessOrEqual,
         OrderedOperands::Integers(value, interval.upper()),
         bounds,
-        storage,
     ))
 }
 
@@ -1981,7 +1979,7 @@ pub(super) fn rational_payload(
     };
     let numerator = integer("numerator")?;
     let denominator = integer("denominator")?;
-    filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage).map_err(
+    filament_exact::Rational::from_parts(&numerator, &denominator, bounds).map_err(
         |stop| match stop {
             Stop::Semantic(SemanticStop::Undefined(filament_exact::Undefined::DivisionByZero)) => {
                 admission_record(Code::InvalidRuntimeInput, "invalid-value")
@@ -2074,7 +2072,7 @@ pub(super) fn quantity_magnitude(
         NativeKind::Rational => rational_payload(magnitude, bounds, storage).map_err(at),
         NativeKind::Decimal => {
             let representation = decimal_representation(magnitude, bounds, storage).map_err(at)?;
-            Ok(representation.to_rational(bounds, storage)?)
+            Ok(representation.to_rational(bounds)?)
         }
         NativeKind::String
         | NativeKind::Uuid
@@ -2294,7 +2292,7 @@ fn admit_native(
                         decimal_representation(magnitude, bounds, storage).map_err(at)?;
                     let value =
                         decimal_in_domain(domain, representation, bounds, storage).map_err(at)?;
-                    value.representation().to_rational(bounds, storage)?
+                    value.representation().to_rational(bounds)?
                 }
                 _ => return Err(wrong("magnitude").into()),
             };
@@ -3473,10 +3471,9 @@ fn decimal_in_domain(
 ) -> Result<filament_exact::Decimal, RecordFailure> {
     let scale = representation.scale();
     let value = Value::Decimal(filament_exact::Decimal::from_coefficient(
-        representation.coefficient().checked_copy(bounds, storage)?,
+        representation.coefficient().checked_copy(bounds)?,
         scale,
         bounds,
-        storage,
     )?);
     let declared = ValueType::Decimal(domain.checked_copy(bounds, storage)?);
     if declared.admits(&value, bounds, storage)? {

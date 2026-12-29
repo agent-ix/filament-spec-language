@@ -1196,7 +1196,7 @@ fn canonical_integer(
     bits: u64,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Integer, ProbabilityDocumentError> {
-    Integer::parse_canonical(text, meter.bounds(), meter.storage()).map_err(|stop| match stop {
+    Integer::parse_canonical(text, meter.bounds()).map_err(|stop| match stop {
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling) => {
             ProbabilityDocumentError::Malformed
         }
@@ -4703,7 +4703,6 @@ mod tests {
                 "1606938044258990275541962092341162602522202993782792835301376",
             ),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .unwrap();
         let values = BTreeMap::from([(target.clone(), wide)]);
@@ -5095,7 +5094,6 @@ mod tests {
             ),
             &filament_exact::Integer::one(),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("fixture rational is admissible");
         let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);

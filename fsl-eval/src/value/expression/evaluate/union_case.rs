@@ -237,7 +237,6 @@ fn interval(lower: i64, upper: i64) -> IntegerInterval {
         Integer::from(lower),
         Integer::from(upper),
         &bounds,
-        &storage,
     )
     .expect("a range")
 }
@@ -416,7 +415,6 @@ fn rational(numerator: i64, denominator: i64) -> Value {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            &storage,
         )
         .expect("a nonzero denominator"),
     )
@@ -429,7 +427,6 @@ fn rational_domain(maximum: i64) -> ValueType {
             interval(0, maximum),
             interval(1, 2),
             &bounds,
-            &storage,
         )
         .expect("a positive denominator"),
     )
@@ -481,7 +478,6 @@ fn a_rational_or_decimal_total_or_seed_outside_the_domain_is_undefined() {
                 2,
                 filament_exact::RoundingMode::NearestEven,
                 &bounds,
-                &storage,
             )
             .expect("admitted")
             .expect("a decimal type"),
@@ -489,7 +485,7 @@ fn a_rational_or_decimal_total_or_seed_outside_the_domain_is_undefined() {
     };
     let six = || {
         Value::Decimal(
-            filament_exact::Decimal::from_coefficient(Integer::from(600_i64), 2, &bounds, &storage)
+            filament_exact::Decimal::from_coefficient(Integer::from(600_i64), 2, &bounds)
                 .expect("a decimal"),
         )
     };

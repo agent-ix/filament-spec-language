@@ -826,14 +826,12 @@ fn recover_induction_value<'m>(
                     IntegerArithmetic::Multiply(&factor, &ten),
                     None,
                     bounds,
-                    storage,
                 ))?;
             }
             let numerator = completed(filament_exact::evaluate_integer_arithmetic(
                 IntegerArithmetic::Multiply(value.numerator(), &factor),
                 None,
                 bounds,
-                storage,
             ))?;
             let denominator = value.denominator();
             let remainder = completed(filament_exact::modulo(
@@ -841,7 +839,6 @@ fn recover_induction_value<'m>(
                 denominator,
                 &filament_exact::IntegerDomain::Mathematical,
                 bounds,
-                storage,
             ))?;
             if !remainder.is_zero() {
                 return Ok(None);
@@ -853,13 +850,11 @@ fn recover_induction_value<'m>(
                 denominator,
                 &filament_exact::IntegerDomain::Mathematical,
                 bounds,
-                storage,
             ))?;
             Some(Value::Decimal(filament_exact::Decimal::from_coefficient(
                 coefficient,
                 scale,
                 bounds,
-                storage,
             )?))
         }
         (FieldSort::Product(fields), ValueType::Composite(key)) => {
@@ -3804,7 +3799,6 @@ mod carried_quantity_tests {
             filament_exact::Integer::from(-2_i64),
             filament_exact::Integer::from(2_i64),
             &bounds,
-            &storage,
         )
         .expect("an interval");
         filament_exact::ValueType::CarriedQuantity(

@@ -2128,7 +2128,6 @@ fn checked_model_members_share_the_declaring_identity() {
                         fixture_integer_value(0),
                         fixture_integer_value(9),
                         fixture.bounds(),
-                        fixture.storage(),
                     )
                     .expect("fixture integer interval admits"),
                 ),
@@ -2257,7 +2256,6 @@ fn a_named_bound_retains_its_resolved_value_type() {
                         fixture_integer_value(0),
                         fixture_integer_value(9),
                         fixture.bounds(),
-                        fixture.storage(),
                     )
                     .expect("fixture integer interval admits"),
                 ),

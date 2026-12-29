@@ -196,7 +196,7 @@ fn magnitude(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     Ok(match value {
         Value::Rational(value) => value.checked_copy(bounds, storage)?,
-        Value::Decimal(value) => value.normalized().to_rational(bounds, storage)?,
+        Value::Decimal(value) => value.normalized().to_rational(bounds)?,
         _ => return Err(NativeInductionQualificationRefusal::Domain),
     })
 }
@@ -214,7 +214,6 @@ fn enumerate(
             IntegerArithmetic::Subtract(high, low),
             None,
             bounds,
-            storage,
         ))?;
         value
             .to_u64()
@@ -264,7 +263,7 @@ fn enumerate(
                         ctx,
                         |denominator| {
                             let value =
-                                Rational::from_parts(numerator, denominator, bounds, storage)?;
+                                Rational::from_parts(numerator, denominator, bounds)?;
                             if value.numerator() == numerator && value.denominator() == denominator
                             {
                                 retain(Value::Rational(value))?;
@@ -282,7 +281,6 @@ fn enumerate(
                         coefficient.checked_copy(bounds, storage)?,
                         scale,
                         bounds,
-                        storage,
                     )?;
                     if scale == value.normalized().scale().max(domain.min_scale()) {
                         retain(Value::Decimal(value))?;
@@ -303,7 +301,7 @@ fn each_integer(
     mut visit: impl FnMut(&Integer) -> Result<()>,
 ) -> Result<()> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let mut value = low.checked_copy(bounds, storage)?;
+    let mut value = low.checked_copy(bounds)?;
     loop {
         bounds.poll()?;
         visit(&value)?;
@@ -314,7 +312,6 @@ fn each_integer(
             IntegerArithmetic::Add(&value, &Integer::one()),
             None,
             bounds,
-            storage,
         ))?;
     }
 }
@@ -358,7 +355,6 @@ impl Oracle<'_, '_, '_> {
                     RationalArithmetic::Subtract(&next, offset),
                     None,
                     self.ctx.bounds(),
-                    self.ctx.builder(),
                 ),
             )?)
         } else {

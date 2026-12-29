@@ -120,7 +120,7 @@ impl From<Stop> for HybridCandidateStop {
 
 /// One exact rational operation under the route's bounds and builder storage.
 fn exact(operation: RationalArithmetic<'_>, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
-    match evaluate_rational_arithmetic(operation, None, exec.bounds(), exec.builder()) {
+    match evaluate_rational_arithmetic(operation, None, exec.bounds()) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(stop),
     }
@@ -132,7 +132,6 @@ fn copy_rational(value: &Rational, exec: &EvalContext<'_>) -> Result<Rational, S
         value.numerator(),
         value.denominator(),
         exec.bounds(),
-        exec.builder(),
     )
 }
 
@@ -142,7 +141,6 @@ fn whole(value: u64, exec: &EvalContext<'_>) -> Result<Rational, Stop> {
         &Integer::from(value),
         &Integer::one(),
         exec.bounds(),
-        exec.builder(),
     )
 }
 
@@ -648,7 +646,6 @@ pub fn validate_final_mode_candidate(
                 step.dwell().numerator(),
                 step.dwell().denominator(),
                 &bounds,
-                &storage,
             )
             .map_err(HybridCandidateValidationFailure::Stopped)?,
         );

@@ -1190,7 +1190,7 @@ fn rational_members(
     }
     // Reduced exactly when the kernel's reduction leaves both parts as given.
     let reduced =
-        filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)?;
+        filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds)?;
     if *reduced.numerator() == numerator && *reduced.denominator() == denominator {
         Ok((numerator, denominator))
     } else {

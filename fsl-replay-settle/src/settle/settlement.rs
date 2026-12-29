@@ -373,7 +373,6 @@ fn greater(left: &Rational, right: &Rational, exec: &Exec<'_>) -> Result<bool, S
         filament_exact::OrderingOperator::Less,
         filament_exact::OrderedOperands::Rationals(right, left),
         exec.bounds(),
-        exec.storage().budget(),
     ) {
         filament_exact::Outcome::Completed(less) => Ok(less),
         filament_exact::Outcome::Stopped(stop) => Err(stop),

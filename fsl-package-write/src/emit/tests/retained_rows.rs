@@ -648,10 +648,10 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         .clause()
         .formula();
     let rate =
-        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds)
             .unwrap();
     let zero =
-        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds)
             .unwrap();
     let wire_plan = MonitorPlanWire {
         clause: clause_key,

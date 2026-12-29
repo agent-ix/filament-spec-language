@@ -1906,7 +1906,7 @@ fn structure_identity<'t>(
                                 Ok(value) => {
                                     // Equal values have one exact rational, whatever
                                     // their scale.
-                                    let value = value.to_rational(bounds, storage)?;
+                                    let value = value.to_rational(bounds)?;
                                     bytes[0] = b'D';
                                     rational(&mut bytes, &value, bounds, storage)?;
                                 }

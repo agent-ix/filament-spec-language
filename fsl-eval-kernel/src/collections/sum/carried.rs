@@ -26,7 +26,7 @@ fn place(
     storage: &StorageBudget,
 ) -> Result<DecimalResult, Stop> {
     let part = |integer: &Integer| -> Result<Decimal, Stop> {
-        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds, storage)
+        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds)
     };
     let numerator = part(magnitude.numerator())?;
     let denominator = part(magnitude.denominator())?;
@@ -34,7 +34,6 @@ fn place(
         DecimalOperation::Divide(&numerator, &denominator),
         target,
         bounds,
-        storage,
     ))
 }
 
@@ -87,7 +86,7 @@ pub(super) fn add(
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let ceiling = bounds.limits().integer_bits;
     let exact =
-        evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds, storage)
+        evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds)
             .map_err(|_| ValueCollectionHalt::Fault("carried-sum-summand-unit-differs"))?;
     let exact = into_stop(exact)?;
     match carried.carrier() {
@@ -108,7 +107,7 @@ pub(super) fn add(
                     let magnitude = placed
                         .value()
                         .representation()
-                        .to_rational(bounds, storage)?;
+                        .to_rational(bounds)?;
                     Ok(Quantity::new(magnitude, carried.unit().clone()))
                 }
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {
@@ -183,7 +182,6 @@ mod tests {
             Integer::from(lower),
             Integer::from(upper),
             &bounds,
-            &storage,
         )
         .expect("ordered")
     }
@@ -194,7 +192,6 @@ mod tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            &storage,
         )
         .expect("nonzero denominator");
         Quantity::new(value, unit())
@@ -219,7 +216,6 @@ mod tests {
             2,
             rounding,
             &bounds,
-            &storage,
         )
         .expect("admitted")
         .expect("well-formed");
@@ -228,7 +224,7 @@ mod tests {
 
     fn rational_carrier() -> CarriedQuantityType {
         let (bounds, storage) = context();
-        let domain = RationalDomain::construct(interval(-3, 7), interval(1, 12), &bounds, &storage)
+        let domain = RationalDomain::construct(interval(-3, 7), interval(1, 12), &bounds)
             .expect("positive");
         CarriedQuantityType::new(unit(), QuantityCarrier::Rational(domain))
     }
@@ -277,7 +273,7 @@ mod tests {
     fn zero_is_a_member_only_of_a_carrier_that_holds_it() {
         with_context(|ctx| {
             let (bounds, storage) = context();
-            let zero = Rational::from_parts(&Integer::zero(), &Integer::one(), &bounds, &storage)
+            let zero = Rational::from_parts(&Integer::zero(), &Integer::one(), &bounds)
                 .expect("zero");
             assert!(carrier_admits(&integer_carrier(), &zero, ctx).expect("decided"));
             let positive = CarriedQuantityType::new(

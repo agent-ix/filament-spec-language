@@ -30,7 +30,7 @@ pub(super) fn rational_sum_prefixes(
     if *maximum == Integer::one() {
         let empty_prefix_is_admitted = *minimum > Integer::zero() || zero_admitted()?;
         return if empty_prefix_is_admitted
-            && result.contains_domain(summand, exact.bounds(), exact.storage())? {
+            && result.contains_domain(summand, exact.bounds())? {
             Interval::of_domain(summand.numerator(), exact).map(Some)
         } else {
             Ok(None)
@@ -220,7 +220,7 @@ pub(super) fn decimal_sum_prefixes(
     };
     let zero_admitted = |scale: u32| {
         let zero =
-            Decimal::from_coefficient(Integer::zero(), scale, exact.bounds(), exact.storage())?;
+            Decimal::from_coefficient(Integer::zero(), scale, exact.bounds())?;
         result.try_contains(&zero, exact.bounds(), exact.storage())
     };
     if maximum.is_zero() {
@@ -341,13 +341,12 @@ fn bounded_decimal_scale(
         shift,
         result_magnitude,
         exact.bounds(),
-        exact.storage(),
     )?
     .is_gt()
     {
         return Ok(None);
     }
-    let power = Integer::power_of_ten(shift, exact.bounds(), exact.storage())?;
+    let power = Integer::power_of_ten(shift, exact.bounds())?;
     let scaled = exact.mul(&magnitude, &power)?;
     Ok(Some(if coefficient.is_negative() {
         exact.neg(&scaled)?

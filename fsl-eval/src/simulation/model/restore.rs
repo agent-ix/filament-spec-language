@@ -470,7 +470,7 @@ impl Restore<'_, '_, '_> {
         let n = spelling.len();
         self.retain(n.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)?;
         self.tick()?;
-        Integer::parse_canonical(spelling, self.ctx.bounds(), self.ctx.builder())
+        Integer::parse_canonical(spelling, self.ctx.bounds())
             .map_err(unreadable)
     }
     fn rational(&mut self, node: NodeRef<'_>) -> Result<Rational, ModelRestoreError> {
@@ -480,7 +480,6 @@ impl Restore<'_, '_, '_> {
             &numerator,
             &denominator,
             self.ctx.bounds(),
-            self.ctx.builder(),
         )
         .map_err(unreadable)
     }
@@ -749,7 +748,6 @@ impl Restore<'_, '_, '_> {
                                     coefficient,
                                     scale,
                                     self.ctx.bounds(),
-                                    self.ctx.builder(),
                                 )
                                 .map_err(stopped)?,
                             )
@@ -1480,7 +1478,7 @@ mod scalar_stop_tests {
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
         let bounds = Bounds::new(crate::test_support::value_limits(), cancel);
-        let stop = Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+        let stop = Rational::from_parts(&numerator, &denominator, &bounds)
             .expect_err("a cancelled handle stops the division");
         assert!(matches!(
             stopped(stop),
@@ -1490,7 +1488,7 @@ mod scalar_stop_tests {
         let mut limits = crate::test_support::value_limits();
         limits.integer_bits = 0;
         let bounds = Bounds::new(limits, Cancel::new());
-        let stop = Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+        let stop = Rational::from_parts(&numerator, &denominator, &bounds)
             .expect_err("the integer bound stops the division");
         assert!(matches!(
             stopped(stop),

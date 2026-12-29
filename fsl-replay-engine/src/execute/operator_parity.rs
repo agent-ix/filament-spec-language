@@ -195,25 +195,21 @@ fn compare(
             IntegerArithmetic::Add(&left.exact(), &right.exact()),
             Some(range),
             &bounds,
-            ctx.builder(),
         ),
         ScalarOperation::Subtract { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Subtract(&left.exact(), &right.exact()),
             Some(range),
             &bounds,
-            ctx.builder(),
         ),
         ScalarOperation::Multiply { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Multiply(&left.exact(), &right.exact()),
             Some(range),
             &bounds,
-            ctx.builder(),
         ),
         ScalarOperation::Negate { operand } => evaluate_integer_arithmetic(
             IntegerArithmetic::Negate(&operand.exact()),
             Some(range),
             &bounds,
-            ctx.builder(),
         ),
         ScalarOperation::Divide {
             left,
@@ -240,7 +236,6 @@ fn compare(
                 &right.exact(),
                 &IntegerDomain::Bounded(range),
                 &bounds,
-                ctx.builder(),
             )
         }
         ScalarOperation::Modulo { left, right } => {
@@ -252,7 +247,6 @@ fn compare(
                 &right.exact(),
                 &IntegerDomain::Bounded(range),
                 &bounds,
-                ctx.builder(),
             )
         }
     };

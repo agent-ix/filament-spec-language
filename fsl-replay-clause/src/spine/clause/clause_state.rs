@@ -1080,7 +1080,6 @@ fn timed_value(
             i128::from(value.denominator()),
             None,
             ctx.bounds(),
-            ctx.builder(),
         ),
     )
 }
@@ -1110,7 +1109,7 @@ fn integer_rational(
 ) -> Result<filament_exact::Rational, ClauseRefusal> {
     completed(
         ctx,
-        filament_exact::finish_rational_arithmetic(value, 1, None, ctx.bounds(), ctx.builder()),
+        filament_exact::finish_rational_arithmetic(value, 1, None, ctx.bounds()),
     )
 }
 
@@ -4310,7 +4309,6 @@ impl<'a> ClauseState<'a> {
                         OrderingOperator::Greater,
                         OrderedOperands::Rationals(window.upper(), farthest),
                         ctx.bounds(),
-                        ctx.builder(),
                     ),
                 )?,
             };
@@ -4354,7 +4352,6 @@ impl<'a> ClauseState<'a> {
                 ),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ),
         )?;
         let evaluated = evaluated.min(self.seen.len());
@@ -4415,7 +4412,6 @@ impl<'a> ClauseState<'a> {
                                 &samples,
                             ),
                             ctx.bounds(),
-                            ctx.builder(),
                         ),
                     )?;
                     if below {
@@ -7016,9 +7012,12 @@ mod tests {
         .expect("a variant has a name");
         let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
             .expect("the enum member is admitted");
-        let decimal =
-            Decimal::from_coefficient(Integer::from(-1250_i64), 2, ctx.bounds(), ctx.builder())
-                .expect("the decimal is admitted");
+        let decimal = Decimal::from_coefficient(
+            Integer::from(-1250_i64),
+            2,
+            ctx.bounds(),
+        )
+        .expect("the decimal is admitted");
         let values = [
             Value::Enum(enum_member),
             Value::Decimal(decimal),

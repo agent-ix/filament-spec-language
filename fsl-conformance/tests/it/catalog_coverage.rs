@@ -471,7 +471,6 @@ fn monitor_plan_target() -> MonitorTarget {
             &Integer::from(0_u64),
             &Integer::from(1_u64),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the fixture uncertainty is exact"),
         max_event_rate: Some(
@@ -479,7 +478,6 @@ fn monitor_plan_target() -> MonitorTarget {
                 &Integer::from(1_u64),
                 &Integer::from(500_u64),
                 fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the fixture rate is exact"),
         ),

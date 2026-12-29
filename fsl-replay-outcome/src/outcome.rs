@@ -8433,7 +8433,6 @@ mod tests {
                 &filament_exact::Integer::one(),
                 &filament_exact::Integer::one(),
                 fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("bounded unit probability")
         };
@@ -8519,7 +8518,6 @@ mod tests {
                 &filament_exact::Integer::from(n),
                 &filament_exact::Integer::from(d),
                 fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("bounded ratio")
         };

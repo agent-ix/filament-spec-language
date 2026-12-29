@@ -417,7 +417,6 @@ impl RationalWire {
                 &integer(&self.numerator, "numerator", w)?,
                 &integer(&self.denominator, "denominator", w)?,
                 w.bounds,
-                w.storage,
             ),
             "rational",
         )?;
@@ -532,7 +531,6 @@ impl IntervalWire {
                 integer(&self.lower, "lower", w)?,
                 integer(&self.upper, "upper", w)?,
                 w.bounds,
-                w.storage,
             ),
             "interval",
         )
@@ -670,7 +668,6 @@ impl TypeLeafWire {
                         numerator.read(w)?,
                         denominator.read(w)?,
                         w.bounds,
-                        w.storage,
                     ),
                     "rational domain",
                 )?;
@@ -690,7 +687,6 @@ impl TypeLeafWire {
                         unsigned(&max_scale, "max_scale")?,
                         rounding(&mode)?,
                         w.bounds,
-                        w.storage,
                     ),
                     "decimal type",
                 )?
@@ -829,7 +825,6 @@ impl TypeLeafWire {
                     numerator.read(w)?,
                     denominator.read(w)?,
                     w.bounds,
-                    w.storage,
                 ),
                 "rational domain",
             )?),
@@ -848,7 +843,6 @@ impl TypeLeafWire {
                         unsigned(&max_scale, "max_scale")?,
                         rounding(&mode)?,
                         w.bounds,
-                        w.storage,
                     ),
                     "decimal type",
                 )?
@@ -1109,7 +1103,6 @@ impl ScalarWire {
                     integer(&coefficient, "coefficient", w)?,
                     scale,
                     w.bounds,
-                    w.storage,
                 ),
                 "decimal",
             )?),

@@ -514,7 +514,7 @@ fn f24_ieee_to_exact_conversion_of_a_half_and_of_a_nan() {
 fn rational(numerator: i64, power: u32) -> Value {
     Value::Rational(built(kernel::rational(
         Integer::from(numerator),
-        built(Integer::from(2_i64).pow(&Integer::from(u64::from(power)), &bounds(), &storage())),
+        built(Integer::from(2_i64).pow(&Integer::from(u64::from(power)), &bounds())),
     )))
 }
 
@@ -775,7 +775,6 @@ fn f17_standalone_numeric_equality_evaluates_as_compare_ieee() {
                 left,
                 right,
                 &bounds(),
-                &storage(),
             )
             .expect("same-width operands");
             let Outcome::Completed(expected) = expected else {

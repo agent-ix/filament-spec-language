@@ -11,20 +11,16 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Read the exact `numerator[/denominator]` scalar spelling under the
-/// caller's bounds and live storage.
+/// caller's value bounds.
 ///
 /// # Errors
-/// The kernel stop for a value limit, cancellation or storage refusal;
+/// The kernel stop for a value limit or cancellation;
 /// malformed scalar spellings and zero denominators return `Ok(None)`
 /// without a value.
 #[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
-pub fn rational(
-    text: &str,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<Rational>, Stop> {
+pub fn rational(text: &str, bounds: &Bounds) -> Result<Option<Rational>, Stop> {
     let (numerator, denominator) = rational_parts(text);
-    let integer = |text| match Integer::parse_canonical(text, bounds, storage) {
+    let integer = |text| match Integer::parse_canonical(text, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),
@@ -38,7 +34,7 @@ pub fn rational(
     if denominator.is_zero() {
         return Ok(None);
     }
-    Rational::from_parts(&numerator, &denominator, bounds, storage).map(Some)
+    Rational::from_parts(&numerator, &denominator, bounds).map(Some)
 }
 
 #[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]

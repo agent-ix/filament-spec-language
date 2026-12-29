@@ -133,7 +133,6 @@ fn run(
         &big(b),
         domain,
         exec.bounds(),
-        exec.storage(),
     )
 }
 
@@ -202,8 +201,7 @@ fn div_01_zero_divisors_are_undefined_for_every_law_and_mod() {
                     &big(a),
                     &big(0),
                     &IntegerDomain::Mathematical,
-                    exec.bounds(),
-                    exec.storage()
+                    exec.bounds()
                 ),
                 division_by_zero()
             );
@@ -212,8 +210,7 @@ fn div_01_zero_divisors_are_undefined_for_every_law_and_mod() {
                     &big(a),
                     &big(0),
                     &IntegerDomain::Mathematical,
-                    exec.bounds(),
-                    exec.storage()
+                    exec.bounds()
                 ),
                 division_by_zero()
             );
@@ -234,7 +231,6 @@ fn div_02_div_03_mod_is_euclidean_and_non_euclidean_claims_refuse() {
                 &big(b),
                 &IntegerDomain::Mathematical,
                 exec.bounds(),
-                exec.storage(),
             );
             assert_eq!(outcome.completed().map(|r| int(&r)), Some(expected));
         }
@@ -295,8 +291,7 @@ fn div_04_div_06_mathematical_and_signed_64_domains() {
                 &big(min),
                 &big(-1),
                 &signed_64(),
-                exec.bounds(),
-                exec.storage()
+                exec.bounds()
             ),
             refused(Refusal::DivisionOutOfDomain {
                 domain: crate::kernel::boxed(signed_64_interval()),
@@ -363,7 +358,6 @@ fn div_08(member: DivisionMember, env: &Limited) -> Outcome<Integer> {
         &big(3),
         &IntegerDomain::Mathematical,
         &env.bounds,
-        &env.storage,
     )
 }
 
@@ -380,7 +374,7 @@ fn div_08_exact_bound_succeeds_and_cancellation_stops_before_a_value() {
 }
 
 fn mod_10(domain: &IntegerDomain, env: &Limited) -> Outcome<Integer> {
-    modulo(&big(-7), &big(3), domain, &env.bounds, &env.storage)
+    modulo(&big(-7), &big(3), domain, &env.bounds)
 }
 
 #[trace("FSpec-TC-192", "FSpec-FR-147-AC-5", "FSpec-FR-147-AC-6")]
@@ -407,8 +401,7 @@ fn div_11_zero_divisors_are_undefined_under_the_named_limit() {
             &big(7),
             &big(0),
             &IntegerDomain::Mathematical,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         ),
         division_by_zero()
     );
@@ -417,8 +410,7 @@ fn div_11_zero_divisors_are_undefined_under_the_named_limit() {
             &big(7),
             &big(0),
             &IntegerDomain::Mathematical,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         ),
         division_by_zero()
     );
@@ -525,7 +517,7 @@ fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
         let selection = admitted(profile);
         for a in -20..=20 {
             for b in -20..=20 {
-                let euclid = modulo(&big(a), &big(b), &bounded, exec.bounds(), exec.storage());
+                let euclid = modulo(&big(a), &big(b), &bounded, exec.bounds());
                 if b == 0 {
                     for member in [DivisionMember::Quotient, DivisionMember::Remainder] {
                         assert_eq!(
@@ -562,7 +554,6 @@ fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
                         &big(b),
                         &bounded,
                         exec.bounds(),
-                        exec.storage(),
                     );
                     if in_bounds(value) {
                         assert_eq!(
@@ -589,7 +580,6 @@ fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
                         &big(b),
                         &IntegerDomain::Mathematical,
                         &cancelled.bounds,
-                        &cancelled.storage,
                     )));
                 }
             }

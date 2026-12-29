@@ -59,7 +59,6 @@ fn interval(lower: i64, upper: i64) -> ValueType {
             fixture_integer_value(i128::from(lower)),
             fixture_integer_value(i128::from(upper)),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture integer interval admits"),
     )
@@ -108,7 +107,6 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                     endpoints["min"].fixture_copy(),
                     endpoints["max"].fixture_copy(),
                     fixture.bounds(),
-                    fixture.storage(),
                 )
                 .expect("nonempty integer range"),
             )

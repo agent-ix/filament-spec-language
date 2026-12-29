@@ -193,7 +193,6 @@ fn exact_rational(
         &numerator,
         &denominator,
         exec.bounds(),
-        exec.storage().budget(),
     )
     .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }

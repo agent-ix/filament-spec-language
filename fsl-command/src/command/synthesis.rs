@@ -457,7 +457,6 @@ fn ascending<'a>(
                 IntegerArithmetic::Add(&value, &one),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ) {
                 Outcome::Completed(next) => current = Some(next),
                 Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
@@ -503,7 +502,6 @@ fn descending<'a>(
                 IntegerArithmetic::Subtract(&value, &one),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ) {
                 Outcome::Completed(next) => current = Some(next),
                 Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
@@ -567,7 +565,6 @@ fn integer_domain_order<'a>(
             },
             None,
             context.bounds(),
-            context.builder(),
         ) {
             filament_exact::Outcome::Completed(next) => Some(next),
             filament_exact::Outcome::Stopped(stop) => {
@@ -2135,7 +2132,6 @@ mod tests {
             fixture_integer_value(0),
             fixture_integer_value(9),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("digit range")
     }

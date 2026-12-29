@@ -70,7 +70,6 @@ impl Analysis {
             IntegerArithmetic::Negate(value),
             None,
             &self.bounds,
-            &self.storage,
         ) else {
             return None;
         };

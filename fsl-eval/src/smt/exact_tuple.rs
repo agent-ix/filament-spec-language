@@ -316,7 +316,7 @@ pub(super) fn rational_term(
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
     let numerator = Term::real(
-        value.numerator().checked_copy(bounds, storage)?,
+        value.numerator().checked_copy(bounds)?,
         bounds,
         storage,
     )?;
@@ -324,7 +324,7 @@ pub(super) fn rational_term(
         return Ok(numerator);
     }
     let denominator = Term::real(
-        value.denominator().checked_copy(bounds, storage)?,
+        value.denominator().checked_copy(bounds)?,
         bounds,
         storage,
     )?;
@@ -337,7 +337,7 @@ pub(super) fn decimal_term(
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
     rational_term(
-        &value.normalized().to_rational(bounds, storage)?,
+        &value.normalized().to_rational(bounds)?,
         bounds,
         storage,
     )

@@ -92,7 +92,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, bounds: &Bounds, scratch: &StorageBudget) -> Rational {
-        Rational::from_parts(&Integer::from(numerator), &Integer::from(1_i64), bounds, scratch)
+        Rational::from_parts(&Integer::from(numerator), &Integer::from(1_i64), bounds)
             .expect("a small rational")
     }
 

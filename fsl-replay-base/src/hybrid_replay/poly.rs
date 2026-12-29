@@ -765,7 +765,6 @@ pub(super) mod test_ops {
                 operation,
                 None,
                 &self.bounds,
-                &self.storage,
             ) {
                 filament_exact::Outcome::Completed(value) => Ok(value),
                 filament_exact::Outcome::Stopped(stop) => Err(stop),
@@ -795,7 +794,7 @@ pub(super) mod test_ops {
             self.run(RationalArithmetic::Negate(a))
         }
         fn integer(&self, n: i64) -> Result<Rational, Stop> {
-            Rational::from_parts(&Integer::from(n), &Integer::one(), &self.bounds, &self.storage)
+            Rational::from_parts(&Integer::from(n), &Integer::one(), &self.bounds)
         }
     }
 

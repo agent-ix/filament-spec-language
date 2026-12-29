@@ -778,7 +778,7 @@ mod tests {
         assert_eq!(kernel_type(&composite), ValueType::Composite(node_key(3)));
 
         let bound =
-            IntegerInterval::construct(Integer::zero(), Integer::from(10_i64), bounds(), storage())
+            IntegerInterval::construct(Integer::zero(), Integer::from(10_i64), bounds())
                 .unwrap();
         let bounded = filament_checked::construct::checked_type_node_bounded_domain(
             node_key(3),

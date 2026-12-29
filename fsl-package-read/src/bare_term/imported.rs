@@ -364,7 +364,7 @@ pub(super) fn prepared_projection_failure(
                     // The reserved Rational literal kernel reports its integer
                     // limb allocation by requested bytes, without a Vec error.
                     InputPreparationFailure::Codec(WireGraphPreparationError::Integer(
-                        filament_exact::IntegerReserveError::Allocation { requested },
+                        filament_exact::IntegerError::Allocation { requested },
                     ))
                     .into()
                 }

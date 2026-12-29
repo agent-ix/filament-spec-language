@@ -314,7 +314,6 @@ fn less_or_equal(
         OrderingOperator::LessOrEqual,
         OrderedOperands::Rationals(left, right),
         bounds,
-        storage,
     ))
 }
 
@@ -335,7 +334,7 @@ fn integer(
         .map_err(|_| denied())?;
     canonical_integer(text)?;
     let (bounds, storage) = budget.bounds();
-    let value = Integer::parse_canonical(text, bounds, storage).map_err(kernel_stop)?;
+    let value = Integer::parse_canonical(text, bounds).map_err(kernel_stop)?;
     budget.integer(&value).map_err(|_| denied())?;
     Ok(value)
 }

@@ -128,7 +128,6 @@ fn int(lower: i64, upper: i64) -> ValueType {
             fixture_integer_value(i128::from(lower)),
             fixture_integer_value(i128::from(upper)),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture integer interval admits"),
     )
@@ -223,7 +222,6 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
                     fixture_integer_value(0),
                     fixture_integer_value(100),
                     fixture.bounds(),
-                    fixture.storage(),
                 )
                 .expect("a nonempty range"),
             )]),

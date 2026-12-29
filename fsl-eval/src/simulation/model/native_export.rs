@@ -746,7 +746,7 @@ fn native_integer_bound<E>(
         .to_decimal_text(ctx.bounds(), ctx.builder())
         .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
     let copy = value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
     Ok((text.as_str().to_owned(), Arc::new(copy)))
 }

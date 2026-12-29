@@ -942,8 +942,8 @@ impl Term {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
-        let lower = Self::integer(lower.checked_copy(bounds, storage)?, bounds, storage)?;
-        let upper = Self::integer(upper.checked_copy(bounds, storage)?, bounds, storage)?;
+        let lower = Self::integer(lower.checked_copy(bounds)?, bounds, storage)?;
+        let upper = Self::integer(upper.checked_copy(bounds)?, bounds, storage)?;
         Self::all(
             [
                 lower.compare(

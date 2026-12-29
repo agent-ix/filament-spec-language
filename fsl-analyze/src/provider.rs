@@ -142,7 +142,6 @@ mod scalar_smt_model_tests {
         let expected = Integer::parse_canonical(
             "-1267650600228229401496703205376",
             exec.bounds(),
-            exec.builder(),
         )
         .expect("exact integer");
         assert_eq!(decoded, expected);
@@ -1779,9 +1778,9 @@ fn parse_scalar_integer(
     let value = if negative {
         let _spelling_storage = exec.builder().reserve((digits.len() + 1) as u64)?;
         let spelling = format!("-{digits}");
-        filament_exact::Integer::parse_canonical(&spelling, exec.bounds(), exec.builder())?
+        filament_exact::Integer::parse_canonical(&spelling, exec.bounds())?
     } else {
-        filament_exact::Integer::parse_canonical(digits, exec.bounds(), exec.builder())?
+        filament_exact::Integer::parse_canonical(digits, exec.bounds())?
     };
     Ok(Ok(Value::Integer(value)))
 }

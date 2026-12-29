@@ -853,7 +853,7 @@ mod tests {
         let document = super::super::tests::document();
         let cancel = Cancel::new();
         let fixture = FixtureContext::new();
-        let integer = Integer::power_of_ten(10_000, fixture.bounds(), fixture.storage())
+        let integer = Integer::power_of_ten(10_000, fixture.bounds())
             .expect("large integer fixture is within test limits");
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {

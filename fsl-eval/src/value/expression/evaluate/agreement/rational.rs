@@ -125,10 +125,9 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
     let proof_bounds = bounds();
     let proof_storage = storage();
     let domain = RationalDomain::construct(
-        IntegerInterval::construct(a.into(), b.into(), proof_bounds, &proof_storage).unwrap(),
-        IntegerInterval::construct(c.into(), d.into(), proof_bounds, &proof_storage).unwrap(),
+        IntegerInterval::construct(a.into(), b.into(), proof_bounds).unwrap(),
+        IntegerInterval::construct(c.into(), d.into(), proof_bounds).unwrap(),
         proof_bounds,
-        &proof_storage,
     )
     .unwrap();
     let domain = ManuallyDrop::new(domain);

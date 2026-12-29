@@ -131,7 +131,6 @@ pub(super) fn restrict(
                         lower.checked_copy(ctx.bounds(), ctx.builder())?,
                         upper.checked_copy(ctx.bounds(), ctx.builder())?,
                         ctx.bounds(),
-                        ctx.builder(),
                     )?);
                     if let Some(domain) =
                         Domain::of(&restricted, &[], types, &RecordOrders::new(), ctx)?

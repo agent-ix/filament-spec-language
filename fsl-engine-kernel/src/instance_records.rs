@@ -283,7 +283,6 @@ fn least_rational<'r>(
                 filament_exact::OrderingOperator::Less,
                 filament_exact::OrderedOperands::Rationals(value, current),
                 bounds,
-                storage,
             ) {
                 filament_exact::Outcome::Completed(smaller) => smaller,
                 filament_exact::Outcome::Stopped(stop) => return Err(stop),
@@ -388,7 +387,7 @@ mod tests {
         let solver = ProofBasis::BoundedSolver {
             method: SolverMethod::FlowpipeOutwardRounded,
             horizon: SolverHorizon::new(
-                Rational::from_parts(&3_i64.into(), &1_i64.into(), &bounds, &storage)
+                Rational::from_parts(&3_i64.into(), &1_i64.into(), &bounds)
                     .expect("nonzero"),
                 &bounds,
                 &storage,

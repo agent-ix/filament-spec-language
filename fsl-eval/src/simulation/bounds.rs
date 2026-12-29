@@ -80,7 +80,6 @@ fn power_of_two(exponent: u64, numbers: &Numbers<'_>) -> Result<Integer, Stop> {
     Integer::from(2_i64).pow(
         &Integer::from(exponent),
         numbers.bounds(),
-        numbers.storage(),
     )
 }
 
@@ -323,10 +322,10 @@ mod tests {
 
     /// `numerator / 10^digits` from a decimal digit string.
     fn decimal(digits: &str, scale: u64, numbers: &Numbers<'_>) -> Rational {
-        let value = Integer::parse_canonical(digits, numbers.bounds(), numbers.storage())
+        let value = Integer::parse_canonical(digits, numbers.bounds())
             .expect("decimal digits");
         let power = Integer::from(10_i64)
-            .pow(&Integer::from(scale), numbers.bounds(), numbers.storage())
+            .pow(&Integer::from(scale), numbers.bounds())
             .expect("within the test limits");
         numbers
             .ratio(&value, &power)

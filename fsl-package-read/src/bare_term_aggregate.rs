@@ -116,7 +116,7 @@ fn duration_window<W: FormWork>(
         else {
             return Err(malformed().into());
         };
-        let value = crate::exact::ratio(&numerator, &denominator, bounds, storage)
+        let value = crate::exact::ratio(&numerator, &denominator, bounds)
             .map_err(stopped)?
             .ok_or_else(malformed)?;
         let unit = package
@@ -132,7 +132,6 @@ fn duration_window<W: FormWork>(
         filament_exact::OrderingOperator::Greater,
         filament_exact::OrderedOperands::Rationals(&lower, &upper),
         bounds,
-        storage,
     ))
     .map_err(BareClauseRefusal::Stopped)?;
     if unit != upper_unit || reversed {
@@ -166,7 +165,7 @@ pub(super) fn read<W: FormWork>(
                 return Err(malformed().into());
             };
             let (bounds, storage) = work.exact();
-            let level = crate::exact::ratio(&numerator, &denominator, bounds, storage)
+            let level = crate::exact::ratio(&numerator, &denominator, bounds)
                 .map_err(BareClauseRefusal::Stopped)?
                 .ok_or_else(malformed)?;
             AggregateKind::Quantile(level)

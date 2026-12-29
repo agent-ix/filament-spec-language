@@ -2237,7 +2237,7 @@ pub(super) fn on_each_window_document<'item>(
         .get(initial.index())
         .ok_or(ProbabilityDocumentError::Malformed)
         .and_then(|value| {
-            arithmetic::copy_boxed(exec, value).map_err(|fail| match fail {
+            arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
                 crate::exact_probabilistic::Fail::Stopped(record) => {
                     ProbabilityDocumentError::Stopped(record)
                 }
@@ -2262,7 +2262,7 @@ pub(super) fn on_each_window_document<'item>(
         .zip(&values)
         .filter_map(|(state, value)| state.certificate_state.clone().map(|key| (key, value)))
         .map(|(key, value)| {
-            arithmetic::copy_boxed(exec, value)
+            arithmetic::owned_copy(exec, value)
                 .map(|value| ExactProbabilityValue { state: key, value })
                 .map_err(|fail| match fail {
                     crate::exact_probabilistic::Fail::Stopped(record) => {
@@ -5162,7 +5162,7 @@ fn claim_ends(
             };
             let boxed = end.rational(exec).map_err(ClaimEndsFailure::Interval)?;
             let value =
-                arithmetic::copy_boxed(exec, &boxed).map_err(ClaimEndsFailure::Arithmetic)?;
+                arithmetic::owned_copy(exec, &boxed).map_err(ClaimEndsFailure::Arithmetic)?;
             let replace = match selected.as_ref() {
                 None => true,
                 Some(previous) => {
@@ -5340,7 +5340,7 @@ fn verdict(
                         return stop(bounded_solve_failure(error, &limits, subject, cx.exec))
                     }
                 };
-                let lower = match arithmetic::copy_boxed(cx.exec, &lower) {
+                let lower = match arithmetic::owned_copy(cx.exec, &lower) {
                     Ok(value) => value,
                     Err(error) => {
                         return stop(document_failure(
@@ -5350,7 +5350,7 @@ fn verdict(
                         ))
                     }
                 };
-                let upper = match arithmetic::copy_boxed(cx.exec, &upper) {
+                let upper = match arithmetic::owned_copy(cx.exec, &upper) {
                     Ok(value) => value,
                     Err(error) => {
                         return stop(document_failure(
@@ -7372,7 +7372,7 @@ fn bounded_certificate_of(
         }
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::copy_boxed(exec, value).map_err(candidate::arithmetic_error)?,
+            value: arithmetic::owned_copy(exec, value).map_err(candidate::arithmetic_error)?,
         });
     }
     candidate::sort(&mut entries, |row| &row.state, exec)?;
@@ -7533,7 +7533,7 @@ fn certificate_of(
         reserve_certificate_storage(&mut storage, io.storage_bytes, key.as_bytes().len() as u64)?;
         entries.push(ExactProbabilityValue {
             state: key,
-            value: arithmetic::copy_boxed(exec, value).map_err(candidate::arithmetic_error)?,
+            value: arithmetic::owned_copy(exec, value).map_err(candidate::arithmetic_error)?,
         });
     }
     candidate::sort(&mut entries, |row| &row.state, exec)?;

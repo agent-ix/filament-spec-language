@@ -1481,7 +1481,6 @@ mod envelope_tests {
                         filament_exact::Integer::from(0_i64),
                         filament_exact::Integer::from(u64::from(u32::MAX)),
                         fixture_bounds(),
-                        fixture_storage(),
                     )
                     .expect("a non-empty range"),
                 )

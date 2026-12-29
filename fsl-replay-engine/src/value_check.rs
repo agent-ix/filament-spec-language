@@ -1302,7 +1302,6 @@ fn intersect(
         lower.checked_copy(bounds, storage)?,
         upper.checked_copy(bounds, storage)?,
         bounds,
-        storage,
     )
     .map(Some)
 }

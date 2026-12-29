@@ -504,7 +504,7 @@ pub fn digital_clock_valuation_with_context(
             return Ok(None);
         };
         let Some(ticks) = admitted(
-            Rational::from_parts(&Integer::from(whole), &scale, item.bounds(), item.storage()),
+            Rational::from_parts(&Integer::from(whole), &scale, item.bounds()),
             item,
         )?
         else {

@@ -51,7 +51,6 @@ fn rational(
             &filament_exact::Integer::from(numerator),
             &filament_exact::Integer::from(denominator),
             exec.bounds(),
-            exec.storage().budget(),
         )
     })
 }

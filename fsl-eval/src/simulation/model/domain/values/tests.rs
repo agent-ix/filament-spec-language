@@ -47,7 +47,7 @@ pub(in crate::simulation::model) fn context(bounds: &Bounds) -> EvalContext<'_> 
 }
 
 fn integer(text: &str, values: &mut Values<'_>) -> Integer {
-    let parsed = Integer::parse_canonical(text, values.bounds(), values.budget());
+    let parsed = Integer::parse_canonical(text, values.bounds());
     values.bounded(parsed).expect("a canonical integer")
 }
 

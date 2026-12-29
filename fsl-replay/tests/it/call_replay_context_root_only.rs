@@ -89,7 +89,6 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
             Integer::from(0_i64),
             Integer::from(9_i64),
             fixture_bounds(),
-            fixture_storage(),
         )
         .unwrap(),
     )

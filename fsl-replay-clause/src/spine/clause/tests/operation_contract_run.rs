@@ -389,7 +389,6 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
             filament_exact::Integer::from(0_i64),
             filament_exact::Integer::from(9_i64),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the fixture interval is bounded");
         let target =

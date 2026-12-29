@@ -336,7 +336,7 @@ mod tests {
             .expect("an integer");
         n.rational(&value)
             .and_then(|whole| {
-                whole.divided_by_power_of_ten(scale, n.bounds(), n.storage())
+                whole.divided_by_power_of_ten(scale, n.bounds())
             })
             .expect("a decimal")
     }
@@ -394,7 +394,7 @@ mod tests {
         let n = run.numbers();
         let tenth = |power: u64| {
             n.int(1)
-                .and_then(|one| one.divided_by_power_of_ten(power, n.bounds(), n.storage()))
+                .and_then(|one| one.divided_by_power_of_ten(power, n.bounds()))
                 .expect("10^-power")
         };
         for (delta, digits) in [

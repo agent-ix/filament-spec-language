@@ -403,7 +403,7 @@ impl<'a> Source<'a> {
                         }
                         Value::Rational(value) => Instruction::Number(resources.numbers().copy_rational(value)?),
                         Value::Decimal(value) => {
-                            Instruction::Number(value.normalized().to_rational(resources.bounds(), resources.storage())?)
+                            Instruction::Number(value.normalized().to_rational(resources.bounds())?)
                         }
                         _ => return Err(unsupported.into()),
                     },

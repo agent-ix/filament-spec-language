@@ -467,7 +467,6 @@ fn rational_domain(numerator: IntegerInterval, denominator: IntegerInterval) -> 
         numerator,
         denominator,
         &bounds(),
-        &storage(),
     ))
 }
 
@@ -498,7 +497,6 @@ fn decimal_type_mode(
             max_scale,
             mode,
             &bounds(),
-            &storage(),
         ))
         .unwrap(),
     )
@@ -1381,7 +1379,7 @@ fn profile() -> &'static AdmittedIeeeProfile {
 /// identity.
 fn ieee_relations(left: IeeeValue, right: IeeeValue) -> [bool; 3] {
     let compare = |comparison, a, b| {
-        compare_ieee(comparison, a, b, &bounds(), &storage())
+        compare_ieee(comparison, a, b, &bounds())
             .unwrap()
             .completed()
             .unwrap()
@@ -1421,8 +1419,7 @@ fn e19_ieee_widths_need_explicit_conversion() {
             IeeeComparison::NumericEqual,
             narrow,
             wide,
-            &bounds(),
-            &storage()
+            &bounds()
         ),
         Err(IllTyped {
             cause: IllTypedCause::DistinctIeeeWidths
@@ -1433,7 +1430,6 @@ fn e19_ieee_widths_need_explicit_conversion() {
         IeeeWidth::Binary64,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     )
     .completed()
     .unwrap()

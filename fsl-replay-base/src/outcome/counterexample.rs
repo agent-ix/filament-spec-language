@@ -351,7 +351,7 @@ fn wire_context() -> (
 /// `text` is not one, a non-semantic stop as the stop.
 fn wire_integer(text: &str) -> Result<Option<Integer>, filament_exact::Stop> {
     let (bounds, storage) = wire_context();
-    match Integer::parse_canonical(text, bounds, storage) {
+    match Integer::parse_canonical(text, bounds) {
         Ok(integer) => Ok(Some(integer)),
         Err(filament_exact::Stop::Semantic(_)) => Ok(None),
         Err(stop) => Err(stop),
@@ -2695,7 +2695,6 @@ fn valid_queue_growth_envelope(witness: &Json) -> Result<bool, filament_exact::S
             filament_exact::RationalArithmetic::Add(&cycle_elapsed, &delay),
             None,
             bounds,
-            storage,
         ) {
             filament_exact::Outcome::Completed(sum) => sum,
             filament_exact::Outcome::Stopped(stop) => return Err(stop),

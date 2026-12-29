@@ -1964,7 +1964,6 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
             interval(-3, 7),
             interval(1, 12),
             bounds(),
-            storage(),
         )
         .expect("valid rational bounds")
     };

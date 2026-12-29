@@ -98,7 +98,6 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
                     1,
                     RoundingMode::Exact,
                     fsl_replay_base::test_support::fixture_bounds(),
-                    fsl_replay_base::test_support::fixture_storage(),
                 )
                 .expect("bounded Decimal type")
                 .expect("ordered Decimal bounds"),

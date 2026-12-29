@@ -20,7 +20,6 @@ pub(crate) fn fixture_compare_rationals(
         filament_exact::OrderingOperator::Less,
         operands,
         context.bounds(),
-        context.builder(),
     ) {
         filament_exact::Outcome::Stopped(stop) => filament_exact::Outcome::Stopped(stop),
         filament_exact::Outcome::Completed(true) => {
@@ -31,7 +30,6 @@ pub(crate) fn fixture_compare_rationals(
                 filament_exact::OrderingOperator::Greater,
                 operands,
                 context.bounds(),
-                context.builder(),
             ) {
                 filament_exact::Outcome::Stopped(stop) => filament_exact::Outcome::Stopped(stop),
                 filament_exact::Outcome::Completed(true) => {
@@ -62,7 +60,6 @@ pub(crate) fn fixture_copy_rational(
         value.numerator(),
         value.denominator(),
         context.bounds(),
-        context.builder(),
     )
 }
 
@@ -138,7 +135,6 @@ pub(crate) fn fixture_rational(
         &filament_exact::Integer::from(numerator),
         &filament_exact::Integer::from(denominator),
         &bounds,
-        &storage,
     )
 }
 
@@ -166,6 +162,5 @@ pub(crate) fn fixture_rational_order(
         operator,
         filament_exact::OrderedOperands::Rationals(left, right),
         &bounds,
-        &storage,
     )
 }

@@ -294,12 +294,12 @@ impl super::MeasurePlan<'_> {
                 budget
                     .reserve(text.len().saturating_mul(4))
                     .map_err(Stop::from)?;
-                let value = Integer::parse_canonical(text, budget.bounds(), budget.storage())
+                let value = Integer::parse_canonical(text, budget.bounds())
                     .map_err(|stop| match stop {
                         filament_exact::Stop::Semantic(_) => Stop::Malformed("accumulator"),
                         stop => Stop::Stopped(Box::new(stop)),
                     })?;
-                Rational::from_parts(&value, &Integer::one(), budget.bounds(), budget.storage())
+                Rational::from_parts(&value, &Integer::one(), budget.bounds())
                     .map_err(|stop| Stop::Stopped(Box::new(stop)))
             };
             let n = read(n)?;
@@ -308,7 +308,6 @@ impl super::MeasurePlan<'_> {
                 RationalArithmetic::Divide(&n, &d),
                 None,
                 budget.bounds(),
-                budget.storage(),
             ))?;
             StorageBox::admitted(quotient, budget.bounds(), budget.storage())
                 .map_err(|stop| Stop::Stopped(Box::new(stop)))
@@ -365,7 +364,6 @@ impl super::MeasurePlan<'_> {
                     &Integer::zero(),
                     &Integer::one(),
                     budget.bounds(),
-                    budget.storage(),
                 )
                 .map_err(|stop| Stop::Stopped(Box::new(stop)))?;
                 for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
@@ -373,7 +371,6 @@ impl super::MeasurePlan<'_> {
                         OrderingOperator::LessOrEqual,
                         OrderedOperands::Rationals(left, right),
                         budget.bounds(),
-                        budget.storage(),
                     ))? {
                         return Err(malformed());
                     }

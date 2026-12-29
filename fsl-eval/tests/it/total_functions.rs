@@ -123,7 +123,6 @@ fn quotient_type() -> ValueType {
             interval(-9, 9),
             interval(1, 9),
             &kernel::bounds(),
-            &kernel::storage(),
         )
         .unwrap(),
     )
@@ -1583,7 +1582,6 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
             2,
             RoundingMode::NearestEven,
             &kernel::bounds(),
-            &kernel::storage(),
         )
         .unwrap()
         .unwrap(),

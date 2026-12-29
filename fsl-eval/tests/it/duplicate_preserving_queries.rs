@@ -17,7 +17,7 @@ use ix_trace_rs::trace;
 use crate::support::{kernel, route};
 
 fn copy(integer: &Integer) -> Integer {
-    kernel::built(integer.checked_copy(&kernel::bounds(), &kernel::storage()))
+    kernel::built(integer.checked_copy(&kernel::bounds()))
 }
 
 fn integers_of(items: &[i64]) -> Vec<Integer> {

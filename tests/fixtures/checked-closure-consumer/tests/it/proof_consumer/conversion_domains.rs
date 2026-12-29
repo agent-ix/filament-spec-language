@@ -35,7 +35,7 @@ function narrow using v(input: Rational[-20,20;1,20]): Rational[0,10;1,10] pure 
             (-1, 1, false),
         ] {
             let value = || {
-                Rational::from_parts(&numerator.into(), &denominator.into(), &bounds, &storage)
+                Rational::from_parts(&numerator.into(), &denominator.into(), &bounds)
                     .unwrap()
             };
             let result = goal

@@ -65,7 +65,6 @@ fn int_0_9() -> ValueType {
             Integer::from(0_i64),
             Integer::from(9_i64),
             &bounds,
-            &storage,
         )
         .expect("ordered endpoints"),
     )
@@ -870,7 +869,6 @@ fn bounded_quantity_emission_round_trips_with_exact_bounds_and_dependencies() {
             &Integer::from(value),
             &Integer::from(1_i64),
             &bounds,
-            &storage,
         )
         .expect("an integral endpoint");
         Quantity::new(magnitude, unit.clone())

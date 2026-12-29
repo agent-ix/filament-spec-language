@@ -83,7 +83,6 @@ impl Sequence {
             IntegerArithmetic::Add(&self.next, &Integer::one()),
             None,
             bounds,
-            storage,
         ))?;
         self.awaiting = true;
         Ok(Some(bound))

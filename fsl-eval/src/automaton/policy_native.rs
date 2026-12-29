@@ -38,7 +38,6 @@ fn rational_operation(
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
@@ -50,7 +49,6 @@ fn integer_operation(
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
@@ -64,7 +62,6 @@ fn holds(
         operator,
         OrderedOperands::Rationals(left, right),
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
@@ -96,7 +93,6 @@ fn rational_of(
         numerator,
         denominator,
         ctx.bounds(),
-        ctx.builder(),
     )?)
 }
 
@@ -117,7 +113,6 @@ fn floor_member(
         divisor,
         &IntegerDomain::Mathematical,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
@@ -128,8 +123,8 @@ fn gcd(
     left: &Integer,
     right: &Integer,
 ) -> Result<Integer, PolicyStateError> {
-    let mut larger = left.checked_copy(ctx.bounds(), ctx.builder())?;
-    let mut smaller = right.checked_copy(ctx.bounds(), ctx.builder())?;
+    let mut larger = left.checked_copy(ctx.bounds())?;
+    let mut smaller = right.checked_copy(ctx.bounds())?;
     while !smaller.is_zero() {
         let remainder = floor_member(ctx, DivisionMember::Remainder, &larger, &smaller)?;
         larger = smaller;

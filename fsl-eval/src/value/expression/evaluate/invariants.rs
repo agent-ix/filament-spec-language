@@ -215,7 +215,6 @@ fn rational(numerator: i64, denominator: i64) -> Rational {
             &Integer::from(numerator),
             &Integer::from(denominator),
             bounds,
-            storage,
         )
     })
 }
@@ -1113,10 +1112,10 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
     });
     let domain = built(|bounds, storage| {
         let numerators =
-            IntegerInterval::construct(Integer::zero(), Integer::one(), bounds, storage)?;
+            IntegerInterval::construct(Integer::zero(), Integer::one(), bounds)?;
         let denominators =
-            IntegerInterval::construct(Integer::one(), Integer::one(), bounds, storage)?;
-        filament_exact::RationalDomain::construct(numerators, denominators, bounds, storage)
+            IntegerInterval::construct(Integer::one(), Integer::one(), bounds)?;
+        filament_exact::RationalDomain::construct(numerators, denominators, bounds)
     });
     let convert = body(|ids| NodeKind::IeeeToRational(ids[0], domain));
     probe!("ieee-conversion-float-value-expected", m, {
@@ -1616,7 +1615,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     use fsl_semantics::check::PackageDeclarations;
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let expected = ValueType::Int(built(|bounds, storage| {
-        IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), bounds, storage)
+        IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), bounds)
     }));
     let (types, model) = admitted_owner_fixture(vec![
         filament_semantic_value::declaration::FieldDeclaration::new(
@@ -1976,7 +1975,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
         rational(1, 2)
     );
     let decimal = built(|bounds, storage| {
-        Decimal::from_coefficient(Integer::from(125_i64), 2, bounds, storage)
+        Decimal::from_coefficient(Integer::from(125_i64), 2, bounds)
     });
     seed_value(&mut machine, Value::Decimal(decimal));
     let extracted = machine
@@ -2077,7 +2076,6 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
                 2,
                 filament_exact::RoundingMode::Exact,
                 bounds,
-                storage,
             )
             .map(|admitted| admitted.expect("the fixture decimal type is well formed"))
         })

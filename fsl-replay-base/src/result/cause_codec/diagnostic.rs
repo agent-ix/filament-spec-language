@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed catalog classification of original codec failures (QSL-3899).
 
-use filament_exact::IntegerReserveError;
+use filament_exact::{IntegerError, Stop};
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
@@ -63,7 +63,7 @@ impl CauseCodecError {
         let capacity = (Code::ResourceExhausted, "reservation-size-overflow");
         let invariant = (Code::RuntimeInvariant, "established-invariant-broken");
         match self {
-            Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { .. })
+            Self::ProofBasisIntegerCopy(IntegerError::Allocation { .. })
             | Self::ProofBasisAllocation { .. }
             | Self::IncompleteProjectionNative(IncompleteProjectionNativeFailure::Allocation {
                 ..
@@ -106,7 +106,10 @@ impl CauseCodecError {
             | Self::ValueWire(ValueWireError::Stopped(_)) => {
                 unreachable!("owner denials and stops are classified above")
             }
-            Self::ProofBasisIntegerCopy(IntegerReserveError::Denied)
+            Self::ProofBasisIntegerCopy(IntegerError::Cancelled(cause)) => {
+                crate::shared_wire::diagnostic::kernel_stop_catalog(&Stop::Cancelled { cause: *cause })
+            }
+            Self::ProofBasisIntegerCopy(IntegerError::Denied)
             | Self::ValueWire(_)
             | Self::Malformed(_)
             | Self::Digest(_)
@@ -138,7 +141,7 @@ impl CauseCodecError {
             return stop_allocation_bytes(stop);
         }
         match self {
-            Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { requested })
+            Self::ProofBasisIntegerCopy(IntegerError::Allocation { requested })
             | Self::ProofBasisAllocation { requested }
             | Self::IncompleteProjectionNative(
                 IncompleteProjectionNativeFailure::Allocation { requested }

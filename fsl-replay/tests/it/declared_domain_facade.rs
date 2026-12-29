@@ -54,7 +54,6 @@ fn a_declared_domain_is_built_through_the_facade_alone() {
             Integer::from(0_i64),
             Integer::from(9_i64),
             fixture_bounds(),
-            fixture_storage(),
         )
         .expect("[0, 9] is not empty")
     };
@@ -87,8 +86,7 @@ fn a_declared_domain_is_built_through_the_facade_alone() {
         &IntegerInterval::construct(
             Integer::from(0_i64),
             Integer::from(9_i64),
-            fixture_bounds(),
-            fixture_storage()
+            fixture_bounds()
         )
         .expect("[0, 9] is not empty")
     );
@@ -97,8 +95,7 @@ fn a_declared_domain_is_built_through_the_facade_alone() {
         FiniteBound::integer_range(
             Integer::from(9_i64),
             Integer::from(0_i64),
-            fixture_bounds(),
-            fixture_storage()
+            fixture_bounds()
         ),
         Err(EmptyFiniteBound::InvertedIntegerRange)
     );
@@ -106,8 +103,7 @@ fn a_declared_domain_is_built_through_the_facade_alone() {
         IntegerInterval::construct(
             Integer::from(9_i64),
             Integer::from(0_i64),
-            fixture_bounds(),
-            fixture_storage()
+            fixture_bounds()
         )
         .err(),
         Some(Stop::Semantic(SemanticStop::EmptyIntegerInterval))

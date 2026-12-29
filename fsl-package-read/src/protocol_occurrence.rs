@@ -91,7 +91,7 @@ struct Limits<'b> {
 
 impl Limits<'_> {
     fn copy(self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 }
 
@@ -721,7 +721,7 @@ fn read_literal(
 ) -> Result<Term, Stop> {
     Ok(match kind {
         LiteralKind::Integer => match value.number_text().or_else(|| value.as_str()) {
-            Some(text) => crate::exact::integer(text, limits.bounds, limits.storage)?
+            Some(text) => crate::exact::integer(text, limits.bounds)?
                 .map_or(Term::Other, Term::Integer),
             None => Term::Other,
         },

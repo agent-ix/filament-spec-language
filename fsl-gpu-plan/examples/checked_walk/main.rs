@@ -48,7 +48,7 @@ impl Draws {
         let storage = route::builder();
         let one = Integer::one();
         let unit = || {
-            Rational::from_parts(&one, &one, &bounds, &storage)
+            Rational::from_parts(&one, &one, &bounds)
                 .expect("unit weights admit under the benchmark budget")
         };
         let weights = [unit(), unit()];

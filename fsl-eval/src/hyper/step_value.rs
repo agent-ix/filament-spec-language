@@ -233,7 +233,7 @@ fn decode_scalar(
             else {
                 return Ok(None);
             };
-            match decoded(Integer::parse_canonical(digits, bounds, storage))? {
+            match decoded(Integer::parse_canonical(digits, bounds))? {
                 Some(integer) => Value::Integer(integer),
                 None => return Ok(None),
             }
@@ -475,7 +475,6 @@ mod tests {
                     Integer::from(-2_i64),
                     Integer::from(2_i64),
                     bounds,
-                    storage,
                 )
                 .expect("ordered bounds"),
             );

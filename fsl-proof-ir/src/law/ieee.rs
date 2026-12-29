@@ -98,7 +98,7 @@ impl IeeeConversion {
             let (Value::Float(value), ValueType::Rational(domain)) = (source, target) else {
                 return Ok(None);
             };
-            return match ieee_to_exact(*value, domain, bounds, storage) {
+            return match ieee_to_exact(*value, domain, bounds) {
                 Outcome::Completed(result) => Ok(Some((
                     Value::Rational(result.value().checked_copy(bounds, storage)?),
                     result.loss().map(ScalarObservation::IeeeExactLoss),
@@ -111,10 +111,10 @@ impl IeeeConversion {
         };
         let outcome = match (self, source) {
             (Self::Narrow(_), Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
-                convert_ieee_width(*value, target.width(), target.rounding(), bounds, storage)
+                convert_ieee_width(*value, target.width(), target.rounding(), bounds)
             }
             (Self::Widen, Value::Float(value)) if value.width() == IeeeWidth::Binary32 => {
-                convert_ieee_width(*value, target.width(), target.rounding(), bounds, storage)
+                convert_ieee_width(*value, target.width(), target.rounding(), bounds)
             }
             (Self::FromExact(_), source) => {
                 let scalar = match source {
@@ -123,7 +123,7 @@ impl IeeeConversion {
                     Value::Decimal(value) => ExactScalar::Decimal(value),
                     _ => return Ok(None),
                 };
-                exact_to_ieee(scalar, target.width(), target.rounding(), bounds, storage)
+                exact_to_ieee(scalar, target.width(), target.rounding(), bounds)
             }
             _ => return Ok(None),
         };
@@ -240,7 +240,7 @@ impl IeeeApplication {
                 else {
                     return Ok(None);
                 };
-                match compare_ieee(comparison, *left, *right, bounds, storage) {
+                match compare_ieee(comparison, *left, *right, bounds) {
                     Ok(Outcome::Completed(value)) => {
                         Ok(Some(ScalarEvaluation::Value(Value::Boolean(value), None)))
                     }
@@ -309,7 +309,7 @@ impl IeeeArithmetic {
             ) => IeeeOperation::FusedMultiplyAdd(*a, *b, *c),
             _ => return Ok(None),
         };
-        match evaluate_ieee(operation, target.rounding(), bounds, storage) {
+        match evaluate_ieee(operation, target.rounding(), bounds) {
             Ok(Outcome::Completed(result)) => Ok(Some(ScalarEvaluation::Value(
                 Value::Float(result.value()),
                 flags(result),

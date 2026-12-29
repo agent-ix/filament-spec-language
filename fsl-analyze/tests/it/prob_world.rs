@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::CheckedReward;
-use filament_exact::{Integer, Value, ValueLimits};
+use filament_exact::{Integer, Rational, Value, ValueLimits};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
@@ -45,6 +45,12 @@ pub(crate) mod native_operations;
 pub(crate) fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
     let ctx = fsl_replay_spine::route::route_ctx(fixture_bounds(), crate::route::storage());
     ItemExec::new(ctx, limits.max_state_edge_visits)
+}
+
+pub(crate) fn number(value: Rational) -> fsl_analyze::exact_probabilistic::Q {
+    item_exec(&ExactProbLimits::default())
+        .q(value)
+        .expect("the fixture rational fits")
 }
 
 /// Construct the one authored reference used in certificate and replay fixtures.

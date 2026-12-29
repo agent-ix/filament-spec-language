@@ -243,7 +243,7 @@ pub(crate) fn parity_preimage(
                     .checked_copy(bounds, storage)
                     .and_then(|lower| Ok((lower, value.checked_copy(bounds, storage)?)))
                     .and_then(|(lower, upper)| {
-                        IntegerInterval::construct(lower, upper, bounds, storage)
+                        IntegerInterval::construct(lower, upper, bounds)
                     })
                     .map_err(stopped)?;
                 Domain::Range(point)

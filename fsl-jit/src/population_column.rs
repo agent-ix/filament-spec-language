@@ -168,7 +168,6 @@ mod tests {
                 Integer::from(-3_i64),
                 Integer::from(3_i64),
                 &bounds,
-                &storage,
             )
             .unwrap(),
         );

@@ -391,7 +391,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// A copy of `value` under the reader's bounds and storage.
     fn copy_integer(&self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     /// The reader reads each model read in the component `components` names
@@ -2509,7 +2509,6 @@ mod tests {
             Integer::from(0_i64),
             Integer::from(3_i64),
             &bounds,
-            &storage,
         )))
     }
 

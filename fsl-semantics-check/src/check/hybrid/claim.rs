@@ -614,7 +614,6 @@ fn whole(value: u64, bounds: &Bounds, storage: &StorageBudget) -> Result<Rationa
         1,
         None,
         bounds,
-        storage,
     ))
 }
 
@@ -695,7 +694,6 @@ fn interval(
             OrderingOperator::Greater,
             OrderedOperands::Rationals(&interval.lower, upper),
             bounds,
-            storage,
         ))? || (interval.lower == *upper
             && (interval.lower_open || interval.upper_open));
         if inverted {
@@ -998,7 +996,6 @@ impl Reach<'_> {
             OrderingOperator::Greater,
             OrderedOperands::Rationals(&left, &right),
             self.bounds,
-            self.storage,
         ))?;
         Ok(Some(if left_greater { left } else { right }))
     }
@@ -1018,7 +1015,6 @@ impl Reach<'_> {
             RationalArithmetic::Add(upper, &operand),
             None,
             self.bounds,
-            self.storage,
         ))
         .map(Some)
     }
@@ -1036,7 +1032,6 @@ impl Reach<'_> {
                 RationalArithmetic::Subtract(&operand, &interval.lower),
                 None,
                 self.bounds,
-                self.storage,
             ))?,
             None => operand,
         };

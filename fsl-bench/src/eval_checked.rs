@@ -50,7 +50,7 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
         1 => {
             let denominator = data.get(2).copied().unwrap_or(0) % 2 + 1;
             let denominator = Integer::from(i64::from(denominator));
-            let rational = Rational::from_parts(&Integer::one(), &denominator, &bounds, &storage)
+            let rational = Rational::from_parts(&Integer::one(), &denominator, &bounds)
                 .expect("the generated denominator is nonzero");
             (
                 "",
@@ -69,7 +69,7 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             Some(CallArgument {
                 parameter: "x".to_owned(),
                 value: Value::Decimal(
-                    Decimal::from_coefficient(Integer::from(value % 10), 0, &bounds, &storage)
+                    Decimal::from_coefficient(Integer::from(value % 10), 0, &bounds)
                         .expect("the generated decimal is bounded"),
                 ),
             }),

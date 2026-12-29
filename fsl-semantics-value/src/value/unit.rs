@@ -297,12 +297,11 @@ impl DimensionEquivalencePreimage {
         let (dimensions, root_scale) = if first < second {
             ([first, second], root_ratio.checked_copy(bounds, storage)?)
         } else {
-            let one = Rational::from_parts(&Integer::one(), &Integer::one(), bounds, storage)?;
+            let one = Rational::from_parts(&Integer::one(), &Integer::one(), bounds)?;
             let inverse = evaluate_rational_arithmetic(
                 RationalArithmetic::Divide(&one, root_ratio),
                 None,
                 bounds,
-                storage,
             );
             match inverse {
                 Outcome::Completed(inverse) => ([second, first], inverse),
@@ -396,8 +395,8 @@ impl UnitPreimage {
         }
         let parts = |value: &Rational| -> Result<SpelledRational, Stop> {
             Ok((
-                value.numerator().checked_copy(bounds, storage)?,
-                value.denominator().checked_copy(bounds, storage)?,
+                value.numerator().checked_copy(bounds)?,
+                value.denominator().checked_copy(bounds)?,
             ))
         };
         Ok(Self {
@@ -546,7 +545,7 @@ impl UnitPreimage {
                 if denominator.is_zero() {
                     return Err(unreduced());
                 }
-                let value = Rational::from_parts(numerator, denominator, bounds, storage)?;
+                let value = Rational::from_parts(numerator, denominator, bounds)?;
                 if value.numerator() == numerator && value.denominator() == denominator {
                     Ok(value)
                 } else {

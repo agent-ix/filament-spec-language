@@ -20,7 +20,7 @@ fn admitted_parts(
     let cancel = Cancel::new();
     let (bounds, storage) = resources(&cancel, 1 << 20);
     let parse = |text| {
-        crate::exact::integer(text, &bounds, &storage)
+        crate::exact::integer(text, &bounds)
             .expect("fixture integer admission is not stopped")
             .expect("fixture part is a canonical integer")
     };

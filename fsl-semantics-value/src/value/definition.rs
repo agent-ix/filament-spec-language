@@ -626,7 +626,6 @@ pub fn divide(
         divisor,
         domain,
         bounds,
-        storage,
     )
 }
 

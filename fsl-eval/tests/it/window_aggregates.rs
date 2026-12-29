@@ -903,7 +903,7 @@ fn quotient() -> ValueType {
         crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     ValueType::Rational(
-        RationalDomain::construct(interval(-100, 100), interval(1, 100), crate::shared_bounds(), &crate::builder()).expect("a domain"),
+        RationalDomain::construct(interval(-100, 100), interval(1, 100), crate::shared_bounds()).expect("a domain"),
     )
 }
 
@@ -1314,7 +1314,7 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     let narrow = ValueType::Rational(
-        RationalDomain::construct(interval(-5, 5), interval(1, 5), crate::shared_bounds(), &crate::builder()).expect("a domain"),
+        RationalDomain::construct(interval(-5, 5), interval(1, 5), crate::shared_bounds()).expect("a domain"),
     );
     let quotient = observed.check(&six_over_x(), Some(&narrow));
     let refusing = ObservedWindowExpressions {

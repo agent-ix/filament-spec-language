@@ -661,7 +661,6 @@ fn rational_domain(
         exact.interval(numerator_lower, numerator_upper)?,
         exact.interval(denominator_lower, denominator_upper)?,
         exact.bounds(),
-        exact.storage(),
     )
 }
 

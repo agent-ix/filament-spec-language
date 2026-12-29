@@ -169,7 +169,6 @@ impl ScalarOperand {
                 Integer::from(value),
                 Integer::from(value),
                 bounds,
-                storage,
             )?,
             identity: OperandIdentity::InlineLiteral,
         })

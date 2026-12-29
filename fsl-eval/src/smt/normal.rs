@@ -97,7 +97,6 @@ impl Normalizing<'_> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -118,7 +117,7 @@ impl Normalizing<'_> {
     }
 
     fn copy(self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     fn term_integer(self, value: Integer) -> Result<Term, Stop> {
@@ -385,7 +384,6 @@ fn remainder(n: Normalizing<'_>, term: Term, divisor: Integer) -> Result<Term, S
             &divisor,
             &IntegerDomain::Mathematical,
             n.bounds,
-            n.storage,
         ))?)?,
         _ => term.modulo(divisor, n.bounds, n.storage)?,
     })

@@ -599,7 +599,7 @@ fn reset_certificate(
         .get(initial)
         .ok_or(fsl_replay::ProbabilityDocumentError::Malformed)
         .and_then(|value| {
-            super::arithmetic::copy_boxed(exec, value).map_err(|fail| match fail {
+            super::arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
                 crate::exact_probabilistic::Fail::Stopped(stop) => {
                     fsl_replay::ProbabilityDocumentError::Stopped(stop)
                 }
@@ -619,7 +619,7 @@ fn reset_certificate(
                 .and_then(|key| Some((key, value)))
         })
         .map(|(key, value)| {
-            let value = super::arithmetic::copy_boxed(exec, value).map_err(|fail| match fail {
+            let value = super::arithmetic::owned_copy(exec, value).map_err(|fail| match fail {
                 crate::exact_probabilistic::Fail::Stopped(stop) => {
                     fsl_replay::ProbabilityDocumentError::Stopped(stop)
                 }

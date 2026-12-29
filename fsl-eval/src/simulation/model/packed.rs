@@ -1527,7 +1527,6 @@ impl PackedValueType {
                     IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
                     None,
                     bounds,
-                    storage,
                 ))
                 .map_err(PackedLayoutBuildError::Model)?;
                 let Some(bits) = distance
@@ -1756,7 +1755,6 @@ impl PackedValueType {
                     IntegerArithmetic::Subtract(value, lower),
                     None,
                     bounds,
-                    storage,
                 ))?;
                 let Some(offset) = offset.to_u64() else {
                     return Ok(None);
@@ -1939,7 +1937,6 @@ impl PackedValueType {
                     IntegerArithmetic::Add(lower, &Integer::from(offset)),
                     None,
                     bounds,
-                    storage,
                 ))?;
                 if value > **upper {
                     return Ok(None);
@@ -2479,7 +2476,6 @@ mod tests {
                     Integer::from(lower),
                     Integer::from(upper),
                     bounds,
-                    storage,
                 )
                 .expect("nonempty integer range"),
             )
@@ -2614,7 +2610,6 @@ mod tests {
                         Integer::from(0_i64),
                         Integer::from(7_i64),
                         bounds,
-                        storage,
                     )
                     .expect("nonempty integer range"),
                 )

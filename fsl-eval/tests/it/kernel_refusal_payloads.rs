@@ -72,7 +72,6 @@ fn nan_payload_refusal_keeps_target_and_source_apart() {
         IeeeWidth::Binary32,
         RoundingMode::NearestEven,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,
@@ -95,7 +94,6 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
             ),
             RoundingMode::Exact,
             &bounds(),
-            &storage(),
         )
         .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
@@ -113,7 +111,6 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
             ),
             RoundingMode::Exact,
             &bounds(),
-            &storage(),
         )
         .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     );
@@ -129,7 +126,6 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         IeeeWidth::Binary32,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &narrowed,
@@ -138,12 +134,11 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         &[("expected", "binary32"), ("flags", "inexact")],
     );
     let from_exact = refusal(exact_to_ieee(
-        &Rational::from_parts(&int(1), &int(3), &bounds(), &storage())
+        &Rational::from_parts(&int(1), &int(3), &bounds())
             .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         IeeeWidth::Binary64,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &from_exact,
@@ -157,7 +152,6 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
         IeeeWidth::Binary32,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &overflow,
@@ -172,12 +166,11 @@ fn ieee_not_exact_names_the_result_width_and_flags() {
 #[test]
 fn ieee_rational_refusal_names_its_target_domain() {
     let domain =
-        RationalDomain::construct(interval(0, 1), interval(1, 1), &bounds(), &storage()).unwrap();
+        RationalDomain::construct(interval(0, 1), interval(1, 1), &bounds()).unwrap();
     let refused = refusal(ieee_to_exact(
         IeeeValue::binary32(0x3f00_0000),
         &domain,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,
@@ -193,7 +186,7 @@ fn ieee_rational_refusal_names_its_target_domain() {
 #[test]
 fn division_refusals_name_the_consumer_domain_and_exposed_member() {
     let domain = IntegerDomain::Bounded(interval(0, 1));
-    let refused = refusal(modulo(&int(7), &int(4), &domain, &bounds(), &storage()));
+    let refused = refusal(modulo(&int(7), &int(4), &domain, &bounds()));
     assert_record(
         &refused,
         "modulo_out_of_domain",
@@ -212,7 +205,6 @@ fn division_refusals_name_the_consumer_domain_and_exposed_member() {
                 &int(divisor),
                 &domain,
                 &bounds(),
-                &storage(),
             ));
             assert_record(
                 &refused,
@@ -233,7 +225,6 @@ fn arithmetic_refusals_name_their_result_domain() {
         IntegerArithmetic::Add(&five, &five),
         Some(&bound),
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,
@@ -241,15 +232,14 @@ fn arithmetic_refusals_name_their_result_domain() {
         "outside-domain",
         &[("expected", "Int[0, 9]")],
     );
-    let half = Rational::from_parts(&int(1), &int(2), &bounds(), &storage())
+    let half = Rational::from_parts(&int(1), &int(2), &bounds())
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let domain =
-        RationalDomain::construct(interval(-3, 9), interval(2, 9), &bounds(), &storage()).unwrap();
+        RationalDomain::construct(interval(-3, 9), interval(2, 9), &bounds()).unwrap();
     let refused = refusal(evaluate_rational_arithmetic(
         RationalArithmetic::Add(&half, &half),
         Some(&domain),
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,
@@ -271,7 +261,6 @@ fn decimal_refusals_name_the_declared_target() {
         2,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     )
     .unwrap()
     .unwrap();
@@ -280,7 +269,6 @@ fn decimal_refusals_name_the_declared_target() {
         DecimalOperation::Round(&three_places),
         &target,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,
@@ -288,7 +276,7 @@ fn decimal_refusals_name_the_declared_target() {
         "nonzero-discarded-digit",
         &[("expected", "Decimal[-100, 100; 0, 2]")],
     );
-    let third = Rational::from_parts(&int(1), &int(3), &bounds(), &storage())
+    let third = Rational::from_parts(&int(1), &int(3), &bounds())
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let refused = refusal(Outcome::<()>::Stopped(
         target
@@ -306,7 +294,6 @@ fn decimal_refusals_name_the_declared_target() {
         DecimalOperation::Round(&large),
         &target,
         &bounds(),
-        &storage(),
     ));
     assert_record(
         &refused,

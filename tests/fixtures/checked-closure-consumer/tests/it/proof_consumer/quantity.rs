@@ -89,7 +89,6 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
                                     &Integer::one(),
                                     &Integer::one(),
                                     &bounds,
-                                    &storage,
                                 )
                                 .unwrap(),
                                 unit.clone(),
@@ -110,7 +109,6 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
                 &Integer::from(numerator),
                 &Integer::from(denominator),
                 &bounds,
-                &storage,
             )
             .unwrap();
             assert_eq!(value.magnitude(), &expected);

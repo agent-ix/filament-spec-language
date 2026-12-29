@@ -427,7 +427,6 @@ fn dispatch_argument_never_admits_integer_to_int_coercion() {
             Integer::from(0_i64),
             Integer::from(10_i64),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );

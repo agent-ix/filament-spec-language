@@ -761,7 +761,6 @@ fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
             .pow(
                 &Integer::from(30_u64),
                 crate::shared_bounds(),
-                &crate::builder(),
             )
             .expect("admitted"),
     )

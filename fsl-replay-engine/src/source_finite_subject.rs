@@ -930,7 +930,7 @@ fn copy_all(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Lette
 
 /// The exact rational `value/1`, under the route's bounds.
 fn rational(value: &Integer, ctx: &EvalContext<'_>) -> Result<Rational, LetterStop> {
-    Rational::from_parts(value, &Integer::one(), ctx.bounds(), ctx.builder())
+    Rational::from_parts(value, &Integer::one(), ctx.bounds())
         .map_err(|stop| kernel(ctx, stop))
 }
 

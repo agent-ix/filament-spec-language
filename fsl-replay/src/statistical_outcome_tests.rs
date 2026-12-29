@@ -858,7 +858,6 @@ fn a_refused_predicate_read_settles_as_en5_does() {
                 Integer::from(0_i64),
                 Integer::from(1_i64),
                 fixture_bounds(),
-                fixture_storage(),
             )
             .expect("fixture interval"),
             fixture_bounds(),

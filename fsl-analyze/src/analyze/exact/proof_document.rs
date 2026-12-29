@@ -387,7 +387,6 @@ pub(super) fn arithmetic(
         operation,
         None,
         cx.exec.bounds(),
-        cx.exec.storage(),
     ) {
         filament_exact::Outcome::Completed(value) => Ok(value),
         filament_exact::Outcome::Stopped(stop) => match cx.exec.fail(stop) {
@@ -1648,7 +1647,7 @@ pub(super) mod pass_fixtures {
         let exec = ItemExec::new(root.exec(), u64::MAX);
         let numerator = filament_exact::Integer::from(value);
         let denominator = filament_exact::Integer::from(1_i64);
-        Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.storage())
+        Rational::from_parts(&numerator, &denominator, exec.bounds())
             .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 

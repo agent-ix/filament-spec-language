@@ -176,7 +176,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     .expect("encoded affine offset")
                     .0;
                 let offset =
-                    filament_exact::Integer::parse_canonical(offset_spelling, exec.bounds(), exec.builder())
+                    filament_exact::Integer::parse_canonical(offset_spelling, exec.bounds())
                         .expect("canonical positive offset");
                 let coordinate = candidate
                     .decode_exact_coordinate(&offset, &exec)

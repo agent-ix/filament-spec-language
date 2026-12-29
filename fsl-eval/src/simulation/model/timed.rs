@@ -328,7 +328,7 @@ impl ClockValuation {
     }
 
     /// The order of `self` and `other`: place by place, then the shorter
-    /// valuation first, each value ordered under `bounds` and `storage`.
+    /// valuation first, each value ordered under `bounds`.
     ///
     /// # Errors
     ///
@@ -337,10 +337,9 @@ impl ClockValuation {
         &self,
         other: &Self,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Ordering, Stop> {
         for (left, right) in self.values().iter().zip(other.values()) {
-            let order = rational_compare(left, right, bounds, storage)?;
+            let order = rational_compare(left, right, bounds)?;
             if order.is_ne() {
                 return Ok(order);
             }
@@ -359,10 +358,9 @@ impl ClockValuation {
         items: &mut [T],
         clocks: impl Fn(&T) -> &Self,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<(), Stop> {
         try_sort_by(items, |left, right| {
-            clocks(left).compare(clocks(right), bounds, storage)
+            clocks(left).compare(clocks(right), bounds)
         })
     }
 }

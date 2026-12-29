@@ -150,7 +150,7 @@ pub(crate) fn integer(
     let Some(spelling) = value.as_str() else {
         return Ok(refuse(pointer, TaskProductShapeReason::WrongKind));
     };
-    match Integer::parse_canonical(spelling, route.bounds(), route.storage()) {
+    match Integer::parse_canonical(spelling, route.bounds()) {
         Ok(integer) => Ok(Ok(integer)),
         Err(Stop::Semantic(_)) => Ok(refuse(pointer, TaskProductShapeReason::NotCanonical)),
         Err(stop) => Err(stop),

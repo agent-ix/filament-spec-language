@@ -555,7 +555,6 @@ pub fn fixture_less(left: &Rational, right: &Rational) -> bool {
         OrderingOperator::Less,
         OrderedOperands::Rationals(left, right),
         context.bounds(),
-        context.storage(),
     ) {
         Outcome::Completed(value) => value,
         Outcome::Stopped(stop) => panic!("fixture rational comparison completes: {stop:?}"),
@@ -607,7 +606,6 @@ fn rational_operation(operation: RationalArithmetic<'_>, name: &str) -> Rational
         operation,
         None,
         context.bounds(),
-        context.storage(),
     ) {
         Outcome::Completed(value) => value,
         Outcome::Stopped(stop) => panic!("fixture rational {name} completes: {stop:?}"),
@@ -630,7 +628,6 @@ fn integer_operation_with_context(
         operation,
         None,
         context.bounds(),
-        context.storage(),
     ) {
         Outcome::Completed(value) => value,
         Outcome::Stopped(stop) => panic!("fixture integer {name} completes: {stop:?}"),
@@ -645,7 +642,6 @@ fn number_less(operands: filament_exact::OrderedOperands<'_>) -> bool {
         OrderingOperator::Less,
         operands,
         context.bounds(),
-        context.storage(),
     ) {
         Outcome::Completed(value) => value,
         Outcome::Stopped(stop) => panic!("fixture number comparison completes: {stop:?}"),
@@ -846,7 +842,6 @@ where
         &numerator,
         &denominator,
         context.bounds(),
-        context.storage(),
     )
     .unwrap_or_else(|stop| {
         panic!("fixture rational {numerator:?}/{denominator:?} is admissible: {stop:?}")
@@ -883,7 +878,7 @@ pub fn fixture_identifier(text: &str) -> filament_exact::Identifier {
 /// The integer a canonical decimal `text` spells, under the fixture limits.
 #[track_caller]
 pub fn fixture_integer(text: &str) -> filament_exact::Integer {
-    filament_exact::Integer::parse_canonical(text, fixture_bounds(), fixture_storage())
+    filament_exact::Integer::parse_canonical(text, fixture_bounds())
         .expect("a fixture integer is admissible")
 }
 

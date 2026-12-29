@@ -2005,7 +2005,6 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
         .pow(
             &fixture_integer_value(1000),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("positive integer exponent");
     assert!(!fixture_less(&exact, lower.value()) && !fixture_less(upper.value(), &exact));

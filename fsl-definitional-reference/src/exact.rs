@@ -73,7 +73,6 @@ impl Exact {
             operation,
             None,
             &self.bounds,
-            &self.storage,
         ))
     }
 
@@ -82,7 +81,6 @@ impl Exact {
             operation,
             None,
             &self.bounds,
-            &self.storage,
         ))
     }
 
@@ -106,7 +104,7 @@ impl Exact {
 
     /// `value/1`.
     pub(crate) fn of_integer(&self, value: &Integer) -> Result<Rational, ReferenceRefusal> {
-        Rational::from_parts(value, &Integer::one(), &self.bounds, &self.storage).map_err(stopped)
+        Rational::from_parts(value, &Integer::one(), &self.bounds).map_err(stopped)
     }
 
     /// The rational `value`.
@@ -136,7 +134,6 @@ impl Exact {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &self.bounds,
-            &self.storage,
         )
         .map_err(stopped)
     }
@@ -181,7 +178,6 @@ impl Exact {
             operator,
             OrderedOperands::Rationals(left, right),
             &self.bounds,
-            &self.storage,
         ))
     }
 

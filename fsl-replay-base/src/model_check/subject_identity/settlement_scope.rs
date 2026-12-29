@@ -526,7 +526,6 @@ mod tests {
                         low(),
                         high(),
                         fixture_bounds(),
-                        fixture_storage(),
                     )
                     .unwrap(),
                 ),

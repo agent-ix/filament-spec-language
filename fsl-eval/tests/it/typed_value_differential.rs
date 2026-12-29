@@ -249,7 +249,6 @@ fn rational_domain() -> ValueType {
         interval(-3, 3),
         interval(1, 4),
         &bounds(),
-        &storage(),
     )))
 }
 
@@ -262,7 +261,6 @@ fn decimal_type() -> ValueType {
             3,
             RoundingMode::Exact,
             &bounds(),
-            &storage(),
         ))
         .expect("decimal type"),
     )

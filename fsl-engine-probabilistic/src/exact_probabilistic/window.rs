@@ -690,7 +690,6 @@ mod tests {
                 &Integer::from(numerator),
                 &Integer::from(denominator),
                 item().bounds(),
-                item().storage(),
             ))
             .expect("an admitted bound")
     }

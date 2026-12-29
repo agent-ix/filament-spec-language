@@ -640,7 +640,7 @@ fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqua
 
 fn exact_integer(digits: &str) -> filament_exact::Integer {
     let (bounds, storage) = crate::emit::tests::execution();
-    filament_exact::Integer::parse_canonical(digits, &bounds, &storage)
+    filament_exact::Integer::parse_canonical(digits, &bounds)
         .expect("canonical integer digits")
 }
 

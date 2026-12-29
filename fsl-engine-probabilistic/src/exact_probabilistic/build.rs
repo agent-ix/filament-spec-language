@@ -2153,6 +2153,7 @@ impl Builder<'_, '_, '_, '_> {
         let zero = self.item.zero()?;
         for edge in planned {
             let Some(target) = edge.target.state else {
+                let probability = edge.probability.retain(self.item)?;
                 self.partial = true;
                 self.omitted.push((
                     at,
@@ -2161,7 +2162,7 @@ impl Builder<'_, '_, '_, '_> {
                         choice: edge.choice,
                         action: edge.action,
                         draw: edge.draw,
-                        probability: edge.probability,
+                        probability,
                         rewards: edge.rewards,
                         elapsed: zero.clone(),
                     },
@@ -2174,6 +2175,7 @@ impl Builder<'_, '_, '_, '_> {
                     self.max_transitions,
                 ));
             }
+            let probability = edge.probability.retain(self.item)?;
             let initial = self.nodes[at].initial;
             let to = self.intern(edge.target.key, target, Some(at), edge.step, initial)?;
             self.nodes.push_edge(
@@ -2183,7 +2185,7 @@ impl Builder<'_, '_, '_, '_> {
                     choice: edge.choice,
                     action: edge.action,
                     draw: edge.draw,
-                    probability: edge.probability,
+                    probability,
                     elapsed: zero.clone(),
                     rewards: edge.rewards,
                 },

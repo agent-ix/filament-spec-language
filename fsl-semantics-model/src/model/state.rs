@@ -400,7 +400,6 @@ impl MemberBound {
             operator,
             filament_exact::OrderedOperands::Rationals(magnitude, &self.bound),
             bounds,
-            storage,
         ) {
             filament_exact::Outcome::Completed(admitted) => Ok(admitted),
             filament_exact::Outcome::Stopped(stop) => Err(stop),

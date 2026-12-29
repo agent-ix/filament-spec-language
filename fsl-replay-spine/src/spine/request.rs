@@ -1342,7 +1342,7 @@ fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
 
 fn exact_rational(text: &str, member: &str, exec: &Exec) -> Result<Rational, ClauseReadError> {
     let integer = |part: &str| -> Result<Integer, ClauseReadError> {
-        let value = Integer::parse_canonical(part, exec.bounds(), exec.storage().budget())
+        let value = Integer::parse_canonical(part, exec.bounds())
             .map_err(|stop| match stop {
                 Stop::Semantic(_) => invalid(member, "expected a canonical rational").into(),
                 other => read_stop(exec, member, other),
@@ -1368,7 +1368,6 @@ fn exact_rational(text: &str, member: &str, exec: &Exec) -> Result<Rational, Cla
             &numerator,
             &denominator,
             exec.bounds(),
-            exec.storage().budget(),
         )
         .map_err(|stop| read_stop(exec, member, stop))?;
         if value.numerator() != &numerator || value.denominator() != &denominator {
@@ -1381,7 +1380,6 @@ fn exact_rational(text: &str, member: &str, exec: &Exec) -> Result<Rational, Cla
             &value,
             &Integer::one(),
             exec.bounds(),
-            exec.storage().budget(),
         )
         .map_err(|stop| read_stop(exec, member, stop))
     }

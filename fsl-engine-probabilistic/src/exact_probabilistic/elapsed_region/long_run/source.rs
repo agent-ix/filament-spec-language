@@ -2221,7 +2221,6 @@ where
                 &numerator,
                 &divisor,
                 item.bounds(),
-                item.storage(),
             ))?;
             super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
             *values

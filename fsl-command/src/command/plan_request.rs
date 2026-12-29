@@ -316,7 +316,7 @@ fn exact_positive(
     };
     let text = |name: &str| -> Result<Option<Integer>, PlanRequestReadError> {
         match object.get(name) {
-            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds, storage) {
+            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds) {
                 Ok(integer) => Ok(Some(integer)),
                 Err(Stop::Semantic(_)) => Ok(None),
                 Err(stop) => Err(PlanRequestReadError::Stopped(stop)),
@@ -342,7 +342,7 @@ fn exact_positive(
                 }
                 .into());
             }
-            Rational::from_parts(&numerator, &denominator, bounds, storage)
+            Rational::from_parts(&numerator, &denominator, bounds)
                 .map_err(PlanRequestReadError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
@@ -362,9 +362,9 @@ fn exact_positive(
                     pointer: String::new(),
                     cause: PlanRequestCause::InvalidValue,
                 })?;
-            let denominator = Integer::power_of_ten(scale, bounds, storage)
+            let denominator = Integer::power_of_ten(scale, bounds)
                 .map_err(PlanRequestReadError::Stopped)?;
-            Rational::from_parts(&coefficient, &denominator, bounds, storage)
+            Rational::from_parts(&coefficient, &denominator, bounds)
                 .map_err(PlanRequestReadError::Stopped)?
         }
         _ => {

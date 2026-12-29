@@ -805,7 +805,7 @@ fn real_value(sexp: &ScalarSexp<'_>, exec: &EvalContext<'_>) -> Result<Option<Ra
             };
             (
                 value,
-                Integer::power_of_ten(length_amount(places), exec.bounds(), exec.builder())?,
+                Integer::power_of_ten(length_amount(places), exec.bounds())?,
             )
         }
         ScalarSexp::List(parts) => {
@@ -824,7 +824,7 @@ fn real_value(sexp: &ScalarSexp<'_>, exec: &EvalContext<'_>) -> Result<Option<Ra
     if denominator.is_zero() {
         return Ok(None);
     }
-    Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.builder()).map(Some)
+    Rational::from_parts(&numerator, &denominator, exec.bounds()).map(Some)
 }
 
 fn read_sign<'s, 'a>(sexp: &'s ScalarSexp<'a>) -> (&'s ScalarSexp<'a>, bool) {
@@ -895,6 +895,6 @@ fn decimal_numeral(
     }
     let sign = if negative { "-" } else { "" };
     let digits = format!("{sign}{significant_whole}{significant_fraction}");
-    let numerator = Integer::parse_canonical(&digits, exec.bounds(), exec.builder())?;
+    let numerator = Integer::parse_canonical(&digits, exec.bounds())?;
     Ok(Some((numerator, fraction.len())))
 }

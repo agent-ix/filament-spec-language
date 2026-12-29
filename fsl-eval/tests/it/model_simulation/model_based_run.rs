@@ -259,7 +259,6 @@ fn passing_run_reports_native_operation_coverage() {
         0_i64.into(),
         5_i64.into(),
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the fixture's counter domain is finite");
     let counter_partitions: Vec<_> = result
@@ -751,7 +750,6 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
         (-7_i64).into(),
         7_i64.into(),
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     )
     .expect("three size bits bound the parameter to [-7, 7]");
     let partitions: Vec<_> = result

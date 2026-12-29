@@ -330,13 +330,11 @@ pub fn exact_zero(value_type: &ValueType, ctx: &impl Scope) -> Result<Option<Val
             &Integer::zero(),
             &Integer::one(),
             bounds,
-            storage,
         )?),
         ValueType::Decimal(_) => Value::Decimal(Decimal::from_coefficient(
             Integer::zero(),
             0,
             bounds,
-            storage,
         )?),
         _ => return Ok(None),
     }))
@@ -378,7 +376,6 @@ pub fn sum_exact(
             IntegerArithmetic::Add(&total, &summand),
             sum_domain(value_type),
             bounds,
-            storage,
         )) {
             Err(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { .. }))) => {
                 Err(out_of_domain())
@@ -391,7 +388,6 @@ pub fn sum_exact(
                 RationalArithmetic::Add(&total, &summand),
                 Some(domain),
                 bounds,
-                storage,
             )) {
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain {
                     ..
@@ -405,7 +401,6 @@ pub fn sum_exact(
                 DecimalOperation::Add(&total, &summand),
                 target,
                 bounds,
-                storage,
             )) {
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {
                     ..

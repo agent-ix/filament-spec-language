@@ -57,7 +57,6 @@ pub(crate) fn integer(
         operation,
         None,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -74,7 +73,6 @@ pub(crate) fn floor_quotient(
         divisor,
         &IntegerDomain::Mathematical,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -91,7 +89,6 @@ pub(crate) fn floor_remainder(
         divisor,
         &IntegerDomain::Mathematical,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -109,7 +106,6 @@ pub(crate) fn order(
         OrderingOperator::Less,
         OrderedOperands::Integers(left, right),
         route.bounds(),
-        route.storage(),
     ))?;
     Ok(if less {
         core::cmp::Ordering::Less
@@ -132,7 +128,6 @@ pub(crate) fn compare(
         OrderingOperator::Less,
         OrderedOperands::Rationals(left, right),
         route.bounds(),
-        route.storage(),
     ))?;
     Ok(if less {
         core::cmp::Ordering::Less
@@ -147,7 +142,7 @@ pub(crate) fn ratio(
     denominator: &Integer,
     route: &RouteParts<'_>,
 ) -> Result<Rational, Stop> {
-    Rational::from_parts(numerator, denominator, route.bounds(), route.storage())
+    Rational::from_parts(numerator, denominator, route.bounds())
 }
 
 /// The integral coordinate of `bound` in the clock `scale`: its numerator
@@ -221,7 +216,7 @@ pub(crate) fn to_big(value: &Integer, route: &RouteParts<'_>) -> Result<BigInt, 
 /// The exact integer of a matrix coordinate, built under the route's bounds.
 pub(crate) fn from_big(value: &BigInt, route: &RouteParts<'_>) -> Result<Integer, Stop> {
     route.bounds().poll()?;
-    Integer::parse_canonical(&value.to_string(), route.bounds(), route.storage())
+    Integer::parse_canonical(&value.to_string(), route.bounds())
 }
 
 /// One exact rational operation under the route's bounds.
@@ -233,7 +228,6 @@ pub(crate) fn rational(
         operation,
         None,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -243,7 +237,6 @@ pub(crate) fn one(route: &RouteParts<'_>) -> Result<Rational, Stop> {
         &Integer::one(),
         &Integer::one(),
         route.bounds(),
-        route.storage(),
     )
 }
 
@@ -301,7 +294,6 @@ pub(crate) mod fixture {
             &Integer::from(numerator),
             &Integer::from(denominator),
             route.bounds(),
-            route.storage(),
         )
         .expect("the fixture fraction is within the fixture bounds")
     }

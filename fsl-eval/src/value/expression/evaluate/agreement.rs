@@ -131,10 +131,10 @@ fn integer_refusal_mapping() {
     let unbounded = ManuallyDrop::new(ValueType::Integer);
     let (bounds, storage) = (bounds(), storage());
     let source = ManuallyDrop::new(ValueType::Int(
-        IntegerInterval::construct(a.into(), b.into(), bounds, &storage).unwrap(),
+        IntegerInterval::construct(a.into(), b.into(), bounds).unwrap(),
     ));
     let target = ManuallyDrop::new(ValueType::Int(
-        IntegerInterval::construct(c.into(), d.into(), bounds, &storage).unwrap(),
+        IntegerInterval::construct(c.into(), d.into(), bounds).unwrap(),
     ));
     let table = ManuallyDrop::new(UnitTable::default());
     let units = ManuallyDrop::new(UnitScope::new(&table));

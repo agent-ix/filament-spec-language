@@ -193,7 +193,6 @@ where
         RationalArithmetic::Multiply(&prior.probability, &draw.probability),
         None,
         ctx.bounds(),
-        ctx.builder(),
     ) {
         Outcome::Completed(probability) => probability,
         Outcome::Stopped(stop) => return Err(PolicyStateError::from(stop).into()),

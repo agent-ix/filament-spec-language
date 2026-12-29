@@ -457,7 +457,6 @@ fn number(atom: &str, route: &dyn Route) -> Result<Option<Term>, Stop> {
         let fraction = exact_ops::whole(&fraction, route)?.divided_by_power_of_ten(
             scale,
             route.bounds(),
-            route.storage(),
         )?;
         let value = exact_ops::rational(
             RationalArithmetic::Add(&exact_ops::whole(&whole, route)?, &fraction),
@@ -488,7 +487,7 @@ fn integer(digits: &str, route: &dyn Route) -> Result<Option<Integer>, Stop> {
     if !canonical {
         return Ok(None);
     }
-    Integer::parse_canonical(digits, route.bounds(), route.storage()).map(Some)
+    Integer::parse_canonical(digits, route.bounds()).map(Some)
 }
 
 /// The query a part's proof refutes, as the checker reads it.

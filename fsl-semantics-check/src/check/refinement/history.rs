@@ -302,7 +302,6 @@ impl<'c, 'a> Checker<'c, 'a> {
                         coefficient,
                         scale,
                         bounds,
-                        storage,
                     )?))
                 }
                 (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
@@ -350,7 +349,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 {
                     let numerator = number.first.to_integer(bounds, storage)?;
                     let denominator = number.second.to_integer(bounds, storage)?;
-                    Rational::from_parts(&numerator, &denominator, bounds, storage)
+                    Rational::from_parts(&numerator, &denominator, bounds)
                         .map(Value::Rational)
                         .map_err(literal_stop)
                 }
@@ -579,7 +578,6 @@ mod stack_safe_history_tests {
                     coefficient,
                     scale,
                     bounds,
-                    storage,
                 )?))
             }
             (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
@@ -625,7 +623,7 @@ mod stack_safe_history_tests {
             {
                 let numerator = number.first.to_integer(bounds, storage)?;
                 let denominator = number.second.to_integer(bounds, storage)?;
-                Rational::from_parts(&numerator, &denominator, bounds, storage)
+                Rational::from_parts(&numerator, &denominator, bounds)
                     .map(Value::Rational)
                     .map_err(literal_stop)
             }
@@ -822,13 +820,12 @@ mod stack_safe_history_tests {
                     3,
                     RoundingMode::default(),
                     bounds(),
-                    storage(),
                 )
                 .expect("within the fixture limits")
                 .expect("a decimal type"),
             ),
             ValueType::Rational(
-                RationalDomain::construct(interval(0, 9), interval(1, 4), bounds(), storage())
+                RationalDomain::construct(interval(0, 9), interval(1, 4), bounds())
                     .expect("a rational domain"),
             ),
             ValueType::Text(TextType::new(0, 8, TextProfile::UnicodeScalars).expect("a text type")),

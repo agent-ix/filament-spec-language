@@ -1120,7 +1120,7 @@ fn certified_delayed_send(item: &Value) -> &Value {
             .as_str()
             .expect("a delay denominator"),
     );
-    let delay = Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
+    let delay = Rational::from_parts(&numerator, &denominator, fixture_bounds())
         .expect("an exact delay");
     assert!(
         !fixture_less(&delay, &fixture_rational(1, 1)),

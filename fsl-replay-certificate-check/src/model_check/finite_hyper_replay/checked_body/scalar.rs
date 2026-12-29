@@ -78,7 +78,6 @@ impl<'a> Scalar<'a, '_> {
                     operation,
                     None,
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?)
             }
             NodeKind::IntegerDivision {
@@ -139,7 +138,6 @@ impl<'a> Scalar<'a, '_> {
                         IntegerArithmetic::Negate(&operand),
                         None,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     ))?)
                 }
                 ValueType::Float(float) => {
@@ -154,7 +152,6 @@ impl<'a> Scalar<'a, '_> {
                             IeeeOperation::Negate(operand),
                             float.rounding(),
                             self.exec.bounds(),
-                            self.exec.builder(),
                         )
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
@@ -188,13 +185,12 @@ impl<'a> Scalar<'a, '_> {
                 let right = self.pop_integer()?;
                 let left = self.pop_integer()?;
                 let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
-                let right = Rational::from_parts(&right, &Integer::one(), bounds, storage)?;
-                let left = Rational::from_parts(&left, &Integer::one(), bounds, storage)?;
+                let right = Rational::from_parts(&right, &Integer::one(), bounds)?;
+                let left = Rational::from_parts(&left, &Integer::one(), bounds)?;
                 Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
                     RationalArithmetic::Divide(&left, &right),
                     Some(domain),
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?)
             }
             NodeKind::Rational {
@@ -212,7 +208,6 @@ impl<'a> Scalar<'a, '_> {
                     operation,
                     Some(domain),
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?)
             }
             NodeKind::RationalNegate(_, domain) => {
@@ -221,7 +216,6 @@ impl<'a> Scalar<'a, '_> {
                     RationalArithmetic::Negate(&operand),
                     Some(domain),
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?)
             }
             NodeKind::Decimal {
@@ -252,10 +246,10 @@ impl<'a> Scalar<'a, '_> {
                 }
                 Value::Rational(source) => {
                     let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
-                    let numerator = source.numerator().checked_copy(bounds, storage)?;
-                    let denominator = source.denominator().checked_copy(bounds, storage)?;
-                    let numerator = Decimal::from_coefficient(numerator, 0, bounds, storage)?;
-                    let denominator = Decimal::from_coefficient(denominator, 0, bounds, storage)?;
+                    let numerator = source.numerator().checked_copy(bounds)?;
+                    let denominator = source.denominator().checked_copy(bounds)?;
+                    let numerator = Decimal::from_coefficient(numerator, 0, bounds)?;
+                    let denominator = Decimal::from_coefficient(denominator, 0, bounds)?;
                     self.decimal(
                         node,
                         DecimalOperation::Divide(&numerator, &denominator),
@@ -282,7 +276,6 @@ impl<'a> Scalar<'a, '_> {
                         operation,
                         *rounding,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -303,7 +296,6 @@ impl<'a> Scalar<'a, '_> {
                         IeeeOperation::SquareRoot(operand),
                         *rounding,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -326,7 +318,6 @@ impl<'a> Scalar<'a, '_> {
                         IeeeOperation::FusedMultiplyAdd(left, right, addend),
                         *rounding,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -353,7 +344,6 @@ impl<'a> Scalar<'a, '_> {
                         left,
                         right,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
@@ -396,12 +386,11 @@ impl<'a> Scalar<'a, '_> {
                         &value,
                         &Integer::one(),
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )?,
                     Value::Rational(value) => value,
                     Value::Decimal(value) => value
                         .representation()
-                        .to_rational(self.exec.bounds(), self.exec.builder())?,
+                        .to_rational(self.exec.bounds())?,
                     Value::Boolean(_)
                     | Value::Float(_)
                     | Value::Quantity(_)
@@ -442,7 +431,6 @@ impl<'a> Scalar<'a, '_> {
                     operation,
                     None,
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?;
                 Value::Quantity(Quantity::new(magnitude, quantity.unit().clone()))
             }
@@ -540,7 +528,6 @@ impl<'a> Scalar<'a, '_> {
             operation,
             target,
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         let (bounds, storage) = (self.exec.bounds(), self.exec.builder());
         if let Some(loss) = result.loss() {

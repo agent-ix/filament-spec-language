@@ -64,7 +64,6 @@ impl<'b> Kit<'b> {
             Integer::from(lower),
             Integer::from(upper),
             self.bounds,
-            self.storage,
         )
         .unwrap()
     }
@@ -74,7 +73,7 @@ impl<'b> Kit<'b> {
         numerator: IntegerInterval,
         denominator: IntegerInterval,
     ) -> RationalDomain {
-        RationalDomain::construct(numerator, denominator, self.bounds, self.storage).unwrap()
+        RationalDomain::construct(numerator, denominator, self.bounds).unwrap()
     }
 
     fn rational(&self, numerator: i64, denominator: i64) -> Rational {
@@ -82,7 +81,6 @@ impl<'b> Kit<'b> {
             &Integer::from(numerator),
             &Integer::from(denominator),
             self.bounds,
-            self.storage,
         )
         .unwrap()
     }
@@ -102,7 +100,6 @@ impl<'b> Kit<'b> {
             max_scale,
             rounding,
             self.bounds,
-            self.storage,
         )
         .unwrap()
         .unwrap()

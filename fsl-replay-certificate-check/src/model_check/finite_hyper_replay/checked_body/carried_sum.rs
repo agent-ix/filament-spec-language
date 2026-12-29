@@ -27,7 +27,7 @@ fn place(
     storage: &StorageBudget,
 ) -> Result<DecimalResult, Stop> {
     let part = |integer: &Integer| -> Result<Decimal, Stop> {
-        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds, storage)
+        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds)
     };
     let numerator = part(magnitude.numerator())?;
     let denominator = part(magnitude.denominator())?;
@@ -35,7 +35,6 @@ fn place(
         DecimalOperation::Divide(&numerator, &denominator),
         target,
         bounds,
-        storage,
     ))
 }
 
@@ -88,7 +87,7 @@ pub(super) fn add(
     let (bounds, storage) = (exec.bounds(), exec.builder());
     let ceiling = bounds.limits().integer_bits;
     let exact =
-        evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds, storage)
+        evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds)
             .map_err(|_| invariant("carried-sum-summand-unit-differs"))?;
     let exact = into_stop(exact)?;
     match carried.carrier() {
@@ -109,7 +108,7 @@ pub(super) fn add(
                     let magnitude = placed
                         .value()
                         .representation()
-                        .to_rational(bounds, storage)?;
+                        .to_rational(bounds)?;
                     Ok(Quantity::new(magnitude, carried.unit().clone()))
                 }
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {

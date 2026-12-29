@@ -338,7 +338,6 @@ fn rational_domain() -> RationalDomain {
         int_interval(0, 4),
         int_interval(1, 2),
         &bounds(),
-        &storage(),
     ))
 }
 

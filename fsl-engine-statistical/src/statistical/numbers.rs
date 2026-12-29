@@ -91,7 +91,7 @@ impl<'c> Numbers<'c> {
     ///
     /// The kernel stop of the construction.
     pub fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
     }
 
     /// The rational whose value is `whole`.
@@ -164,7 +164,7 @@ impl<'c> Numbers<'c> {
     ///
     /// The kernel stop of the copy.
     pub fn copy_integer(&self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     fn rational_arithmetic(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
@@ -172,7 +172,6 @@ impl<'c> Numbers<'c> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -235,7 +234,6 @@ impl<'c> Numbers<'c> {
             IntegerArithmetic::Add(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -249,7 +247,6 @@ impl<'c> Numbers<'c> {
             IntegerArithmetic::Multiply(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -259,7 +256,7 @@ impl<'c> Numbers<'c> {
     ///
     /// The kernel stop of the power.
     pub fn power_of_two(&self, exponent: u64) -> Result<Integer, Stop> {
-        Integer::from(2_i64).pow(&Integer::from(exponent), self.bounds, self.storage)
+        Integer::from(2_i64).pow(&Integer::from(exponent), self.bounds)
     }
 
     /// `value / 2^shift`.
@@ -282,7 +279,6 @@ impl<'c> Numbers<'c> {
             OrderingOperator::Less,
             OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))?;
         Ok(if less {
             Ordering::Less
@@ -357,7 +353,6 @@ impl<'c> Numbers<'c> {
                 denominator,
                 &IntegerDomain::Mathematical,
                 self.bounds,
-                self.storage,
             ))
         };
         Ok((
@@ -413,7 +408,6 @@ impl<'c> Numbers<'c> {
                 IntegerArithmetic::Negate(&built),
                 None,
                 self.bounds,
-                self.storage,
             ))?;
         }
         Ok(built)

@@ -735,17 +735,12 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
         }
     }
 
-    // Deny every admitted charge of a sample of normalizing comparisons.
-    for (left, right) in [("e\u{301}\u{323}", "\u{e9}\u{323}"), ("\u{fb00}a", "ffa")] {
-        for profile in [Nfc, Nfkd] {
-            let (left, right) = (value(left, profile), value(right, profile));
-            let expected = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                compare_text(Equal, &left, &right, ctx.bounds(), ctx.builder())
-            })
-            .unwrap();
-            assert!(matches!(expected, Outcome::Completed(_)));
-        }
-    }
+    let composed = value("é\u{323}", Nfc);
+    let decomposed = value("e\u{301}\u{323}", Nfc);
+    assert!(compared(Equal, &composed, &decomposed));
+    let ligature = value("\u{fb00}a", Nfkd);
+    let expanded = value("ffa", Nfkd);
+    assert!(compared(Equal, &ligature, &expanded));
 }
 
 #[trace(

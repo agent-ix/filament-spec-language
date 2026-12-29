@@ -7,7 +7,7 @@ use fsl_proof_ir::law::{Law, OperationId, ScalarObservation};
 use fsl_proof_ir::term::{Cause, SiteId};
 
 fn decimal(n: i64, scale: u32, bounds: &filament_exact::Bounds, storage: &StorageBudget) -> Value {
-    Value::Decimal(Decimal::from_coefficient(n.into(), scale, bounds, storage).unwrap())
+    Value::Decimal(Decimal::from_coefficient(n.into(), scale, bounds).unwrap())
 }
 
 fn evaluate(
@@ -64,7 +64,7 @@ fn assert_loss(
     assert_eq!(*reported, site);
     assert_eq!(loss.exact_numerator(), &Integer::from(numerator));
     assert_eq!(
-        loss.exact_denominator(bounds, storage).unwrap(),
+        loss.exact_denominator(bounds).unwrap(),
         Integer::from(denominator)
     );
     assert_eq!(loss.rounded_coefficient(), &Integer::from(rounded));
@@ -135,7 +135,7 @@ fn generated_decimal_rounding_retains_the_original_exact_input_and_mode() {
         (
             "Rational[0,9;1,9]",
             Value::Rational(
-                Rational::from_parts(&1_i64.into(), &3_i64.into(), &bounds, &storage).unwrap(),
+                Rational::from_parts(&1_i64.into(), &3_i64.into(), &bounds).unwrap(),
             ),
             (1, 3, 33),
         ),

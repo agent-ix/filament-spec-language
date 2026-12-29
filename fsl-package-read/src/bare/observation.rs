@@ -2299,7 +2299,6 @@ fn alias_free_type(
                                     Integer::from(*lower),
                                     Integer::from(*upper),
                                     bounds,
-                                    storage,
                                 )
                                 .map(|interval| Some(ValueType::Int(interval)))
                             }
@@ -2427,7 +2426,6 @@ mod stack_safety {
                                 Integer::from(*lower),
                                 Integer::from(*upper),
                                 bounds,
-                                storage,
                             )
                             .ok()?,
                         ),

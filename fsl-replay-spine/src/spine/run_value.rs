@@ -1223,7 +1223,7 @@ impl<'a> Forms<'a> {
             Some("rational") => rational_object(object, path, self.exec),
             Some("decimal") if !rational_only => decimal_object(object, path, self.exec)?
                 .representation()
-                .to_rational(self.bounds(), self.storage())
+                .to_rational(self.bounds())
                 .map_err(|stop| self.read_stop(stop, path)),
             _ => Err(wrong_kind(path)),
         }
@@ -2633,7 +2633,6 @@ fn rational_object(
         &numerator,
         &denominator,
         exec.bounds(),
-        exec.storage().budget(),
     )
     .map_err(|stop| read_stop(exec, stop, path))
 }
@@ -2650,7 +2649,7 @@ fn decimal_object(
         .to_u64()
         .and_then(|scale| u32::try_from(scale).ok())
         .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
-    Decimal::from_coefficient(coefficient, scale, exec.bounds(), exec.storage().budget())
+    Decimal::from_coefficient(coefficient, scale, exec.bounds())
         .map_err(|stop| read_stop(exec, stop, path))
 }
 
@@ -2664,7 +2663,7 @@ fn integer_text(
         return Err(wrong_kind_at(path, member));
     };
     // A non-canonical spelling is a semantic stop, which reads as `invalid-value`.
-    Integer::parse_canonical(text, exec.bounds(), exec.storage().budget())
+    Integer::parse_canonical(text, exec.bounds())
         .map_err(|stop| read_stop(exec, stop, path))
 }
 
@@ -2784,18 +2783,17 @@ mod tests {
             2,
             filament_exact::RoundingMode::Exact,
             &bounds,
-            &storage,
         )
         .expect("decimal admission stops")
         .expect("a decimal type");
         let collection =
             CollectionType::new(CollectionKind::Set, ValueType::Decimal(decimal), None);
         let ten = Value::Decimal(
-            Decimal::from_coefficient(Integer::from(10_i64), 0, &bounds, &storage)
+            Decimal::from_coefficient(Integer::from(10_i64), 0, &bounds)
                 .expect("ten fits"),
         );
         let one = Value::Decimal(
-            Decimal::from_coefficient(Integer::from(100_i64), 2, &bounds, &storage)
+            Decimal::from_coefficient(Integer::from(100_i64), 2, &bounds)
                 .expect("one fits"),
         );
         let set = match filament_exact::form_collection(&collection, vec![ten, one], &bounds, &storage)

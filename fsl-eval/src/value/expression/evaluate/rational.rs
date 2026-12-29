@@ -43,7 +43,7 @@ fn promote(
     integer: &Integer,
     (bounds, storage): (&Bounds, &StorageBudget),
 ) -> Result<Rational, Stop> {
-    Rational::from_parts(integer, &Integer::one(), bounds, storage)
+    Rational::from_parts(integer, &Integer::one(), bounds)
 }
 
 pub(super) fn apply<S: Operands>(
@@ -78,7 +78,6 @@ pub(super) fn apply<S: Operands>(
         operation,
         Some(domain),
         bounds,
-        storage,
     ))
     .map_err(Into::into)
 }

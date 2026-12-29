@@ -95,7 +95,7 @@ impl ExactDomain<'_> {
                         storage,
                         |denominator| {
                             let rational =
-                                Rational::from_parts(numerator, denominator, bounds, storage)?;
+                                Rational::from_parts(numerator, denominator, bounds)?;
                             if rational.numerator() == numerator
                                 && rational.denominator() == denominator
                             {
@@ -118,7 +118,6 @@ impl ExactDomain<'_> {
                                 coefficient.checked_copy(bounds, storage)?,
                                 scale,
                                 bounds,
-                                storage,
                             )?;
                             if scale == decimal.normalized().scale().max(domain.min_scale()) {
                                 return visit(ExactValue::Decimal(decimal));
@@ -143,7 +142,7 @@ fn each_integer(
     storage: &StorageBudget,
     mut visit: impl FnMut(&Integer) -> Result<bool, Stop>,
 ) -> Result<bool, Stop> {
-    let mut value = lower.checked_copy(bounds, storage)?;
+    let mut value = lower.checked_copy(bounds)?;
     let one = Integer::one();
     loop {
         bounds.poll()?;
@@ -163,7 +162,7 @@ fn integer(
     storage: &StorageBudget,
 ) -> Result<Integer, Stop> {
     into_stop(evaluate_integer_arithmetic(
-        operation, None, bounds, storage,
+        operation, None, bounds,
     ))
 }
 
@@ -179,10 +178,10 @@ mod tests {
     fn exact_value_visitor_preserves_order_and_stops_on_consumer_request() {
         let (bounds, storage) = crate::test_support::context();
         let interval = || {
-            IntegerInterval::construct(Integer::one(), Integer::from(2_i64), &bounds, &storage)
+            IntegerInterval::construct(Integer::one(), Integer::from(2_i64), &bounds)
                 .expect("checked interval")
         };
-        let domain = RationalDomain::construct(interval(), interval(), &bounds, &storage)
+        let domain = RationalDomain::construct(interval(), interval(), &bounds)
             .expect("checked rational domain");
         let domain = ExactDomain::Rational(&domain);
         assert_eq!(

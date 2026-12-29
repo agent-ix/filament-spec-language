@@ -442,7 +442,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError> {
         use filament_exact::{Integer, SemanticStop, Stop};
         self.apply(|input| {
-            match Integer::parse_canonical(text, input.bounds(), input.storage_owner()) {
+            match Integer::parse_canonical(text, input.bounds()) {
                 Ok(value) => Ok(Some(value)),
                 Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
                 Err(stop) => Err(stop.into()),

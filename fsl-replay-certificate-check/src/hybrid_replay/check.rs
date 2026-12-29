@@ -271,7 +271,6 @@ impl<'a> HybridCheck<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ) {
             filament_exact::Outcome::Completed(value) => Ok(value),
             filament_exact::Outcome::Stopped(stop) => Err(kernel_stop(&self.exec, stop)),
@@ -310,7 +309,7 @@ impl<'a> HybridCheck<'a> {
         exponent: u64,
     ) -> Result<Rational, HybridReplayRefusal> {
         self.poll()?;
-        a.divided_by_power_of_ten(exponent, self.bounds, self.storage)
+        a.divided_by_power_of_ten(exponent, self.bounds)
             .map_err(|stop| kernel_stop(&self.exec, stop))
     }
 
@@ -368,7 +367,7 @@ impl<'a> HybridCheck<'a> {
     ) -> Result<Rational, HybridReplayRefusal> {
         self.poll()?;
         value
-            .to_rational(self.bounds, self.storage)
+            .to_rational(self.bounds)
             .map_err(|stop| self.stop(stop))
     }
 
@@ -427,7 +426,7 @@ impl<'a> HybridCheck<'a> {
         denominator: &Integer,
     ) -> Result<Rational, HybridReplayRefusal> {
         self.poll()?;
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
             .map_err(|stop| kernel_stop(&self.exec, stop))
     }
 
@@ -578,7 +577,7 @@ pub(crate) fn wire_ratio(
     denominator: &Integer,
 ) -> Result<Option<Rational>, Stop> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    match Rational::from_parts(numerator, denominator, bounds, storage) {
+    match Rational::from_parts(numerator, denominator, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(_)) => Ok(None),
         Err(stop) => Err(stop),

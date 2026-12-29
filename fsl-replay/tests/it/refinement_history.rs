@@ -134,8 +134,7 @@ fn a_register_with_a_history_row_checks_to_one_history_row() {
             filament_exact::IntegerInterval::construct(
                 0_i64.into(),
                 1_i64.into(),
-                fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage()
+                fsl_replay_base::test_support::fixture_bounds()
             )
             .expect("a range")
         )

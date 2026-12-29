@@ -1139,7 +1139,6 @@ impl SolverBudget {
                 filament_exact::OrderingOperator::GreaterOrEqual,
                 filament_exact::OrderedOperands::Rationals(a, b),
                 bounds,
-                storage,
             ) {
                 filament_exact::Outcome::Completed(order) => Ok(order),
                 filament_exact::Outcome::Stopped(stop) => Err(BudgetRefusal::Stopped(stop)),

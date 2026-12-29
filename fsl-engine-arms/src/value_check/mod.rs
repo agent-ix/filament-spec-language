@@ -345,7 +345,6 @@ impl Digit {
                         IntegerArithmetic::Add(&*current, &Integer::one()),
                         None,
                         bounds,
-                        storage,
                     ))?;
                     return Ok(true);
                 }
@@ -514,7 +513,6 @@ fn demand_probe(
                 IntegerArithmetic::Add(boundary, &Integer::from(offset)),
                 None,
                 bounds,
-                storage,
             ))?;
             if !values.iter().any(|held| matches!(held, Value::Integer(held) if held == &value)) {
                 values.push(Value::Integer(value));

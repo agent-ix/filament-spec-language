@@ -946,7 +946,6 @@ impl Encoder<'_, '_> {
                         let value = Value::Integer(filament_exact::Integer::parse_canonical(
                             literal.as_str(),
                             self.ctx.bounds(),
-                            self.ctx.builder(),
                         )?);
                         let layout = self.structural.as_ref().ok_or_else(fail)?;
                         let Some(equality) = layout.equality_value(
@@ -1026,7 +1025,6 @@ impl Encoder<'_, '_> {
             operation,
             None,
             self.ctx.bounds(),
-            self.ctx.builder(),
         ))?)
     }
 
@@ -1065,7 +1063,7 @@ impl Encoder<'_, '_> {
         let mut value = Integer::zero();
         for (shift, add) in shifts.into_iter().rev() {
             let shift =
-                Integer::parse_canonical(shift.as_str(), self.ctx.bounds(), self.ctx.builder())?;
+                Integer::parse_canonical(shift.as_str(), self.ctx.bounds())?;
             value = self.arithmetic(if add {
                 IntegerArithmetic::Add(&value, &shift)
             } else {

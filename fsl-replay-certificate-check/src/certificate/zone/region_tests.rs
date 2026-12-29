@@ -82,7 +82,6 @@ fn exact_power_of_ten(exponent: u64) -> Integer {
     stop_result(Integer::power_of_ten(
         exponent,
         fixture.bounds(),
-        fixture.storage(),
     ))
 }
 

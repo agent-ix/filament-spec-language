@@ -218,7 +218,6 @@ fn same_source_text(
         left.as_bytes(),
         right.as_bytes(),
         preparation.bounds(),
-        preparation.storage_owner(),
     )
     .map(|order| order.is_eq())
     .map_err(BareTimedModelFailure::Stopped)

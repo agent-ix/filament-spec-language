@@ -488,7 +488,6 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
                 0_i64.into(),
                 3_i64.into(),
                 &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
             )
             .expect("interval"),
         );

@@ -62,7 +62,6 @@ function total using v(items: Sequence<S>[0, 3]): N pure { sum<N>(x in items: x)
                                         Integer::from(*coefficient),
                                         *scale,
                                         &bounds,
-                                        &storage,
                                     )
                                     .unwrap(),
                                 )
@@ -100,7 +99,7 @@ function total using v(items: Sequence<S>[0, 3]): N pure { sum<N>(x in items: x)
         assert_eq!(*site, sum.site());
         assert_eq!(loss.exact_numerator(), &Integer::from(1003_i64));
         assert_eq!(
-            loss.exact_denominator(&bounds, &storage).unwrap(),
+            loss.exact_denominator(&bounds).unwrap(),
             Integer::from(500_i64)
         );
         assert_eq!(loss.mode(), RoundingMode::NearestEven);

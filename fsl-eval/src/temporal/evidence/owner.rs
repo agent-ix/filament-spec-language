@@ -1610,7 +1610,6 @@ mod tests {
                     let big = filament_exact::Integer::parse_canonical(
                         "18446744073709551616",
                         numbers.bounds(),
-                        numbers.storage(),
                     )
                     .expect("unbounded integer");
                     AggregateSample::Value(

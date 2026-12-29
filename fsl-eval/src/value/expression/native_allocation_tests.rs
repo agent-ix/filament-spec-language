@@ -84,7 +84,6 @@ pub(crate) fn fixture_interval(lower: i64, upper: i64) -> filament_exact::Intege
         filament_exact::Integer::from(lower),
         filament_exact::Integer::from(upper),
         &bounds,
-        &storage,
     )
     .expect("a fixture interval is ordered")
 }
@@ -324,7 +323,6 @@ fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &
     let expected = filament_exact::Integer::parse_canonical(
         "340282366920938463463374607431768211457",
         &bounds,
-        &storage,
     )
     .expect("the authored LargeDigits snapshot datum");
     let mut pending = vec![package

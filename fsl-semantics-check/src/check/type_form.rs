@@ -566,7 +566,6 @@ fn rational_leaf(form: &TypeForm, exact: Exact<'_>) -> Result<RationalDomain, Ty
         interval(form, 0, exact)?,
         interval(form, 2, exact)?,
         exact.bounds(),
-        exact.storage(),
     )
     .map_err(|stop| match stop {
         Stop::Semantic(SemanticStop::NonPositiveDenominatorBound) => {
@@ -593,7 +592,6 @@ fn decimal_leaf(form: &TypeForm, exact: Exact<'_>) -> Result<DecimalType, TypeFo
         max_scale,
         rounding,
         exact.bounds(),
-        exact.storage(),
     )
     .map_err(|stop| stopped(form, stop))?
     .map_err(|_| fault(form, TypeFormFault::MalformedDecimal))
@@ -665,7 +663,6 @@ fn interval(form: &TypeForm, lower: usize, exact: Exact<'_>) -> Result<IntegerIn
         bound_integer(form, lower, exact)?,
         bound_integer(form, lower + 1, exact)?,
         exact.bounds(),
-        exact.storage(),
     )
     .map_err(|stop| match stop {
         Stop::Semantic(SemanticStop::EmptyIntegerInterval) => {

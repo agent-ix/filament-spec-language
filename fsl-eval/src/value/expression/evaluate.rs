@@ -364,7 +364,6 @@ fn ordered_numbers(
         operator,
         operands,
         ctx.bounds(),
-        ctx.builder(),
     ))
     .map_err(Into::into)
 }
@@ -876,7 +875,6 @@ fn frame_occurrences(ctx: &EvalContext<'_>, arguments: &[Value]) -> Result<Integ
             IntegerArithmetic::Add(&sum, &occurrences),
             None,
             ctx.bounds(),
-            ctx.builder(),
         ))?;
     }
     Ok(sum)
@@ -1881,7 +1879,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     #[implements("FR-262-AC-14")]
     fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
         integer
-            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .checked_copy(self.ctx.bounds())
             .map_err(Halt::Stop)
     }
 
@@ -3301,10 +3299,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let (width, rounding) = (target.width(), target.rounding());
         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         let outcome = match value {
-            Value::Float(float) => convert_ieee_width(*float, width, rounding, bounds, storage),
-            Value::Integer(integer) => exact_to_ieee(integer, width, rounding, bounds, storage),
-            Value::Rational(rational) => exact_to_ieee(rational, width, rounding, bounds, storage),
-            Value::Decimal(decimal) => exact_to_ieee(decimal, width, rounding, bounds, storage),
+            Value::Float(float) => convert_ieee_width(*float, width, rounding, bounds),
+            Value::Integer(integer) => exact_to_ieee(integer, width, rounding, bounds),
+            Value::Rational(rational) => exact_to_ieee(rational, width, rounding, bounds),
+            Value::Decimal(decimal) => exact_to_ieee(decimal, width, rounding, bounds),
             _ => return Err(invariant("ieee-conversion-operand-expected")),
         };
         let result = into_stop(outcome)?;
@@ -3373,7 +3371,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             operation,
             target,
             self.ctx.bounds(),
-            self.ctx.builder(),
         ))?;
         let (value, loss) = result.into_parts();
         if let Some(loss) = loss {
@@ -4703,7 +4700,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     operation,
                     None,
                     self.ctx.bounds(),
-                    self.ctx.builder(),
                 ))?)
             }
             NodeKind::IntegerDivision {
@@ -4756,7 +4752,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         IntegerArithmetic::Negate(&operand),
                         None,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     ))?)
                 }
                 ValueType::Float(float) => {
@@ -4771,7 +4766,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             IeeeOperation::Negate(operand),
                             float.rounding(),
                             self.ctx.bounds(),
-                            self.ctx.builder(),
                         )
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
@@ -4846,8 +4840,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     let numerator = self.native_integer_copy(source.numerator())?;
                     let denominator = self.native_integer_copy(source.denominator())?;
                     let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-                    let numerator = Decimal::from_coefficient(numerator, 0, bounds, storage)?;
-                    let denominator = Decimal::from_coefficient(denominator, 0, bounds, storage)?;
+                    let numerator = Decimal::from_coefficient(numerator, 0, bounds)?;
+                    let denominator = Decimal::from_coefficient(denominator, 0, bounds)?;
                     self.decimal(
                         node,
                         DecimalOperation::Divide(&numerator, &denominator),
@@ -4870,7 +4864,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 let result = into_stop(
-                    evaluate_ieee(operation, *rounding, self.ctx.bounds(), self.ctx.builder())
+                    evaluate_ieee(operation, *rounding, self.ctx.bounds())
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
@@ -4890,7 +4884,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         IeeeOperation::SquareRoot(operand),
                         *rounding,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -4913,7 +4906,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         IeeeOperation::FusedMultiplyAdd(left, right, addend),
                         *rounding,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -4940,7 +4932,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         left,
                         right,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
@@ -4981,12 +4972,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         &value,
                         &Integer::one(),
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )?,
                     Value::Rational(value) => value,
                     Value::Decimal(value) => value
                         .representation()
-                        .to_rational(self.ctx.bounds(), self.ctx.builder())?,
+                        .to_rational(self.ctx.bounds())?,
                     Value::Boolean(_)
                     | Value::Float(_)
                     | Value::Quantity(_)
@@ -5027,7 +5017,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     operation,
                     None,
                     self.ctx.bounds(),
-                    self.ctx.builder(),
                 ))?;
                 Value::Quantity(Quantity::new(magnitude, quantity.unit().clone()))
             }
@@ -5237,7 +5226,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         left,
                         right,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -5607,7 +5595,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     value,
                     domain,
                     self.ctx.bounds(),
-                    self.ctx.builder(),
                 ))?;
                 if let Some(loss) = exact.loss() {
                     self.record(node, || ValueLoss::IeeeExact(loss))?;
@@ -5956,7 +5943,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     quantity,
                     &interval,
                     self.ctx.bounds(),
-                    self.ctx.builder(),
                 )
                 .map_err(|_| invariant("bounded-quantity-result-unit-mismatch"))?;
                 Ok(Value::Quantity(into_stop(admitted)?))
@@ -7086,7 +7072,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         l,
                         r,
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     )
                     .map_err(|_| invariant("ordered-quantity-comparison-rejected"))?,
                 )

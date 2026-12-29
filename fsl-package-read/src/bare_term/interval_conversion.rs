@@ -37,7 +37,7 @@ pub(crate) fn checked_interval(
             upper_end,
         } => {
             let rational = |value: &crate::CheckedOperationRational| {
-                crate::exact::ratio(&value.numerator, &value.denominator, bounds, storage)
+                crate::exact::ratio(&value.numerator, &value.denominator, bounds)
             };
             let Some(lower) = rational(lower)? else {
                 return Ok(None);

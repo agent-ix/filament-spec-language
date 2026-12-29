@@ -2817,7 +2817,7 @@ fn decimal_loss(loss: &ValueLoss) -> DecimalLoss {
     DecimalLoss {
         numerator: text_of(loss.exact_numerator()),
         denominator: text_of(&kernel::built(
-            loss.exact_denominator(&kernel::bounds(), &kernel::storage()),
+            loss.exact_denominator(&kernel::bounds()),
         )),
         coefficient: text_of(loss.rounded_coefficient()),
         scale: loss.rounded_scale(),
@@ -3207,7 +3207,6 @@ fn f17_source_comparisons_match_the_comparison_oracle() {
                 *left,
                 *right,
                 &route::bounds_of(case.limits),
-                &kernel::storage(),
             )
             .expect("same-width F17 values");
             let expected_value = match expected_equal {

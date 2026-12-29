@@ -93,7 +93,7 @@ pub(crate) fn test_context() -> (Bounds, StorageBudget) {
 #[cfg(test)]
 pub(crate) fn whole(value: i64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
     use filament_exact::Integer;
-    Rational::from_parts(&Integer::from(value), &Integer::one(), bounds, storage)
+    Rational::from_parts(&Integer::from(value), &Integer::one(), bounds)
         .expect("a small whole number is within the test limits")
 }
 

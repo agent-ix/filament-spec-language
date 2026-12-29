@@ -4092,7 +4092,6 @@ impl<'a> ModelSystem<'a> {
                         filament_exact::Integer::from((*shape).min().min(max)),
                         filament_exact::Integer::from(max),
                         bounds,
-                        storage,
                     )?),
                     None => ValueType::Integer,
                 };
@@ -6343,7 +6342,6 @@ impl<'a> ModelSystem<'a> {
                             Integer::from(text_type.min()),
                             Integer::from(text_type.max()),
                             bounds,
-                            storage,
                         )?,
                         bounds,
                         storage,
@@ -6484,12 +6482,11 @@ impl<'a> ModelSystem<'a> {
                 let power = Integer::from(2_u64).pow(
                     &Integer::from(u64::from(size_bits)),
                     bounds,
-                    storage,
                 )?;
                 let extent =
                     integer_arithmetic(IntegerArithmetic::Subtract(&power, &Integer::one()), ctx)?;
                 let lower = integer_arithmetic(IntegerArithmetic::Negate(&extent), ctx)?;
-                ValueType::Int(IntegerInterval::construct(lower, extent, bounds, storage)?)
+                ValueType::Int(IntegerInterval::construct(lower, extent, bounds)?)
             } else {
                 value_type
             };
@@ -9741,7 +9738,6 @@ fn integer_arithmetic(
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
