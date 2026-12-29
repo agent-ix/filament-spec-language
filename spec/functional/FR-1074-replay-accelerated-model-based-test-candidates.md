@@ -1,45 +1,100 @@
 ---
 id: FR-1074
 org: agent-ix
-title: "Use guided coverage in ordinary model-based tests"
+title: "Guide model-based test coverage over prepared transitions"
 type: FR
 relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-752, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-120, type: depends_on }
 ---
-# FR-1074: Use guided coverage in ordinary model-based tests
+# FR-1074: Guide model-based test coverage over prepared transitions
 
 ## Description
 
-The ordinary released model-based test product SHALL support guided coverage through the normal `fsl run` request and result writer. Guided runs SHALL use native sampled walks, the declared finite coverage bound, and the ordinary model-based test execution path. Independent checking and evidence output are opt-in.
+The ordinary released model-based test product SHALL expose an opt-in guided
+coverage request through the existing request and result route. The guided
+tester SHALL use the request's existing seeded sampler and a request-local
+prepared transition catalog. It SHALL not require another draw source, a
+serialized catalog, or independent checking in the ordinary request.
 
 ## Behavior
 
-The guided tester SHALL derive its bounded reachable-edge denominator and consecutive-pair denominator from the declared model, initialization, transition semantics, and closure horizon. A sampled walk may have its own step bound. Bounded closure makes no claim about reachability beyond its closed horizon; unfinished closure is reported as incomplete.
+The guided route uses the existing profile, FR-752 case index, invocation
+coordinates, root-selection rule, transition arguments, and seeded draw
+semantics. The request's candidate and step bounds remain in force. A compact
+request-local catalog stores enabled transitions in canonical outgoing order,
+with exact predecessor and successor identity, operation and arguments, origin
+changes, required effects, and semantic read dependencies. Its lifetime is
+limited to the prepared request and its source/context; it is not serialized
+or reused across a different request or semantic context.
 
-Within each committed candidate window, the tester SHALL rank walks by newly covered feasible consecutive pairs, then newly covered feasible edges, then earliest ordinal. The denominator and coverage indexes SHALL be exact. Candidate walks use the normal seeded sampler and requested initialization, resets, and action semantics. The tester SHALL execute selected actions through the ordinary native effects path. It SHALL not replay every prepared candidate, start proposal workers, or add a serialized catalog protocol. Prepared transition facts may be reused where repeated evaluation is measured and the facts remain valid for the request's source and semantic context.
+The tester uses the catalog to construct candidate walks and score each window
+against the committed coverage snapshot by newly covered consecutive
+transition pairs, then concrete transitions, then earliest ordinal. The
+selected walk's actions execute directly through the ordinary native tester,
+which remains responsible for required effects, findings, failures,
+cancellation, and result writing. Only actions executed by the selected walk
+contribute observed coverage. Independent validation or evidence production is
+available only through an explicit checked request or qualification; it is not
+compulsory work for each candidate in the ordinary guided campaign. The
+existing CPU shrinker handles a selected failure under the current
+admissibility and causality conditions as a separate acceptance gate outside
+the timed campaign.
 
-A successful selected path may contribute only facts in the exact bounded denominator. A path that stops or whose action is unavailable follows the ordinary typed failure and stop behavior. Failures remain subject to the existing native shrinker; shrinking is measured separately from the coverage campaign.
+For a finite coverage suite, the tester derives its bounded denominator from
+the enabled transition relation under the selected setup and closure bound. A
+transition is a concrete enabled action with its typed identity and concrete
+endpoints. A consecutive pair is feasible when the two transitions are
+adjacent on one admitted walk. Candidate walks have their own sampling bound.
+Sampling or bounded closure does not establish global unreachability; an
+unfinished closure remains undetermined outside its explicitly closed bound.
 
-## Shared runtime
+The public JSON member is `model_based_test.guided`, a closed object with
+exactly `window_cases`, `walk_horizon`, and `coverage`. The enclosing
+`model_based_test.seed` and existing sampler profile govern all draws, and
+`model_based_test.max_cases` bounds candidate positions. `coverage` is a
+closed object with exactly `horizon`, `max_path_steps`, `position_limit`,
+`max_contexts`, `max_transition_visits`, `max_suite_paths`, `max_suite_steps`,
+and `max_report_bytes`; each member is a nonnegative JSON integer within its
+corresponding Rust bound. `window_cases` and `walk_horizon` are positive JSON
+integers. Unknown members are refused.
 
-Candidate evaluation SHALL retain seeded choice and source occurrence through shrinking. A selected failure remains identifiable without running optional independent replay. See [FR-1097-AC-9](./FR-1097-define-exact-product-row-visitors-and-lifetimes.md).
+The ordinary model-based result SHALL contain a `guided` object only for a
+guided request. It carries selected candidate ordinals and the bounded
+coverage result; it does not carry a draw-source protocol, catalog identity
+receipt, or execution-accounting receipt. The guided result is written by the
+existing ordinary result writer.
 
-## Acceptance Criteria
+When ordinary simulation, Possible/state-graph witness search and guided
+selection share a prepared transition relation, the product SHALL route all
+three consumers through the same internal prepared transition fact type. Each fact SHALL
+retain exact predecessor and successor identity, transition identity and
+argument order, outgoing choice order, origin changes, required effects, and
+semantic read dependencies. The catalog is request-local and invalidated when
+its source or semantic context changes. It SHALL not retain charge prefixes,
+first-denial locations, mandatory poll records, physical page receipts, or a
+serialized cross-request identity protocol. Search bounds and cancellation
+remain effective through the consumer's ordinary limits.
 
-| ID | Criteria | Verification |
-|----|----------|--------------|
-| FR-1074-AC-1 | For a fixed model, initialization, sampler, seed, and request bounds, the ordinary model-based test request produces the same ordered native draw and action semantics on repeated runs. | Test |
-| FR-1074-AC-2 | For a closed finite model, feasible edges and consecutive pairs are derived exactly through the declared closure horizon. A pair whose edges cannot occur consecutively within that horizon is outside the denominator. An unfinished closure is reported as incomplete and does not establish global unreachability. | Test |
-| FR-1074-AC-3 | A selected path executes actions through the ordinary effects path. An action or oracle failure is reported with the ordinary typed result, receives no unsupported coverage credit, and remains eligible for the existing native shrinker. | Test |
-| FR-1074-AC-4 | Each committed window is ranked by newly covered feasible pairs, newly covered feasible edges, then earliest ordinal. Incremental coverage indexes produce the same selected path and exact edge/pair counts as a simple reference calculation. | Test |
-| FR-1074-AC-5 | The released `fsl run` route accepts the guided model-based test request and writes its bounded, incomplete, or stopped result through the ordinary result writer. Independent checking and evidence generation are not run unless requested. | Test |
-| FR-1074-AC-6 | When repeated evaluation justifies prepared transition reuse, ordinary simulation and guided selection consume the same request-local prepared facts. The tester executes the selected actions directly and does not replay every prepared candidate. No proposal workers or serialized catalog protocol are required. | Test |
-| FR-1074-AC-7 | Prepared facts are not reused after a request's source or semantic context changes. | Test |
-| FR-1074-AC-8 | On the frozen mutex(3)+reset comparison, the normal product route runs the established 30 seeds and reports steps to 95% coverage, reached coverage, and complete external campaign wall time against the 138 ms target. The one-step-deletion-minimal double-entry failure is measured separately. | Benchmark |
+When the user does not select an explicit checked mode, the ordinary guided
+tester SHALL omit independent checking, evidence generation, and candidate
+validation/replay from its timed campaign.
 
 ## Dependencies
 
 - [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md)
 - [FR-752](./FR-752-generate-model-based-tests-and-shrink-counterexamples.md)
-- FSpec FR-190 owns model-based test generation and native shrinking semantics.
+- FSpec FR-190 owns test generation and native shrinking semantics.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-1074-AC-1 | Repeating a guided run for the same admitted model, profile, root, and seed produces the same candidate order and selected ordinals. | Test |
+| FR-1074-AC-2 | On a closed finite model, the guided suite returns the window ranking computed from the exact bounded reachable edge and consecutive-pair sets, ordered by new pairs, new edges, then earliest ordinal. | Test |
+| FR-1074-AC-3 | The selected walk's resulting trace and outcome match ordinary native execution, including required effects and its first finding or failure. | Test |
+| FR-1074-AC-4 | A selected failing case shrinks with the existing CPU shrinker and satisfies its existing admissibility and causality conditions; shrinking is measured outside the timed campaign. | Test |
+| FR-1074-AC-5 | A closure or selected walk stopped by its declared semantic search bound reports the actual bounded or incomplete disposition and makes no global unreachability claim. | Test |
+| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer, and an unknown or ill-typed guided request is refused before model execution. | Test |
+| FR-1074-AC-7 | Ordinary simulation, Possible/state-graph witness search and guided selection use the same prepared transition facts for a shared request-local relation. | Test |
+| FR-1074-AC-8 | A prepared transition fact is not reused when its request source or semantic context changes. | Test |
