@@ -3127,6 +3127,7 @@ impl<'a> ClauseState<'a> {
                     &request,
                     Some(TapeInput {
                         tape: &self.tape,
+                        view: None,
                         values: &self.values,
                         captures: &self.captures,
                         open_aggregates: open,
@@ -3171,7 +3172,8 @@ impl<'a> ClauseState<'a> {
             ordered: self.snapshot_order_view,
         });
         let tape_input = tape_view.as_ref().map(|tape| TapeInput {
-            tape,
+            tape: tape.tape,
+            view: Some(tape),
             values: &self.values,
             captures: &self.captures,
             open_aggregates: open,
@@ -3391,6 +3393,10 @@ impl<'a> ClauseState<'a> {
         // Keep the derived canonical listing across the semantic rollback;
         // pending-order edits invalidate only their changed output suffix.
         let advance = evaluated?;
+        // `provisional_timestamped_trace` has rebuilt and admitted this
+        // changed suffix. Consume this insertion's dirty rank so a later
+        // append does not repeatedly invalidate the same prefix.
+        self.pending_dirty_from = None;
         if let Some(root) = root {
             self.window.replace(root);
         }
@@ -6510,8 +6516,10 @@ mod tests {
         };
 
         for (logical, source) in pending_order.into_iter().enumerate() {
-            let entry = view
-                .entry(u64::try_from(logical).expect("a small index"))
+            let entry = fsl_eval::temporal::TapeReadView::entry(
+                &view,
+                u64::try_from(logical).expect("a small index"),
+            )
                 .expect("the logical tape holds each slot");
             assert!(std::ptr::eq(entry, arrival[source]));
         }

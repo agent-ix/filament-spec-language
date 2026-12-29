@@ -504,7 +504,10 @@ impl ValueActivations {
 #[derive(Clone, Copy)]
 pub(crate) struct TapeInput<'a> {
     /// The letters read at admission, one per position.
-    pub(crate) tape: &'a dyn fsl_eval::temporal::TapeReadView,
+    pub(crate) tape: &'a fsl_eval::temporal::LetterTape,
+    /// A provisional logical order over `tape`, when the carried timestamped
+    /// state keeps its wire tape in arrival order.
+    pub(crate) view: Option<&'a dyn fsl_eval::temporal::TapeReadView>,
     /// The samples the state holds by value, by position.
     pub(crate) values: &'a BTreeMap<u64, Value>,
     /// The captures fixed at the origin activation.
@@ -3195,7 +3198,7 @@ fn admit_and_evaluate(
     let resolved_over;
     let observing = match (over, tape) {
         (None, Some(tape)) => ObservedPositions::Tape {
-            tape: tape.tape,
+            tape: tape.view.unwrap_or(tape.tape),
             captures: tape.captures,
         },
         (None, None) => ObservedPositions::Samples(&samples),
