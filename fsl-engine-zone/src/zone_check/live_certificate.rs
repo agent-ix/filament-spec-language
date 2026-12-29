@@ -42,13 +42,7 @@ impl Run<'_, '_, '_, '_> {
         let claim = self
             .claim()
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
-        let non_zeno = states_non_zeno(claim.clause).then(|| {
-            if proofs.iter().any(has_accepting_cycle_without_divergence) {
-                NonZeno::Assumed
-            } else {
-                NonZeno::NotRequired
-            }
-        });
+        let non_zeno = non_zeno(&proofs, states_non_zeno(claim.clause));
         let total: usize = proofs
             .iter()
             .map(|proof| proof.product.vertices.len())
@@ -333,6 +327,18 @@ impl Run<'_, '_, '_, '_> {
         }
         Ok(None)
     }
+}
+
+/// The semantic non-Zeno finding for a liveness product, independent of
+/// whether its certificate is later materialized.
+pub(super) fn non_zeno(proofs: &[InstanceProof], required: bool) -> Option<NonZeno> {
+    required.then(|| {
+        if proofs.iter().any(has_accepting_cycle_without_divergence) {
+            NonZeno::Assumed
+        } else {
+            NonZeno::NotRequired
+        }
+    })
 }
 
 /// Whether this instance has a fair accepting cycle when the divergence

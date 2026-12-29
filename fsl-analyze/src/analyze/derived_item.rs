@@ -116,10 +116,20 @@ pub(super) fn deadlock_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+    let Some(mut item) = deadlock_model_item(
+        analysis,
+        binding,
+        limits,
+        provision,
+        claim,
+        form,
+        evidence_mode,
+        exec,
+    )? else {
         return Ok(None);
     };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
@@ -142,6 +152,7 @@ pub fn deadlock_model_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     form: &TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     exec: &EvalContext<'_>,
 ) -> Result<Option<ModelItem<'a>>, Stop> {
     let (package, input) = (analysis.package, &analysis.model);
@@ -184,17 +195,21 @@ pub fn deadlock_model_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
         smt_run: Default::default(),
     };
-    let certificate = CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: match super::checked_model_subject(&request.subject, exec)? {
-            Some(subject) => subject,
-            None => return Ok(None),
-        },
-        package_provision: Ok(None),
-        item: fsl_replay::CheckItem::DeadlockFreedom,
-        smt_encoding: form.smt_encoding.unwrap_or_default(),
+    let certificate = if evidence_mode.is_checked() {
+        Some(CertificateRequest {
+            temporal_clock_selections: &[],
+            subject: match super::checked_model_subject(&request.subject, exec)? {
+                Some(subject) => subject,
+                None => return Ok(None),
+            },
+            package_provision: Ok(None),
+            item: fsl_replay::CheckItem::DeadlockFreedom,
+            smt_encoding: form.smt_encoding.unwrap_or_default(),
+        })
+    } else {
+        None
     };
-    let replay = super::clause_item::trace_replay_data(
+    let replay = evidence_mode.is_checked().then(|| super::clause_item::trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {
             bytes: provision.wire_entries(),
             dependencies: crate::source_acquisition::dependency_wires(package),
@@ -214,9 +229,10 @@ pub fn deadlock_model_item<'a>(
         en1::BACKEND_ID,
         None,
         None,
-    );
+    ));
     Ok(Some(ModelItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        evidence_mode,
         request,
         stutter_closure: false,
         certificate,
@@ -242,7 +258,8 @@ pub struct PackageDeadlockSubject<'a, 'f> {
     limits: AnalyzeLimits,
     form: &'f TemporalItem,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
-    certificate_proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+    certificate_proof_bounds: Option<Vec<fsl_foundation::bound::ProofBound>>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
 }
@@ -285,6 +302,24 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
         form: &'f TemporalItem,
         exec: &EvalContext<'_>,
     ) -> Result<Self, Stop> {
+        Self::new_with_invocation_and_evidence(
+            inputs,
+            claim,
+            form,
+            fsl_foundation::evidence::EvidenceMode::Checked,
+            exec,
+        )
+    }
+
+    /// The package route's deadlock-freedom subject under the request's
+    /// evidence policy.
+    pub fn new_with_invocation_and_evidence(
+        inputs: super::PackageItemInputs<'a>,
+        claim: &OccurrenceKey,
+        form: &'f TemporalItem,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         let super::PackageItemInputs {
             input: package,
             package_bytes,
@@ -301,7 +336,7 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
                 .collect::<Result<Vec<_>, Stop>>()
         };
         let proof_bounds = copy_proof_bounds()?;
-        let certificate_proof_bounds = copy_proof_bounds()?;
+        let certificate_proof_bounds = evidence_mode.is_checked().then(copy_proof_bounds).transpose()?;
         Ok(Self {
             input: package.input(),
             owner: package,
@@ -311,6 +346,7 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
             form,
             proof_bounds,
             certificate_proof_bounds,
+            evidence_mode,
             package_bytes,
             supply,
         })
@@ -324,7 +360,23 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
     #[implements("FR-255-AC-49")]
     pub fn model_item(self) -> ModelItem<'a> {
         let request_simulation = self.simulation();
-        let certificate_simulation = self.simulation();
+        let certificate = self.certificate_proof_bounds.map(|proof_bounds| {
+            let certificate_simulation = self.simulation();
+            CertificateRequest {
+                temporal_clock_selections: &[],
+                subject: fsl_replay::CheckedSubject {
+                    package: fsl_replay::SubjectPackage::Package(self.owner),
+                    binding: self.binding.clone(),
+                    limits: certificate_simulation.limits,
+                    proof_bounds,
+                    reference_budget: None,
+                    expansions: Default::default(),
+                },
+                package_provision: Ok(None),
+                item: fsl_replay::CheckItem::DeadlockFreedom,
+                smt_encoding: self.form.smt_encoding.unwrap_or_default(),
+            }
+        });
         let subject = ModelSubject {
             simulation: request_simulation,
             proof_bounds: self.proof_bounds,
@@ -343,28 +395,15 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
             smt_run: Default::default(),
         };
-        let certificate = CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: fsl_replay::CheckedSubject {
-                package: fsl_replay::SubjectPackage::Package(self.owner),
-                binding: self.binding.clone(),
-                limits: certificate_simulation.limits,
-                proof_bounds: self.certificate_proof_bounds,
-                reference_budget: None,
-                expansions: Default::default(),
-            },
-            package_provision: Ok(None),
-            item: fsl_replay::CheckItem::DeadlockFreedom,
-            smt_encoding: self.form.smt_encoding.unwrap_or_default(),
-        };
         ModelItem {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            evidence_mode: self.evidence_mode,
             request,
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
             value: self.limits.value,
-            replay: super::clause_item::trace_replay_data(
+            replay: self.evidence_mode.is_checked().then(|| super::clause_item::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Package {
                     bytes: self.package_bytes,
                     supply: self.supply,
@@ -381,7 +420,7 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
                 en1::BACKEND_ID,
                 None,
                 None,
-            ),
+            )),
         }
     }
 

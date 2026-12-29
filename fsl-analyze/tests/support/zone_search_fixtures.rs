@@ -8,9 +8,10 @@ use crate::timed_world::World;
 use crate::timed_world::DENSE;
 use crate::timed_world::PACKAGE;
 use filament_exact::Cancel;
+use fsl_foundation::evidence::EvidenceMode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::zone_check::check_timed_model;
+use fsl_analyze::zone_check::{check_timed_model, check_timed_model_with_evidence};
 use fsl_analyze::zone_check::ZoneCheckItem;
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_analyze::zone_check::ZoneCheckOutcome;
@@ -206,6 +207,17 @@ pub(crate) fn claim_with_result(
     cancel: &Cancel,
     reductions: &Reductions,
 ) -> Result<Outcome, ZoneFixtureFailure> {
+    claim_with_evidence(world, limits, cancel, reductions, EvidenceMode::Checked)
+}
+
+/// [`claim_with`] under an explicit evidence mode.
+pub(crate) fn claim_with_evidence(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+    reductions: &Reductions,
+    evidence_mode: EvidenceMode,
+) -> Result<Outcome, ZoneFixtureFailure> {
     let system = world.system();
     let setup = TestRoot::new();
     let timed = TimedSystem::new(&system, "M", &setup.exec())
@@ -214,7 +226,7 @@ pub(crate) fn claim_with_result(
     let letters = system
         .clause_letters(node, &setup.exec())
         .map_err(ZoneFixtureFailure::Letters)?;
-    check_timed_model(
+    check_timed_model_with_evidence(
         ZoneCheckRequest {
             subject: &timed,
             item: ZoneCheckItem::Clause {
@@ -229,6 +241,7 @@ pub(crate) fn claim_with_result(
             limits,
             reductions,
         },
+        evidence_mode,
         &mut TestRoot::with_cancel(cancel).exec(),
     )
     .map_err(ZoneFixtureFailure::Check)

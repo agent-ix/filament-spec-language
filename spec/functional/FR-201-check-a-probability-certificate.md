@@ -1018,11 +1018,15 @@ it SHALL NOT be encoded as this profile.
 
 ### Verdict path
 
-- FSL's settlement map in `fsl-replay` SHALL run the checker on the
+- For the ADR-029 checked route, FSL's settlement map in `fsl-replay`
+  SHALL run the checker on the
   certificate that left S6c over E11 and settle `proved` only on `Accepted`; `Rejected` SHALL settle
   `inconclusive`, `CertificateRejected`; `Stopped` SHALL settle V-7;
   `NoInitialState` and `NoInstance` SHALL settle `inconclusive` with the
   cause `no-initial-state` or `no-instance`.
+- Ordinary evaluation settles the engine's exact value or bounds, verdict
+  and finding without constructing or checking a certificate. It marks
+  a proof uncertified.
 - The checker's arithmetic and graph algorithms SHALL be code separate from
   EN-5's iterative and linear-algebra methods.
 

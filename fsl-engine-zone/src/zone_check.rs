@@ -72,7 +72,8 @@ pub mod manifest;
 pub use dbm::{Bound, Dbm, DbmError};
 pub use scale::{scale_constants, ScaledConstants};
 pub use search::{
-    canonical_symbolic_state, check_timed_model, concretise_timed_state_graph_path,
+    canonical_symbolic_state, check_timed_model, check_timed_model_with_evidence,
+    concretise_timed_state_graph_path,
     explore_timed_state_graph, TimedStateGraph, TimedStateGraphEdge, TimedStateGraphNode,
     TimedStateGraphUndefined, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,

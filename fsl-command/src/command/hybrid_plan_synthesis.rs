@@ -182,6 +182,7 @@ fn settle_generated_claim(
         original.identity().clone(),
     );
     let routed = super::analyze::RoutedItems {
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         bounds: ctx.bounds().clone(),
         storage: ctx.builder().clone(),
         population_paths: Default::default(),

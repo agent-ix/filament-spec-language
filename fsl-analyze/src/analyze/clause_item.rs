@@ -274,6 +274,14 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        self.item_with_evidence_mode(index, fsl_foundation::evidence::EvidenceMode::Off)
+    }
+
+    pub(crate) fn item_with_evidence_mode(
+        self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
         let subject = self;
         let output_claim = claim.clone();
@@ -340,24 +348,47 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 };
-                let mut certificate_subject =
-                    match super::checked_model_subject(&model_subject, &exec) {
-                        Ok(Some(subject)) => subject,
-                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )))
-                        }
-                    };
-                certificate_subject.binding.universe_selectors =
-                    subject.binding.universe_selectors.clone();
-                let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let search = subject.limits.effective_model_check_search();
+                // An inexact search may propose a counterexample that needs validation.
+                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+                let certificate_claim =
+                    prepare_replay.then(|| fsl_replay::node_occurrence(subject.node));
+                let certificate = if let Some(certificate_claim) = certificate_claim.as_ref() {
+                    let mut certificate_subject =
+                        match super::checked_model_subject(&model_subject, &exec) {
+                            Ok(Some(subject)) => subject,
+                            Ok(None) => {
+                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                            }
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ))
+                            }
+                        };
+                    certificate_subject.binding.universe_selectors =
+                        subject.binding.universe_selectors.clone();
+                    Some(CertificateRequest {
+                        temporal_clock_selections: &subject.selections,
+                        subject: certificate_subject,
+                        package_provision: Ok(None),
+                        item: fsl_replay::CheckItem::Clause {
+                            claim: certificate_claim,
+                        },
+                        smt_encoding: subject
+                            .temporal
+                            .as_ref()
+                            .and_then(|temporal| temporal.smt_encoding)
+                            .unwrap_or_default(),
+                    })
+                } else {
+                    None
+                };
                 let report = settle_model_item(
                     index,
                     ModelItem {
                         clocks: subject.settlement_clocks(),
+                        evidence_mode,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -391,26 +422,16 @@ impl<'a> ClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        certificate: CertificateRequest {
-                            temporal_clock_selections: &subject.selections,
-                            subject: certificate_subject,
-                            package_provision: Ok(None),
-                            item: fsl_replay::CheckItem::Clause {
-                                claim: &certificate_claim,
-                            },
-                            smt_encoding: subject
-                                .temporal
-                                .as_ref()
-                                .and_then(|temporal| temporal.smt_encoding)
-                                .unwrap_or_default(),
-                        },
+                        certificate,
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(
-                            en1::BACKEND_ID,
-                            exec.bounds(),
-                            exec.builder(),
-                        ),
+                        replay: prepare_replay.then(|| {
+                            subject.settlement_replay_data(
+                                en1::BACKEND_ID,
+                                exec.bounds(),
+                                exec.builder(),
+                            )
+                        }),
                     },
                     output_owner,
                     cancel,
@@ -1635,6 +1656,7 @@ impl<'a> PackageClauseSubject<'a> {
         self,
         index: RequestIndex,
         protocol: ProtocolBinding,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
     ) -> AnalyzeItem<'a> {
         PackageProtocolWork {
             input: self.input,
@@ -1647,6 +1669,7 @@ impl<'a> PackageClauseSubject<'a> {
             package_bytes: self.package_bytes,
             supply: self.supply,
             protocol,
+            evidence_mode,
             invocation: self.invocation,
             source_observation: self.source_observation,
         }
@@ -1655,8 +1678,12 @@ impl<'a> PackageClauseSubject<'a> {
 
     /// The native EN-6 item over the package clause and its admitted model time.
     #[implements("FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
-    pub(super) fn zone_item(self, index: RequestIndex) -> AnalyzeItem<'a> {
-        use super::items::{settle_zone_item_with_claim, TimedItem};
+    pub(super) fn zone_item(
+        self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
+        use super::items::{settle_zone_item_with_claim, TimedEvidence, TimedItem};
         use super::timed_item::{certificate_limits, subject_refusal, zone_bounds, zone_limits};
         use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckRequest};
         use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
@@ -1730,12 +1757,34 @@ impl<'a> PackageClauseSubject<'a> {
                     Ok(letters) => letters,
                     Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
-                let Some(certificate_subject) =
-                    fsl_replay::checked_subject(&simulation, Vec::new())
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                };
                 let bounds = zone_bounds(&form, subject.limits.engines);
+                let evidence = if evidence_mode.is_checked() {
+                    let Some(certificate_subject) =
+                        fsl_replay::checked_subject(&simulation, Vec::new())
+                    else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    Some(TimedEvidence {
+                        certificate: fsl_replay::ZoneCertificateRequest {
+                            identity: system.identity_limits(),
+                            subject: certificate_subject,
+                            package_provision: Ok(None),
+                            model: binding.model(),
+                            max_clocks,
+                            item: fsl_replay::CertifiedItem::Clause {
+                                claim: subject.occurrence.clone(),
+                            },
+                        },
+                        certificate_limits: certificate_limits(&bounds),
+                        replay: subject.settlement_replay_data(
+                            subject.replay_timing(),
+                            exec.bounds(),
+                            exec.builder(),
+                        ),
+                    })
+                } else {
+                    None
+                };
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
@@ -1755,22 +1804,7 @@ impl<'a> PackageClauseSubject<'a> {
                             limits: zone_limits(&bounds),
                             reductions: &form.reductions,
                         },
-                        certificate: fsl_replay::ZoneCertificateRequest {
-                            identity: system.identity_limits(),
-                            subject: certificate_subject,
-                            package_provision: Ok(None),
-                            model: binding.model(),
-                            max_clocks,
-                            item: fsl_replay::CertifiedItem::Clause {
-                                claim: subject.occurrence.clone(),
-                            },
-                        },
-                        certificate_limits: certificate_limits(&bounds),
-                        replay: subject.settlement_replay_data(
-                            subject.replay_timing(),
-                            exec.bounds(),
-                            exec.builder(),
-                        ),
+                        evidence,
                     },
                     output_owner,
                     cancel,
@@ -1795,6 +1829,14 @@ impl<'a> PackageClauseSubject<'a> {
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        self.item_with_evidence_mode(index, fsl_foundation::evidence::EvidenceMode::Off)
+    }
+
+    pub(crate) fn item_with_evidence_mode(
+        self,
+        index: RequestIndex,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
         AnalyzeItem::new_with_observed_work(
@@ -1862,23 +1904,44 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 };
-                let mut certificate_subject =
-                    match super::checked_model_subject(&model_subject, &exec) {
-                        Ok(Some(subject)) => subject,
-                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )))
-                        }
-                    };
-                certificate_subject.binding.universe_selectors =
-                    subject.binding.universe_selectors.clone();
                 let search = subject.limits.effective_model_check_search();
+                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+                let certificate = if prepare_replay {
+                    let mut certificate_subject =
+                        match super::checked_model_subject(&model_subject, &exec) {
+                            Ok(Some(subject)) => subject,
+                            Ok(None) => {
+                                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                            }
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ))
+                            }
+                        };
+                    certificate_subject.binding.universe_selectors =
+                        subject.binding.universe_selectors.clone();
+                    Some(CertificateRequest {
+                        temporal_clock_selections: &[],
+                        subject: certificate_subject,
+                        package_provision: Ok(None),
+                        item: fsl_replay::CheckItem::Clause {
+                            claim: &subject.occurrence,
+                        },
+                        smt_encoding: subject
+                            .temporal
+                            .as_ref()
+                            .and_then(|temporal| temporal.smt_encoding)
+                            .unwrap_or_default(),
+                    })
+                } else {
+                    None
+                };
                 let report = settle_model_item(
                     index,
                     ModelItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        evidence_mode,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -1912,22 +1975,12 @@ impl<'a> PackageClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        certificate: CertificateRequest {
-                            temporal_clock_selections: &[],
-                            subject: certificate_subject,
-                            package_provision: Ok(None),
-                            item: fsl_replay::CheckItem::Clause {
-                                claim: &subject.occurrence,
-                            },
-                            smt_encoding: subject
-                                .temporal
-                                .as_ref()
-                                .and_then(|temporal| temporal.smt_encoding)
-                                .unwrap_or_default(),
-                        },
+                        certificate,
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
+                        replay: prepare_replay.then(|| {
+                            subject.settlement_replay_data(None, exec.bounds(), exec.builder())
+                        }),
                     },
                     output_owner,
                     cancel,
@@ -2174,6 +2227,7 @@ struct PackageProtocolWork<'a> {
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
@@ -2195,6 +2249,8 @@ pub(super) struct PackageProtocolSelection<'a> {
     pub(super) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation for derived function-target replay.
     pub(super) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The request's evidence policy for native EN-1 settlement.
+    pub(super) evidence_mode: fsl_foundation::evidence::EvidenceMode,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -2217,6 +2273,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         index,
         invocation,
         source_observation,
+        evidence_mode,
     } = selection;
     let form = match form.checked_copy(exec.bounds(), exec.builder()) {
         Ok(form) => form,
@@ -2243,6 +2300,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         package_bytes,
         supply,
         protocol,
+        evidence_mode,
         invocation,
         source_observation,
     }
@@ -2498,13 +2556,17 @@ impl<'a> PackageProtocolWork<'a> {
                         ));
                     }
                 };
-                let certificate_subject = match make_subject() {
-                    Ok(subject) => subject,
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ));
+                let certificate_subject = if self.evidence_mode.is_checked() {
+                    match make_subject() {
+                        Ok(subject) => Some(subject),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
                     }
+                } else {
+                    None
                 };
                 let search = self.limits.effective_model_check_search();
                 let request = ProtocolCheckRequest {
@@ -2522,44 +2584,49 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let certificate = match crate::model_check::protocol_certificate_request(
-                    certificate_subject,
-                    &exec,
-                    &[],
-                    make_item(),
-                    self.form.max_store_buffer,
-                    self.form.max_messages,
-                    self.form.max_live_instances,
-                    Some(&self.occurrence),
-                ) {
-                    Ok(Some(certificate)) => certificate,
-                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ));
-                    }
-                };
-                let trace = ProtocolTraceSubject {
-                    model: ModelTraceSubject {
-                        timed: None,
-                        initial: self.binding.initial.clone(),
-                        universes: self.binding.universes.clone(),
-                        expansion: ExpansionLimits {
-                            max_candidates: self.form.max_candidates,
+                let (certificate, replay) = if let Some(certificate_subject) = certificate_subject {
+                    let certificate = match crate::model_check::protocol_certificate_request(
+                        certificate_subject,
+                        &exec,
+                        &[],
+                        make_item(),
+                        self.form.max_store_buffer,
+                        self.form.max_messages,
+                        self.form.max_live_instances,
+                        Some(&self.occurrence),
+                    ) {
+                        Ok(Some(certificate)) => certificate,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
+                            ));
+                        }
+                    };
+                    let trace = ProtocolTraceSubject {
+                        model: ModelTraceSubject {
+                            timed: None,
+                            initial: self.binding.initial.clone(),
+                            universes: self.binding.universes.clone(),
+                            expansion: ExpansionLimits {
+                                max_candidates: self.form.max_candidates,
+                            },
+                            stutter_closure: false,
                         },
-                        stutter_closure: false,
-                    },
-                    protocol: self.protocol.protocol.clone(),
-                    over,
-                    roles: self.protocol.roles.clone(),
-                    capacities: self.protocol.capacities.clone(),
-                    memory: resolved_memory,
-                    max_store_buffer: self.form.max_store_buffer,
-                    max_messages: self.form.max_messages,
-                    max_live_instances: self.form.max_live_instances,
+                        protocol: self.protocol.protocol.clone(),
+                        over,
+                        roles: self.protocol.roles.clone(),
+                        capacities: self.protocol.capacities.clone(),
+                        memory: resolved_memory,
+                        max_store_buffer: self.form.max_store_buffer,
+                        max_messages: self.form.max_messages,
+                        max_live_instances: self.form.max_live_instances,
+                    };
+                    let replay = self.settlement_replay_data(&trace, cancel);
+                    (Some(certificate), Some(replay))
+                } else {
+                    (None, None)
                 };
-                let replay = self.settlement_replay_data(&trace, cancel);
                 let transform = |report| match clause_letters
                     .as_ref()
                     .and_then(|letters| letters.take_use_failure())
@@ -2579,6 +2646,7 @@ impl<'a> PackageProtocolWork<'a> {
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
+                        evidence_mode: self.evidence_mode,
                         certificate,
                         engines: self.limits.engines,
                         value: self.limits.value,

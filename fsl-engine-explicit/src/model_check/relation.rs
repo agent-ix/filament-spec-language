@@ -245,6 +245,11 @@ pub enum ModelRelationOutcome {
         /// Search counts.
         stats: ModelRelationStats,
     },
+    /// Every reachable transition tuple satisfied the relation without a closure certificate.
+    HoldsUnchecked {
+        /// Search counts.
+        stats: ModelRelationStats,
+    },
     /// Every tuple in a fingerprinted relation search closed without decisive
     /// evidence; FR-126 forbids settling this inexact result as a proof.
     FingerprintComplete {
@@ -373,7 +378,12 @@ pub fn check_model_relation_input(
     request: ModelRelationInput<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    check_model_relation_input_with_accounting(request, None, ctx)
+    check_model_relation_input_with_accounting(
+        request,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+        None,
+        ctx,
+    )
 }
 
 /// Resolve and validate one alias before entering its graph. A rejected
@@ -444,15 +454,17 @@ fn settle_relation_stop(
 #[doc(hidden)]
 pub fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    let result = relation_run(request, accounting, ctx);
+    let result = relation_run(request, evidence_mode, accounting, ctx);
     settle_relation_stop(result, ctx)
 }
 
 fn relation_run(
     request: ModelRelationInput<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
@@ -624,7 +636,7 @@ fn relation_run(
         return Ok(if let Some(depth) = bounded_depth {
             ModelRelationOutcome::BoundReached { depth, stats }
         } else {
-            closed_outcome(&request, &graphs, stats)?
+            closed_outcome(&request, &graphs, stats, evidence_mode)?
         });
     }
 
@@ -839,7 +851,7 @@ fn relation_run(
     Ok(if let Some(depth) = bounded_depth {
         ModelRelationOutcome::BoundReached { depth, stats }
     } else {
-        closed_outcome(&request, &graphs, stats)?
+        closed_outcome(&request, &graphs, stats, evidence_mode)?
     })
 }
 
@@ -848,6 +860,7 @@ fn closed_outcome(
     request: &ModelRelationInput<'_>,
     graphs: &[RelationGraph],
     stats: ModelRelationStats,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     if let Some(fingerprint) = request.fingerprint {
         let fingerprint_key_inputs = graphs
@@ -860,11 +873,13 @@ fn closed_outcome(
             fingerprint_key_inputs,
             stats,
         })
-    } else {
+    } else if evidence_mode.is_checked() {
         Ok(ModelRelationOutcome::Holds {
             certificate: certificate(request, graphs)?,
             stats,
         })
+    } else {
+        Ok(ModelRelationOutcome::HoldsUnchecked { stats })
     }
 }
 

@@ -148,7 +148,9 @@ pub use exact::{claim_binding, monitor_context};
 pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
 };
-pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
+pub use exact::{
+    exact_probabilistic_item, exact_probabilistic_item_with_evidence, ExactProbabilityEvidence,
+};
 #[cfg(feature = "test-support")]
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
@@ -159,7 +161,7 @@ pub(crate) use items::model_settlement_refusal;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
-    ModelItem, ProtocolItem, TimedItem, TimedRefinementItem,
+    ModelItem, ProtocolItem, TimedEvidence, TimedItem, TimedRefinementItem,
 };
 #[cfg(feature = "test-support")]
 pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
@@ -2278,6 +2280,13 @@ impl std::fmt::Debug for DocumentGraphs {
 /// What an item's engine reported beside its terminal record (FR-621).
 #[derive(Debug)]
 pub struct ItemDetail {
+    /// Whether independently checked evidence was actually produced for this
+    /// item. A checked label requires both request authorization and actual
+    /// independent checker or replay results.
+    pub checking: &'static str,
+    /// Whether the item's concrete counterexample replay actually completed.
+    /// An unchecked native finding is still a counterexample, but has no replay.
+    pub(crate) replay_completed: bool,
     readmission_entered: bool,
     pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
@@ -2346,13 +2355,57 @@ pub struct FiniteReplayDetail {
 }
 
 impl ItemDetail {
+    fn for_evidence_mode(
+        record: &mut AnalyzeRecord,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> Self {
+        let mut detail = Self::of(record);
+        if !evidence_mode.is_checked() {
+            detail.checking = "not-checked";
+            detail.replay_completed = false;
+        }
+        detail
+    }
+
     #[implements("FR-621-AC-37", "FR-531-AC-30")]
     #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
+        let checked = model.is_some_and(|model| model.evidence_checked())
+            || refinement.is_some_and(|refinement| {
+            refinement.checker().is_some() || refinement.counterexample().is_some()
+        }) || protocol.is_some_and(|protocol| protocol.evidence_checked())
+            || record
+                .hyper_check
+                .as_ref()
+                .is_some_and(|hyper| hyper.evidence_checked())
+            || record.zone_check.as_ref().is_some_and(|zone| {
+                zone.certificate_checked() || zone.replay_checked()
+            })
+            || record.provider_checker.is_some()
+            || record.refinement_replay.is_some()
+            || record.probabilistic_counterexample.is_some()
+            || record.unchecked_probabilistic_counterexample.is_some()
+            || record.hybrid_counterexample.is_some()
+            || record.protocol_conformance_counterexample.is_some()
+            || record.task_product_counterexample.is_some()
+            || record.finite_hyper_counterexample.is_some()
+            || record.replayed_steps.is_some();
         Self {
+            checking: if checked { "checked" } else { "not-checked" },
+            replay_completed: model.is_some_and(|model| model.counterexample().is_some())
+                || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
+                || record
+                    .hyper_check
+                    .as_ref()
+                    .is_some_and(|hyper| hyper.counterexample().is_some())
+                || record
+                    .zone_check
+                    .as_ref()
+                    .is_some_and(|zone| zone.replay_checked())
+                || refinement.is_some_and(|refinement| refinement.counterexample().is_some()),
             authored_induction: record.authored_induction.take(),
             readmission_entered: record
                 .task_product
@@ -2405,6 +2458,13 @@ impl ItemDetail {
                     })
                 })
                 .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
+                .or_else(|| {
+                    record
+                        .zone_check
+                        .as_ref()
+                        .filter(|zone| zone.certificate_checked())
+                        .map(|_| fsl_replay::CertificateChecker::Zone)
+                })
                 .or_else(|| protocol.and_then(|protocol| protocol.checker())),
             replayed_steps: record.replayed_steps,
             non_zeno: record.non_zeno.or_else(|| {
@@ -2975,6 +3035,11 @@ pub enum Counterexample {
     },
     /// EN-5's replayed probabilistic witness.
     Probabilistic(Box<fsl_replay::ReproducedProbabilityWitness>),
+    /// EN-5's original producer witness when the caller did not request an
+    /// independent replay.
+    ProbabilisticUnchecked(
+        Box<fsl_replay::ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>>,
+    ),
     /// The value-validity arm's, or an external provider's, violating
     /// assignment.
     Assignments(Box<value_check::ValueCounterexample>),
@@ -3768,6 +3833,7 @@ fn item_stage<A>(
             | Counterexample::Temporal { .. }
             | Counterexample::Protocol { .. }
             | Counterexample::Probabilistic(_)
+            | Counterexample::ProbabilisticUnchecked(_)
             | Counterexample::Assignments(_)
             | Counterexample::Contract(_)
             | Counterexample::GlobalConformance(_)
@@ -5243,6 +5309,11 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub exact_probabilistic: Option<Box<ExactProbabilityEvidence>>,
     /// The independently replayed EN-5 probabilistic counterexample.
     pub probabilistic_counterexample: Option<Spelled<fsl_replay::ReproducedProbabilityWitness>>,
+    /// EN-5's concrete native finding when independent replay was disabled.
+    pub(crate) unchecked_probabilistic_counterexample:
+        Option<Spelled<
+            fsl_replay::ProbabilisticCounterexample<fsl_replay::ProbabilitySubsystemCertificate>,
+        >>,
     /// Why an `incomplete` EN-5 item left digital clocks: the region process
     /// it needs is not built (ADR-038 RL-3).
     pub region_cause: Option<fsl_eval::simulation::model::RegionCause>,
@@ -5385,6 +5456,7 @@ impl<Record> AnalyzeRecord<Record> {
             contract_check,
             exact_probabilistic,
             probabilistic_counterexample,
+            unchecked_probabilistic_counterexample,
             region_cause,
             over_reference,
             refinement_steps,
@@ -5443,6 +5515,7 @@ impl<Record> AnalyzeRecord<Record> {
             contract_check,
             exact_probabilistic,
             probabilistic_counterexample,
+            unchecked_probabilistic_counterexample,
             region_cause,
             over_reference,
             refinement_steps,
@@ -5514,6 +5587,7 @@ impl<Record> AnalyzeRecord<Record> {
             contract_check,
             exact_probabilistic,
             probabilistic_counterexample,
+            unchecked_probabilistic_counterexample,
             region_cause,
             over_reference,
             refinement_steps,
@@ -5572,6 +5646,7 @@ impl<Record> AnalyzeRecord<Record> {
                             contract_check,
                             exact_probabilistic,
                             probabilistic_counterexample,
+                            unchecked_probabilistic_counterexample,
                             region_cause,
                             over_reference,
                             refinement_steps,
@@ -5630,6 +5705,7 @@ impl<Record> AnalyzeRecord<Record> {
             contract_check,
             exact_probabilistic,
             probabilistic_counterexample,
+            unchecked_probabilistic_counterexample,
             region_cause,
             over_reference,
             refinement_steps,
@@ -5703,6 +5779,7 @@ impl AnalyzeRecord {
             contract_check: None,
             exact_probabilistic: None,
             probabilistic_counterexample: None,
+            unchecked_probabilistic_counterexample: None,
             region_cause: None,
             over_reference: None,
             refinement_steps: None,
@@ -5818,7 +5895,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample_or_finding())
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
@@ -5923,9 +6000,14 @@ impl AnalyzeRecord {
         if let Some(found) = &self.finite_hyper_counterexample {
             return Some(Ok(found.clone()));
         }
-        self.probabilistic_counterexample
+        self.unchecked_probabilistic_counterexample
             .as_ref()
             .map(|found| found.wire.clone())
+            .or_else(|| {
+                self.probabilistic_counterexample
+                    .as_ref()
+                    .map(|found| found.wire.clone())
+            })
     }
 
     /// Move out the counterexample the engine that settled this record
@@ -5948,7 +6030,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             return Some(Counterexample::Hyper(Box::new(found)));
         }
@@ -5962,7 +6044,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .model_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             return Some(Counterexample::Temporal {
                 counterexample: found,
@@ -5985,7 +6067,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .protocol_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             // Without a subject the item has no spelling; `spell` reports
             // that, and `split_records` settles the item `failed`.
@@ -6016,6 +6098,9 @@ impl AnalyzeRecord {
         if let Some(found) = self.finite_hyper_counterexample.take() {
             return Some(Counterexample::FiniteHyper(Box::new(found)));
         }
+        if let Some(found) = self.unchecked_probabilistic_counterexample.take() {
+            return Some(Counterexample::ProbabilisticUnchecked(found.found));
+        }
         self.probabilistic_counterexample
             .take()
             .map(|found| Counterexample::Probabilistic(found.found))
@@ -6045,7 +6130,7 @@ impl AnalyzeRecord {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
         self.model_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample().or_else(|| record.finding()))
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -6067,7 +6152,7 @@ impl AnalyzeRecord {
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample().or_else(|| record.finding()))
     }
 
     /// The outcome item (FR-286) this record writes, with its counterexample
@@ -6252,6 +6337,7 @@ impl Counterexample {
             }
             Self::Assignments(found) => undefined_cause(None, Some(found)),
             Self::Probabilistic(_)
+            | Self::ProbabilisticUnchecked(_)
             | Self::Hyper(_)
             | Self::Contract(_)
             | Self::StateGraph(_)
@@ -6311,6 +6397,7 @@ pub fn analyze_items(
         cancel,
         exec,
         certification,
+        fsl_foundation::evidence::EvidenceMode::Checked,
         None,
         output_admission,
         &|_| None,
@@ -6467,6 +6554,7 @@ pub fn analyze_items_with_diagnostics(
         cancel,
         exec,
         certification,
+        fsl_foundation::evidence::EvidenceMode::Checked,
         grant,
         output_admission,
         &|_| None,
@@ -6481,6 +6569,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
     cancel: &Cancel,
     exec: &EvalContext<'_>,
     certification: CertificationPolicy,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
@@ -6505,6 +6594,7 @@ pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
         cancel,
         exec,
         certification,
+        evidence_mode,
         context,
         output_admission,
         checkpoint,
@@ -6520,15 +6610,22 @@ fn analyze_items_with_context(
     cancel: &Cancel,
     exec: &EvalContext<'_>,
     certification: CertificationPolicy,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     checkpoint: ItemCheckpoint<'_>,
     mut observer: Option<AnalyzeRouteObserver<'_>>,
     phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled =
-        crate::provider::settle_items(engines, &items, cancel, exec, output_admission)
-            .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
+    let mut settled = crate::provider::settle_items(
+        engines,
+        &items,
+        cancel,
+        exec,
+        evidence_mode,
+        output_admission,
+    )
+    .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
     let records: Vec<AnalyzeRecord> = items
         .into_iter()
         .map(|item| {
@@ -8041,10 +8138,26 @@ fn settle(
             let mut settled = record(terminal(settled_record), None);
             settled.region_cause = region_cause;
             settled.exact_probabilistic = evidence;
-            settled.probabilistic_counterexample = counterexample.map(|(found, wire, output)| {
-                settled.backend_counterexample = output;
-                Spelled { found, wire }
-            });
+            match counterexample {
+                Some(exact::SpelledWitness::Replayed {
+                    found,
+                    wire,
+                    output,
+                }) => {
+                    settled.backend_counterexample = output;
+                    settled.probabilistic_counterexample = Some(Spelled { found, wire });
+                }
+                Some(exact::SpelledWitness::Unchecked {
+                    found,
+                    wire,
+                    output,
+                }) => {
+                    settled.backend_counterexample = output;
+                    settled.unchecked_probabilistic_counterexample =
+                        Some(Spelled { found, wire });
+                }
+                None => {}
+            }
             Ok::<_, AnalyzeRefusal>(settled)
         })?,
         EngineReport::ClosedForm(report) => boxed_arm(|| {

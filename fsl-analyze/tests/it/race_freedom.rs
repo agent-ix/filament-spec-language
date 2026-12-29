@@ -2018,7 +2018,8 @@ fn protocol_run<'c>(
             max_live_instances: None,
             limits: ModelCheckLimits::default(),
         },
-        certificate: fsl_analyze::model_check::protocol_certificate_request(
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
             case.subject(selection),
             &crate::route::TestRoot::new().exec(),
             case.temporal_clock_selections(),
@@ -2029,10 +2030,10 @@ fn protocol_run<'c>(
             None,
         )
         .expect("the protocol certificate route remains bounded")
-        .expect("the protocol item names its package"),
+        .expect("the protocol item names its package")),
         engines: Default::default(),
         value: crate::route::value_limits(),
-        replay: Ok(case.replay_data(race)),
+        replay: Some(Ok(case.replay_data(race))),
     }
 }
 

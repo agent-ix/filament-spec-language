@@ -56,6 +56,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_foundation::exec::Exec;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopRecord};
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
@@ -292,7 +293,7 @@ pub fn explore_timed_state_graph(
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedStateGraph, ZoneCheckRefusal> {
     let mut run =
-        Run::new(subject, Judged::StateGraph, None, &[], limits, ctx).map_err(refusal_of)?;
+        Run::new(subject, Judged::StateGraph, None, &[], limits, true, ctx).map_err(refusal_of)?;
     let (initials, stats) = match run.search() {
         Ok(Searched::Graph { initials, stats }) => (initials, stats),
         Ok(Searched::Stopped { cause, .. }) => return Err(ZoneCheckRefusal::Stopped(cause)),
@@ -654,6 +655,27 @@ pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    check_timed_model_inner(request, EvidenceMode::Checked, ctx)
+}
+
+/// Check a timed model with request-controlled evidence construction.
+///
+/// `Off` preserves the native search result and concrete counterexamples,
+/// while skipping certificate-only rows and products. `Checked` has the
+/// same behavior as [`check_timed_model`].
+pub fn check_timed_model_with_evidence<S: Clone>(
+    request: ZoneCheckRequest<'_, '_, '_, S>,
+    mode: EvidenceMode,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    check_timed_model_inner(request, mode, ctx)
+}
+
+fn check_timed_model_inner<S: Clone>(
+    request: ZoneCheckRequest<'_, '_, '_, S>,
+    evidence_mode: EvidenceMode,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     let cancel = ctx.bounds().cancel();
     // FR-337 "Capture observation" (QSL-4251): the timed routes keep no
     // capture lanes, so a clause whose `holds` condition reads a capture is
@@ -846,6 +868,7 @@ pub fn check_timed_model<S: Clone>(
             window,
             &automaton_constants,
             request.limits,
+            evidence_mode.is_checked(),
             ctx,
         ) {
             Ok(run) => run,
@@ -891,6 +914,10 @@ pub fn check_timed_model<S: Clone>(
             Searched::Holds { proof, stats } => {
                 total = plus_stats(total, stats);
                 InstanceVerdict::Proved(PlanEnd::Proof(proof))
+            }
+            Searched::HoldsUnchecked { non_zeno, stats } => {
+                total = plus_stats(total, stats);
+                InstanceVerdict::Proved(PlanEnd::Unchecked { non_zeno })
             }
             Searched::HoldsReduced { stats } => {
                 total = plus_stats(total, stats);
@@ -956,6 +983,8 @@ pub(super) struct Spent {
 enum PlanEnd {
     /// The plan holds, with the certificate of its run.
     Proof(Box<Proof>),
+    /// The search held but did not construct its optional proof evidence.
+    Unchecked { non_zeno: Option<NonZeno> },
     /// The plan holds in a symmetry-reduced graph.
     Reduced(AppliedReduction),
     Violated {
@@ -1015,31 +1044,38 @@ fn settle_plans<S>(
                 stats,
             }),
             PlanEnd::Stopped(cause) => Ok(ZoneCheckOutcome::Stopped { cause, stats }),
-            PlanEnd::Proof(_) | PlanEnd::Reduced(_) => {
+            PlanEnd::Proof(_) | PlanEnd::Unchecked { .. } | PlanEnd::Reduced(_) => {
                 Err(ZoneCheckRefusal::Fault("instance-fold"))
             }
         },
         Combined::Proved { proofs } => {
             let mut proof = None;
+            let mut unchecked = None;
             let mut applied = Vec::new();
             for end in proofs {
                 match end {
                     PlanEnd::Proof(own) => proof = Some(own),
+                    PlanEnd::Unchecked { non_zeno } => unchecked = Some(non_zeno),
                     PlanEnd::Reduced(reduction) => applied.push(reduction),
                     PlanEnd::Violated { .. } | PlanEnd::Undecided { .. } | PlanEnd::Stopped(_) => {
                         return Err(ZoneCheckRefusal::Fault("instance-fold"));
                     }
                 }
             }
-            Ok(match proof {
-                Some(proof) if !symmetric => ZoneCheckOutcome::Holds {
+            Ok(match (proof, unchecked) {
+                (None, Some(non_zeno)) if !symmetric => {
+                    ZoneCheckOutcome::HoldsUnchecked { non_zeno, stats }
+                }
+                (Some(proof), None) if !symmetric => ZoneCheckOutcome::Holds {
                     certificate: Box::new(proof.proving(obligation)),
                     stats,
                 },
                 // Unreachable by design: a run under a selected symmetry sets
                 // `reduced`, whose proof is always `HoldsReduced`.
-                Some(_) => return Err(ZoneCheckRefusal::Fault("reduced-certificate")),
-                None => ZoneCheckOutcome::HoldsReduced {
+                (Some(_), _) | (None, Some(_)) => {
+                    return Err(ZoneCheckRefusal::Fault("inconsistent-proof-route"))
+                }
+                (None, None) => ZoneCheckOutcome::HoldsReduced {
                     reductions: applied,
                     stats,
                 },
@@ -1249,6 +1285,11 @@ pub(super) enum Searched {
         proof: Box<Proof>,
         stats: ZoneStats,
     },
+    /// The search holds and did not construct certificate-only evidence.
+    HoldsUnchecked {
+        non_zeno: Option<NonZeno>,
+        stats: ZoneStats,
+    },
     /// No admitted violation in a symmetry-reduced graph, which no
     /// certificate covers.
     HoldsReduced {
@@ -1359,6 +1400,8 @@ pub(super) struct Run<'r, 's, 'a, 'b> {
     pub(super) group: SymmetryGroup,
     /// Whether the request selected symmetry, so a proof is `Reduced`.
     reduced: bool,
+    /// Whether the request permits proof-certificate construction.
+    pub(super) build_certificate: bool,
 }
 
 impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
@@ -1368,6 +1411,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         window: Option<WindowClaim>,
         automaton_constants: &[Rational],
         limits: ZoneCheckLimits,
+        build_certificate: bool,
         ctx: &'r mut EvalContext<'b>,
     ) -> Result<Self, Halt> {
         let (scale, mut lower, mut upper) =
@@ -1430,6 +1474,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             first_undecided: None,
             group: SymmetryGroup::default(),
             reduced: false,
+            build_certificate,
         })
     }
 
@@ -2085,7 +2130,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                 // the subject admits a behaviour; its proof is the
                 // product's (FR-244).
                 if matches!(self.judged, Judged::Liveness(_)) {
-                    let proof = match self.liveness()? {
+                    let proof = match self.liveness(self.build_certificate)? {
                         Liveness::Violated(counterexample) => {
                             return Ok(Searched::Violated {
                                 counterexample,
@@ -2099,12 +2144,25 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                                 stats: self.stats(),
                             });
                         }
-                        Liveness::Proved(products, admission) => {
-                            self.live_certificate(products, admission)?
+                        Liveness::Proved(products, admission, non_zeno) => {
+                            if self.build_certificate {
+                                self.live_certificate(products, admission)?
+                            } else {
+                                return Ok(Searched::HoldsUnchecked {
+                                    non_zeno,
+                                    stats: self.stats(),
+                                });
+                            }
                         }
                     };
                     return Ok(Searched::Holds {
                         proof: Box::new(proof),
+                        stats: self.stats(),
+                    });
+                }
+                if !self.build_certificate {
+                    return Ok(Searched::HoldsUnchecked {
+                        non_zeno: None,
                         stats: self.stats(),
                     });
                 }

@@ -40,7 +40,7 @@ its category map and the `ProofBasis` and `InconclusiveCause` additions
 value ADR-018 V-1 to V-8 names. `fsl-replay`, in the qualified core,
 also owns the one settlement map from `ModelCheckOutcome` (FR-126) and the
 replay result of its counterexample (FR-128) to `TerminalValue`, and the
-certificate checkers that a proof passes before it settles `proved`
+certificate checkers that a requested proof check passes before it settles `certified`
 (ADR-018 PC-1 to PC-5, LA-3). The driver calls the map with the outcome
 `fsl-analyze` returns.
 
@@ -50,8 +50,8 @@ A verification operator reads a run's results. A `proved` item says how it
 was proved: exhaustive exploration, a bounded-complete unrolling, or
 induction. A depth-limited search that found nothing says `inconclusive`
 with its depth, never `proved`. A run that hit a limit says which limit, its
-value and how to raise it. A counterexample counts as `refuted` only after
-it replays.
+value and how to raise it. A replayed counterexample carries independent
+check status when replay succeeds.
 
 ## Semantic authority and boundary
 
@@ -172,6 +172,13 @@ It carries the two names and nothing else.
 and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label, its FSpec FR-243 basis and its O-16 category.
 
 ## Behavior
+
+When the shared evidence option is off, the engine settles its verdict and
+basis directly with `not-checked` status. Native proofs carry `uncertified`.
+Evidence construction, retention, writing, proof checking, and replay for
+the checked route begin only under the opted-in policy, subject to the
+counterexample replay disposition of ADR-029 OP-2a. The certificate and replay
+rows below govern requested independent verification.
 
 ### The map from EN-1's outcomes
 

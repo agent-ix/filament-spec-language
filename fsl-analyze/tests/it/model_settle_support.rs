@@ -229,9 +229,10 @@ impl Case {
                 reductions: Default::default(),
             },
             stutter_closure: false,
-            certificate: self.request(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            certificate: Some(self.request()),
             engines: Default::default(),
-            replay: Ok(self.replay_data()),
+            replay: Some(Ok(self.replay_data())),
             value: UNLIMITED,
         }
     }

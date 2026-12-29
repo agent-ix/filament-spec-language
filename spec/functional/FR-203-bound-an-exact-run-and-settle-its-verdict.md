@@ -231,6 +231,12 @@ weighted run's step weights and the subsystem witness base.
 
 ### Settlement
 
+Ordinary evaluation settles EN-5's exact values, bounds and findings
+directly under ADR-029. It reports proofs as uncertified. The certificate
+construction, acceptance and independent replay below apply to checked
+execution. Complete exploration with no reachable activation remains
+the condition for a value-free vacuous proof in either mode.
+
 - This conditional-vacuity settlement SHALL apply to every conditional
   reading admitted by FR-201, including bounded quantiles under a workload
   or every scheduler, with or without fairness. When complete exploration

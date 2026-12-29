@@ -14,8 +14,8 @@ use ix_trace_rs::implements;
 use crate::exact_probabilistic::route::conditions;
 use crate::exact_probabilistic::{timed_region_route, ExactProbLimits, ItemExec, ProductStop};
 use crate::zone_check::{
-    check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    check_timed_model_with_evidence, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
+    ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 
 /// How EN-5 reads one claim over a timed subject.
@@ -195,7 +195,7 @@ fn time_lock(
         ..ZoneCheckLimits::default()
     };
     observe(&search_limits, timed.max_clocks().get(), None);
-    let outcome = check_timed_model(
+    let outcome = check_timed_model_with_evidence(
         ZoneCheckRequest {
             subject: timed,
             item: ZoneCheckItem::TimeLockFreedom,
@@ -207,6 +207,7 @@ fn time_lock(
             limits: search_limits,
             reductions: &Reductions::default(),
         },
+        fsl_foundation::evidence::EvidenceMode::Off,
         &mut exec.ctx_mut(),
     );
     if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
@@ -223,6 +224,7 @@ fn time_lock(
         }
         Ok(
             ZoneCheckOutcome::Holds { .. }
+            | ZoneCheckOutcome::HoldsUnchecked { .. }
             | ZoneCheckOutcome::Undecided {
                 cause: ZoneUndecided::NoInitialState,
                 ..

@@ -35,6 +35,7 @@ pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
 pub mod eval_storage;
+pub mod evidence;
 pub mod exec;
 pub mod ident;
 pub mod identifier_mangling;

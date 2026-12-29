@@ -98,12 +98,17 @@ pub struct ZoneCheckRecord {
     method: &'static str,
     counterexample: Option<TemporalCounterexample>,
     certificate_checked: bool,
+    replay_checked: bool,
 }
 
 impl ZoneCheckRecord {
     /// Whether the independent certificate checker read the stored proof.
     pub fn certificate_checked(&self) -> bool {
         self.certificate_checked
+    }
+    /// Whether independent replay reproduced the native concrete finding.
+    pub fn replay_checked(&self) -> bool {
+        self.replay_checked
     }
     /// The terminal value.
     pub fn value(&self) -> &TerminalValue {
@@ -214,6 +219,7 @@ impl ZoneCheckRecord {
             method: ZONE_CERTIFIED,
             counterexample: None,
             certificate_checked: false,
+            replay_checked: false,
         }
     }
 
@@ -641,6 +647,20 @@ pub fn settle_zone_check<'a>(
             let verdict = check_zone_certificate(certificate, &obligation, &proof, limits, ctx);
             certified(verdict, stored.non_zeno, ctx)?
         }
+        ZoneCheckOutcome::HoldsUnchecked { non_zeno, .. } => {
+            let mut record = ZoneCheckRecord::row(
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    certification: Certification::Uncertified,
+                },
+                ResultLabel::Proved,
+                SettlementBasis::ClosedScope,
+                Execution::Completed,
+                Truth::Satisfied,
+            );
+            record.non_zeno = *non_zeno;
+            record
+        }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
         // STD-493); FR-160's is used.
@@ -709,6 +729,122 @@ pub fn settle_zone_check<'a>(
     })
 }
 
+/// Settle an EN-6 native result with no certificate construction or replay.
+///
+/// A native refutation keeps the concrete finding the search already
+/// observed, but is explicitly marked as not replay-checked.
+pub fn settle_zone_check_unchecked(
+    item: ZoneItem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+    let outcome = match item {
+        ZoneItem::Unsupported(disposed) => {
+            return Ok(ZoneCheckRecord::row(
+                TerminalValue::Unsupported(UnavailabilityCause::from(disposed)),
+                ResultLabel::Unsupported,
+                SettlementBasis::Unavailable,
+                Execution::Completed,
+                Truth::Unavailable,
+            ));
+        }
+        ZoneItem::Outcome(outcome) => outcome,
+    };
+    Ok(match outcome {
+        ZoneCheckOutcome::Holds { .. } => {
+            ZoneCheckRecord::row(
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    certification: Certification::Uncertified,
+                },
+                ResultLabel::Proved,
+                SettlementBasis::ClosedScope,
+                Execution::Completed,
+                Truth::Satisfied,
+            )
+        }
+        ZoneCheckOutcome::HoldsUnchecked { non_zeno, .. } => {
+            let mut record = ZoneCheckRecord::row(
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    certification: Certification::Uncertified,
+                },
+                ResultLabel::Proved,
+                SettlementBasis::ClosedScope,
+                Execution::Completed,
+                Truth::Satisfied,
+            );
+            record.non_zeno = *non_zeno;
+            record
+        }
+        ZoneCheckOutcome::HoldsReduced { reductions, .. } => ZoneCheckRecord::row(
+            TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: reductions.clone(),
+                },
+                certification: Certification::Uncertified,
+            },
+            ResultLabel::Proved,
+            SettlementBasis::ClosedScope,
+            Execution::Completed,
+            Truth::Satisfied,
+        ),
+        ZoneCheckOutcome::Violated {
+            counterexample,
+            non_zeno,
+            ..
+        } => {
+            let counterexample = match counterexample.copy_within(ctx.bounds(), ctx.builder()) {
+                Ok(counterexample) => counterexample,
+                Err(stop) => return stop_record(ctx, stop),
+            };
+            let basis = match counterexample.kind {
+                CounterexampleKind::TimeLock => SettlementBasis::ClosedScope,
+                CounterexampleKind::Formula
+                | CounterexampleKind::Deadlock
+                | CounterexampleKind::Race(_)
+                | CounterexampleKind::UndefinedEvaluation(_)
+                | CounterexampleKind::LoopProof(_) => SettlementBasis::DecisiveCounterexample,
+            };
+            ZoneCheckRecord {
+                counterexample: Some(counterexample),
+                non_zeno: *non_zeno,
+                ..ZoneCheckRecord::row(
+                    TerminalValue::Refuted,
+                    ResultLabel::Refuted,
+                    basis,
+                    Execution::Completed,
+                    Truth::Violated,
+                )
+            }
+        }
+        ZoneCheckOutcome::Undecided {
+            cause, non_zeno, ..
+        } => {
+            let mut record = ZoneCheckRecord::inconclusive(undecided_cause(cause));
+            record.non_zeno = *non_zeno;
+            record
+        }
+        ZoneCheckOutcome::Reduction { cause, .. } => match cause {
+            ZoneReduction::Unsupported { reduction } => ZoneCheckRecord::row(
+                TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction {
+                    reduction: *reduction,
+                }),
+                ResultLabel::Unsupported,
+                SettlementBasis::Unavailable,
+                Execution::Completed,
+                Truth::Unavailable,
+            ),
+            ZoneReduction::SymmetryBroken { population, cause } => {
+                ZoneCheckRecord::inconclusive(InconclusiveCause::SymmetryBroken {
+                    population: population.clone(),
+                    cause: cause.clone(),
+                })
+            }
+        },
+        ZoneCheckOutcome::Stopped { cause, .. } => stopped(cause.clone(), ctx),
+    })
+}
+
 /// Map observations produced by the checker after the request was bound.
 fn replay_observation_record(
     observation: ModelTraceObservation,
@@ -733,6 +869,7 @@ fn replay_observation_record(
             ZoneCheckRecord {
                 counterexample: Some(counterexample),
                 non_zeno,
+                replay_checked: true,
                 ..ZoneCheckRecord::row(
                     TerminalValue::Refuted,
                     ResultLabel::Refuted,
@@ -1218,6 +1355,7 @@ fn violated(
                     Err(stop) => return stop_record(ctx, stop),
                 },
             ),
+            replay_checked: true,
             ..ZoneCheckRecord::row(
                 TerminalValue::Refuted,
                 ResultLabel::Refuted,

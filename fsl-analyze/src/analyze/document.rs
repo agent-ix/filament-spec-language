@@ -5118,6 +5118,9 @@ pub struct AnalyzeRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Whether this request authorizes independent evidence construction and
+    /// checking.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// Caller-selected function invocation identity for generated replay.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation identity for generated replay.
@@ -6282,6 +6285,7 @@ fn with_settlement<'a, R>(
         engines,
         limits,
         certification,
+        evidence_mode,
         selections,
         invocation,
         source_observation,
@@ -6500,6 +6504,7 @@ fn with_settlement<'a, R>(
             limits: &limits,
             cancel: &cancel,
             certification,
+            evidence_mode,
             source_read: Some(source_read),
             source_catalog,
             checkpoint,
@@ -8877,6 +8882,7 @@ fn item_document(
         disposed,
         smt_cross_check_disagreement,
     } = members;
+    let checking = detail.map_or("not-checked", |detail| detail.checking);
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
     };
@@ -8918,6 +8924,7 @@ fn item_document(
         serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
     );
     item.insert("request_index".to_owned(), index);
+    item.insert("checking".to_owned(), Value::String(checking.to_owned()));
     item.insert(
         "claim_name".to_owned(),
         claim_name
@@ -8984,7 +8991,6 @@ fn item_document(
             item.insert("certificate".to_owned(), certificate);
         }
     }
-    let mut spelled = None;
     let refinement_replay = detail
         .as_ref()
         .and_then(|detail| detail.refinement_replay.as_ref());
@@ -9001,8 +9007,10 @@ fn item_document(
         );
     }
     if let Some(counterexample) = counterexample {
-        spelled = Some(counterexample.clone());
-        if let Some(target) = target.filter(|_| refinement_replay.is_none()) {
+        if let Some(target) = target.filter(|_| {
+            refinement_replay.is_none()
+                && detail.as_ref().is_some_and(|detail| detail.replay_completed)
+        }) {
             item.insert(
                 "replay".to_owned(),
                 json!({"target": target, "reproduced": true}),
@@ -9114,7 +9122,7 @@ fn item_document(
             let wire = wire.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
             let disposition = match fsl_replay::temporal_disposition_json(
                 evaluation,
-                spelled.clone(),
+                item.get("counterexample").cloned(),
                 owner,
                 wire,
             ) {

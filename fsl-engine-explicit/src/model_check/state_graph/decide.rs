@@ -30,6 +30,7 @@ use filament_checked::model::state_graph::PredicateRole;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::{
     GraphWitness, ModelPath, OpenCause, StateGraphOutcome, WitnessSource,
@@ -54,9 +55,10 @@ pub(super) fn decide_with_replay(
     sampled: Vec<Option<GraphWitness>>,
     system: Option<&ModelSystem<'_>>,
     replay: Option<&StateReplay>,
+    evidence: EvidenceMode,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
-    let reader = Reader::new(graph, view, system, replay);
+    let reader = Reader::new(graph, view, system, replay, evidence);
     match form {
         StateGraphFormKind::Possible => reader.possible(sampled, ctx),
         StateGraphFormKind::AlwaysPossible => reader.always_possible(ctx),
@@ -71,6 +73,7 @@ const FAR: usize = usize::MAX;
 struct Reader<'g> {
     graph: &'g ExploredStateGraph,
     view: &'g InstanceView<'g>,
+    evidence: EvidenceMode,
     /// Each node's retained predecessors, one entry per edge.
     incoming: Vec<Vec<usize>>,
     /// Whether a predicate of the instance read refused at each node.
@@ -85,6 +88,7 @@ impl<'g> Reader<'g> {
         view: &'g InstanceView<'g>,
         system: Option<&'g ModelSystem<'g>>,
         replay: Option<&'g StateReplay>,
+        evidence: EvidenceMode,
     ) -> Self {
         let mut incoming = vec![Vec::new(); graph.nodes.len()];
         for edge in &graph.edges {
@@ -106,6 +110,7 @@ impl<'g> Reader<'g> {
         Self {
             graph,
             view,
+            evidence,
             incoming,
             refused,
             system,
@@ -347,6 +352,12 @@ impl<'g> Reader<'g> {
         if witnesses.len() == self.graph.initial.len() {
             return match undefined {
                 Some((node, undefined)) => self.undefined(node, undefined, ctx),
+                None if self.complete() && !self.evidence.is_checked() => {
+                    Ok(StateGraphOutcome::HoldsUnchecked {
+                        witnesses: Some(witnesses),
+                        reductions: Vec::new(),
+                    })
+                }
                 None if self.complete() => Ok(StateGraphOutcome::Witnessed {
                     paths: witnesses,
                     certificate: self.ranked(&d_p)?,
@@ -746,8 +757,15 @@ impl<'g> Reader<'g> {
             return self.undefined(at, undefined, ctx);
         }
         Ok(if self.complete() {
-            StateGraphOutcome::Holds {
-                certificate: certificate()?,
+            if self.evidence.is_checked() {
+                StateGraphOutcome::Holds {
+                    certificate: certificate()?,
+                }
+            } else {
+                StateGraphOutcome::HoldsUnchecked {
+                    witnesses: None,
+                    reductions: Vec::new(),
+                }
             }
         } else {
             self.no_decision()?
@@ -859,7 +877,7 @@ mod tests {
             paths: unchecked,
             end,
             open,
-        } = decide_with_replay(&graph, form, &view(0), Vec::new(), None, None, ctx).expect("decides")
+        } = decide_with_replay(&graph, form, &view(0), Vec::new(), None, None, super::EvidenceMode::Checked, ctx).expect("decides")
         else {
             panic!("the refused reading must remain an unchecked witness");
         };
@@ -868,11 +886,28 @@ mod tests {
         assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
         let StateGraphOutcome::Witnessed {
             paths: witnessed, ..
-        } = decide_with_replay(&graph, form, &view(1), Vec::new(), None, None, ctx).expect("decides")
+        } = decide_with_replay(&graph, form, &view(1), Vec::new(), None, None, super::EvidenceMode::Checked, ctx).expect("decides")
         else {
             panic!("item 1 is witnessed");
         };
         assert_eq!(witnessed, paths);
+        let StateGraphOutcome::HoldsUnchecked { witnesses: Some(native), reductions } =
+            decide_with_replay(
+                &graph,
+                form,
+                &view(1),
+                Vec::new(),
+                None,
+                None,
+                super::EvidenceMode::Off,
+                ctx,
+            )
+            .expect("the complete native result still holds")
+        else {
+            panic!("the native result must carry the same concrete witnesses");
+        };
+        assert_eq!(native, witnessed);
+        assert!(reductions.is_empty());
         });
     }
 
@@ -975,7 +1010,7 @@ mod tests {
     /// that is not a `to` node. Returns the number of nodes compared.
     fn agrees(graph: &ExploredStateGraph, to: &[usize]) -> usize {
         let view = view(0);
-        let reader = Reader::new(graph, &view, None, None);
+        let reader = Reader::new(graph, &view, None, None, super::EvidenceMode::Checked);
         let h_edge = |edge: usize| !to.contains(&graph.edges[edge].source.0);
         let d_y = reader.backward_over(to, &h_edge);
         let mut compared = 0;
@@ -1131,7 +1166,7 @@ mod tests {
         };
         let form = StateGraphFormKind::UniquePath;
         let StateGraphOutcome::Holds { certificate } =
-            decide_with_replay(&graph, form, &view, Vec::new(), None, None, ctx).expect("decides")
+            decide_with_replay(&graph, form, &view, Vec::new(), None, None, super::EvidenceMode::Checked, ctx).expect("decides")
         else {
             panic!("one path leaves the only `from` node");
         };

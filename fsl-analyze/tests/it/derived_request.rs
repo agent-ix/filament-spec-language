@@ -170,22 +170,24 @@ fn zone_run<'w>(
             limits: ZoneCheckLimits::default(),
             reductions,
         },
-        certificate: ZoneCertificateRequest {
-            identity: timed.system().identity_limits(),
-            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
-                .expect("the zone subject names its package"),
-            package_provision: Ok(Some(provision)),
-            model: "M",
-            max_clocks,
-            item: certified,
-        },
-        certificate_limits: CertificateCheckLimits::default(),
-        replay: Err(fsl_replay::ReplayRefusal::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "test",
-                "proof-replay-not-demanded",
-            ),
-        )),
+        evidence: Some(fsl_analyze::analyze::TimedEvidence {
+            certificate: ZoneCertificateRequest {
+                identity: timed.system().identity_limits(),
+                subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                    .expect("the zone subject names its package"),
+                package_provision: Ok(Some(provision)),
+                model: "M",
+                max_clocks,
+                item: certified,
+            },
+            certificate_limits: CertificateCheckLimits::default(),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        }),
         value: crate::route::value_limits(),
     };
     derived_zone_item(derived, timed_item)
@@ -846,19 +848,21 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             limits: ZoneCheckLimits::default(),
             reductions: &reductions,
         },
-        certificate: ZoneCertificateRequest {
-            identity: system.identity_limits(),
-            subject: fsl_replay::checked_subject(&(timers.request()), Vec::new())
-                .expect("the zone subject names its package"),
-            package_provision: Ok(Some(&provision)),
-            model: "M",
-            max_clocks: DEFAULT_MAX_CLOCKS,
-            item: CertifiedItem::DeadlockFreedom,
-        },
-        certificate_limits: CertificateCheckLimits::default(),
-        replay: Err(fsl_replay::ReplayRefusal::Fault(
-            filament_semantic_value::catalog::InternalFault::new("test", "refused-before-run"),
-        )),
+        evidence: Some(fsl_analyze::analyze::TimedEvidence {
+            certificate: ZoneCertificateRequest {
+                identity: system.identity_limits(),
+                subject: fsl_replay::checked_subject(&(timers.request()), Vec::new())
+                    .expect("the zone subject names its package"),
+                package_provision: Ok(Some(&provision)),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::DeadlockFreedom,
+            },
+            certificate_limits: CertificateCheckLimits::default(),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new("test", "refused-before-run"),
+            )),
+        }),
         value: crate::route::value_limits(),
     };
     assert_eq!(

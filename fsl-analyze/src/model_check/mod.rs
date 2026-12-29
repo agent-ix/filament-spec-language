@@ -60,6 +60,7 @@ pub mod smt;
 
 mod graph_settlement;
 pub use graph_settlement::settle_state_graph_run;
+pub(crate) use graph_settlement::settle_state_graph_run_unchecked;
 #[cfg(feature = "test-support")]
 pub use graph_settlement::{
     GraphRunSettlementRequest, SettledStateGraphRun, StateGraphPipelineRefusal,

@@ -84,11 +84,11 @@ struct GraphRunSettlementRequest<'a, 's, 'p> {
 )]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_state_graph_run(
-    mut run: StateGraphRun,
+    run: StateGraphRun,
     request: GraphRunSettlementRequest<'_, '_, '_>,
     owner: &mut OutputAdmission,
     exec: &mut EvalContext<'_>,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>
 {
     if request.claims.len() != run.items.len()
@@ -101,31 +101,63 @@ pub fn settle_state_graph_run(
     {
         return Err(StateGraphPipelineRefusal::AcquisitionShape);
     }
+    let mut acquisitions = request.replay.into_iter().flatten();
+    settle_graph_instances(run, owner, exec, accounting, |item, instance, owner, exec| {
+        fsl_replay::settle_state_graph(
+            instance,
+            fsl_replay::GraphSettlementRequest {
+                context: fsl_replay::StateGraphSettlementContext::new(
+                    &request.method,
+                    &request.subject,
+                    request.claims[item],
+                    &request.clocks,
+                ),
+                replay: acquisitions.next().expect("graph acquisition is aligned"),
+            },
+            owner,
+            exec,
+        )
+    })
+}
+
+/// Settle the same ordered native graph instances without verifier inputs.
+#[allow(clippy::result_large_err, reason = "retain the original native instance on refusal")]
+pub(crate) fn settle_state_graph_run_unchecked(
+    run: StateGraphRun,
+    method: &fsl_replay::StateGraphMethod,
+    initial: usize,
+    owner: &mut OutputAdmission,
+    exec: &mut EvalContext<'_>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>> {
+    settle_graph_instances(run, owner, exec, accounting, |_, instance, owner, exec| {
+        fsl_replay::settle_state_graph_unchecked(instance, method, initial, owner, exec)
+    })
+}
+
+#[allow(clippy::result_large_err, reason = "retain the original native instance on refusal")]
+fn settle_graph_instances(
+    mut run: StateGraphRun,
+    owner: &mut OutputAdmission,
+    exec: &mut EvalContext<'_>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut settle: impl FnMut(
+        usize,
+        StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+        &mut EvalContext<'_>,
+    ) -> Result<
+        (StateGraphRecord, StateGraphInstanceOutcome),
+        (StateGraphInstanceOutcome, fsl_replay::ModelCheckSettlementError),
+    >,
+) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>> {
     let mut records = Vec::new();
-    for ((claim, instances), acquisitions) in request
-        .claims
-        .into_iter()
-        .zip(&mut run.items)
-        .zip(request.replay)
-    {
+    for (item, instances) in run.items.iter_mut().enumerate() {
         let mut settled = Vec::new();
-        for (index, acquisition) in acquisitions.into_iter().enumerate() {
+        for index in 0..instances.len() {
             let original_last = instances.len() - 1;
             let instance = instances.swap_remove(index);
-            let record = fsl_replay::settle_state_graph(
-                instance,
-                fsl_replay::GraphSettlementRequest {
-                    context: fsl_replay::StateGraphSettlementContext::new(
-                        &request.method,
-                        &request.subject,
-                        claim,
-                        &request.clocks,
-                    ),
-                    replay: acquisition,
-                },
-                owner,
-                exec,
-            );
+            let record = settle(item, instance, owner, exec);
             let record = match record {
                 Ok((record, original)) => {
                     instances.push(original);

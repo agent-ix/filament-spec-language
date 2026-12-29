@@ -184,6 +184,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
                 engines: &engines,
                 limits,
                 certification: Default::default(),
+                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
                 invocation: None,
             },
             &registry,

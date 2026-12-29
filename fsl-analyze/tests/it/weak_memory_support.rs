@@ -236,13 +236,14 @@ impl Case {
                     limits: ModelCheckLimits::default(),
                     ignore_memory_constraints: false,
                 },
-                certificate,
-                replay: Err(ReplayRefusal::Fault(
+                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+                certificate: Some(certificate),
+                replay: Some(Err(ReplayRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "test",
                         "depth-zero-replay-not-demanded",
                     ),
-                )),
+                ))),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
                 value: crate::route::value_limits(),
             },
