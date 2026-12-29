@@ -131,8 +131,9 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
-    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem,
+    InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
+    NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
+    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
@@ -176,6 +177,9 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
+use super::native_prepare::{
+    self, NativePreparationError, NativePreparationLimits, NativePreparationRoute, PreparationMeter,
+};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
@@ -898,12 +902,25 @@ pub fn check_model(
     request: ModelCheckRequest<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_with_native_preparation_limits(request, NativePreparationLimits::default(), ctx)
+}
+
+/// Check the model with explicit bounds for an injected native compiler.
+///
+/// # Errors
+/// Returns an EN-1 refusal or a typed compiled-provider failure.
+pub fn check_model_with_native_preparation_limits(
+    request: ModelCheckRequest<'_>,
+    native_limits: NativePreparationLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(ctx);
     check_model_with_probe(
         request,
         false,
         &retained,
         None,
+        native_limits,
         #[cfg(feature = "engine-probe")]
         None,
         None,
@@ -920,8 +937,17 @@ pub fn check_model_with_probe_counters(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(ctx);
-    check_model_with_probe(request, false, &retained, None, Some(probe), None, ctx)
-        .map(|run| run.outcome)
+    check_model_with_probe(
+        request,
+        false,
+        &retained,
+        None,
+        NativePreparationLimits::default(),
+        Some(probe),
+        None,
+        ctx,
+    )
+    .map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -966,6 +992,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         stutter_closure,
         retained,
         packing_workspace_bytes,
+        NativePreparationLimits::default(),
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
@@ -1014,6 +1041,7 @@ fn check_model_with_probe<'a>(
     stutter_closure: bool,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
+    native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1023,6 +1051,7 @@ fn check_model_with_probe<'a>(
         stutter_closure,
         retained,
         packing_workspace_bytes,
+        native_limits,
         #[cfg(feature = "engine-probe")]
         probe,
         accounting,
@@ -1038,6 +1067,7 @@ fn decide_model<'a>(
     stutter_closure: bool,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
+    native_limits: NativePreparationLimits,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1094,6 +1124,7 @@ fn decide_model<'a>(
             )
         });
     }
+    let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
     first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
@@ -1102,6 +1133,7 @@ fn decide_model<'a>(
             listed,
             retained,
             packing_workspace_bytes,
+            &mut native_meter,
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
@@ -1356,6 +1388,7 @@ fn check_safety<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     packing_workspace_bytes: Option<u64>,
+    native_meter: &mut PreparationMeter<'_>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1451,6 +1484,7 @@ fn check_safety<'a>(
         let mut run = Run {
             accounting,
             system: &system,
+            native_expander: None,
             #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: item.fairness(),
@@ -1529,6 +1563,18 @@ fn check_safety<'a>(
                 cause: UndecidedCause::NoInstance,
                 stats: run.stats(),
             });
+        }
+        match native_prepare::prepare(request, &system, native_meter, ctx)
+            .map_err(native_preparation_refusal)?
+        {
+            NativePreparationRoute::Native => {
+                run.native_expander = Some(ModelSystem::materialize_native_expansion);
+            }
+            NativePreparationRoute::Unsupported { .. } | NativePreparationRoute::Reference => {
+                // Direct native preparation exposes the typed refusal. The
+                // EN-1 router instead selects the exact reference explorer for
+                // any model outside the admitted native profile.
+            }
         }
         run.decide(&instances, ctx)
     })();
@@ -2668,6 +2714,7 @@ impl ProtocolRun<'_> {
         let mut run = Run {
             accounting,
             system,
+            native_expander: None,
             #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: &fairness,
@@ -2779,6 +2826,31 @@ pub(super) fn expansion_stopped(
 /// stopped outcome at the entry.
 pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
     ModelCheckRefusal::StateUnobservable(ExpansionFailure::from_stop(stop))
+}
+
+fn native_preparation_refusal(error: NativePreparationError) -> ModelCheckRefusal {
+    let failure = match error {
+        NativePreparationError::Stopped(stop) => {
+            return ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop));
+        }
+        NativePreparationError::Model(failure) => {
+            return ModelCheckRefusal::StateUnobservable(failure);
+        }
+        NativePreparationError::Admission(failure) => {
+            return ModelCheckRefusal::Admission(Box::new(failure));
+        }
+        NativePreparationError::UnrepresentableLayout
+        | NativePreparationError::Compiler(
+            fsl_eval::simulation::NativeKernelCompileError::MalformedIr,
+        ) => NativeKernelProviderFailure::MalformedOutput,
+        NativePreparationError::AlreadyPrepared | NativePreparationError::Compiler(_) => {
+            NativeKernelProviderFailure::Backend
+        }
+    };
+    ModelCheckRefusal::NativeProvider(NativeExpansionProviderStop {
+        ordinal: NativeExpansionOrdinal(0),
+        failure,
+    })
 }
 
 /// The kernel stop a refusal carries, if it carries one.
@@ -3031,6 +3103,7 @@ fn check_reduced<'a>(
             let mut run = Run {
                 accounting: accounting.as_deref_mut(),
                 system: &system,
+                native_expander: None,
                 #[cfg(feature = "test-support")]
                 initial_counts: None,
                 fairness: item.fairness(),
@@ -4240,9 +4313,19 @@ impl<S, T: Clone> FrontierPacking<S, T> {
     }
 }
 
+type NativeExpansion<S> =
+    Expansion<<S as TransitionSystem>::TransitionId, <S as TransitionSystem>::State, ModelFinding>;
+
+type NativeExpander<S> = fn(
+    &S,
+    &<S as TransitionSystem>::State,
+    &mut EvalContext<'_>,
+) -> Result<NativeExpansion<S>, NativeExpansionError>;
+
 struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
+    native_expander: Option<NativeExpander<S>>,
     /// Initial admission only. Physical reconstruction remains visible on the subject.
     #[cfg(feature = "test-support")]
     initial_counts: Option<(u64, u64)>,
@@ -5428,25 +5511,36 @@ where
                 return Ok(false);
             }
             let (one, many);
-            let batch_positions: &[usize] = if self.spill_memory_ceiling_bytes.is_some() {
-                one = [Frontier::peek_at(&self.queue, 0)
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                    .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
-                &one
+            let batch_positions: &[usize] =
+                if self.native_expander.is_some() || self.spill_memory_ceiling_bytes.is_some() {
+                    one = [Frontier::peek_at(&self.queue, 0)
+                        .map_err(ModelCheckRefusal::SpillStorage)?
+                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                    &one
+                } else {
+                    many = self
+                        .queue
+                        .peek_front(self.workers.max(1))
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    &many
+                };
+            let mut expanded_batch = if self.native_expander.is_some() {
+                None
             } else {
-                many = self
-                    .queue
-                    .peek_front(self.workers.max(1))
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
-                &many
+                Some(self.expand_batch(batch_positions, ctx)?.into_iter())
             };
-            let mut expanded_batch = self.expand_batch(batch_positions, ctx)?.into_iter();
             for &expected in batch_positions {
                 #[cfg(test)]
                 cancel_at_test_merge(ctx.bounds().cancel(), merged_states);
-                let (at, state, expanded) = expanded_batch
-                    .next()
-                    .unwrap_or_else(|| panic!("every queued expansion has a result"));
+                let (at, state, expanded) = match &mut expanded_batch {
+                    Some(batch) => {
+                        let (position, state, expansion) = batch
+                            .next()
+                            .ok_or_else(|| fault("every-queued-expansion-has-a-result"))?;
+                        (position, state, Some(expansion))
+                    }
+                    None => (expected, self.state_at(expected, ctx)?, None),
+                };
                 let queued = self
                     .queue
                     .pop_front()
@@ -5530,9 +5624,22 @@ where
                 if self.nodes[at].boundary {
                     continue;
                 }
-                let (expansion, cut) = match expanded {
-                    Ok(expanded) => expanded,
-                    Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
+                let (expansion, cut) = if let Some(expand) = self.native_expander {
+                    let expansion =
+                        expand(self.system, &state, ctx).map_err(|error| match error {
+                            NativeExpansionError::Semantic(stop) => {
+                                self.expansion_stop(stop.failure, ctx)
+                            }
+                            NativeExpansionError::Provider(stop) => {
+                                ModelCheckRefusal::NativeProvider(stop).into()
+                            }
+                        })?;
+                    (expansion, Cut::default())
+                } else {
+                    match expanded.ok_or_else(|| fault("every-queued-expansion-has-a-result"))? {
+                        Ok(expanded) => expanded,
+                        Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
+                    }
                 };
                 self.record_weak_access_classification(&expansion.findings)?;
                 self.contracts(at, &expansion.findings, ctx)?;

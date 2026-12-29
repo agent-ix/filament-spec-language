@@ -32,12 +32,12 @@ pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 pub use model::native_ir::{
     NativeCandidateBatchError, NativeCandidateBindingError, NativeCandidatePhase,
-    NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome, NativeCandidatePhaseReply,
-    NativeCandidatePhaseStop, NativeCandidatePhaseVerifier, NativeCandidateRange,
-    NativeCandidateResult, NativeCandidateStep, NativeCandidateValue, NativeCandidateValueError,
-    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeCandidateWrite,
-    NativeClause, NativeClausePhase, NativeCreateField, NativeCreateVariant, NativeExpression,
-    NativeExpressionNode, NativeFieldLayout, NativeFiniteCode, NativeFiniteValue,
+    NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver, NativeCandidatePhaseOutcome,
+    NativeCandidatePhaseReply, NativeCandidatePhaseStop, NativeCandidatePhaseVerifier,
+    NativeCandidateRange, NativeCandidateResult, NativeCandidateStep, NativeCandidateValue,
+    NativeCandidateValueError, NativeCandidateVerifierBinding, NativeCandidateVerifierError,
+    NativeCandidateWrite, NativeClause, NativeClausePhase, NativeCreateField, NativeCreateVariant,
+    NativeExpression, NativeExpressionNode, NativeFieldLayout, NativeFiniteCode, NativeFiniteValue,
     NativeFrameAction, NativeFrameCandidateIdentityOrder, NativeFrameObject,
     NativeFrameValueIdentity, NativeInitialStates, NativeInvariantOutcome, NativeIrExportError,
     NativeIrNodeIdentity, NativeIrUnsupported, NativeLiteral, NativeModelIr, NativeObjectIdentity,
@@ -47,10 +47,24 @@ pub use model::native_ir::{
     NativePackedParentRow, NativePackedRowError, NativePackedVariantRow, NativePackedWordOrder,
     NativeParameter, NativeParameterIdentityOrder, NativeParentOrdinal, NativeParentRange,
     NativeParentRangeError, NativePostconditionBatch, NativePostconditionIdentity,
-    NativePostconditionVisitor, NativePreparedCandidateBatch, NativePreparedCandidateRow,
-    NativeRank, NativeReceiverIdentityOrder, NativeReferenceIdentity, NativeRowOrdinal,
-    NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
+    NativePostconditionVisitor, NativePreconditionIdentity, NativePreparedCandidateBatch,
+    NativePreparedCandidateRow, NativeRank, NativeReceiverIdentityOrder, NativeReferenceIdentity,
+    NativeRowOrdinal, NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
     NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
+};
+pub use model::{
+    NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeCandidateCursor,
+    NativeCandidateMeter, NativeExpansionCandidate, NativeExpansionCandidateDisposition,
+    NativeExpansionCursor, NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage,
+    NativeExpansionPageEvent, NativeExpansionPageState, NativeExpansionPageVisitor,
+    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionRangeError,
+    NativeExpansionRangeSession, NativeExpansionRangeStop, NativeExpansionRangeSummary,
+    NativeExpansionSession, NativeExpansionSessionPage, NativeExpansionSessionStart,
+    NativeExpansionStop, NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeKernelProviderFailure,
+    NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
+    NativeParentPreflightResult, NativeSuccessorKernel, NativeTransitionDescriptor,
+    NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 mod not_simulated;
 mod order;

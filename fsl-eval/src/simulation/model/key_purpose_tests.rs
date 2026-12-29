@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real Source/Bare key and restore component controls; no C1 entry activation.
 
+use super::native_ir::{NativeInitialStates, NativeStateLayout};
 use super::{ModelKeyError, ModelSimState, ModelSystem, PackageModelInput};
+use super::{
+    NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeCandidateCursor,
+    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
+    NativeKernelProviderFailure, NativeParentFindings, NativeSuccessorKernel,
+};
+use crate::simulation::{
+    NativeCandidateWrite, NativeModelIr, NativeParentOrdinal, NativeRowOrdinal,
+};
 use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
@@ -288,6 +298,227 @@ fn source_and_strict_bare_cancel_before_key_work_keeps_the_observed_cause() {
                 Err(ModelKeyError::Stopped(record))
                     if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ));
+        }
+    });
+}
+
+struct RangeFixtureKernel {
+    ir: std::sync::Arc<NativeModelIr>,
+}
+
+struct RangeFixtureCursor {
+    rows: Vec<NativeExpansionCandidate>,
+    position: usize,
+}
+
+impl NativeCandidateCursor for RangeFixtureCursor {
+    fn next_candidate(&mut self) -> Result<Option<NativeExpansionCandidate>, NativeExpansionError> {
+        let Some(row) = self.rows.get(self.position) else {
+            return Ok(None);
+        };
+        self.position += 1;
+        let mut candidate = NativeExpansionCandidate {
+            parent: row.parent,
+            ordinal: row.ordinal,
+            global_ordinal: row.global_ordinal,
+            model: row.model.clone(),
+            operation: row.operation,
+            receiver: row.receiver,
+            argument_ranks: row.argument_ranks.clone(),
+            predecessor: row.predecessor.clone(),
+            disposition: row.disposition,
+            post_state: row.post_state.clone(),
+            writes: row.writes.clone(),
+            invariants: row.invariants.clone(),
+            transition_key: None,
+        };
+        candidate.transition_key = None;
+        Ok(Some(candidate))
+    }
+
+    fn advance_bounded(
+        &mut self,
+        allowance: NativeCandidateAdvanceAllowance,
+    ) -> Result<NativeCandidateAdvance, NativeExpansionError> {
+        let Some(row) = self.rows.get(self.position) else {
+            return Ok(NativeCandidateAdvance::Complete);
+        };
+        let output_bytes = (std::mem::size_of::<NativeExpansionCandidate>()
+            + row.argument_ranks.capacity() * std::mem::size_of::<u128>()
+            + row.post_state.as_ref().map_or(0, Vec::capacity)
+            + row.writes.capacity() * std::mem::size_of::<NativeCandidateWrite>())
+            as u64;
+        let scratch_bytes = output_bytes.saturating_add(row.predecessor.len() as u64);
+        if output_bytes > allowance.output_bytes || scratch_bytes > allowance.scratch_bytes {
+            return Ok(NativeCandidateAdvance::Paused {
+                required_output_bytes: output_bytes,
+                required_scratch_bytes: scratch_bytes,
+            });
+        }
+        self.next_candidate().map(|candidate| match candidate {
+            Some(candidate) => NativeCandidateAdvance::Candidate {
+                candidate,
+                output_bytes,
+                scratch_bytes,
+            },
+            None => NativeCandidateAdvance::Complete,
+        })
+    }
+}
+
+impl NativeSuccessorKernel for RangeFixtureKernel {
+    fn invariant_outcomes<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &mut crate::context::EvalContext<'_>,
+    ) -> Option<Result<NativeParentFindings<'a>, NativeExpansionError>> {
+        Some(Ok(NativeParentFindings {
+            model: &self.ir,
+            outcomes: Vec::new(),
+        }))
+    }
+
+    fn invariant_outcome_bounds(&self) -> Option<(u64, u64)> {
+        Some((0, 0))
+    }
+
+    fn candidate_cursor_setup_scratch_bytes(&self, parent_bytes: u64) -> Option<u64> {
+        let cursor = u64::try_from(std::mem::size_of::<RangeFixtureCursor>()).ok()?;
+        let candidate = u64::try_from(std::mem::size_of::<NativeExpansionCandidate>()).ok()?;
+        let arc_header = u64::try_from(3 * std::mem::size_of::<usize>()).ok()?;
+        parent_bytes
+            .checked_add(cursor)?
+            .checked_add(candidate)?
+            .checked_add(arc_header)
+    }
+
+    fn supports_candidate_cursor(&self) -> bool {
+        true
+    }
+
+    fn candidate_cursor<'a>(
+        &'a self,
+        _system: &'a ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        _ctx: &'a mut crate::context::EvalContext<'_>,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        let NativeExpansionParent::Packed(bytes) = parent else {
+            return Some(Err(NativeExpansionError::Provider(
+                NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                },
+            )));
+        };
+        let rows = if bytes.first() == Some(&1) {
+            vec![NativeExpansionCandidate {
+                parent: NativeParentOrdinal(0),
+                ordinal: NativeExpansionOrdinal(0),
+                global_ordinal: NativeRowOrdinal(0),
+                model: self.ir.clone(),
+                operation: 0,
+                receiver: 0,
+                argument_ranks: Vec::new(),
+                predecessor: std::sync::Arc::from(bytes),
+                disposition: NativeExpansionCandidateDisposition::PreconditionRejected,
+                post_state: None,
+                writes: Vec::new(),
+                invariants: Vec::new(),
+                transition_key: None,
+            }]
+        } else {
+            Vec::new()
+        };
+        Some(Ok(Box::new(RangeFixtureCursor { rows, position: 0 })))
+    }
+}
+
+#[test]
+fn range_session_runs_active_empty_active_parents_with_global_continuity() {
+    fixture(|system, _| {
+        let ir = std::sync::Arc::new(NativeModelIr {
+            layout: NativeStateLayout {
+                objects: Vec::new(),
+                references: Vec::new(),
+                bit_len: 0,
+            },
+            initial: NativeInitialStates::ReferenceGenerator,
+            operations: Vec::new(),
+            invariants: Vec::new(),
+        });
+        assert!(system
+            .install_native_successors(std::sync::Arc::new(RangeFixtureKernel { ir }))
+            .is_ok());
+        with_context(|ctx| {
+            let parents = super::native_ir::NativeParentRange::new(vec![
+                super::native_ir::NativePackedParentRow {
+                    ordinal: NativeParentOrdinal(1),
+                    packed_state: vec![1],
+                },
+                super::native_ir::NativePackedParentRow {
+                    ordinal: NativeParentOrdinal(2),
+                    packed_state: vec![0],
+                },
+                super::native_ir::NativePackedParentRow {
+                    ordinal: NativeParentOrdinal(3),
+                    packed_state: vec![1],
+                },
+            ])
+            .unwrap();
+            let mut range = super::NativeExpansionRangeSession::new(&parents, NativeRowOrdinal(0));
+            let mut observed = Vec::new();
+            loop {
+                let start = range
+                    .start_next_parent(&system, ctx, 1 << 20, 1 << 20)
+                    .expect("parent preflight succeeds");
+                let super::NativeExpansionSessionStart::Ready(mut session) = start else {
+                    break;
+                };
+                let page = session.next_page(4, 1 << 20, 1 << 20);
+                observed.push((page.parent, page.events.len(), page.next_global_ordinal));
+                drop(session);
+                assert!(range.commit_complete_parent(&page));
+            }
+            assert_eq!(
+                observed,
+                vec![
+                    (NativeParentOrdinal(1), 1, NativeRowOrdinal(1)),
+                    (NativeParentOrdinal(2), 0, NativeRowOrdinal(1)),
+                    (NativeParentOrdinal(3), 1, NativeRowOrdinal(2)),
+                ]
+            );
+        });
+    });
+}
+
+#[test]
+fn decimal_transition_keys_follow_typed_rank_order_and_match_shared_encoder() {
+    fixture(|system, _| {
+        let transitions = ["2", "10"].map(|argument| {
+            filament_semantic_value::model_transition::ModelTransition::new(
+                "step".to_owned(),
+                Some("receiver".to_owned()),
+                vec![argument.to_owned()],
+                filament_canonical::Limits::new(1_000_000),
+            )
+            .expect("valid decimal transition")
+        });
+        let keys = transitions
+            .iter()
+            .map(|transition| {
+                system
+                    .shared_transition_key(transition)
+                    .expect("canonical identity encoding")
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(keys[0], keys[1]);
+        for (transition, key) in transitions.iter().zip(keys) {
+            assert_eq!(
+                key.as_ref(),
+                crate::simulation::key::canonical_bytes(transition, system.identity_limits(),)
+                    .expect("same canonical encoder")
+            );
         }
     });
 }

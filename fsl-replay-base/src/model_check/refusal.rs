@@ -12,7 +12,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::automaton::{AutomatonError, KeyRefusal};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelKeyError};
 use fsl_eval::simulation::protocol::{ProtocolFairnessError, ProtocolRefusal, UnboundCapacity};
-use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, NativeExpansionProviderStop, RequiresBound};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -236,6 +236,11 @@ pub enum ModelCheckRefusal {
     /// An invariant of the engine or the subject broke.
     #[error("model check broke invariant {0:?}")]
     Fault(InternalFault),
+    /// A compiled native provider failed operationally. This is not a model
+    /// stop or finding; the provider's candidate identity remains available
+    /// to the caller for diagnosis and the result is never settled as semantic.
+    #[error("compiled native provider failed at candidate {0:?}")]
+    NativeProvider(NativeExpansionProviderStop),
 }
 
 impl From<ProtocolFairnessError> for ModelCheckRefusal {

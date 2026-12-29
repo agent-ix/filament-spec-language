@@ -423,6 +423,67 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Logical byte length of a packed state, excluding row-arena alignment.
+    #[must_use]
+    pub fn logical_byte_len(&self) -> usize {
+        self.schema.bit_len.div_ceil(8)
+    }
+
+    /// Admit canonical native-layout bytes into this layout's owner-checked
+    /// row arena. The native view omits the arena's zero-padded final words;
+    /// those bytes are restored here before ordinary `unpack` is used.
+    pub(crate) fn admit_native_bytes(
+        &self,
+        bytes: &[u8],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<PackedModelState>, Stop> {
+        let logical_bytes = self.schema.bit_len.div_ceil(8);
+        let tail_bits = self.schema.bit_len % 8;
+        if bytes.len() != logical_bytes
+            || (tail_bits != 0 && bytes.last().is_some_and(|last| last >> tail_bits != 0))
+        {
+            return Ok(None);
+        }
+        let Some(row_bytes) =
+            packed_word_count(self.schema.bit_len).and_then(|words| words.checked_mul(8))
+        else {
+            return Ok(None);
+        };
+        bounds.poll()?;
+        let lease_bytes = ModelRowArena::one_row_storage_bytes(row_bytes);
+        let lease = match storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) {
+            Ok(lease) => lease,
+            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+            Err(_) => return Ok(None),
+        };
+        let mut row = Vec::new();
+        row.try_reserve_exact(row_bytes).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: row_bytes,
+            })
+        })?;
+        row.extend_from_slice(bytes);
+        row.resize(row_bytes, 0);
+        let id = match self.rows.intern_owned_leased(row, lease) {
+            Ok(id) => id,
+            Err(ModelRowError::Allocation) => return Ok(None),
+            Err(
+                ModelRowError::OffsetOverflow
+                | ModelRowError::ReferenceOverflow
+                | ModelRowError::WrongOwner
+                | ModelRowError::UnknownRow
+                | ModelRowError::EmptyTile
+                | ModelRowError::InsufficientLease,
+            ) => return Ok(None),
+        };
+        Ok(Some(PackedModelState {
+            _rows: self.rows.clone(),
+            id,
+            schema: SharedArc::clone(&self.schema),
+        }))
+    }
+
     /// Estimate retained schema descriptor bytes from actual vector
     /// capacities. Shared `StorageBox` payloads are counted as handles; their
     /// backing values belong to the checked model and are not double charged.

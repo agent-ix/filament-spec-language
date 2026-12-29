@@ -36,6 +36,7 @@ mod hyper;
 mod initial;
 mod liveness;
 pub mod manifest;
+mod native_prepare;
 #[cfg(feature = "engine-probe")]
 mod probe;
 mod quotient;
@@ -58,8 +59,8 @@ pub use check::check_protocol_finalizing;
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
-    ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_model_with_native_preparation_limits, check_protocol,
+    check_protocol_constrained, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
@@ -78,6 +79,9 @@ use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 pub use fsl_replay_base::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 pub use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
+pub use native_prepare::{
+    prepare_native_model, NativePreparationError, NativePreparationLimits, NativePreparationRoute,
+};
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,

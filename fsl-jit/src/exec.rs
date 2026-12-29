@@ -20,6 +20,7 @@
 //! bypasses it.
 
 use std::ffi::c_void;
+use std::sync::Mutex;
 
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
@@ -2207,6 +2208,149 @@ impl Entry {
         // keeps its code mapped for the duration of that borrow.
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
         frame.finish_entry(status)
+    }
+}
+
+/// One finalized packed-kernel module. Raw function-address casts and calls
+/// for the native model provider live here, preserving ADR-035's boundary.
+pub(crate) struct PackedModule {
+    module: Mutex<PackedCode>,
+    functions: Vec<FuncId>,
+    state_bytes: usize,
+    local_slots: Vec<usize>,
+    result_slots: Option<Vec<usize>>,
+}
+
+/// Owns executable memory separately from the published entry table. A
+/// preparation that stops midway releases the earlier code it generated.
+pub(crate) struct PackedCode(Option<JITModule>);
+
+impl PackedCode {
+    pub(crate) fn new(module: JITModule) -> Self {
+        Self(Some(module))
+    }
+}
+
+impl std::ops::Deref for PackedCode {
+    type Target = JITModule;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("the module is present until drop")
+    }
+}
+
+impl std::ops::DerefMut for PackedCode {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("the module is present until drop")
+    }
+}
+
+impl Drop for PackedCode {
+    fn drop(&mut self) {
+        if let Some(module) = self.0.take() {
+            // SAFETY: preparation has no published entries. Published entries
+            // are called through a borrow of PackedModule, which prevents drop.
+            unsafe { module.free_memory() };
+        }
+    }
+}
+
+impl PackedModule {
+    /// Keep finalized executable memory and its function IDs together.
+    pub(crate) fn new(
+        module: PackedCode,
+        functions: Vec<FuncId>,
+        state_bytes: usize,
+        local_slots: Vec<usize>,
+        result_slots: Option<Vec<usize>>,
+    ) -> Self {
+        Self {
+            module: Mutex::new(module),
+            functions,
+            state_bytes,
+            local_slots,
+            result_slots,
+        }
+    }
+
+    pub(crate) fn contains(&self, index: usize) -> bool {
+        index < self.functions.len()
+    }
+
+    fn address(&self, index: usize) -> Option<*const u8> {
+        let function = *self.functions.get(index)?;
+        let guard = self.module.lock().ok()?;
+        Some(guard.get_finalized_function(function))
+    }
+
+    /// Call a finalized packed clause entry while its code remains alive.
+    pub(crate) fn call_clause(
+        &self,
+        index: usize,
+        pre: &[u8],
+        post: &[u8],
+        locals: &[u128],
+        receiver: u64,
+        output: &mut [u128],
+    ) -> Option<()> {
+        if pre.len() < self.state_bytes
+            || post.len() < self.state_bytes
+            || locals.len() < *self.local_slots.get(index)?
+            || output.len() < *self.result_slots.as_ref()?.get(index)?
+        {
+            return None;
+        }
+        let address = self.address(index)?;
+        // SAFETY: the entry is declared with the packed-clause ABI. The
+        // finalized module is immutable and borrowed through the entire call.
+        let entry = unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const u8, *const u8, *const u128, u64, *mut u128),
+            >(address)
+        };
+        // SAFETY: the slices and result storage satisfy the ABI for the duration of the call.
+        unsafe {
+            entry(
+                pre.as_ptr(),
+                post.as_ptr(),
+                locals.as_ptr(),
+                receiver,
+                output.as_mut_ptr(),
+            )
+        };
+        Some(())
+    }
+
+    /// Call a finalized packed frame entry while its code remains alive.
+    pub(crate) fn call_frame(
+        &self,
+        index: usize,
+        pre: &[u8],
+        post: &mut [u8],
+        locals: &[u128],
+        receiver: u64,
+    ) -> Option<u64> {
+        if self.result_slots.is_some() {
+            return None;
+        }
+        if pre.len() < self.state_bytes
+            || post.len() < self.state_bytes
+            || locals.len() < *self.local_slots.get(index)?
+        {
+            return None;
+        }
+        let address = self.address(index)?;
+        // SAFETY: the entry is declared with the packed-frame ABI. The
+        // finalized module is immutable and borrowed through the entire call.
+        let entry = unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const u8, *mut u8, *const u128, u64) -> u64,
+            >(address)
+        };
+        // SAFETY: these slices satisfy the declared ABI and live for the call.
+        Some(unsafe { entry(pre.as_ptr(), post.as_mut_ptr(), locals.as_ptr(), receiver) })
     }
 }
 

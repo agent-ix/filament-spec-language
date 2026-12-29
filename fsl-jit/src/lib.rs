@@ -21,6 +21,7 @@ mod emit_plan;
 #[allow(unsafe_code)]
 mod exec;
 mod kernel;
+mod native_model;
 mod operand_pool;
 mod population_column;
 mod prepared;
@@ -29,6 +30,9 @@ mod shim;
 use ix_trace_rs::implements;
 
 pub use fsl_plan::coverage;
+pub use native_model::{
+    NativeModelCompiler, NativeModelProviderError, NativeModelVerifier, PreparedNativeModel,
+};
 pub use population_column::verify_scalar_population_sum;
 #[cfg(feature = "test-support")]
 pub use prepared::CallCheckpoint;
