@@ -2398,14 +2398,14 @@ fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
     let limits = fsl_eval::execution::CallLimits {
         session: filament_eval::SessionLimits::default(),
     };
-    for (with_home, expected_index) in [(true, Some(1)), (false, None)] {
+    for (with_parent, expected_index) in [(true, Some(1)), (false, None)] {
         let observations = navigation_observations_with_levels_and_parent(
             &package,
             &[0, 1, 2, 3],
             10,
             10,
-            with_home,
-            with_home,
+            true,
+            with_parent,
         );
         let bounds = crate::common::bounds(crate::common::ROOMY);
         let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
