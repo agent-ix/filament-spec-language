@@ -85,6 +85,12 @@ starts with values of admitted roots and grows by union until stable.
 The solver SHALL admit the complete initial domain, including all roots,
 and preserve the empty-domain disposition.
 
+The supported fragment has one fixed, live receiver, bounded integer
+fields, and parameter-free actions with scalar write frames. The solver
+SHALL admit the original checked expressions and action frames, including
+the complete receiver binding. It SHALL fall back for additional subjects
+or services whose semantics the native projection does not cover.
+
 For each cell and each applicable action with its actual receiver binding,
 the solver SHALL intersect the cell with the whole checked guard and admit
 only expressions whose evaluation is defined and within effective value
