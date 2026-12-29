@@ -11,7 +11,7 @@ use filament_eval::result_wire::{
 use filament_eval::{CallAdmissionFailure, UnsupportedEntry};
 use filament_exact::{
     Bounds, Cancel, CheckedInvariantCause, Location, NodeKey, Origin, PathSegment, Role, Stop,
-    StopRecord, Value, ValueLimits,
+    StopRecord, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::{
     call::InputRefusal,
@@ -63,6 +63,7 @@ macro_rules! unsupported_leaves {
 
 unsupported_leaves!(
     Value,
+    ValueType,
     ValueLoss,
     ExpressionLocation,
     Location,
