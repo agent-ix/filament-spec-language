@@ -140,8 +140,8 @@ pub use protocol_slot::{
     ProtocolSupply, SuppliedValue,
 };
 pub use s6a::separation::{
-    ClauseEvaluation, ClauseRead, ComparisonReport, NativeClauseReport, Separation,
-    SeparationStep, StopReport, WitnessClaim,
+    ClauseEvaluation, ClauseRead, ComparisonReport, InvocationBinding, InvocationIdentity,
+    NativeClauseReport, Separation, SeparationStep, StopReport, WitnessClaim,
 };
 pub use value_invariants::{
     ValueInvariantEvaluation, ValueInvariantEvaluationFailure, ValueInvariantOutcome,

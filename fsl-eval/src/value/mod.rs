@@ -179,7 +179,7 @@ pub use expression::{
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, CheckedPackageEvaluation,
     ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome,
     ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, NativeClauseReport,
-    ObservationIdentity, PackageClosure, PackageTask,
+    InvocationBinding, InvocationIdentity, ObservationIdentity, PackageClosure, PackageTask,
     ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
     ProtocolSupply, RuntimeValuePath, Separation, SeparationStep, StopReport, SuppliedValue,
     TemporalUseFailure, ValuePathStep, ValuePathSubject,
