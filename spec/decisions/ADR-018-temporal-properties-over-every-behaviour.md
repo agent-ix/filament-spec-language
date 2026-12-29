@@ -154,6 +154,10 @@ The strength of a proof is the basis plus a `ProofBasis` member that this
 record adds to `TerminalValue::Proved`. No new result axis, category or label
 is added.
 
+The default-mode obligations below describe the coordinated QSL-5104
+migration. Until it lands, FR-127 still governs native settlement,
+including existing counterexample replay and closure/component checks.
+
 | ID | Verdict kind | Meaning | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- | --- |
 | V-1 | Exhaustive | Every admitted behaviour of the subject was examined | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification}`. `Uncertified` if EN-1's result was not independently checked. `Certified` when the requested PC-3 or PC-4 check accepts | success |
@@ -211,11 +215,14 @@ rejected zone certificate or closed-form evidence settles
 `SolverInconclusive` and `InsufficientHorizon` (ADR-026 TD-6, EZ-8, CF-4,
 RT-6, HY-2).
 
-**Proof certificates.** Evidence writing and independent checking are off
-by default. When checking is requested, a qualified-core checker recompiles
-the package, re-admits the subject and recomputes with its own code. It
-accepts the certificate independently of the producer's search and
-establishes `Certified` only upon acceptance (LA-3).
+**Proof certificates.** QSL-5104 owns the coordinated default-mode change.
+Until it lands, keep the current FR-127 checked and replayed outcomes.
+After the migration, the default computes and returns the ordinary result
+without building, writing, retaining, or building and discarding evidence
+and without independent rechecking. Explicit evidence and check requests
+retain their acceptance and failure rules. A qualified-core checker
+recompiles the package, re-admits the subject and rebuilds the proof with
+its own code. Independent acceptance establishes `Certified` (LA-3).
 
 | ID | Rule |
 | --- | --- |
@@ -223,7 +230,7 @@ establishes `Certified` only upon acceptance (LA-3).
 | PC-2 | **Rejected certificate.** A certificate the checker rejects settles the item `inconclusive`, basis `unsettled`, `Inconclusive(CertificateRejected{rule, at})`, naming the check rule that failed and the product state it failed at. It never settles `proved`. |
 | PC-3 | **Closure certificate (safety).** For a TP-1, TP-2 or TP-3 item and the deadlock-freedom item, requested evidence includes `ClosureCertificate{states}`: the product states it explored, each as its model state's `filament.simulation.state-key/v1` key (the canonical RFC 8785 byte string of the state, used directly) and its automaton state's canonical key (the translation's canonical encoding of the automaton state, independent of the order states were materialized). The check: (a) every initial product state is in `states`; (b) from the initial product states, the checker expands each reached state through `ModelSystem`, the property automaton and the terminal rules (SM-4), and every successor product state is in `states`, so the reached set is closed under the transitions and contains every reachable product state; (c) no reached state is bad: its monitor state rejects (a TP-2 closure at a terminal state included), it is deadlocked (DL-2) and the item is the deadlock-freedom item (a deadlock changes no authored claim, DL-6), its letter is undefined (UE-1), or its expansion evaluates a contract conjunction undefined (UE-6) or refused (V-6). The checker expands only states in the certificate, so its work is bounded by the certificate's size. Specified by FR-338. |
 | PC-4 | **Component certificate (liveness).** For a TP-4 item, requested evidence includes `ComponentCertificate{closure, components}`: a PC-3 closure and a partition of its states into components listed in topological order, each with a witness: `Trivial` (one state with no edge to itself), `MissingAcceptance{set}` (no state of the component lies in that acceptance set of the generalized Büchi automaton), or `UnfairWeak{constraint}` (a weak constraint of the clause's fairness set enabled at every state of the component and taken by no edge with both ends in it). The check: (a) PC-3 (a) and (b), and PC-3 (c) without the monitor rule; (b) the components partition the reached states; (c) every edge the checker computes goes from a component to itself or to a later one; (d) every component's witness holds. By (c) every cycle lies inside one component, so no fair accepting cycle exists. Amended by ADR-019 AM-7: a fourth witness, `UnfairStrong{constraints, sub}`: every strong constraint the component fails, each taken by no edge with both ends in it, and `sub`, the component's states at which none of them is enabled, partitioned in topological order with a witness each; the check applies (b) to (d) to `sub` within the component. EN-1 builds the certificate from its second-phase SCC decomposition, listing each SCC with the first witness that holds for it. Specified by FR-339. Amended by ADR-025 MF-2: a fifth witness, `UnfairVisibility{constraints, sub}`: every listed visibility pair has an edge with both ends in the component on which the thread loads the location and no edge of the component on which it loads the location from its mo-last message, and `sub` partitions the component's states over the subgraph without those edges; the check applies (b) to (d) to `sub` over that subgraph, and an edge so removed is exempt from (c) and from every witness below it. The visibility fairness member resolves to one resolved constraint per (thread, location) pair, in ascending order of the thread's identity bytes and then the location's identity bytes, after the clause's other resolved constraints; `constraints` indexes them. |
-| PC-5 | **Where the checkers run.** The checkers are layer-6 entries in `fsl-replay` beside `replay_model_trace`, inside the qualified core (LA-3), and the requested independent check dispatches to `check_closure` and `check_components` for EN-1 or `check_smt_proof` for an SMT result (FR-127). They use `fsl-eval`'s `ModelSystem` and property-automaton translation (LA-2) and no `fsl-analyze` code. |
+| PC-5 | **Where the checkers run.** The checkers are layer-6 entries in `fsl-replay` beside `replay_model_trace`, inside the qualified core (LA-3), and the requested independent check dispatches to `check_closure` and `check_components` for EN-1 or `check_smt_proof` for an SMT result (FR-127). They reuse the approved `ModelSystem` and value/key types. The checker reconstructs the property from the original checked input with its own `fsl-replay-certificate-check/src/certificate/automaton/translate.rs` implementation. Producer translation, TL programs, guards, marks and reached state cannot supply checker authority (LA-2 and LA-5). |
 | PC-6 | **SMT proof certificate.** An SMT `BoundedComplete{depth}` or `Inductive{depth}` result may carry the solver's proof certificate: the SMT-LIB query it refuted and its proof in a named format, cvc5's Alethe first. An `Inductive` certificate carries two queries and proofs, base and step, and both must be refuted. The core checker encodes each query with FR-315 from the recompiled package and subject at that depth, requires each carried query to equal it byte for byte, and checks each proof as a step-by-step refutation using only a named set of checked Alethe rules; a proof that uses `hole`, `lia_generic` or any other unchecked rule, and is not shown wrong, cannot be verified and stays `Uncertified`, as a proof with no certificate does. Accepted: `proved`, `Certified`. Shown wrong (`QueryMismatch`, `ProofStepInvalid`, `NotRefutation`, `ShapeMismatch`): `inconclusive`, `CertificateRejected{rule, at}`. Absent: `proved`, `Uncertified`. Specified by FR-314. |
 
 **Undefined evaluation.** A claim that evaluates undefined on an admitted
@@ -270,7 +277,7 @@ whether the source default or the request's selection.
 | SM-4 | **Terminal states.** A state with no enabled successor is terminal. Every terminal state reads by this rule, whether the model intends it or it is a deadlock (§10, DL-6). Under a bounded profile, a behaviour that reaches a terminal state is a closed finite execution, read with that profile's closed-boundary rule, as replay reads a closed trace. Under infinite-trace, it is extended by a terminal stutter step that repeats the terminal state forever. The stutter step has its own transition identity, enables no operation and is outside every fairness constraint. Amended by ADR-027 PB-4: a protocol state with no enabled protocol step is terminal, and a finished protocol is terminal. Amended by ADR-026: a timed subject reads terminal states over time and extends a behaviour that ends at a quiescent state by this stutter step after positive delays (ADR-026 TS-5, TD-4). |
 | SM-5 | **Model verdict.** A formula holds for a subject exactly when SM-1 returns true on every admitted behaviour: every behaviour under a bounded profile; every fair behaviour (§4) under infinite-trace. A refutation is one admitted behaviour on which SM-1 returns false, or on which the claim evaluates undefined (UE-1). |
 | SM-6 | **Bounded and unbounded share the definition, not the representation.** ADR-014 TR-3 keeps bounded-profile and infinite-trace operators in distinct representations, and this record keeps that. An interval operator inside an infinite-trace formula is an infinite-trace operator (IV-1), and the translation tracks it by IV-3. Every form reaches the engines through one interface, a property automaton over positions (§3), built by one translation per form. A bounded formula (TP-2) gets a deterministic finite monitor. An infinite-trace safety formula (TP-1, TP-3) and the deadlock-freedom item get a deterministic bad-prefix monitor: the automaton of the formula itself, trimmed to the states from which some infinite run is accepting, then determinized by subset construction, so its one rejecting state, the empty subset, is reached exactly when the prefix read so far is a bad prefix (ADR-014 A-4). A liveness formula (TP-4) gets a generalized Büchi automaton for its negation. Past operators are tracked as automaton state (each past subformula's truth, or its open window, at the previous position), so the automaton stays finite and the product needs no unrolling. |
-| SM-7 | **Engine encodings answer to the evaluator.** An explicitly requested independent replay uses SM-1 to check the supplied counterexample (§5). A checked disagreement settles `inconclusive`, `ReplayParity`. Every translation is tested against SM-1 on the FSpec conformance lassos (§8). Code-bound candidate admission follows the original checked program and ADR-013 C-09. Default execution does not independently replay evidence. |
+| SM-7 | **Engine encodings answer to the evaluator.** An explicitly requested independent replay uses SM-1 to check the supplied counterexample (§5). A checked disagreement settles `inconclusive`, `ReplayParity`. Every translation is tested against SM-1 on the FSpec conformance lassos (§8). Code-bound candidate admission follows the original checked program and ADR-013 C-09. The QSL-5104 target default omits independent replay. Existing FR-127 replay remains in force until that migration lands. |
 | SM-8 | **Lasso evaluation with past operators.** A lasso has a prefix of `n` positions and a loop of `L` positions, so position `p >= n + L` holds the same model state as position `p - L`. State reads (atoms, the observation and its anchor) wrap: position `p >= n` reads the state of position `n + ((p - n) mod L)`. A subformula's truth wraps only after its past reach is used up. The past reach `R(ψ)` is 0 for an atom; the largest reach of the operands for a Boolean or future operator; `R(ψ) + 1` for a previous-position operator; `R(ψ) + b` for a past interval operator with upper bound `b`, taking the larger operand reach for `since[a,b]` and `triggered[a,b]`; the largest operand reach plus `L` for an unbounded `once`, `historically`, `since` or `triggered`; and the largest operand reach plus `a + L` for a past `[a,*]` operator, which looks back past offset `a` without bound. Every subformula `ψ` is periodic from `n + R(ψ)`: its truth at `p + L` equals its truth at `p` for every `p >= n + R(ψ)`. The evaluator unrolls the loop `m = ceil(R(φ) / L) + 1` times. It evaluates every subformula over the `n + m × L` unrolled positions, with past operators reading back to position 0 and atomic predicates false before it, and reads a subformula at a position past the unrolled positions at the position of the last unrolled loop copy that is congruent to it modulo `L`. Example: on §6's loop (`n = 0`, `L = 3`), `always eventually (holds(a.versionNumber = 0) and once[1,1] holds(a.versionNumber = 2))` has `R = 1` and `m = 2`. The conjunction is false at position 0, which has no position before it, and true at position 3, whose previous position holds version 2; read past position 5 by congruence, it is true at positions 3 and 6 and every third position after, so the formula is true. EN-1 needs no unrolling, because its automaton state carries the past subformulas (SM-6); SM-8 is how the evaluator, and so replay, read a lasso. |
 
 ### 3. Engines
@@ -591,10 +598,10 @@ checkers and the settlement map, and already depends on layer 5.
 | ID | Crate | Holds |
 | --- | --- | --- |
 | LA-1 | `fsl-analyze`, layer A, above the qualified core; it depends on layers 6, 5, 4, 3, F, SV and K, and nothing in layers 1 to 6 depends on it | the engines: EN-1's `model_check`, with its product, phases, canonical counterexample and certificate emission |
-| LA-2 | `fsl-eval`, layer 5, in the core | FR-120's `ModelSystem` and the model's other transition systems and memory models, the model subject, FR-101's exploration engine and sampler, the trace evaluator, the property-automaton translation that the engine and the checkers both use, and the one SMT-LIB encoding of the proof queries (FR-315: V-2's unrolling and EN-3's base and step cases) that CG's SMT backend and the PC-6 checker both use; EN-2's counterexample searches stay the backend's (DS-3) |
+| LA-2 | `fsl-eval`, layer 5, in the core | FR-120's `ModelSystem` and the model's other transition systems and memory models, the model subject, FR-101's exploration engine and sampler, the trace evaluator, and the legacy producer property-automaton translation. FR-315 specifies the proof queries (V-2's unrolling and EN-3's base and step cases). PC-5 and PC-6 govern independent reconstruction from the original checked input. EN-2's counterexample searches stay the backend's (DS-3) |
 | LA-3 | `fsl-replay`, layer 6, in the core | the verdict types (`ModelCheckOutcome`, `TerminalValue`, `ProofBasis`, `Certification`, `InconclusiveCause`, `TemporalCounterexample`, the certificate types), the `replay_model_trace` arm, the certificate checkers (PC-3, PC-4, PC-6), the `encode_smt_query` facade entry (FR-315) and the settlement map for FSL's native engine, EN-1, and for the SMT certificate check (FR-127). CG keeps the Kani C-09 map (ADR-013 C-09, ADR-011 T-13) and the SMT backend's map (DS-2); this record does not move them |
 | LA-4 | CG's reads | every type CG reads is in `fsl-replay`, `filament-semantic-value` or `filament-exact`; CG reads no `fsl-analyze` type |
-| LA-5 | Type placement | a type the compiler or `fsl-eval` produces and CG reads lives in `filament-semantic-value`: `FairnessConstraint`, `ModelTransition`, `PropertyForm` and `StepObligation` among them. Automaton and fairness code (the property-automaton translation, enabledness and the fairness checks) lives in `fsl-eval`, so core replay and the certificate checkers use the code the engine uses. Engine outcome and limit types (`ModelCheckOutcome`, `ModelCheckLimits`, `ModelCheckLimit`) live in `fsl-replay` (LA-3) |
+| LA-5 | Type placement | a type the compiler or `fsl-eval` produces and CG reads lives in `filament-semantic-value`: `FairnessConstraint`, `ModelTransition`, `PropertyForm` and `StepObligation` among them. Approved common types and model operations such as `ModelSystem` remain shared. The legacy `fsl-eval` producer translation does not define the checker path. S6a reconstructs with checker-owned translation and acceptance logic under PC-5 and ADR-029. Engine outcome and limit types (`ModelCheckOutcome`, `ModelCheckLimits`, `ModelCheckLimit`) live in `fsl-replay` (LA-3) |
 
 **Consequences for each repository.**
 
@@ -773,11 +780,13 @@ each adopted route. Those receipts are qualification evidence collected in
 explicit runs outside the default performance clock. [ADR-029](./ADR-029-lifecycle-cli-provider-plugin-cache-codegen-boundaries.md)
 governs independent S6a reconstruction from original checked inputs.
 Certificate checking, counterexample reconstruction and the EN-4 audit
-use that independent path when requested. Evidence writing and independent
-rechecking are opt-in. Default execution neither writes that evidence nor
-runs S6a. A required independent check in an explicit mode retains its
-current acceptance and failure rules. S6a remains independent of the
-adopted production evaluator.
+use that independent path. S6a rebuilds from original checked inputs with
+checker-owned semantics. Producer TL programs, translated guards, marks
+and reached state supply no checker authority. Existing FR-127 checking
+and replay remain in force until the coordinated QSL-5104 mode migration.
+The target default performs no evidence construction, writing, retention
+or build-and-discard, and runs no independent recheck. Explicit evidence
+and check modes retain current checked outcomes and failure rules.
 
 The repository-wide discrete producer inventory is owned by
 [QSL-5066](https://linear.app/agent-ix/issue/QSL-5066). It covers all
@@ -866,8 +875,9 @@ reference route and dependency boundary.
 Collect old and new costs over those same subjects, bindings and caller
 options. Count model expansions across bindings separately from property
 compilations, views, states, edges and letter work for diagnostics. Measure
-peak memory and default product wall time by phase and in total, with
-evidence writing and independent verification off. Measure requested
+peak memory and product wall time by phase and in total. Qualify the
+QSL-5104 default after the mode migration, with evidence construction,
+writing, retention and independent verification off. Measure requested
 evidence writing, replay and verification separately. Report any newly
 repeated model expansion per binding with its cause and measured cost.
 Apply the result comparison above before claiming a speedup.
@@ -955,8 +965,8 @@ same request and settings, requiring the designated typed failure and
 zero replacement producer executions. Compare outputs using the §13
 result contract. Sweep length, window, nesting, activation density,
 period, ambiguity and width. Record preparation, construction, execution
-and fixed product overhead in default mode. Clock requested evidence
-writing and independent verification separately. For the online monitor,
+and fixed product overhead in the migrated QSL-5104 default mode. Clock
+explicit evidence production and independent verification separately. For the online monitor,
 use the designated 4k–64k complete-session ladder. Require a complete-session
 doubling ratio of at most 2.3 there and rule out whole-execution staging of
 observations in the qualified online route. After the last verified caller transfers, remove duplicate comparison construction, replaced native scans, replaced
