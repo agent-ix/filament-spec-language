@@ -2310,6 +2310,20 @@ pub struct NativeCandidatePhaseStop {
     failure: crate::simulation::ExpansionFailure,
 }
 
+/// A verifier call either preserved an existing CPU semantic stop or failed
+/// to provide a usable provider result. Provider failures are not model stops.
+#[derive(Debug)]
+pub enum NativeCandidateVerifierError<E> {
+    /// The CPU-owned phase evaluation stopped with its exact existing
+    /// expansion failure and candidate attribution.
+    SemanticStop(NativeCandidatePhaseStop),
+    /// The optional provider could not return a result. The whole provider
+    /// reply, including any partial outcomes, must be discarded. The caller
+    /// must either rerun the complete same-input batch on the CPU or propagate
+    /// this value as an operational provider failure, never as a model stop.
+    Provider(E),
+}
+
 /// Immutable model, packed-layout, and operation context to which a verifier
 /// instance is bound. Per-use program ids and staged-source digests belong in
 /// the launch record and are intentionally absent from this reusable context.
@@ -2841,9 +2855,21 @@ impl NativePostconditionBatch {
 /// order and exact ordinals. They do not enumerate candidates, apply writes,
 /// charge or settle work, materialize EN-1 results, or replay counterexamples.
 /// Their phase reply is a verification result; the CPU path remains the
-/// authority for final successor results. A stop echoes its originating row
-/// ordinal and wraps the existing exact expansion failure identity unchanged.
+/// authority for final successor results. `SemanticStop` is reserved for an
+/// exact CPU-owned [`NativeCandidatePhaseStop`]. Device unavailability,
+/// device-memory limits, driver/device retirement, host allocation failure,
+/// and malformed provider replies are provider failures, never semantic stops.
+/// On any provider failure the caller discards the whole batch reply and must
+/// either run the complete same-input batch through the CPU phase evaluator or
+/// propagate the provider failure outside the semantic model result. A
+/// [`NativeCandidateBatchError`] from reply validation follows the same rule:
+/// it is a provider protocol failure, not an EN-1 stop. The caller must not
+/// trust partial outcomes or interpret Accepted/Rejected as a fallback.
 pub trait NativeCandidatePhaseVerifier: Send + Sync {
+    /// Provider-specific infrastructure error. `fsl-eval` does not define or
+    /// depend on a GPU error vocabulary.
+    type ProviderError;
+
     /// Exact model/layout/operation context used to construct this verifier.
     /// Implementations bind this once when created; they do not infer frame
     /// value meaning from the number or position of values in a row.
@@ -2855,12 +2881,14 @@ pub trait NativeCandidatePhaseVerifier: Send + Sync {
     fn verify(
         &self,
         batch: &NativePreparedCandidateBatch,
-    ) -> Result<NativeCandidatePhaseReply, NativeCandidatePhaseStop>;
+    ) -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<Self::ProviderError>>;
 }
 
-/// Synchronously consume one bounded page before the provider advances any further.
-pub type NativePostconditionVisitor<'a> =
-    dyn FnMut(&NativePostconditionBatch) -> Result<(), NativeCandidatePhaseStop> + 'a;
+/// Synchronously consume one bounded page before the provider advances any
+/// further. Visitor failures use the same semantic-stop/provider distinction
+/// as [`NativeCandidatePhaseVerifier`].
+pub type NativePostconditionVisitor<'a, E> =
+    dyn FnMut(&NativePostconditionBatch) -> Result<(), NativeCandidateVerifierError<E>> + 'a;
 
 /// One invariant outcome in checked invariant order and fixed object order.
 #[derive(Clone, Debug, Eq, PartialEq)]
