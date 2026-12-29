@@ -7427,15 +7427,36 @@ fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
 #[trace("TC-641")]
 #[test]
 fn the_undefined_path_keeps_its_steps_and_keys() {
-    use fsl_analyze::exact_probabilistic::{build_product_with_key_budget, BudgetedProductError};
-    use fsl_engine_probabilistic::exact_probabilistic::ItemBounds;
-    use fsl_foundation::stop_record::StopCause;
     let world = World::new(&prob_world::coin(COIN));
     let plain = digest_of(&world, "Dropped", ModelCheckLimits::default());
     assert_eq!(plain, (8_758_144_937_856_110_033, 11_751));
+    assert_undefined_storage(&world, "Dropped");
+}
+
+#[trace("FR-196-AC-21", "FR-203-AC-33")]
+#[test]
+fn the_undefined_path_keeps_swept_steps_under_the_same_owner() {
+    let claim = "probabilistic P using ev on M over (c: M::Cell) under Even on origin \
+        { probability >= 0.99 [ eventually[0,2] holds(c.v = 0) ] }";
+    let mut model = prob_world::undetermined(claim);
+    model.body = format!(
+        "function undefined_remainder using vc(x: Integer): Integer pure {{ 6 mod x }}\n\
+         pre CanInc using vc on M::Cell::inc {{ undefined_remainder(1 - self.v) >= 0 }}\n\
+         post Inc using vc on M::Cell::inc {{ self.v - pre(self.v) = 1 }}\n\
+         workload Even on M {{ weight Cell::inc = 1; }}\n{claim}"
+    );
+    let world = World::new_with_mode(&model, filament_semantic_value::checking::CheckMode::Kernel);
+    assert_undefined_storage(&world, "P");
+}
+
+fn assert_undefined_storage(world: &World, claim: &str) {
+    use fsl_analyze::exact_probabilistic::{build_product_with_key_budget, BudgetedProductError};
+    use fsl_engine_probabilistic::exact_probabilistic::ItemBounds;
+    use fsl_foundation::stop_record::StopCause;
+    let plain = digest_of(world, claim, ModelCheckLimits::default());
     let accepts = |bound| {
         let cancel = Cancel::new();
-        let mut request = world.request("Dropped", ModelCheckLimits::default());
+        let mut request = world.request(claim, ModelCheckLimits::default());
         request.limits.document.storage_bytes = bound;
         let bounds = ItemBounds::new(&request.limits, &cancel);
         let item = bounds.exec();
@@ -7451,14 +7472,14 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
             Ok(path @ ProbBuild::Undefined(_)) => {
                 assert_eq!(digest(&path), plain);
                 assert!(item.storage().live() > live);
-                true
+                Ok(item.storage().peak_live())
             }
             Err(BudgetedProductError::Product(ProductRefusal::Stopped(ProductStop::Record(
                 record,
             )))) => {
                 assert_eq!(record.cause, StopCause::StorageLimit);
                 assert_eq!(record.bound, Some(bound));
-                false
+                Err(*record)
             }
             Err(BudgetedProductError::Key(error)) => {
                 let fsl_eval::simulation::model::ModelKeyError::Stopped(stop) = *error else {
@@ -7466,25 +7487,17 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
                 };
                 assert_eq!(stop.cause, StopCause::StorageLimit);
                 assert_eq!(stop.bound, Some(bound));
-                false
+                Err(stop)
             }
             other => panic!("unexpected budgeted result: {other:?}"),
         };
         assert_eq!(item.storage().live(), live);
         success
     };
-    let mut high = crate::route::STORAGE_BYTES;
-    assert!(accepts(high));
-    let mut low = 0;
-    while high - low > 1 {
-        let mid = low + (high - low) / 2;
-        if accepts(mid) {
-            high = mid;
-        } else {
-            low = mid;
-        }
-    }
-    assert!(!accepts(high - 1));
+    let peak = accepts(crate::route::STORAGE_BYTES).expect("measured peak");
+    assert_eq!(accepts(peak), Ok(peak));
+    let denied = accepts(peak - 1).expect_err("one byte short");
+    assert!(denied.needed.is_some());
 }
 
 /// FR-196-AC-9: the builder returns a complete product when its live storage

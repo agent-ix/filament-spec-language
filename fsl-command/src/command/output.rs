@@ -126,6 +126,21 @@ impl NativeResult {
         fsl_foundation::canonical_json::encode_value(self.as_value())
     }
 
+    /// Publish the canonical native document to the caller's output stream.
+    /// Success includes flushing the complete document.
+    ///
+    /// # Errors
+    /// Encoding failures are invalid data. Write and flush failures retain
+    /// the destination's I/O error.
+    #[implements("FR-286-AC-26", "FR-286-AC-32")]
+    pub fn write_to(&self, output: &mut impl std::io::Write) -> std::io::Result<()> {
+        let bytes = self.to_bytes().map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+        })?;
+        output.write_all(&bytes)?;
+        output.flush()
+    }
+
     /// The in-process `check` command's native check outcome document.
     pub(super) fn check_document(document: Value) -> Self {
         Self::ordinary(document)

@@ -11,6 +11,7 @@ use filament_exact::{Integer, IntegerArithmetic};
 #[cfg(feature = "test-support")]
 thread_local! {
     static COUNTS: std::cell::Cell<StationaryCounts> = std::cell::Cell::new(StationaryCounts::default());
+    static ANSWER: std::cell::Cell<Option<Option<Q>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Work actually consumed by the stationary candidate on the calling thread.
@@ -41,6 +42,24 @@ pub struct StationaryCounts {
 
 #[cfg(feature = "test-support")]
 impl StationaryCounts {
+    /// Capture a shared handle to the funded root during a single test request.
+    /// Commands never read this handle to publish a verdict.
+    pub fn with_answer<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ANSWER.set(None);
+            }
+        }
+        assert!(
+            ANSWER.replace(Some(None)).is_none(),
+            "nested answer observer"
+        );
+        let _reset = Reset;
+        let result = run();
+        (result, ANSWER.take().flatten())
+    }
+
     /// Return and clear this thread's counts.
     pub fn take() -> Self {
         COUNTS.take()
@@ -295,7 +314,12 @@ pub(super) fn run<'a>(
     };
     drop(through_answer);
     #[cfg(feature = "test-support")]
-    StationaryCounts::observe(|counts| counts.answers += 1);
+    {
+        StationaryCounts::observe(|counts| counts.answers += 1);
+        if ANSWER.take().is_some() {
+            ANSWER.set(Some(Some(value.clone())));
+        }
+    }
     if !holds {
         return unsupported(cx.claim);
     }

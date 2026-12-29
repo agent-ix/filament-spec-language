@@ -783,7 +783,6 @@ struct Hit {
     read: UndefinedRead,
     cause: UndefinedCause,
     state_key: StateKey,
-    model: Vec<u8>,
 }
 
 /// Complete a solver-only copy with an absorbing least-value state. Each
@@ -939,16 +938,17 @@ impl Builder<'_, '_, '_, '_> {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let (monitor, accumulator) = self.plan.initial_control(self.item)?;
+                        self.reserve_key(hit.state_key.byte_len())?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
                             activation_binding: None,
-                            model: hit.model.clone(),
+                            model: hit.state_key.as_bytes().to_vec(),
                             monitor,
                             accumulator,
                             pending: None,
                             certificate_state: None,
                         };
-                        return Err(self.undefined(None, None, None, at, key, hit));
+                        return Err(self.undefined(None, None, None, at, &key, hit));
                     }
                 };
                 let (monitor, accumulator) = self.plan.start(&truths, self.item)?;
@@ -1217,13 +1217,14 @@ impl Builder<'_, '_, '_, '_> {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
-                    let state_key =
-                        state_key.unwrap_or_else(|| StateKey::from_canonical_bytes(model.clone()));
+                    let state_key = match state_key {
+                        Some(key) => key,
+                        None => self.path_state_key(&model)?,
+                    };
                     return Ok(Err(Hit {
                         read: read.clone(),
                         cause,
                         state_key,
-                        model,
                     }));
                 }
                 PredicateReading::Refused(outcome) => {
@@ -1400,12 +1401,16 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     fn retain_path_key(&self, key: &ProbKey, extra: usize) -> Result<(), Fail> {
-        if self.key_policy.is_none() {
-            return Ok(());
-        }
         let bytes = extra
             .saturating_add(std::mem::size_of::<ProbKey>())
             .saturating_add(key.model.len());
+        self.retain_path_bytes(bytes)
+    }
+
+    fn retain_path_bytes(&self, bytes: usize) -> Result<(), Fail> {
+        if self.key_policy.is_none() {
+            return Ok(());
+        }
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
         let mut held = self.path_lease.borrow_mut();
         match held.as_mut() {
@@ -1419,6 +1424,42 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
+    fn path_capacity_failure(&self) -> Fail {
+        self.item.fail(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            },
+        ))
+    }
+
+    // StateKey wraps an Arc<[u8]> in an Arc<StateKeyStorage>. Both remain
+    // live after the raw Vec used for construction has been released.
+    fn retain_state_key(&self, len: usize) -> Result<(), Fail> {
+        use std::alloc::Layout;
+        use std::sync::atomic::AtomicUsize;
+        if self.key_policy.is_none() {
+            return Ok(());
+        }
+        let bytes = Layout::array::<u8>(len).map_err(|_| self.path_capacity_failure())?;
+        for payload in [bytes, StateKey::storage_layout()] {
+            let (layout, _) = Layout::new::<[AtomicUsize; 2]>()
+                .extend(payload)
+                .map_err(|_| self.path_capacity_failure())?;
+            self.retain_path_bytes(layout.pad_to_align().size())?;
+        }
+        Ok(())
+    }
+
+    fn path_state_key(&self, model: &[u8]) -> Result<StateKey, Fail> {
+        if self.key_policy.is_none() {
+            return Ok(StateKey::from_canonical_bytes(model.to_vec()));
+        }
+        let size = u64::try_from(model.len()).map_err(|_| self.path_capacity_failure())?;
+        let _raw = self.item.kernel(self.item.storage().reserve(size))?;
+        self.retain_state_key(model.len())?;
+        Ok(StateKey::from_canonical_bytes(model.to_vec()))
+    }
+
     /// The path to the state `hit` names: the steps to node `parent`, then
     /// `step`. A resolution has no step of its own: `resolved` is the model
     /// state it chose, which the path records on the draw step before it.
@@ -1426,33 +1467,50 @@ impl Builder<'_, '_, '_, '_> {
         &self,
         parent: Option<usize>,
         step: Option<&TraceStep>,
-        resolved: Option<ProbKey>,
+        resolved: Option<&ProbKey>,
         initial: u32,
-        key: ProbKey,
+        key: &ProbKey,
         hit: Hit,
     ) -> Halt {
-        self.try_undefined(parent, step, resolved, initial, key, hit)
+        self.try_undefined(parent, step, resolved, initial, key, hit, 0)
             .unwrap_or_else(Halt::from)
     }
 
     /// [`Self::undefined`], or the stop of an exact operation on the way.
     #[implements("FR-196-AC-13")]
+    #[allow(clippy::too_many_arguments)]
     fn try_undefined(
         &self,
         parent: Option<usize>,
         step: Option<&TraceStep>,
-        resolved: Option<ProbKey>,
+        resolved: Option<&ProbKey>,
         initial: u32,
-        key: ProbKey,
+        key: &ProbKey,
         hit: Hit,
+        suffix: u64,
     ) -> Result<Halt, Fail> {
-        self.retain_path_key(
-            &key,
-            std::mem::size_of::<UndefinedPath>().saturating_add(hit.model.len()),
-        )?;
+        self.retain_path_key(key, std::mem::size_of::<UndefinedPath>())?;
+        let count = parent
+            .map_or(0, |at| self.position_of(at))
+            .checked_add(u64::from(step.is_some()))
+            .and_then(|n| n.checked_add(suffix))
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| self.path_capacity_failure())?;
+        let requested_bytes = std::alloc::Layout::array::<PathStep>(count)
+            .map_err(|_| self.path_capacity_failure())?
+            .size();
+        self.retain_path_bytes(requested_bytes)?;
         let mut steps: Vec<PathStep> = Vec::new();
+        steps.try_reserve_exact(count).map_err(|_| {
+            self.item.fail(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            ))
+        })?;
+        self.retain_path_bytes(
+            (steps.capacity() - count).saturating_mul(std::mem::size_of::<PathStep>()),
+        )?;
         if let Some(step) = step {
-            self.retain_path_key(&key, std::mem::size_of::<PathStep>())?;
+            self.retain_path_key(key, 0)?;
             if let (None, Some(before)) = (self.workload, parent) {
                 self.retain_path_key(&self.nodes[before].key, 0)?;
             }
@@ -1485,11 +1543,8 @@ impl Builder<'_, '_, '_, '_> {
             match taken {
                 Some(taken) => {
                     let resolution = chosen.take();
-                    self.retain_path_key(
-                        resolution.as_ref().unwrap_or(&self.nodes[at].key),
-                        std::mem::size_of::<PathStep>(),
-                    )?;
-                    if let Some(key) = &resolution {
+                    self.retain_path_key(resolution.unwrap_or(&self.nodes[at].key), 0)?;
+                    if let Some(key) = resolution {
                         self.retain_path_key(key, 0)?;
                     }
                     if self.workload.is_none() {
@@ -1506,23 +1561,19 @@ impl Builder<'_, '_, '_, '_> {
                         draw: taken.draw.clone(),
                         probability: taken.probability.clone(),
                         elapsed: self.item.zero()?,
-                        target: Box::new(
-                            resolution
-                                .clone()
-                                .unwrap_or_else(|| self.nodes[at].key.clone()),
-                        ),
-                        resolved: resolution.map(Box::new),
+                        target: Box::new(resolution.unwrap_or(&self.nodes[at].key).clone()),
+                        resolved: resolution.cloned().map(Box::new),
                     });
                 }
                 // The edge into `at` resolved a draw: `at` is the chosen
                 // post-state.
-                None => chosen = Some(self.nodes[at].key.clone()),
+                None => chosen = Some(&self.nodes[at].key),
             }
             cursor = Some(*before);
         }
         steps.reverse();
         if initial_key.is_none() {
-            self.retain_path_key(&key, 0)?;
+            self.retain_path_key(key, 0)?;
         }
         let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let mut probability = self.item.one()?;
@@ -1538,7 +1589,7 @@ impl Builder<'_, '_, '_, '_> {
             steps,
             probability,
             state_key: hit.state_key,
-            key: Box::new(key),
+            key: Box::new(key.clone()),
             read: hit.read,
             cause: hit.cause,
         })))
@@ -1579,13 +1630,13 @@ impl Builder<'_, '_, '_, '_> {
                     source.accumulator.clone(),
                     None,
                 )?;
-                let resolved = step.is_none().then(|| key.clone());
+                let resolved = step.is_none().then_some(&key);
                 return Err(self.undefined(
                     Some(at),
                     step,
                     resolved,
                     self.nodes[at].initial,
-                    key,
+                    &key,
                     hit,
                 ));
             }
@@ -1613,11 +1664,10 @@ impl Builder<'_, '_, '_, '_> {
                 let hit = Hit {
                     read: UndefinedRead::FractionValue,
                     cause,
-                    state_key: StateKey::from_canonical_bytes(key.model.clone()),
-                    model: key.model.clone(),
+                    state_key: self.path_state_key(&key.model)?,
                 };
-                let resolved = step.is_none().then(|| key.clone());
-                return Err(self.undefined(Some(at), step, resolved, source.initial, key, hit));
+                let resolved = step.is_none().then_some(&key);
+                return Err(self.undefined(Some(at), step, resolved, source.initial, &key, hit));
             }
             Err(error) => return Err(error.into()),
         };
@@ -1640,13 +1690,15 @@ impl Builder<'_, '_, '_, '_> {
             return ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into();
         };
         let node = &self.nodes[at];
+        if let Err(error) = self.retain_state_key(undecided.state.byte_len()) {
+            return error.into();
+        }
         let hit = Hit {
             cause: contract.cause.clone(),
             state_key: undecided.state,
-            model: node.key.model.clone(),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        self.undefined(Some(at), None, None, node.initial, node.key.clone(), hit)
+        self.undefined(Some(at), None, None, node.initial, &node.key, hit)
     }
 
     /// The number of model steps from an initial state to node `at`: its
@@ -1792,25 +1844,30 @@ impl Builder<'_, '_, '_, '_> {
         state: StateKey,
     ) -> Result<Halt, Fail> {
         let node = &self.nodes[root];
-        self.retain_path_key(&swept[last].key, 0)?;
-        let last_key = swept[last].key.clone();
+        self.retain_state_key(state.byte_len())?;
         let hit = Hit {
             cause: contract.cause.clone(),
             state_key: state,
-            model: last_key.model.clone(),
             read: UndefinedRead::Contract(Box::new(contract)),
         };
-        let Halt::Undefined(mut path) =
-            self.try_undefined(Some(root), None, None, node.initial, node.key.clone(), hit)?
+        let Halt::Undefined(mut path) = self.try_undefined(
+            Some(root),
+            None,
+            None,
+            node.initial,
+            &swept[last].key,
+            hit,
+            swept[last].depth,
+        )?
         else {
             return Ok(
                 crate::exact_probabilistic::product_fault("an-undefined-path-is-undefined").into(),
             );
         };
-        let mut trail = Vec::new();
+        let prefix = path.steps.len();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
-            self.retain_path_key(&swept[cursor].key, std::mem::size_of::<PathStep>())?;
+            self.retain_path_key(&swept[cursor].key, 0)?;
             let target = swept[cursor].key.clone();
             let choice_source = if self.workload.is_none() {
                 self.retain_path_key(&swept[parent].key, 0)?;
@@ -1818,7 +1875,7 @@ impl Builder<'_, '_, '_, '_> {
             } else {
                 None
             };
-            trail.push(PathStep {
+            path.steps.push(PathStep {
                 choice_source,
                 choice: None,
                 action: taken.action,
@@ -1830,13 +1887,11 @@ impl Builder<'_, '_, '_, '_> {
             });
             cursor = parent;
         }
-        trail.reverse();
-        for step in trail {
+        path.steps[prefix..].reverse();
+        for step in &path.steps[prefix..] {
             path.probability = self.item.mul(&path.probability, &step.probability)?;
-            path.steps.push(step);
         }
         path.position = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
-        path.key = Box::new(last_key);
         Ok(Halt::Undefined(path))
     }
 

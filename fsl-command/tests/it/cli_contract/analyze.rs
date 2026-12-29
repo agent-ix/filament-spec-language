@@ -465,6 +465,22 @@ fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     assert_eq!(actual.sources().len(), ordinary.sources().len());
 }
 
+struct TimedOutput {
+    file: std::fs::File,
+    first_write: Option<std::time::Instant>,
+}
+
+impl std::io::Write for TimedOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.first_write.get_or_insert_with(std::time::Instant::now);
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 fn profile_exact_request(
     path: &std::path::Path,
     row: &str,
@@ -510,12 +526,30 @@ fn profile_exact_request(
     .expect("admit exact probability analyze")
     .expect("execute exact probability analyze");
     let writer = std::time::Instant::now();
-    let bytes = observed
+    let mut output = TimedOutput {
+        file: tempfile::tempfile().expect("create result destination"),
+        first_write: None,
+    };
+    let encoding = std::time::Instant::now();
+    observed
         .value
-        .to_bytes()
-        .expect("write canonical native result");
-    let wall = started.elapsed();
-    let writer_elapsed = writer.elapsed();
+        .write_to(&mut output)
+        .expect("publish native result");
+    let published = std::time::Instant::now();
+    let wall = published.duration_since(started);
+    let writer_elapsed = published.duration_since(writer);
+    let serialized = output
+        .first_write
+        .expect("nonempty result")
+        .duration_since(encoding);
+    use std::io::{Read, Seek};
+    output.file.rewind().expect("rewind result");
+    let mut bytes = Vec::new();
+    output
+        .file
+        .read_to_end(&mut bytes)
+        .expect("read back result");
+    assert_eq!(bytes, observed.value.to_bytes().expect("canonical result"));
     let phases = phases.into_inner();
     let answers = phases
         .iter()
@@ -527,8 +561,8 @@ fn profile_exact_request(
     let production = product_construction_counts();
     let checking = fsl_replay::ExactRowCounts::take();
     eprintln!(
-        "QSL-5088 row={row} item_answers_ns={answers:?} through_answer_ns={} writer_ns={} output_bytes={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
-        answers.iter().sum::<u128>(), writer_elapsed.as_nanos(), bytes.len(), wall.as_nanos()
+        "QSL-5088 row={row} item_answers_ns={answers:?} through_answer_ns={} serialization_ns={} writer_ns={} output_bytes={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
+        answers.iter().sum::<u128>(), serialized.as_nanos(), writer_elapsed.as_nanos(), bytes.len(), wall.as_nanos()
     );
     assert_eq!(
         routes,
@@ -777,7 +811,23 @@ fn exact_probability_stationary_uses_one_source_layer() {
         item["backend"] = json!("en-5");
         item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
         let path = case.json("stationary.json", &request);
-        let (outcome, counts, source) = run_stationary_case(&path);
+        let ((outcome, counts, source), value) =
+            fsl_analyze::analyze::StationaryCounts::with_answer(|| run_stationary_case(&path));
+        let value = value.expect("a funded stationary root from the actual source");
+        let bounds = fsl_analyze::exact_probabilistic::ItemBounds::new(
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        let item = bounds.exec();
+        for (component, base) in [
+            (value.numerator(), 9_999_999),
+            (value.denominator(), 10_000_000),
+        ] {
+            let text = component
+                .to_decimal_text(item.bounds(), item.storage())
+                .expect("funded decimal component");
+            assert_eq!(text.as_str(), decimal_power(base, horizon));
+        }
         assert_eq!(
             (counts.attempted, counts.ordered, counts.answers),
             (1, 0, 1),
