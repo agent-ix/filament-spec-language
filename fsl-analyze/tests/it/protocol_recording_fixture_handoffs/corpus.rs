@@ -172,7 +172,7 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 }
 
 #[test]
-#[trace("FR-217-AC-12", "FR-895-AC-52")]
+#[trace("FR-059-AC-9")]
 fn pinned_prot_019_package_vectors_are_strictly_admitted() {
     const VECTOR_IDS: [&str; 2] = [
         "V1-PROT-019-positive-package",
@@ -238,7 +238,11 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
             "{id} retains empty clause population domains"
         );
 
-        let expected_item = &vector["expected"]["value"]["items"][0];
+        let expected_items = vector["expected"]["value"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{id} authors result items"));
+        assert_eq!(expected_items.len(), 1, "{id} authors one result item");
+        let expected_item = &expected_items[0];
         let expected_window = expected_item["obligations"]
             .as_array()
             .expect("the pinned vector authors obligations")
@@ -260,6 +264,30 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
         let document = run.document();
         assert_eq!(document["items"].as_array().map(Vec::len), Some(1), "{id}");
         let actual_item = &document["items"][0];
+        let relevant_obligations = actual_item["obligations"]
+            .as_array()
+            .expect("the native result records obligations")
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.pointer("/obligation/kind").and_then(Value::as_str),
+                    Some("channel-premise" | "window" | "compensation")
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let projected_item = json!({
+            "request_index": actual_item["request_index"],
+            "claim_name": actual_item["claim_name"],
+            "recording": actual_item["recording"],
+            "instance_recovery": actual_item["instance_recovery"],
+            "obligations": relevant_obligations,
+        });
+        assert_authored_json(
+            &projected_item,
+            expected_item,
+            &format!("{id}.expected.value.items[0]"),
+        );
         assert_eq!(actual_item["recording"], expected_item["recording"], "{id}");
         assert_eq!(
             actual_item["instance_recovery"], expected_item["instance_recovery"],
@@ -283,6 +311,39 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
             obligation["witness"], expected_window["witness"],
             "{id}: {document}"
         );
+    }
+}
+
+fn assert_authored_json(actual: &Value, expected: &Value, path: &str) {
+    match expected {
+        Value::Object(expected_fields) => {
+            let actual_fields = actual
+                .as_object()
+                .unwrap_or_else(|| panic!("{path} is an object in the native result"));
+            for (key, expected_value) in expected_fields {
+                assert_authored_json(
+                    actual_fields
+                        .get(key)
+                        .unwrap_or_else(|| panic!("{path}.{key} is present in the native result")),
+                    expected_value,
+                    &format!("{path}.{key}"),
+                );
+            }
+        }
+        Value::Array(expected_values) => {
+            let actual_values = actual
+                .as_array()
+                .unwrap_or_else(|| panic!("{path} is an array in the native result"));
+            assert_eq!(actual_values.len(), expected_values.len(), "{path} length");
+            for (index, expected_value) in expected_values.iter().enumerate() {
+                assert_authored_json(
+                    &actual_values[index],
+                    expected_value,
+                    &format!("{path}[{index}]"),
+                );
+            }
+        }
+        _ => assert_eq!(actual, expected, "{path}"),
     }
 }
 
