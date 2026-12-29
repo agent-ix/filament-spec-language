@@ -77,6 +77,13 @@ impl<'package> AdmittedEvaluationView<'package> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_reader_signature(&self) -> Option<String> {
+        self.reader
+            .as_ref()
+            .map(|reader| reader.slots.test_signature())
+    }
+
     /// Admit one current snapshot for a model selected by this package.
     ///
     /// # Errors

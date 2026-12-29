@@ -24,6 +24,14 @@ pub(in crate::reader_protocol_projection) struct OriginRows<'a> {
     rows: Vec<OriginGroup<'a>>,
 }
 
+/// How protocol-row locations are reconstructed. Production uses the cached
+/// path stack; tests can compare it with the original per-row walk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LocationPathStrategy {
+    Cached,
+    Legacy,
+}
+
 struct OriginGroup<'a> {
     name: &'a str,
     applications: NodeMap<ApplicationRows<'a>>,
@@ -35,6 +43,7 @@ struct OriginGroup<'a> {
 /// later nonadjacent repeat can reuse the same validated parent chain.
 struct LocationPathCache<'a> {
     name: &'a str,
+    strategy: LocationPathStrategy,
     ordinals: Vec<usize>,
     locations: Vec<Location>,
     links: ParentOrdinalIndex,
@@ -57,8 +66,13 @@ const PATH_INDEX_MAX_BUCKETS: usize = PATH_INDEX_MAX_ENTRIES * 2;
 
 impl<'a> LocationPathCache<'a> {
     fn new(name: &'a str) -> Self {
+        Self::with_strategy(name, LocationPathStrategy::Cached)
+    }
+
+    fn with_strategy(name: &'a str, strategy: LocationPathStrategy) -> Self {
         Self {
             name,
+            strategy,
             ordinals: Vec::new(),
             locations: Vec::new(),
             links: ParentOrdinalIndex {
@@ -479,10 +493,26 @@ mod tests {
             Ok(read) => {
                 let (bounds, storage) =
                     read_limits.execution_resources(&filament_exact::Cancel::new());
-                return match read.evaluation_view(&bounds, &storage) {
+                let cached = read.evaluation_view_with_path_strategy(
+                    &bounds,
+                    &storage,
+                    LocationPathStrategy::Cached,
+                );
+                let legacy = read.evaluation_view_with_path_strategy(
+                    &bounds,
+                    &storage,
+                    LocationPathStrategy::Legacy,
+                );
+                let cached = match cached {
                     Ok(_) => panic!("the mutated package must refuse"),
                     Err(error) => format!("{error:?}"),
                 };
+                let legacy = match legacy {
+                    Ok(_) => panic!("the mutated package must refuse under legacy paths"),
+                    Err(error) => format!("{error:?}"),
+                };
+                assert_eq!(cached, legacy, "legacy and cached refusal must agree");
+                return cached;
             }
             Err(error) => return format!("{error:?}"),
         }
@@ -569,51 +599,76 @@ mod tests {
     #[trace("FR-383-AC-32")]
     #[trace("FR-383-AC-35")]
     #[test]
-    fn full_protocol_package_read_and_view_scale_at_one_two_and_four_thousand_rows() {
+    fn full_reader_legacy_and_cached_locations_match_at_one_two_and_four_thousand_rows() {
         use std::time::Instant;
 
         for count in [1_000, 2_000, 4_000] {
             let (package, emission) = package_with_protocol_captures(count);
-            let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
-            let cancel = filament_exact::Cancel::new();
-            let (view_bounds, view_storage) =
-                read_limits.execution_resources(&filament_exact::Cancel::new());
             let domain_packages = model_input();
-            let identity = fsl_semantics::library::LibraryName::new("scale")
-                .expect("the library name is valid");
-            let mut measurements = None;
-            let measured = allocation_counter::measure(|| {
-                let total_started = Instant::now();
-                let decode_started = Instant::now();
-                let read = crate::source_read::read_evaluation_emission(
-                    &package,
-                    &emission,
-                    identity,
-                    &domain_packages,
-                    read_limits,
-                    std::collections::BTreeMap::new(),
-                    crate::source_read::SourceWitnessSupplier::new(&emission),
-                    &cancel,
+            let measure = |path_strategy| {
+                let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
+                let cancel = filament_exact::Cancel::new();
+                let (view_bounds, view_storage) =
+                    read_limits.execution_resources(&filament_exact::Cancel::new());
+                let identity = fsl_semantics::library::LibraryName::new("scale")
+                    .expect("the library name is valid");
+                let mut measurements = None;
+                let measured = allocation_counter::measure(|| {
+                    let total_started = Instant::now();
+                    let decode_started = Instant::now();
+                    let read = crate::source_read::read_evaluation_emission(
+                        &package,
+                        &emission,
+                        identity,
+                        &domain_packages,
+                        read_limits,
+                        std::collections::BTreeMap::new(),
+                        crate::source_read::SourceWitnessSupplier::new(&emission),
+                        &cancel,
+                    )
+                    .unwrap_or_else(|_| panic!("full checked package read succeeds"));
+                    let decode = decode_started.elapsed();
+                    let rows = read
+                        .admitted()
+                        .checked_term_data()
+                        .map_or(0, |data| data.protocol_locations.len());
+                    assert!(rows >= count, "the generator emits a row for every capture");
+                    let view = read
+                        .evaluation_view_with_path_strategy(
+                            &view_bounds,
+                            &view_storage,
+                            path_strategy,
+                        )
+                        .unwrap_or_else(|_| panic!("reader view projects every capture"));
+                    let signature = view
+                        .test_reader_signature()
+                        .expect("reader-backed view retains its projected slots");
+                    std::hint::black_box(&signature);
+                    measurements = Some((rows, decode, total_started.elapsed(), signature));
+                });
+                let (rows, decode, total, signature) =
+                    measurements.expect("full read metrics are captured");
+                (
+                    rows,
+                    measured.bytes_max,
+                    decode.as_micros(),
+                    total.as_micros(),
+                    signature,
                 )
-                .unwrap_or_else(|_| panic!("full checked package read succeeds"));
-                let decode = decode_started.elapsed();
-                let rows = read
-                    .admitted()
-                    .checked_term_data()
-                    .map_or(0, |data| data.protocol_locations.len());
-                assert!(rows >= count, "the generator emits a row for every capture");
-                let view = read
-                    .evaluation_view(&view_bounds, &view_storage)
-                    .unwrap_or_else(|_| panic!("reader view projects every capture"));
-                std::hint::black_box(view);
-                measurements = Some((rows, decode, total_started.elapsed()));
-            });
-            let (rows, decode, total) = measurements.expect("full read metrics are captured");
+            };
+            let cached = measure(LocationPathStrategy::Cached);
+            let legacy = measure(LocationPathStrategy::Legacy);
+            assert_eq!(cached.0, legacy.0, "both strategies see the same rows");
+            assert_eq!(cached.4, legacy.4, "both strategies produce equal views");
             eprintln!(
-                "protocol_package_read rows={rows} peak_bytes={} decode_us={} total_us={}",
-                measured.bytes_max,
-                decode.as_micros(),
-                total.as_micros(),
+                "protocol_package_read rows={} cached_peak_bytes={} cached_decode_us={} cached_total_us={} legacy_peak_bytes={} legacy_decode_us={} legacy_total_us={}",
+                cached.0,
+                cached.1,
+                cached.2,
+                cached.3,
+                legacy.1,
+                legacy.2,
+                legacy.3,
             );
         }
     }
@@ -803,6 +858,27 @@ impl Admission<'_> {
         if name.as_ref() != cache.name {
             return Err(fault("protocol-location-cache-matches-exact-origin").into());
         }
+        if cache.strategy == LocationPathStrategy::Legacy {
+            let owner = Origin::TypeDeclaration {
+                name: self.text(name)?,
+            };
+            let mut location = Location::root(owner);
+            for ordinal in &original.path {
+                self.work(1)?;
+                let ordinal = match ordinal {
+                    filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
+                        usize::try_from(*value).ok()
+                    }
+                    filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
+                        self.work(text.len())?;
+                        text.parse().ok()
+                    }
+                }
+                .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
+                location = self.child_location(&location, ordinal)?;
+            }
+            return self.copy_location(&location);
+        }
         if cache.locations.is_empty() {
             let owner = Origin::TypeDeclaration {
                 name: self.text(name)?,
@@ -926,14 +1002,17 @@ impl Admission<'_> {
 
 impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new(admitted: &'a CheckedPackageV2) -> Self {
-        Self::new_using(admitted, None)
+    pub(in crate::reader_protocol_projection) fn new_with_strategy(
+        admitted: &'a CheckedPackageV2,
+        strategy: LocationPathStrategy,
+    ) -> Self {
+        Self::new_using_strategy(admitted, None, strategy)
             .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
     }
-    #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new_using(
+    pub(in crate::reader_protocol_projection) fn new_using_strategy(
         admitted: &'a CheckedPackageV2,
         caller: Option<&dyn ReaderProvision>,
+        strategy: LocationPathStrategy,
     ) -> Result<Self, BuildError> {
         let admission = Admission(caller);
         let mut rows: Vec<OriginGroup<'a>> = Vec::new();
@@ -973,7 +1052,7 @@ impl<'a> OriginRows<'a> {
                     OriginGroup {
                         name: name.as_ref(),
                         applications: NodeMap::new(caller.map(MapFunding::Diagnostic)),
-                        locations: LocationPathCache::new(name.as_ref()),
+                        locations: LocationPathCache::with_strategy(name.as_ref(), strategy),
                     },
                 )?;
                 let last = rows.len() - 1;

@@ -607,8 +607,37 @@ impl AdmittedPackageRead<'_> {
         crate::evaluation_view::AdmittedEvaluationView<'_>,
         crate::evaluation_view::ViewFailure,
     > {
+        self.evaluation_view_using_path_strategy(
+            bounds,
+            storage,
+            crate::reader_protocol_projection::LocationPathStrategy::Cached,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn evaluation_view_with_path_strategy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        path_strategy: crate::reader_protocol_projection::LocationPathStrategy,
+    ) -> Result<
+        crate::evaluation_view::AdmittedEvaluationView<'_>,
+        crate::evaluation_view::ViewFailure,
+    > {
+        self.evaluation_view_using_path_strategy(bounds, storage, path_strategy)
+    }
+
+    fn evaluation_view_using_path_strategy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        path_strategy: crate::reader_protocol_projection::LocationPathStrategy,
+    ) -> Result<
+        crate::evaluation_view::AdmittedEvaluationView<'_>,
+        crate::evaluation_view::ViewFailure,
+    > {
         use crate::evaluation_view::ViewFailure;
-        use crate::reader_protocol_projection::{project_package, PackageRefusal};
+        use crate::reader_protocol_projection::PackageRefusal;
         let source_nodes: Vec<_> = self
             .source
             .checker_record()
@@ -693,7 +722,7 @@ impl AdmittedPackageRead<'_> {
         let requests = self
             .slot_requests(bounds, storage)
             .map_err(ViewFailure::Stopped)?;
-        let slots = project_package(
+        let slots = crate::reader_protocol_projection::project_package_with_path_strategy(
             &self.read.admitted,
             &self.emission,
             self.emission.package().name(),
@@ -702,6 +731,7 @@ impl AdmittedPackageRead<'_> {
             &dependencies,
             bounds,
             storage,
+            path_strategy,
         )
         .map_err(|refusal| match refusal {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),

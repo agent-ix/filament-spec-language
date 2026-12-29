@@ -26,6 +26,7 @@ use preparation::list_room::list_room;
 use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
+pub(crate) use preparation::protocol_rows::LocationPathStrategy;
 pub(crate) mod native_index;
 pub(crate) use native_index::{room as native_input_room, LookupPreparation};
 mod callable;
@@ -1065,6 +1066,31 @@ impl ReaderProtocolSlots {
             .find(|((_, name), _)| name == origin)
             .map(|(_, slot)| slot)
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_signature(&self) -> String {
+        self.slots
+            .iter()
+            .map(|((root, origin), slot)| {
+                let detail = match slot {
+                    ReaderSlot::Projected(projection) => format!(
+                        "projected:{}:{}:{:?}",
+                        projection.nodes.len(),
+                        projection.frame_slots,
+                        projection
+                            .nodes
+                            .iter()
+                            .map(|node| node.location.as_ref().map(Location::chain_address))
+                            .collect::<Vec<_>>(),
+                    ),
+                    ReaderSlot::Unsupported(view) => format!("unsupported:{view:?}"),
+                    ReaderSlot::Fault(fault) => format!("fault:{fault:?}"),
+                };
+                format!("{root:?}:{origin}:{detail}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 /// FR-390's typed unsupported view: the catalog pair
@@ -1382,6 +1408,30 @@ pub(crate) fn project_package(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
+    project_package_with_path_strategy(
+        admitted,
+        emission,
+        package,
+        requests,
+        identities,
+        dependencies,
+        bounds,
+        storage,
+        LocationPathStrategy::Cached,
+    )
+}
+
+pub(crate) fn project_package_with_path_strategy(
+    admitted: &CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    package: &str,
+    requests: Vec<SlotRequest>,
+    identities: filament_contract_model::SelectedExactIdentities,
+    dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    path_strategy: LocationPathStrategy,
+) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
     let mut index = source_index(admitted, emission, identities, bounds, storage)?;
     for &(admitted, emission) in dependencies {
@@ -1413,7 +1463,7 @@ pub(crate) fn project_package(
         let dependency = source_index(admitted, emission, identities, bounds, storage)?;
         index.dependencies.push(dependency);
     }
-    project_index(&index, admitted, package, requests)
+    project_index(&index, admitted, package, requests, path_strategy)
 }
 
 fn source_index<'wire>(
@@ -1477,8 +1527,9 @@ fn project_index(
     admitted: &CheckedPackageV2,
     package: &str,
     requests: Vec<SlotRequest>,
+    path_strategy: LocationPathStrategy,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    let mut rows = OriginRows::new(admitted);
+    let mut rows = OriginRows::new_with_strategy(admitted, path_strategy);
     let mut slots = BTreeMap::new();
     let mut refusal: Option<UnsupportedView> = None;
     for request in requests {
