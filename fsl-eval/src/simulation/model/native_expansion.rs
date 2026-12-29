@@ -2860,8 +2860,8 @@ mod range_tests {
         };
         let transitions = ["2", "10"].map(|argument| {
             ModelTransition::new(
-                "step".to_owned(),
-                Some("receiver".to_owned()),
+                "\"step\"".to_owned(),
+                Some("\"receiver\"".to_owned()),
                 vec![argument.to_owned()],
                 frames::text_limits(),
             )
