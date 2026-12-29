@@ -3170,7 +3170,12 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
     assert_eq!(refusal.record.catalog.code(), "invalid_runtime_input");
     assert_eq!(refusal.record.catalog.cause(), "invalid-value");
     assert_eq!(
-        refusal.record.fields.clone(),
+        refusal
+            .record
+            .fields
+            .iter()
+            .map(|(name, value)| (name, value.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>(),
         std::collections::BTreeMap::from([
             ("contradicted_dimension", "Watermark".to_owned()),
             ("clock", "model-steps".to_owned()),
