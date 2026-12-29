@@ -2056,6 +2056,7 @@ mod tests {
         owner: NativeKernelPreparationCapability,
         visits: u64,
         retained_bytes: u64,
+        cancelled: bool,
     }
 
     impl NativeKernelPreparationMeter for OwnerMeter {
@@ -2075,6 +2076,14 @@ mod tests {
         fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
             Some(self.owner.clone())
         }
+
+        fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            if self.cancelled {
+                Err(NativeKernelPreparationStopped)
+            } else {
+                Ok(())
+            }
+        }
     }
 
     struct DenyingPreparationMeter;
@@ -2082,6 +2091,18 @@ mod tests {
     impl NativeKernelPreparationMeter for DenyingPreparationMeter {
         fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
             Err(NativeKernelPreparationStopped)
+        }
+
+        fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            Err(NativeKernelPreparationStopped)
+        }
+    }
+
+    struct ByteDenyingPreparationMeter;
+
+    impl NativeKernelPreparationMeter for ByteDenyingPreparationMeter {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
         }
 
         fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
@@ -2287,6 +2308,7 @@ mod tests {
             owner: owner.clone(),
             visits: 0,
             retained_bytes: 0,
+            cancelled: false,
         };
         let first = reuse_prepared
             .candidate_phase_verifier(0, &mut original_owner)
@@ -2299,6 +2321,7 @@ mod tests {
             owner: owner.clone(),
             visits: 0,
             retained_bytes: 0,
+            cancelled: false,
         };
         let reused = reuse_prepared
             .candidate_phase_verifier(0, &mut same_owner)
@@ -2306,6 +2329,19 @@ mod tests {
         drop(reused);
         assert_eq!(same_owner.visits, 0);
         assert_eq!(same_owner.retained_bytes, 0);
+
+        let mut cancelled_same_owner = OwnerMeter {
+            owner: owner.clone(),
+            visits: 0,
+            retained_bytes: 0,
+            cancelled: true,
+        };
+        assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut cancelled_same_owner),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert_eq!(cancelled_same_owner.visits, 0);
+        assert_eq!(cancelled_same_owner.retained_bytes, 0);
 
         let mut distinct_owner = PreparationUsage::default();
         let revalidated = reuse_prepared
@@ -2320,6 +2356,10 @@ mod tests {
             Err(NativeModelProviderError::PreparationStopped)
         ));
         assert!(matches!(
+            reuse_prepared.candidate_phase_verifier(0, &mut ByteDenyingPreparationMeter),
+            Err(NativeModelProviderError::PreparationStopped)
+        ));
+        assert!(matches!(
             &*reuse_prepared
                 .verifier_binding
                 .lock()
@@ -2330,6 +2370,7 @@ mod tests {
             owner,
             visits: 0,
             retained_bytes: 0,
+            cancelled: false,
         };
         let still_cached = reuse_prepared
             .candidate_phase_verifier(0, &mut owner_after_denial)

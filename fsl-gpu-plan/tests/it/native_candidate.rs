@@ -464,27 +464,35 @@ fn invalid_packed_padding_is_an_operational_provider_error() {
 #[ignore = "requires a qualified CUDA device"]
 #[trace("FR-1070-AC-16")]
 fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
-    let cross_block_ranks = |block_two_lane_zero: u32, block_two_lane_one: u32| {
+    let cross_block_ranks = |radix: u32,
+                             first_block_lane_zero: u32,
+                             first_block_lane_one: u32,
+                             block_two_lane_zero: u32,
+                             block_two_lane_one: u32| {
         (0..=U32_BLOCK_THREADS + 1)
             .map(|rank| {
                 u128::from(if rank == U32_BLOCK_THREADS {
                     block_two_lane_zero
                 } else if rank == U32_BLOCK_THREADS + 1 {
                     block_two_lane_one
+                } else if rank == 0 {
+                    first_block_lane_zero
+                } else if rank == 1 {
+                    first_block_lane_one
                 } else {
-                    rank % 8
+                    rank % radix
                 })
             })
             .collect::<Vec<_>>()
     };
     let cases = [
-        ("7 > amount", 5, 8, cross_block_ranks(2, 1)),
-        ("amount > 1", -3, 4, cross_block_ranks(4, 5)),
-        ("amount != 1", -3, 4, cross_block_ranks(4, 5)),
+        ("7 > amount", 5, 8, cross_block_ranks(4, 1, 3, 2, 1)),
+        ("amount > 1", -3, 4, cross_block_ranks(8, 5, 4, 4, 5)),
+        ("amount != 1", -3, 4, cross_block_ranks(8, 5, 4, 4, 5)),
         ("amount < 1", -3, 4, (0_u32..8).map(u128::from).collect()),
         ("amount = 2", -3, 4, (0_u32..8).map(u128::from).collect()),
         ("amount <= 1", -3, 4, (0_u32..8).map(u128::from).collect()),
-        ("amount >= 1", -3, 4, cross_block_ranks(3, 4)),
+        ("amount >= 1", -3, 4, cross_block_ranks(8, 4, 3, 3, 4)),
     ];
     for (expression, lower, upper, ranks) in cases {
         let bounds = route::bounds(AMPLE);
@@ -555,6 +563,8 @@ fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
             || expression == "amount != 1"
             || expression == "amount >= 1"
         {
+            assert_eq!(actual[0], true, "first block lane zero control");
+            assert_eq!(actual[1], false, "first block lane one control");
             let block_two = U32_BLOCK_THREADS as usize;
             assert_eq!(
                 actual[block_two], false,

@@ -141,7 +141,11 @@ impl PreparedNativeModel {
             }
         };
         let binding = if let Some((binding, same_owner)) = cached {
-            if !same_owner {
+            if same_owner {
+                meter
+                    .check_reuse()
+                    .map_err(|_| NativeModelProviderError::PreparationStopped)?;
+            } else {
                 // A different caller must fit the full current work/byte
                 // limits even though the immutable projection is already
                 // cached. Admission walks metadata only and allocates nothing.

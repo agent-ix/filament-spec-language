@@ -1848,6 +1848,14 @@ pub trait NativeKernelPreparationMeter {
     /// Charge exact generated executable and immutable-table bytes before retaining them.
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
 
+    /// Check cancellation for a cached projection owned by this caller without
+    /// charging its already-admitted projection work or bytes again.
+    /// Meters that cannot separate cancellation from work accounting should
+    /// keep the default, which charges one visit.
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.visit()
+    }
+
     /// Capability for an original preparation owner whose already-charged
     /// immutable verifier projection may be reused without charging twice.
     /// Meters for unrelated or fresh budgets should return `None`.

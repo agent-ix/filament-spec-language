@@ -184,6 +184,10 @@ impl NativeKernelPreparationMeter for RecordingPreparationMeter {
     fn reuse_capability(&self) -> Option<NativeKernelPreparationCapability> {
         self.reuse_capability.clone()
     }
+
+    fn check_reuse(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
 }
 
 struct BudgetPreparationMeter {
