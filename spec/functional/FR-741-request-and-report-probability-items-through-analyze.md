@@ -37,6 +37,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-740
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-412
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-413
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-641
@@ -86,29 +88,52 @@ contract, this requirement is.
   obligation identity (FR-186).
 - For the model subject, the adapter SHALL retain finite local `expansion.max_candidates` and its published default, plus actual search, storage and cancellation controls. No evaluator-call ceiling is part of this request contract.
 
-### EN-5 exact_probability_route/v1
+### EN-5 exact_probability_route/v1 and exact_probability_evidence/v1
 
-The native-analyze/1 per-item `options.exact_probability_route` string
-selects a linked EN-5 execution route. Omission selects `product/v1`, the
-existing explicit product. An explicit route requires `backend: "en-5"` and
-`probabilistic.evidence: "exact"`. Source and checked-package items SHALL
-share this admission. Unknown versions, an absent backend with this option or
-statistical evidence with this EN-5 option SHALL settle that item
-`invalid-request` with `invalid_runtime_input/invalid-value` naming
-`options.exact_probability_route`. FR-967's unknown backend and unpublished
-option checks retain precedence. The option leaves the item's aggregate
-`required` flag, claim identity and proof obligations unchanged.
+The native-analyze/1 per-item string `options.exact_probability_route`
+selects execution. The independent string `options.exact_probability_evidence`
+selects the certificate form. Either explicit selector requires
+`backend: "en-5"` and `probabilistic.evidence: "exact"`. The latter
+continues to select the evidence class. With neither selector present,
+legacy admission is unchanged. Source and checked-package items SHALL
+share the following rules.
 
-The other admitted value, `stationary-survival/v1`, requires a single initial
-binding, a fixed workload, and a bounded event-position false-extension
-`always[0,n]` state predicate. The producer SHALL check that both equally
-weighted action distributions return to the identical healthy source state
-or the identical absorbing fault state. It SHALL retain the first undefined
-evaluation. A resource limit, cancellation or deadline stops the selected
-route without publishing a numeric result. An unsupported shape settles
-`unsupported` at the selected form without a numeric entry or proof. Optional
-independent verification and evidence writing follow FR-201's selectors;
-only an accepted opted-in check may mark written evidence certified.
+After FR-967's unknown backend and unpublished option checks, validate
+each present selector in route then evidence order. A missing prerequisite,
+non-string (including null), unknown spelling or unknown version SHALL
+settle only that item `invalid-request` with `invalid_runtime_input/invalid-value`
+and `detail.member` naming the first offending full option path. Only the
+literal strings in the table are valid. Omission denotes an absent member.
+
+| Execution selector | Evidence omitted | `expanded` | `stationary-survival/v1` |
+| --- | --- | --- | --- |
+| Omitted | Product, expanded | Product, expanded | Unsupported |
+| `product/v1` | Product, expanded | Product, expanded | Unsupported |
+| `stationary-survival/v1` | Stationary, expanded | Stationary, expanded | Stationary, compact |
+
+An incompatible pair SHALL settle `unsupported` at the selected form before
+construction. Only the last cell permits FSpec FR-412's
+`filament.probability-objective/stationary-survival/v1` objective profile.
+Omitted or explicit `expanded` always requires the legacy expanded
+certificate, even for stationary execution. Neither selector authorizes
+changing the other. If the required route cannot supply the selected form,
+settle `unsupported` without an alternative proof, numeric entry or product
+retry. Earlier stops and undefined evaluations retain their dispositions.
+The selectors leave the aggregate `required` flag, claim identity and
+independent verification obligation unchanged.
+
+The `stationary-survival/v1` execution route requires a single initial
+binding, a fixed workload and a bounded event-position false-extension
+`always[0,n]` state predicate. At n=0 the producer SHALL read only the
+initial predicate. At n=1 it SHALL check the equally weighted action
+distributions for identical draws and masses leading to the identical
+healthy state or the same failed endpoint. At n≥2 it SHALL additionally
+establish closure of the failed state. For the admitted two-action source,
+the producer retains the first undefined evaluation. Resource-limit,
+cancellation and deadline stops retain their typed dispositions. An
+unsupported shape settles `unsupported` at the selected form. Independent
+checking and evidence writing remain opt-in under FR-201; an exact result
+without accepted evidence is `uncertified`.
 
 ## Outputs
 
@@ -226,6 +251,8 @@ bindings, each with its own test row or entry.
 | FR-741-AC-16 | The NoFault-1000 root fits 23254 bits, but its first survival half-term needs 23255. The bounded prefix and ordered arithmetic must preserve the complete first denial at 23254 bits and produce the same exact root at 23255 bits. | Test |
 | FR-741-AC-17 | At horizon zero unequal unused distributions do not affect the healthy root. At one, an enabled continuation beyond a failed endpoint is irrelevant. At two, that same continuation precludes closure. For the admitted longer source a reached failed state has one unit stutter and the monitor rejects. | Test |
 | FR-741-AC-19 | The isolated two-action arithmetic control computes the reduced components of (9999999/10000000)^n at 0, 1, 10 and 1000. Its result is experimental and gives no public route or certification credit. | Test |
+| FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. Only two explicit stationary selectors admit the compact FR-412 objective. A compact request without stationary execution refuses before construction. Omitted or explicit expanded evidence never emits compact bytes or changes execution. Unavailable forms yield no numeric entry or substitute proof. | Test |
+| FR-741-AC-21 | For each selector exercise null, a non-string, an unknown version, a missing EN-5 backend and statistical evidence. Assert item-local invalid-value and the full member path, route first on a double error. Preserve FR-967 precedence and an unaffected sibling item. | Test |
 
 ## Dependencies
 
