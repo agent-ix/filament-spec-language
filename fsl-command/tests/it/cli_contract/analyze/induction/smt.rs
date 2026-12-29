@@ -441,7 +441,7 @@ impl ExternalProvider for Certified {
                     )
                 })
             };
-            if self.limit.is_none() {
+            if self.limit.is_none() && request.evidence_mode().is_checked() {
                 let part = |run: &ProofRun<'_, '_>| RefutedQuery {
                     query: run.invocation.query_bytes().to_vec(),
                     proof: run.proof().unwrap().to_vec(),
@@ -807,7 +807,16 @@ fn checked_induction_round_trips_from_source_and_package() {
     provision.remove("documents");
     let (case, inputs) = checked_source_and_package(&source, input);
     let mut exact_queries = None;
-    for input in inputs {
+    for mut input in inputs {
+        let ordinary = prove(&case, &input, vec![engine()]);
+        for item in ordinary["items"].as_array().unwrap() {
+            assert_eq!(item["record"]["result"], "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+            assert_eq!(item["checking"], "not-checked", "{item}");
+            assert!(item.get("certificate").is_none(), "{item}");
+        }
+
+        input["request"]["evidence"] = json!("checked");
         let document = prove(&case, &input, vec![engine()]);
         check_certificate(&document["items"][0]);
         check_certificate(&document["items"][1]);

@@ -113,6 +113,18 @@ fn ordinary_analyze_skips_independent_checking_until_requested() {
     let refused = command::analyze(&request_path, &mut Fr290, &Cancel::new());
     assert!(refused.is_err());
 
+    let members = request["request"].as_object_mut().unwrap();
+    members.remove("evidence");
+    members.insert("require_certified".to_owned(), json!(true));
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let withheld = command::analyze(&request_path, &mut Fr290, &Cancel::new()).unwrap();
+    assert_eq!(withheld.exit_code, 22);
+    let item = &withheld.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "proof-not-certified", "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item.get("certificate").is_none(), "{item}");
+
     let mut request: Value =
         serde_json::from_slice(&fs::read(cases.join("refuted.json")).unwrap()).unwrap();
     fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();

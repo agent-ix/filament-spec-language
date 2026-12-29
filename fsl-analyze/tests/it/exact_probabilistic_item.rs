@@ -11,6 +11,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::InconclusiveCause;
@@ -146,14 +147,24 @@ fn settle(
     claim: &str,
     limits: ModelCheckLimits,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_with_evidence(world, claim, limits, EvidenceMode::Checked)
+}
+
+fn settle_with_evidence(
+    world: &World,
+    claim: &str,
+    limits: ModelCheckLimits,
+    mode: EvidenceMode,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(
+    let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
         RequestIndex::new(0),
         world.request(claim, limits),
         crate::route::value_limits(),
+        mode,
     );
     let mut records = {
         let mut output_admission =
@@ -171,6 +182,53 @@ fn settle(
     };
     assert_eq!(records.len(), 1);
     records.remove(0)
+}
+
+#[test]
+#[trace("FR-203-AC-1", "FR-203-AC-32")]
+fn ordinary_exact_probability_retains_value_and_finding_without_evidence() {
+    let world = World::new(&prob_world::link(CLAIMS));
+    let run = |name, mode| settle_with_evidence(&world, name, ModelCheckLimits::default(), mode);
+    let checked = run("Likely", EvidenceMode::Checked);
+    let ordinary = run("Likely", EvidenceMode::Off);
+    let TerminalValue::Proved {
+        basis: checked_basis,
+        certification: Certification::Certified,
+    } = checked.terminal().unwrap().value().native_value()
+    else {
+        panic!("the checked result must carry a certified value");
+    };
+    let TerminalValue::Proved {
+        basis: ordinary_basis,
+        certification: Certification::Uncertified,
+    } = ordinary.terminal().unwrap().value().native_value()
+    else {
+        panic!("the ordinary result must carry an uncertified value");
+    };
+    assert_eq!(ordinary_basis, checked_basis);
+    assert!(checked.exact_probabilistic.is_some());
+    assert!(ordinary.exact_probabilistic.is_none());
+
+    let checked = run("Unlikely", EvidenceMode::Checked);
+    let ordinary = run("Unlikely", EvidenceMode::Off);
+    assert!(ordinary.native_probabilistic_witness().is_some());
+    assert!(!ordinary.probabilistic_replay_completed());
+    let root = crate::route::TestRoot::new();
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let wire = |record: fsl_analyze::analyze::AnalyzeRecord| {
+        let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+        let item = record
+            .outcome_item(world.package.checked(), &root.exec(), &mut output)
+            .unwrap()
+            .unwrap();
+        serde_json::to_value(item).unwrap()
+    };
+    assert_eq!(
+        wire(ordinary)["counterexample"],
+        wire(checked)["counterexample"]
+    );
 }
 
 /// A refuted exact item settles with its counterexample, and the package-owner

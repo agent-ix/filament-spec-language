@@ -277,6 +277,7 @@ the condition for a value-free vacuous proof in either mode.
 
 | Outcome | FR-331 value | FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- |
+| Ordinary exact route establishes the claimed exact value, interval or vacuity. Where the qualified validator supplies the establishing inequalities, progress, strategy or vacuity checks, those checks complete before settlement. | `proved` | `closed-scope` | `Proved{basis: ExactValue, ValueBounds or Exhaustive as appropriate, certification: Uncertified}`, with the original binding and extremum and no independent certificate | success |
 | Complete conditional exploration finds no reachable activation, `Conditional` `Vacuous` certificate independently accepted | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}`, value-free, carrying only the permitted certificate | success |
 | Exact value on the claim's side, certificate accepted | `proved` | `closed-scope` | `Proved{basis: ExactValue{…}, certification: Certified}` | success |
 | Sound interval on the claim's side, its `lower` and `upper` documents accepted, or a `lower` proof found on a partial product with `exploration: Partial` and the objective's least upper bound, its one document accepted (FR-1042) | `proved` | `closed-scope` | `Proved{basis: ValueBounds{…}, certification: Certified}` | success |

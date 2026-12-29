@@ -429,6 +429,7 @@ fn settle_proof_report(
     index: RequestIndex,
     backend: BackendId,
     exec: &fsl_foundation::exec::Exec<'_>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> EngineReport {
     let EngineReport::Exact(report) = report else {
         return report;
@@ -453,25 +454,64 @@ fn settle_proof_report(
                 evidence,
             }
         };
+    // Several exact routes still require the inequalities, progress, or
+    // strategy validation that produces an accepted document. Use that
+    // validation without retaining a second copy as independent evidence.
+    let settle_validated = |basis: Result<Option<fsl_replay::ProofBasis>, _>, backend_basis| {
+        settle(
+            basis.map(|basis| {
+                basis.and_then(|basis| {
+                    <TerminalRecord as TerminalRecordSettlement>::proved_by_native_probability(
+                        index,
+                        backend.clone(),
+                        basis,
+                    )
+                })
+            }),
+            backend_basis,
+            None,
+        )
+    };
     let report = match *report {
+        ExactReport::Refuted(validated, wire, output) if !evidence_mode.is_checked() => {
+            ExactReport::NativeRefuted {
+                witness: Box::new(validated.into_evidence()),
+                wire: *wire,
+                output,
+            }
+        }
         ExactReport::Proved {
             backend_basis,
             check,
             extremum,
             binding,
             evidence,
-        } => settle(
-            <TerminalRecord as TerminalRecordSettlement>::proved_by_exact_certificate(
-                index,
-                backend.clone(),
-                &check,
-                extremum,
-                binding,
-                exec,
-            ),
-            backend_basis,
-            evidence,
-        ),
+        } => {
+            if evidence_mode.is_checked() {
+                return EngineReport::Exact(Box::new(settle(
+                    <TerminalRecord as TerminalRecordSettlement>::proved_by_exact_certificate(
+                        index,
+                        backend.clone(),
+                        &check,
+                        extremum,
+                        binding,
+                        exec,
+                    ),
+                    backend_basis,
+                    evidence,
+                )));
+            }
+            let basis = match &check {
+                ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | ExactProbabilityCertificateCheck::AcceptedInfinite(_) => {
+                    Ok(Some(fsl_replay::ProofBasis::Exhaustive))
+                }
+                _ => <fsl_replay::ProofBasis as ProofBasisSettlement>::from_exact_probability(
+                    &check, extremum, binding, exec,
+                ),
+            };
+            settle_validated(basis, backend_basis)
+        }
         ExactReport::ProvedBounds {
             backend_basis,
             claim,
@@ -480,19 +520,35 @@ fn settle_proof_report(
             extremum,
             binding,
             evidence,
-        } => settle(
-            <TerminalRecord as TerminalRecordSettlement>::proved_by_value_bounds(
-                (index, backend.clone()),
-                &claim,
-                counterpart.as_ref(),
-                method,
-                extremum,
-                binding,
-                exec,
-            ),
-            backend_basis,
-            Some(evidence),
-        ),
+        } => {
+            if evidence_mode.is_checked() {
+                settle(
+                    <TerminalRecord as TerminalRecordSettlement>::proved_by_value_bounds(
+                        (index, backend.clone()),
+                        &claim,
+                        counterpart.as_ref(),
+                        method,
+                        extremum,
+                        binding,
+                        exec,
+                    ),
+                    backend_basis,
+                    Some(evidence),
+                )
+            } else {
+                settle_validated(
+                    <fsl_replay::ProofBasis as ProofBasisSettlement>::from_probability_bounds(
+                        &claim,
+                        &counterpart,
+                        method,
+                        extremum,
+                        binding,
+                        exec,
+                    ),
+                    backend_basis,
+                )
+            }
+        }
         ExactReport::ProvedPartialBounds {
             backend_basis,
             claim,
@@ -501,19 +557,30 @@ fn settle_proof_report(
             extremum,
             binding,
             evidence,
-        } => settle(
-            <TerminalRecord as TerminalRecordSettlement>::proved_by_partial_value_bounds(
-                (index, backend.clone()),
-                &claim,
-                upper,
-                method,
-                extremum,
-                binding,
-                exec,
-            ),
-            backend_basis,
-            Some(evidence),
-        ),
+        } => {
+            if evidence_mode.is_checked() {
+                settle(
+                    <TerminalRecord as TerminalRecordSettlement>::proved_by_partial_value_bounds(
+                        (index, backend.clone()),
+                        &claim,
+                        upper,
+                        method,
+                        extremum,
+                        binding,
+                        exec,
+                    ),
+                    backend_basis,
+                    Some(evidence),
+                )
+            } else {
+                settle_validated(
+                <fsl_replay::ProofBasis as ProofBasisSettlement>::from_partial_probability_bounds(
+                    &claim, upper, method, extremum, binding, exec,
+                ),
+                backend_basis,
+            )
+            }
+        }
         report => report,
     };
     EngineReport::Exact(Box::new(report))
@@ -3804,7 +3871,13 @@ fn run_accounted_with_evidence(
         phases,
         evidence_mode,
     );
-    let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
+    let report = settle_proof_report(
+        report,
+        index,
+        BackendId::new(en5::BACKEND_ID),
+        exec.route(),
+        evidence_mode,
+    );
     accounting::stopped(&mut accounting, &report);
     report.with_accounting(accounting)
 }

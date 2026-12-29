@@ -2386,8 +2386,12 @@ impl ItemDetail {
             })
             || record.provider_checker.is_some()
             || record.refinement_replay.is_some()
+            || record.authored_induction.is_some()
+            || record.terminal().is_some_and(|record| {
+                record.exact_certificate().is_some()
+                    || record.exact_certificate_document().is_some()
+            })
             || record.probabilistic_counterexample.is_some()
-            || record.unchecked_probabilistic_counterexample.is_some()
             || record.hybrid_counterexample.is_some()
             || record.protocol_conformance_counterexample.is_some()
             || record.task_product_counterexample.is_some()
