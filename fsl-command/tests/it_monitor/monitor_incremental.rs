@@ -7393,7 +7393,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         (0_u64, 1),
         (2, 6),
         (2, 7),
-        (1, 1),
+        (400_000, 1),
         (300_000, 4),
     ]
         .into_iter()
@@ -7473,8 +7473,8 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         );
     }
     let covered = ProgressAssertion {
-        watermark: 300000,
-        completeness: ProgressCompleteness::Complete { through: 300000 },
+        watermark: 400000,
+        completeness: ProgressCompleteness::Complete { through: 400000 },
         scope: ProgressClosure::Closed,
         execution: ProgressClosure::Closed,
     };
@@ -7510,16 +7510,16 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .expect("the closed finite window retains its support");
     let support_has_tied_breach = match finite_window {
         fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
-            window.support.iter().any(|support| support.position == 3)
+            window.support.iter().any(|support| support.position == 2)
         }
         fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
             .evaluation
             .support_positions()
-            .any(|(position, _)| position == 3),
+            .any(|(position, _)| position == 2),
     };
     assert!(
         support_has_tied_breach,
-        "the first witness support includes the tied breach at canonical position 3"
+        "the first witness support includes the tied breach at canonical position 2"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
