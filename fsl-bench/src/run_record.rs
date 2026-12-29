@@ -90,6 +90,58 @@ pub struct CorpusRow {
     pub executed_backend: Metric<String>,
 }
 
+fn not_measured<T>(reason: &str) -> Metric<T> {
+    Metric::NotMeasured {
+        reason: reason.to_owned(),
+    }
+}
+
+/// The first isolated prepared-probe denominator used by the run-record
+/// coverage plan. These rows name deterministic benchmark inputs and their
+/// exact obligations; they contain no execution or timing observations.
+pub fn initial_prepared_probe_census() -> [CorpusRow; 7] {
+    let row = |id: &str, obligation: &str| CorpusRow {
+        id: id.to_owned(),
+        family: CorpusFamily::Synthetic,
+        verdict_obligation: Metric::Observed {
+            value: obligation.to_owned(),
+        },
+        baseline_wall_share_ppm: not_measured("inventory row; no wall observation collected"),
+        selected_backend: not_measured("inventory row; no route selection was observed"),
+        executed_backend: not_measured("inventory row; no backend execution was observed"),
+    };
+    [
+        row(
+            "synthetic-probe/mc/state_graph/objects-2/values-2",
+            "exact counter-free result: 4 states and 8 edges for the two-object, two-value ring",
+        ),
+        row(
+            "synthetic-probe/mc/state_graph_symmetric/objects-3/values-3",
+            "exact symmetry-reduced result: 18 states and 54 edges for the three-object, three-value ring",
+        ),
+        row(
+            "synthetic-probe/mc/safety/objects-2/values-2",
+            "exact safety result: 4 states and 8 edges for the two-object, two-value ring",
+        ),
+        row(
+            "synthetic-probe/mc/liveness/objects-2/values-2",
+            "exact weak-fair product result: 12 product states and 28 edges for the two-object, two-value ring",
+        ),
+        row(
+            "synthetic-probe/mc/frame_candidates/fields-2/range-1",
+            "exact counter-free enumeration: 4 states and 16 edges over every two-field assignment in the inclusive zero-to-one range",
+        ),
+        row(
+            "synthetic-probe/mc/observation/records-1",
+            "exact counter-free observation result: 2 states and 2 edges with one unrelated record",
+        ),
+        row(
+            "synthetic-probe/package/read/models-1",
+            "successful read of one prepared checked-package fixture",
+        ),
+    ]
+}
+
 /// One named phase in a complete request or engine run.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,8 +188,8 @@ pub struct PhaseObservation {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteCounters {
-    /// Items for which a route attempt began.
-    pub attempted: u64,
+    /// Items for which a route attempt began, when the seam observes attempts.
+    pub attempted: Metric<u64>,
     /// Items admitted far enough to select a route.
     pub admitted: u64,
     /// Items with a concrete route selected during negotiation.
@@ -340,8 +392,8 @@ pub struct RunRecord {
 impl RunRecord {
     /// The public schema marker every producer writes.
     pub const SCHEMA: &'static str = "fsl-bench/run-record";
-    /// The first machine-readable schema version.
-    pub const VERSION: u16 = 1;
+    /// The schema revision where route attempts became an availability metric.
+    pub const VERSION: u16 = 2;
 
     /// Whether this record uses this implementation's schema version.
     pub fn is_current_schema(&self) -> bool {
@@ -393,6 +445,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn initial_probe_census_is_stable_and_does_not_invent_observations() {
+        let rows = initial_prepared_probe_census();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            [
+                "synthetic-probe/mc/state_graph/objects-2/values-2",
+                "synthetic-probe/mc/state_graph_symmetric/objects-3/values-3",
+                "synthetic-probe/mc/safety/objects-2/values-2",
+                "synthetic-probe/mc/liveness/objects-2/values-2",
+                "synthetic-probe/mc/frame_candidates/fields-2/range-1",
+                "synthetic-probe/mc/observation/records-1",
+                "synthetic-probe/package/read/models-1",
+            ]
+        );
+        assert!(rows.iter().all(|row| row.family == CorpusFamily::Synthetic));
+        let obligations = rows
+            .iter()
+            .map(|row| match &row.verdict_obligation {
+                Metric::Observed { value } => value.as_str(),
+                _ => panic!("inventory row declares an exact verdict obligation"),
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            obligations.len(),
+            7,
+            "each census row has a distinct exact obligation"
+        );
+        assert!(rows
+            .iter()
+            .all(|row| matches!(&row.baseline_wall_share_ppm, Metric::NotMeasured { .. })));
+        assert!(rows
+            .iter()
+            .all(|row| matches!(&row.selected_backend, Metric::NotMeasured { .. })));
+        assert!(rows
+            .iter()
+            .all(|row| matches!(&row.executed_backend, Metric::NotMeasured { .. })));
+
+        let encoded = serde_json::to_value(rows).expect("census serializes");
+        assert_eq!(encoded.as_array().expect("array").len(), 7);
+        assert_eq!(
+            encoded[1]["id"],
+            "synthetic-probe/mc/state_graph_symmetric/objects-3/values-3"
+        );
+        assert_eq!(encoded[3]["verdict_obligation"]["availability"], "observed");
+        assert_eq!(
+            encoded[6]["selected_backend"]["availability"],
+            "not_measured"
+        );
+    }
+
+    #[test]
     fn missing_engine_metrics_are_not_serialized_as_zero() {
         let work = WorkCounters {
             candidates: Metric::Observed { value: 10 },
@@ -435,22 +539,21 @@ mod tests {
 
     #[test]
     fn route_selection_and_execution_are_distinct_fields() {
-        let counts = RouteCounters {
-            attempted: 3,
-            admitted: 2,
-            selected: 1,
-            executed: Metric::NotMeasured {
+        let snapshot = AnalyzeRouteSnapshot {
+            admitted_items: 2,
+            selected_items: 1,
+            executed_items: Metric::NotMeasured {
                 reason: "route execution receipts are not available at this seam".to_owned(),
             },
-            fallbacks: Metric::NotMeasured {
-                reason: "fallback receipts are not exposed at this seam".to_owned(),
-            },
         };
+        let counts = snapshot.route_counters();
 
         let encoded = serde_json::to_value(counts).expect("route counts serialize");
-        assert_eq!(encoded["attempted"], 3);
+        assert_eq!(encoded["attempted"]["availability"], "not_measured");
+        assert_eq!(encoded["admitted"], 2);
         assert_eq!(encoded["selected"], 1);
         assert_eq!(encoded["executed"]["availability"], "not_measured");
+        assert_eq!(encoded["fallbacks"]["availability"], "not_measured");
     }
 
     #[test]
@@ -523,9 +626,10 @@ impl AnalyzeRouteSnapshot {
     /// Represent the observed route prefix in a full run record.
     pub fn route_counters(&self) -> RouteCounters {
         RouteCounters {
-            // The selection callback is entered after request admission; it
-            // cannot count pre-intake refusals.
-            attempted: self.admitted_items,
+            attempted: Metric::NotMeasured {
+                reason: "the selection callback starts after intake and exposes no attempt count"
+                    .to_owned(),
+            },
             admitted: self.admitted_items,
             selected: self.selected_items,
             executed: self.executed_items.clone(),

@@ -17,6 +17,7 @@
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
+//! fsl-bench-probe census initial-prepared-probe # machine-readable denominator only
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! fsl-bench-probe peak-rss prove
 //! fsl-bench-probe peak-rss <system> <case> <examples-root>
@@ -36,6 +37,7 @@ use fsl_bench::model::{self, ModelShape};
 use fsl_bench::package;
 use fsl_bench::parse::{self, ParseOutcome, ParseSession};
 use fsl_bench::rss::peak_rss_kib;
+use fsl_bench::run_record::initial_prepared_probe_census;
 use fsl_bench::timed_idle;
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
@@ -49,7 +51,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census initial-prepared-probe"
     );
     ExitCode::from(2)
 }
@@ -249,6 +251,32 @@ fn probe_package(axis: &str, count: usize) -> ExitCode {
         _ => {
             eprintln!("unknown package axis: {axis}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Emit the deterministic initial prepared-probe denominator without running
+/// any workload or claiming measurements.
+#[string_edge]
+fn probe_census(name: &str) -> ExitCode {
+    if name != "initial-prepared-probe" {
+        eprintln!("unknown census: {name}");
+        return ExitCode::from(2);
+    }
+    let stdout = std::io::stdout();
+    let mut output = stdout.lock();
+    match serde_json::to_writer_pretty(&mut output, &initial_prepared_probe_census()) {
+        Ok(()) => {
+            if writeln!(output).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("write census newline failed");
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("serialize census: {error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -974,6 +1002,10 @@ fn main() -> ExitCode {
             {
                 probe_package("replay/request", count)
             }
+            _ => usage(),
+        },
+        Some("census") => match arguments.get(1).map(String::as_str) {
+            Some(name) if arguments.len() == 2 => probe_census(name),
             _ => usage(),
         },
         Some("package-fixture-worker") => match (size(arguments.get(1)), arguments.get(2)) {

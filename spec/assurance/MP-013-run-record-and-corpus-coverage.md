@@ -5,19 +5,21 @@ type: MeasurementPlan
 status: active
 owner: peter
 metric: fsl.bench.run_record
-definition_version: fsl.bench.run_record-v1
+definition_version: fsl.bench.run_record-v2
 stage: baseline
 ground_truth_kind: mechanical
 objective:
   direction: lower
 subject_identity:
-  name: FSL complete request and engine work on an explicitly identified corpus row
-  version: fsl-bench run-record/v1
+  name: FSL run-record observations with an initial isolated prepared-probe inventory
+  version: fsl-bench run-record/v2
 statistical_design:
   population: >-
-    Named FSL examples, conformance requests, customer-shaped source, and
-    long-running requests, with an explicit denominator by semantic family.
-    Each request and each separately measured route is a distinct row.
+    The initial prepared-probe slice has exactly seven deterministic synthetic
+    rows named in this plan and emitted by fsl-bench-probe census
+    initial-prepared-probe. This denominator is not the complete request,
+    Wayne-family, customer-shaped, conformance, or long-running corpus. Those
+    populations require separate census rows before any coverage percentage.
   sampling: >-
     Retain every individual observation. Separate counter-free wall runs,
     allocation profiles, route probes, and engine probes. Record selected and
@@ -92,6 +94,9 @@ materializations, logical charges, stored-state bytes, evidence bytes, and
 output artifact bytes.
 Overlapping phase timers are explicitly marked so their sums are not presented
 as request wall time.
+The passive Analyze selection seam reports admitted and selected counts, but
+does not observe attempts before intake; attempted, executed, and fallback
+counts remain explicitly unmeasured there.
 
 Paired observations retain both revisions and every raw round. Summaries report
 medians, IQRs, paired differences, the noise measure defined in
@@ -102,16 +107,34 @@ another.
 
 ## Coverage census
 
-The census gives an explicit count denominator and measured baseline wall share
-for examples, conformance, customer-shaped source, and long-running requests.
-It separates a hand-written graph oracle from compiler-accepted customer
-source, a backend selected during negotiation from the backend actually run,
-and the full request from kernel-only timing. It retains graph, safety,
-liveness, frame-candidate, observation, and checked-package rows; narrow chain,
-skew, duplicate-heavy diamonds, wide frontier, real edit/debug/replay, and
-rejected unbounded controls; both guarded-action and wide-frame encodings; and
-the ten draft oracle families named by the architecture study. Each row records
-its own verdict obligation and unsupported or incomplete outcome.
+The current census slice is an inventory of exactly seven prepared synthetic
+probe workloads. It fixes stable IDs and distinct verdict obligations before
+measurements are collected. It does not run the workloads or report a selected
+backend, executed backend, baseline wall share, or coverage percentage.
+
+| Stable ID suffix | Prepared probe input | Verdict obligation |
+| --- | --- | --- |
+| `mc/state_graph/objects-2/values-2` | Two-object, two-value ring | Exact counter-free result: 4 states and 8 edges |
+| `mc/state_graph_symmetric/objects-3/values-3` | Three-object, three-value ring with exact symmetry | Exact symmetry-reduced result: 18 states and 54 edges |
+| `mc/safety/objects-2/values-2` | Two-object, two-value ring | Exact counter-free result: 4 states and 8 edges |
+| `mc/liveness/objects-2/values-2` | Two-object, two-value ring with weak-fair product | Exact result: 12 product states and 28 edges |
+| `mc/frame_candidates/fields-2/range-1` | Two fields over the inclusive range zero to one | Exact counter-free enumeration: 4 states and 16 edges |
+| `mc/observation/records-1` | One unrelated record | Exact counter-free result: 2 states and 2 edges |
+| `package/read/models-1` | One prepared checked-package fixture | The checked package is read successfully |
+
+These rows describe isolated prepared probes. They are not full command
+requests, the Wayne-family denominator, examples, conformance requests,
+customer-shaped source, or long-running requests. Those broader populations,
+including narrow chain, skew, duplicate-heavy diamonds, wide frontier, real
+edit/debug/replay, rejected unbounded controls, guarded-action and wide-frame
+encodings, and the ten draft oracle families, remain separate census work.
+The named draft oracle-family gap is CounterGrid, WrappingCounter, TokenRing,
+Buffer, Peterson, FlagMutex, TestAndSet, NoLock, TwoPhaseCommit, and Dining.
+Their mention registers coverage work only; this slice does not claim to have
+run the referenced draft tests on current main.
+The machine-readable inventory is emitted by
+`fsl-bench-probe census initial-prepared-probe` using the existing `CorpusRow`
+schema. Missing measurements remain explicit `NotMeasured` metrics.
 
 Coverage is not a correctness claim. Every reported percentage uses the
 explicit census denominator and a named verdict obligation. Historical rows
@@ -124,10 +147,11 @@ ranked gap before performance tuning.
 This change defines the record contract; it does not claim that the corpus was
 measured. The remaining work is ranked by what blocks a defensible comparison:
 
-1. **Corpus census and Wayne families:** enumerate stable IDs and denominators
+1. **Complete corpus census and Wayne families:** enumerate stable IDs and denominators
    for existing examples, conformance cases, customer-shaped requests, long
-   jobs, and each named semantic family. No broad corpus run or wall-share
-   baseline is included here.
+   jobs, and each named semantic family. The seven-row initial prepared-probe
+   denominator above does not satisfy this broader census. No broad corpus run
+   or wall-share baseline is included here.
 2. **Executed-route receipts:** `with_analyze_execution` exposes admitted and
    selected routes before execution, but no per-item receipt tying an outcome
    to its actual provider. The snapshot leaves executed and fallback counts
