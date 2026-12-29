@@ -17,11 +17,11 @@ use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall,
     PreparedEntries,
 };
+pub use fsl_foundation::campaign_workers::{WorkerTeam, WORKER_STACK_BYTES};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
-use rayon::prelude::*;
 
 /// One exact inclusive integer domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,41 +186,6 @@ impl CallBudget {
             }
             FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(CellStop::Evaluation(stop)),
             _ => Err(CellStop::UnsupportedOutcome),
-        }
-    }
-}
-
-/// Configured stack per campaign worker, accounted for by the caller.
-pub const WORKER_STACK_BYTES: usize = 1024 * 1024;
-
-/// A campaign-owned pool. Helpers write each result in its admitted slot.
-pub struct WorkerTeam(Option<rayon::ThreadPool>);
-
-impl WorkerTeam {
-    /// Start the workers once. One worker runs inline.
-    pub fn new(workers: usize) -> Result<Self, rayon::ThreadPoolBuildError> {
-        if workers <= 1 {
-            return Ok(Self(None));
-        }
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .stack_size(WORKER_STACK_BYTES)
-            .build()
-            .map(|pool| Self(Some(pool)))
-    }
-
-    /// Fill an already reserved window in canonical storage order.
-    pub fn fill<T: Send>(&self, window: &mut [T], evaluate: impl Fn(usize) -> T + Send + Sync) {
-        if let Some(pool) = &self.0 {
-            pool.install(|| {
-                window.par_iter_mut().enumerate().for_each(|(index, slot)| {
-                    *slot = evaluate(index);
-                });
-            });
-        } else {
-            for (index, slot) in window.iter_mut().enumerate() {
-                *slot = evaluate(index);
-            }
         }
     }
 }

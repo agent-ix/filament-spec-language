@@ -29,6 +29,8 @@ pub mod backend;
 pub mod bound;
 pub mod budget;
 pub mod cache;
+#[cfg(feature = "campaign-workers")]
+pub mod campaign_workers;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
