@@ -172,63 +172,183 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 }
 
 #[test]
-#[trace("FR-217-AC-12", "FR-895-AC-52")]
+#[trace("FSpec-FR-059-AC-9")]
 fn pinned_prot_019_package_vectors_are_strictly_admitted() {
-    const CASES: [(&str, i32, &str, Option<&str>); 2] = [
-        ("V1-PROT-019-positive", 0, "satisfied", None),
-        ("V1-PROT-019-adverse", 10, "violated", Some("unexpected")),
+    const VECTOR_IDS: [&str; 2] = [
+        "V1-PROT-019-positive-package",
+        "V1-PROT-019-adverse-package",
     ];
-    const MEMBERS: [&str; 11] = [
-        "analyze.json",
-        "model.json",
-        "recording.json",
-        "snapshot-0.json",
-        "handoff/checked-package.json",
-        "handoff/dependencies.json",
-        "handoff/equality.json",
-        "handoff/identities.json",
-        "handoff/inventory.json",
-        "handoff/models/0.json",
-        "handoff/selection.json",
-    ];
+    const FIXTURES: &str = "proposals/conformance-corpus-v1/fixtures/";
+    let corpus = crate::published_fspec::json(&format!("{FIXTURES}complete-v1.json"));
 
-    for (case, expected_exit, expected_verdict, expected_cause) in CASES {
-        let prefix = format!("proposals/conformance-corpus-v1/fixtures/inputs/{case}/package/");
+    for id in VECTOR_IDS {
+        let vector = corpus["vectors"]
+            .as_array()
+            .expect("pinned corpus vectors")
+            .iter()
+            .find(|vector| vector["id"] == id)
+            .unwrap_or_else(|| panic!("pinned FSpec vector {id} exists"));
+        assert_eq!(vector["capability_id"], "V1-PROT-019", "{id}");
+        assert_eq!(
+            vector["subject"]["operation"],
+            "recording-analysis",
+            "{id}"
+        );
+        let case = id
+            .strip_suffix("-package")
+            .expect("the selected vector is the package route");
+        let input_prefix = format!("inputs/{case}/");
         let workspace = Workspace::new("pinned-prot-019");
-        for member in MEMBERS {
-            let published = format!("{prefix}{member}");
-            let bytes = crate::published_fspec::file(&published);
-            workspace.write(&format!("package/{member}"), bytes);
+        let mut request_path = None;
+        let mut checked_package_path = None;
+        for file in vector["input"]["files"]
+            .as_array()
+            .expect("the pinned vector lists its package inputs")
+        {
+            let published_path = file["path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{id} input has a path"));
+            let relative_path = published_path
+                .strip_prefix(&input_prefix)
+                .unwrap_or_else(|| panic!("{id} input stays under {input_prefix}"));
+            let bytes = crate::published_fspec::file(&format!("{FIXTURES}{published_path}"));
+            workspace.write(relative_path, bytes);
+            if file["kind"] == "input" {
+                request_path = Some(relative_path.to_owned());
+            }
+            if published_path.ends_with("/handoff/checked-package.json") {
+                checked_package_path = Some(relative_path.to_owned());
+            }
         }
-
+        let checked_package_path =
+            checked_package_path.unwrap_or_else(|| panic!("{id} names a checked package"));
         let package: Value = serde_json::from_slice(
-            &std::fs::read(workspace.path("package/handoff/checked-package.json"))
-                .expect("the pinned checked package was copied"),
+            &std::fs::read(workspace.path(&checked_package_path))
+                .unwrap_or_else(|error| panic!("read {id} checked package: {error}")),
         )
-        .expect("the pinned checked package is JSON");
-        assert!(package["checked_term_data"]["clause_population_bounds"].is_array());
-        assert!(package["checked_term_data"]["clause_population_domains"].is_array());
+        .unwrap_or_else(|error| panic!("decode {id} checked package: {error}"));
+        assert_eq!(
+            package["checked_term_data"]["clause_population_bounds"],
+            json!([]),
+            "{id} retains empty clause population bounds"
+        );
+        assert_eq!(
+            package["checked_term_data"]["clause_population_domains"],
+            json!([]),
+            "{id} retains empty clause population domains"
+        );
 
-        let run = analyze(&workspace.path("package/analyze.json"));
-        assert_eq!(run.exit, expected_exit, "{case}: {}", run.document());
-        assert_eq!(run.document()["items"].as_array().map(Vec::len), Some(1));
+        let expected_items = vector["expected"]["value"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{id} authors result items"));
+        assert_eq!(expected_items.len(), 1, "{id} authors one result item");
+        let expected_item = &expected_items[0];
+        let expected_window = expected_item["obligations"]
+            .as_array()
+            .expect("the pinned vector authors obligations")
+            .iter()
+            .find(|row| row["obligation"]["kind"] == "window")
+            .unwrap_or_else(|| panic!("{id} authors a window obligation"));
+        let expected_verdict = expected_window["verdict"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{id} window verdict is text"));
+        let expected_cause = expected_window["cause"].as_str();
+        let expected_exit = match expected_verdict {
+            "satisfied" => 0,
+            "violated" => 10,
+            other => panic!("{id} has an unexpected window verdict {other}"),
+        };
+        let request_path = request_path.unwrap_or_else(|| panic!("{id} names a request input"));
+        let run = analyze(&workspace.path(&request_path));
+        assert_eq!(run.exit, expected_exit, "{id}: {}", run.document());
         let document = run.document();
-        let obligation = document["items"][0]["obligations"]
+        assert_eq!(document["items"].as_array().map(Vec::len), Some(1), "{id}");
+        let actual_item = &document["items"][0];
+        let relevant_obligations = actual_item["obligations"]
+            .as_array()
+            .expect("the native result records obligations")
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.pointer("/obligation/kind").and_then(Value::as_str),
+                    Some("channel-premise" | "window" | "compensation")
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let projected_item = json!({
+            "request_index": actual_item["request_index"],
+            "claim_name": actual_item["claim_name"],
+            "recording": actual_item["recording"],
+            "instance_recovery": actual_item["instance_recovery"],
+            "obligations": relevant_obligations,
+        });
+        assert_authored_json(
+            &projected_item,
+            expected_item,
+            &format!("{id}.expected.value.items[0]"),
+        );
+        assert_eq!(actual_item["recording"], expected_item["recording"], "{id}");
+        assert_eq!(
+            actual_item["instance_recovery"], expected_item["instance_recovery"],
+            "{id}"
+        );
+        let obligation = actual_item["obligations"]
             .as_array()
             .expect("the result records obligations")
             .iter()
             .find(|row| row["obligation"]["kind"] == "window")
-            .expect("PROT-019 records its window obligation");
+            .unwrap_or_else(|| panic!("{id} records its window obligation"));
         assert_eq!(
-            obligation["verdict"], expected_verdict,
-            "{case}: {document}"
+            obligation["verdict"], expected_window["verdict"],
+            "{id}: {document}"
         );
         assert_eq!(
-            obligation["cause"].as_str(),
-            expected_cause,
-            "{case}: {document}"
+            obligation["cause"].as_str(), expected_cause,
+            "{id}: {document}"
         );
-        assert_eq!(obligation["witness"], serde_json::json!([1]), "{case}");
+        assert_eq!(
+            obligation["witness"], expected_window["witness"],
+            "{id}: {document}"
+        );
+    }
+}
+
+fn assert_authored_json(actual: &Value, expected: &Value, path: &str) {
+    match expected {
+        Value::Object(expected_fields) => {
+            let actual_fields = actual
+                .as_object()
+                .unwrap_or_else(|| panic!("{path} is an object in the native result"));
+            assert_eq!(actual_fields.len(), expected_fields.len(), "{path} key count");
+            assert!(
+                expected_fields.keys().all(|key| actual_fields.contains_key(key)),
+                "{path} has exactly the authored keys"
+            );
+            for (key, expected_value) in expected_fields {
+                assert_authored_json(
+                    actual_fields
+                        .get(key)
+                        .unwrap_or_else(|| panic!("{path}.{key} is present in the native result")),
+                    expected_value,
+                    &format!("{path}.{key}"),
+                );
+            }
+        }
+        Value::Array(expected_values) => {
+            let actual_values = actual
+                .as_array()
+                .unwrap_or_else(|| panic!("{path} is an array in the native result"));
+            assert_eq!(actual_values.len(), expected_values.len(), "{path} length");
+            for (index, expected_value) in expected_values.iter().enumerate() {
+                assert_authored_json(
+                    &actual_values[index],
+                    expected_value,
+                    &format!("{path}[{index}]"),
+                );
+            }
+        }
+        _ => assert_eq!(actual, expected, "{path}"),
     }
 }
 
