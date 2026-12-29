@@ -1176,11 +1176,13 @@ impl<'a> ClauseState<'a> {
             }
         }
         remove_slots.sort_unstable();
-        self.objects
-            .bytes
-            .retain_journaled(bytes_journal, |slot, _| {
-                remove_slots.binary_search(slot).is_err()
-            })?;
+        if !remove_slots.is_empty() {
+            self.objects
+                .bytes
+                .retain_journaled(bytes_journal, |slot, _| {
+                    remove_slots.binary_search(slot).is_err()
+                })?;
+        }
         self.snapshot_prune_cursor = total;
         self.snapshot_prune_policy = Some(policy);
         Ok(())
@@ -1501,11 +1503,12 @@ impl ClauseState<'_> {
         &mut self,
         from: usize,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ClauseRefusal> {
+    ) -> Result<bool, ClauseRefusal> {
         let (Some(Ok(_)), Some(over_name)) = (self.objects.over.as_ref(), self.open.over.as_ref())
         else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut found_failure = false;
         for source in 0..from.min(self.seen.len()) {
             let Some(seen) = self.seen.get(source) else {
                 return Err(ClauseRefusal::StateMismatch);
@@ -1537,9 +1540,10 @@ impl ClauseState<'_> {
                 ),
             )? {
                 self.objects.failed.insert_fallible(seen.slot, failure)?;
+                found_failure = true;
             }
         }
-        Ok(())
+        Ok(found_failure)
     }
 
     #[implements("FR-643-AC-29")]

@@ -4842,8 +4842,7 @@ impl<'a> ClauseState<'a> {
                 for position in self.seen.iter().take(drop) {
                     self.texts.remove(&position.slot);
                 }
-                self.snapshot_prune_cursor = 0;
-                self.snapshot_prune_policy = None;
+                self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
                 self.seen.drain(..drop);
                 self.identity_base = base;
                 self.trace.replace(None);
@@ -4937,8 +4936,7 @@ impl<'a> ClauseState<'a> {
                 self.texts.remove(&position.slot);
             }
         }
-        self.snapshot_prune_cursor = 0;
-        self.snapshot_prune_policy = None;
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
         self.streamed_identities.drain(..drop);
         self.identity_base = base;
         self.evaluated = Some((self.streamed_identities.len(), None));
@@ -4964,8 +4962,7 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
-        self.snapshot_prune_cursor = 0;
-        self.snapshot_prune_policy = None;
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
         self.seen.drain(..drop);
         self.timed_stamps.drain(..drop);
         self.tape
@@ -5099,8 +5096,7 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
-        self.snapshot_prune_cursor = 0;
-        self.snapshot_prune_policy = None;
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
         self.seen.drain(..drop);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
@@ -5180,8 +5176,7 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
-        self.snapshot_prune_cursor = 0;
-        self.snapshot_prune_policy = None;
+        self.snapshot_prune_cursor = self.snapshot_prune_cursor.saturating_sub(drop);
         self.seen.drain(..drop);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
@@ -5764,7 +5759,9 @@ impl<'a> ClauseState<'a> {
                 return Err(mismatch());
             }
             if state.reading == Reading::Snapshot {
-                state.validate_retained_snapshot_reads(state.seen.len(), ctx)?;
+                if state.validate_retained_snapshot_reads(state.seen.len(), ctx)? {
+                    return Err(mismatch());
+                }
             }
             let read = state.seen.len();
             let report = {
@@ -5883,7 +5880,9 @@ impl<'a> ClauseState<'a> {
                 return Err(mismatch());
             }
             if state.reading == Reading::Snapshot {
-                state.validate_retained_snapshot_reads(state.seen.len(), ctx)?;
+                if state.validate_retained_snapshot_reads(state.seen.len(), ctx)? {
+                    return Err(mismatch());
+                }
             }
             state.evaluated = Some((state.seen.len(), None));
             cancelled(ctx)?;
