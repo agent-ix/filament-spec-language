@@ -5,8 +5,8 @@ use filament_eval::{
     result_wire, CallFailure, Evaluation, FamilyOutcome, SessionLimits, StopAtStep,
 };
 use filament_exact::{
-    Cancel, CancelCause, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget, StorageClass,
-    Undefined, Value,
+    Cancel, CancelCause, LimitKind, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget,
+    StorageClass, Undefined, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionLocation;
@@ -970,7 +970,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     .expect("checked wire identity");
     let cases = [
         (2, SessionLimits::default().live_occurrences),
-        (2, 0),
+        (2, 3),
         (1, SessionLimits::default().live_occurrences),
     ];
     let mut expected_cases = Vec::new();
@@ -994,9 +994,15 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     assert!(matches!(
         interpreted_call_with_session(&package, cases[1].0, &value_bounds, cases[1].1),
         Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Stopped { .. }),
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: 3,
+                ..
+            })),
+            location: Some(_),
+            stop: Some(stop),
             ..
-        })
+        }) if stop.operation.is_some()
     ));
     assert!(matches!(
         interpreted_call_with_session(&package, cases[2].0, &value_bounds, cases[2].1),

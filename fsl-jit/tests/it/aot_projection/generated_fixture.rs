@@ -63,7 +63,12 @@ pub(super) fn write_if_selected(
         );
         manifest.push_str(&format!("{local} = {{ path = '{path}' }}\n"));
     }
-    for upstream in ["filament-eval", "filament-exact", "filament-semantic-value"] {
+    for upstream in [
+        "filament-canonical",
+        "filament-eval",
+        "filament-exact",
+        "filament-semantic-value",
+    ] {
         let prefix = format!("{upstream} = {{ git =");
         let pinned = workspace
             .lines()

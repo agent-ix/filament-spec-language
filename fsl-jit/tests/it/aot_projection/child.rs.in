@@ -108,7 +108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _location_lease = storage.reserve(
                 u64::try_from(location_bytes)
                     .map_err(|_| io::Error::other("expression-location authority overflow"))?,
-            )?;
+            ).map_err(|stop| {
+                io::Error::other(format!("expression-location authority storage stop: {stop:?}"))
+            })?;
             let mut expression_locations = Vec::new();
             expression_locations.try_reserve_exact(location_count)?;
             for location in runtime.expression_locations() {
@@ -206,7 +208,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let mut context = EvalContext::route_root(
                         &bounds,
-                        StorageLimits::default(),
+                        StorageLimits {
+                            pending_bytes: 1 << 31,
+                            builder_bytes: 1 << 31,
+                        },
                         StorageSettings {
                             pending: "storage.session_bytes",
                             builder: "storage.builder_bytes",
@@ -215,7 +220,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut supplied = SuppliedRun::new(
                         SuppliedLimits::default(),
                         bounds.clone(),
-                        StorageBudget::new(StorageClass::Builder, 1 << 25),
+                        StorageBudget::new(StorageClass::Builder, 1 << 31),
                     )
                     .map_err(|_| FrameError::UnsupportedLeaf("fixture supplied state"))?;
                     let result = runtime.call_function(
