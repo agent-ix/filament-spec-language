@@ -569,6 +569,13 @@ pub fn read_result_entry(
     origin: ProviderParty,
     exec: &Exec<'_>,
 ) -> EntryRead {
+    if entry
+        .get("cause")
+        .and_then(Value::as_object)
+        .is_some_and(|cause| cause.contains_key("producer_locus"))
+    {
+        return Defect::invalid("/cause/producer_locus".to_owned()).into_read(item_index);
+    }
     match read_entry(entry, origin, exec) {
         Ok(entry) => Ok(Ok(entry)),
         Err(defect) => defect.into_read(item_index),
@@ -633,6 +640,13 @@ fn analyze_record(
                 feature: "disposition accounting record".to_owned(),
             },
         ));
+    }
+    if record
+        .get("cause")
+        .and_then(Value::as_object)
+        .is_some_and(|cause| cause.contains_key("producer_locus"))
+    {
+        return Err(fault("/cause/producer_locus", EntryCause::InvalidValue));
     }
     for name in ["request_index", "kind", "counterexample"] {
         if record.contains_key(name) {
@@ -1378,6 +1392,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         ("record", &["index"], &[]),
         ("source_map", &["index"], &[]),
         ("output_row", &["index"], &[]),
+        ("composite_alias", &["index"], &[]),
         ("model_alias", &["index"], &[]),
         ("source_declaration", &["index"], &[]),
         ("canonical_node", &["index"], &[]),
@@ -1399,6 +1414,7 @@ fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseL
         "record" => ProducerLocusWire::Record { index },
         "source_map" => ProducerLocusWire::SourceMap { index },
         "output_row" => ProducerLocusWire::OutputRow { index },
+        "composite_alias" => ProducerLocusWire::CompositeAlias { index },
         "model_alias" => ProducerLocusWire::ModelAlias { index },
         "source_declaration" => ProducerLocusWire::SourceDeclaration { index },
         "canonical_node" => ProducerLocusWire::CanonicalNode { index },
@@ -1414,17 +1430,26 @@ fn is_source_use_stop(stop: &StopRecord) -> bool {
     match stop.setting {
         Some("emit.use_location_steps") => {
             stop.cause == StopCause::SearchLimit
-                && stop
-                    .needed
-                    .is_some_and(|needed| needed.unit == StopUnit::Count)
+                && stop.needed.is_some_and(|needed| {
+                    needed.unit == StopUnit::Count && exceeds_stop_bound(stop, needed)
+                })
         }
         Some("emit.use_location_storage") => {
             stop.cause == StopCause::StorageLimit
-                && stop
-                    .needed
-                    .is_some_and(|needed| needed.unit == StopUnit::Bytes)
+                && stop.needed.is_some_and(|needed| {
+                    needed.unit == StopUnit::Bytes && exceeds_stop_bound(stop, needed)
+                })
         }
         _ => false,
+    }
+}
+
+fn exceeds_stop_bound(stop: &StopRecord, needed: fsl_foundation::stop_record::StopNeeded) -> bool {
+    match needed.amount {
+        filament_exact::Needed::Exact(actual) | filament_exact::Needed::AtLeast(actual) => {
+            stop.bound.is_some_and(|bound| actual > bound)
+        }
+        filament_exact::Needed::Unrepresentable => stop.bound.is_some(),
     }
 }
 
