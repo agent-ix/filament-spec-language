@@ -676,15 +676,19 @@ impl SuppliedModelClosureSelection {
     }
 }
 
-/// One supplied certificate paired with the original resolved analyzer
-/// selection. The storage lease stays owned by the caller.
+/// An explicit native closure operation paired with the original analyzer selection.
 #[derive(Clone, Copy)]
-pub(crate) struct SuppliedModelClosure<'a> {
+pub(crate) struct NativeModelClosure<'a> {
     pub(crate) selection: SuppliedModelClosureSelection,
-    pub(crate) certificate: &'a fsl_replay::ClosureCertificate,
+    pub(crate) operation: NativeClosureOperation<'a>,
     pub(crate) limits: SuppliedModelClosureLimits,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum NativeClosureOperation<'a> {
+    Check(&'a fsl_replay::ClosureCertificate),
+    Emit(&'a std::cell::Cell<Option<fsl_replay::ClosureCertificate>>),
+}
 /// Analyze negotiated items using only the admitted package, subject and supplied bytes.
 ///
 /// # Errors
@@ -889,7 +893,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             dyn for<'closure> FnOnce(
                     Option<AnalyzeRouteObserver<'_>>,
                     Option<AnalyzePhaseObserver<'_>>,
-                    Option<SuppliedModelClosure<'closure>>,
+                    Option<NativeModelClosure<'closure>>,
                 ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
@@ -1131,7 +1135,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             (*index, input)
         })
         .collect();
-    let mut items = requested
+    let items = requested
         .iter()
         .map(|item| {
             let (analysis, shared) = match component_runs.get(&item.item.request_index) {
@@ -1153,7 +1157,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .collect::<Vec<_>>();
     let execute = |observer: Option<AnalyzeRouteObserver<'_>>,
                    phases: Option<AnalyzePhaseObserver<'_>>,
-                   supplied: Option<SuppliedModelClosure<'_>>| {
+                   supplied: Option<NativeModelClosure<'_>>| {
+        let mut items = items;
         if let Some(supplied) = supplied {
             let resolved = supplied_selection
                 .map_err(super::AnalyzeRefusal::SuppliedClosureIneligible)
@@ -1863,7 +1868,7 @@ fn work<'source: 'item, 'item, 'closure: 'item>(
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'source>>,
     cancel: &filament_exact::Cancel,
-    supplied: Option<SuppliedModelClosure<'closure>>,
+    supplied: Option<NativeModelClosure<'closure>>,
 ) -> super::AnalyzeItem<'item> {
     let WorkEvidence {
         analysis,

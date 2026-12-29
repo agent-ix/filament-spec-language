@@ -23,8 +23,8 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::clause_item::{ReplayShape, CLAUSE_TRANSCRIPT};
-use super::items::{run_model_item, run_supplied_model_closure_item, ModelItem};
-use super::request::SuppliedModelClosure;
+use super::items::{run_model_item_with_closure, ModelItem};
+use super::request::NativeModelClosure;
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::ModelCheckRequest;
@@ -44,7 +44,7 @@ pub(super) fn invariant_item<'source: 'item, 'item, 'closure: 'item>(
     index: RequestIndex,
     form: &TemporalItem,
     exec: &EvalContext<'_>,
-    supplied: Option<SuppliedModelClosure<'closure>>,
+    supplied: Option<NativeModelClosure<'closure>>,
 ) -> Result<Option<AnalyzeItem<'item>>, filament_exact::Stop> {
     let (package, input) = (analysis.package, &analysis.model);
     let Some(clause) = selected_invariant(package, claim) else {
@@ -152,16 +152,16 @@ pub(super) fn invariant_item<'source: 'item, 'item, 'closure: 'item>(
         value: limits.value,
         replay,
     };
-    let item = match supplied.filter(|supplied| supplied.selection.request_index == index) {
-        Some(supplied) => run_supplied_model_closure_item(
-            index,
-            Some(DeclarationFamily::StateModel),
-            item,
-            supplied.certificate,
-            supplied.selection.effective_limits(supplied.limits),
-        ),
-        None => run_model_item(index, Some(DeclarationFamily::StateModel), item),
-    };
+    let closure = supplied
+        .filter(|supplied| supplied.selection.request_index == index)
+        .map(|supplied| {
+            (
+                supplied.operation,
+                supplied.selection.effective_limits(supplied.limits),
+            )
+        });
+    let item =
+        run_model_item_with_closure(index, Some(DeclarationFamily::StateModel), item, closure);
     Ok(Some(item.claimed(claim.clone())))
 }
 

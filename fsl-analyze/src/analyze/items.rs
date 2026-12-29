@@ -40,6 +40,7 @@ use fsl_replay::settle::zone_check::{
     settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest,
 };
 
+use super::request::NativeClosureOperation;
 use super::settlement::zone_settle_refusal;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
@@ -170,8 +171,17 @@ pub fn model_item<'a>(
 pub(super) fn run_model_item(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
-    mut item: ModelItem<'_>,
+    item: ModelItem<'_>,
 ) -> AnalyzeItem<'_> {
+    run_model_item_with_closure(index, family, item, None)
+}
+
+pub(super) fn run_model_item_with_closure<'item>(
+    index: RequestIndex,
+    family: Option<DeclarationFamily>,
+    mut item: ModelItem<'item>,
+    closure: Option<(NativeClosureOperation<'item>, ModelCheckLimits)>,
+) -> AnalyzeItem<'item> {
     // FR-315, FR-338: the certificate request records the encoding limits of
     // the run. Its subject and item stay the caller's, which the core
     // checker judges (FR-281-AC-4).
@@ -191,38 +201,7 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, _engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases, None)
-        },
-    )
-}
-
-/// Run the normal invariant item only through the supplied closure checker.
-/// The certificate is borrowed for this synchronous operation and never
-/// becomes producer input.
-pub(super) fn run_supplied_model_closure_item<'source: 'item, 'item, 'closure: 'item>(
-    index: RequestIndex,
-    family: Option<DeclarationFamily>,
-    mut item: ModelItem<'source>,
-    closure: &'closure fsl_replay::ClosureCertificate,
-    check_limits: fsl_replay::ModelCheckLimits,
-) -> AnalyzeItem<'item> {
-    item.certificate.smt_encoding = item.request.smt_encoding;
-    AnalyzeItem::new_with_observed_work(
-        index,
-        Capability::OperationContract,
-        family,
-        Mode::Bounded,
-        en1::BACKEND_ID,
-        move |cancel, _engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(
-                index,
-                item,
-                owner,
-                cancel,
-                Some(claim),
-                phases,
-                Some((closure, check_limits)),
-            )
+            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases, closure)
         },
     )
 }
@@ -328,10 +307,7 @@ fn settle_model_item_inner(
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
-    supplied: Option<(
-        &fsl_replay::ClosureCertificate,
-        fsl_replay::ModelCheckLimits,
-    )>,
+    closure: Option<(NativeClosureOperation<'_>, ModelCheckLimits)>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
         clocks,
@@ -355,7 +331,7 @@ fn settle_model_item_inner(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
-    if let Some((closure, check_limits)) = supplied {
+    if let Some((NativeClosureOperation::Check(closure), check_limits)) = closure {
         let observe = |elapsed| {
             if let Some(observe) = phases {
                 observe(super::AnalyzePhaseObservation {
@@ -443,13 +419,26 @@ fn settle_model_item_inner(
                             });
                         }
                     };
-                    fsl_replay::settle_model_check_observing(
-                        outcome,
-                        settlement,
-                        owner,
-                        &mut exec,
-                        phases.map(|_| &observe as &dyn Fn(std::time::Duration)),
-                    )
+                    let observer = phases.map(|_| &observe as &dyn Fn(std::time::Duration));
+                    match closure {
+                        Some((NativeClosureOperation::Emit(output), check_limits)) => {
+                            fsl_replay::settle_model_check_retaining_accepted_closure(
+                                outcome,
+                                settlement,
+                                check_limits.limits,
+                                owner,
+                                &mut exec,
+                                observer,
+                            )
+                            .map(|(record, accepted)| {
+                                output.set(accepted);
+                                record
+                            })
+                        }
+                        _ => fsl_replay::settle_model_check_observing(
+                            outcome, settlement, owner, &mut exec, observer,
+                        ),
+                    }
                 };
                 let record = match record {
                     Ok(record) => record,

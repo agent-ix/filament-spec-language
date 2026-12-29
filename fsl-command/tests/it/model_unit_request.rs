@@ -785,6 +785,91 @@ fn program(identity: &str) -> String {
     )
 }
 
+#[test]
+#[trace("FR-620-AC-24", "FR-621-AC-53", "FR-621-AC-54")]
+fn source_invariant_closure_round_trips_through_native_analyze() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let model = r#"language "ix:native" edition "1-draft";
+domain "example/shop";
+object Order identity (id) { id: Int[0, 1]; total: Int[0, 1]; }
+population orders: Order;
+"#;
+    std::fs::write(path.join("model.fsl"), model).unwrap();
+    std::fs::write(path.join("program.fsl"), program("example/shop")).unwrap();
+    let initial = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "start"},
+        "observation": "current", "anchor": {"kind": "initialization", "name": "start"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o", "type": "ix://example/shop/Order",
+                "fields": {"id": {"integer": "0"}, "total": {"integer": "1"}}}]}],
+    });
+    std::fs::write(
+        path.join("start.json"),
+        serde_json::to_vec(&initial).unwrap(),
+    )
+    .unwrap();
+    let request = json!({
+        "program": {"source": source("program.fsl")},
+        "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
+        "documents": [{"file": "start.json"}],
+        "items": [{"claim": "I", "backend": "en-1"}],
+    });
+    let analyze = |mode| {
+        let envelope = json!({
+            "format": "native-analyze-closure/1",
+            "request": request,
+            "closure": {"mode": mode, "artifact": {"file": "closure.json"}, "checker": "ordinary"},
+        });
+        let input = path.join("analyze.json");
+        std::fs::write(&input, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        command::analyze(
+            &input,
+            &mut crate::negotiation::Fr290,
+            &filament_exact::Cancel::new(),
+        )
+    };
+
+    let artifact = path.join("closure.json");
+    let emitted = analyze("emit").unwrap();
+    assert_eq!(
+        emitted.value.as_value()["items"][0]["certificate"]["checker"],
+        "en-1-closure"
+    );
+    let bytes = std::fs::read(&artifact).unwrap();
+    assert!(analyze("emit").is_err());
+    assert_eq!(std::fs::read(&artifact).unwrap(), bytes);
+
+    let checked = analyze("check").unwrap();
+    let item = &checked.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "proved", "{item}");
+    assert_eq!(item["certificate"]["checker"], "en-1-closure", "{item}");
+    assert!(item.get("exploration").is_none(), "{item}");
+    fsl_replay::read_outcome_document(&checked.value.to_bytes().unwrap()).unwrap();
+
+    let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+    missing["states"] = json!([]);
+    std::fs::write(
+        &artifact,
+        fsl_foundation::canonical_json::encode(&missing).unwrap(),
+    )
+    .unwrap();
+    let rejected = analyze("check").unwrap();
+    let item = &rejected.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert_ne!(item["certificate"]["accepted"], true, "{item}");
+
+    missing["meaning"] = json!(format!("sha256:{}", "0".repeat(64)));
+    std::fs::write(
+        &artifact,
+        fsl_foundation::canonical_json::encode(&missing).unwrap(),
+    )
+    .unwrap();
+    assert!(analyze("check").is_err());
+}
+
 pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:{file}"),
         "document": "ModelUnit", "formal_revision": 1})

@@ -465,7 +465,7 @@ pub(super) type ExecuteAnalyze<'a, E> = Box<
             Option<&mut super::super::simulation_item::WalkProvider<'_>>,
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
-            Option<super::super::request::SuppliedModelClosure<'closure>>,
+            Option<super::super::request::NativeModelClosure<'closure>>,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
@@ -486,6 +486,17 @@ pub type SuppliedObserveAnalyze<'a, E> = Box<
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
             &'closure fsl_replay::ClosureCertificate,
+            super::super::request::SuppliedModelClosureLimits,
+        ) -> Result<SettledRun, E>
+        + 'a,
+>;
+
+/// One-shot settlement that delivers the original closure after independent acceptance.
+pub type EmittingObserveAnalyze<'a, E> = Box<
+    dyn for<'closure> FnOnce(
+            Option<super::super::AnalyzeRouteObserver<'_>>,
+            Option<super::super::AnalyzePhaseObserver<'_>>,
+            &'closure std::cell::Cell<Option<fsl_replay::ClosureCertificate>>,
             super::super::request::SuppliedModelClosureLimits,
         ) -> Result<SettledRun, E>
         + 'a,
@@ -1029,9 +1040,44 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     None,
                     observer,
                     phases,
-                    Some(super::super::request::SuppliedModelClosure {
+                    Some(super::super::request::NativeModelClosure {
                         selection: supplied_selection,
-                        certificate,
+                        operation: super::super::request::NativeClosureOperation::Check(
+                            certificate,
+                        ),
+                        limits,
+                    }),
+                )
+            }),
+        ))
+    }
+
+    /// Separate admission facts and a one-shot execution that can deliver an
+    /// accepted closure to the caller's output owner.
+    pub fn into_emitting_observable_parts(
+        self,
+    ) -> Result<
+        (AnalyzeSelection<'a>, EmittingObserveAnalyze<'a, E>),
+        (Self, super::super::SuppliedClosureIneligible),
+    >
+    where
+        E: 'a,
+    {
+        let selection = match self.selection.supplied_model_closure_selection() {
+            Ok(selection) => selection,
+            Err(error) => return Err((self, error)),
+        };
+        let execute = self.execute;
+        Ok((
+            self.selection,
+            Box::new(move |observer, phases, output, limits| {
+                execute(
+                    None,
+                    observer,
+                    phases,
+                    Some(super::super::request::NativeModelClosure {
+                        selection,
+                        operation: super::super::request::NativeClosureOperation::Emit(output),
                         limits,
                     }),
                 )

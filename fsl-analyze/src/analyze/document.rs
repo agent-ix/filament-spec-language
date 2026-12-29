@@ -71,8 +71,8 @@ use self::resolve_item::{
 };
 pub mod effect_decision;
 pub use admitted::{
-    AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefusal, ObserveAnalyze,
-    SuppliedObserveAnalyze,
+    AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefusal, EmittingObserveAnalyze,
+    ObserveAnalyze, SuppliedObserveAnalyze,
 };
 
 /// The request document format FR-620 reads.
