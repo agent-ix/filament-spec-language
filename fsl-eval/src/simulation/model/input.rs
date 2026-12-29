@@ -399,10 +399,8 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     fn preparing(&self);
     /// Resolved route, checked work and retained code/table bytes for this attempt.
     fn prepared(&self, route: &str, visits: u64, bytes: u64);
-    /// One successfully consumed native parent, with logical charges and materializations.
-    fn expanded(&self, charges: u64, successors: usize);
-    /// Already charged frame candidates excluded before constructing a post row.
-    fn filtered_frames(&self, _count: u64) {}
+    /// Physical steps and materializations for diagnostics only.
+    fn expanded(&self, steps: u64, successors: usize);
 }
 
 impl<'a> ModelCheckInput<'a> {

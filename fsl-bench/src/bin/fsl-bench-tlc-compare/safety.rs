@@ -279,7 +279,6 @@ struct RouteProbe {
     parents: std::sync::atomic::AtomicU64,
     candidates: std::sync::atomic::AtomicU64,
     materialized: std::sync::atomic::AtomicU64,
-    filtered: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -305,16 +304,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
         prep.bytes += bytes;
     }
 
-    fn expanded(&self, charges: u64, successors: usize) {
+    fn expanded(&self, steps: u64, successors: usize) {
         use std::sync::atomic::Ordering::Relaxed;
         self.parents.fetch_add(1, Relaxed);
-        self.candidates.fetch_add(charges, Relaxed);
+        self.candidates.fetch_add(steps, Relaxed);
         self.materialized.fetch_add(successors as u64, Relaxed);
-    }
-
-    fn filtered_frames(&self, count: u64) {
-        self.filtered
-            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -398,11 +392,17 @@ fn qsl_inner(
         smt_encoding: Default::default(),
         smt_run: Default::default(),
     };
-    let certificate_request = request
-        .certificate_request(None, |subject| {
-            fsl_replay::checked_subject(&subject.simulation, Vec::new())
-        })
-        .ok_or("safety request lacks its checked subject")?;
+    let certificate_request = if std::env::var("QSL_SAFETY_CHECK_CLOSURE").as_deref() == Ok("1") {
+        Some(
+            request
+                .certificate_request(None, |subject| {
+                    fsl_replay::checked_subject(&subject.simulation, Vec::new())
+                })
+                .ok_or("safety request lacks its checked subject")?,
+        )
+    } else {
+        None
+    };
     if native {
         fsl_command::linked_engines()
             .map_err(|error| format!("linked EN-1 registration: {error:?}"))?
@@ -452,7 +452,6 @@ fn qsl_inner(
         "check_excluding_prepare_s": check_elapsed.saturating_sub(prep.elapsed).as_secs_f64(),
         "native_parents": parents, "native_candidates": candidates,
         "native_materializations": probe.materialized.load(Relaxed),
-        "native_filtered_frames": probe.filtered.load(Relaxed),
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
     match outcome {
@@ -468,7 +467,7 @@ fn qsl_inner(
             }
             record["status"] = json!("holds");
             record["proof_strength"] = json!("reachable_invariant_closure_produced_unchecked");
-            if std::env::var_os("QSL_SAFETY_CHECK_CLOSURE").is_some() {
+            if let Some(certificate_request) = certificate_request {
                 let checking = Instant::now();
                 let verdict = fsl_replay::check_closure(
                     &certificate_request,
@@ -481,6 +480,8 @@ fn qsl_inner(
                     return Err(format!("independent closure check failed: {verdict:?}"));
                 }
                 record["independent_check_s"] = json!(checking.elapsed().as_secs_f64());
+                record["through_evidence_s"] = json!(started.elapsed().as_secs_f64());
+                record["through_evidence_peak_rss_kib"] = json!(peak_rss_kib());
                 record["proof_strength"] =
                     json!("exact_reachable_invariant_with_core_checked_certificate");
             }
@@ -516,8 +517,6 @@ fn qsl_inner(
             record["diagnostic"] = json!(format!("{other:?}"));
         }
     }
-    record["through_evidence_s"] = json!(started.elapsed().as_secs_f64());
-    record["through_evidence_peak_rss_kib"] = json!(peak_rss_kib());
     Ok(record)
 }
 

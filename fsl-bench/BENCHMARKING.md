@@ -406,7 +406,8 @@ one parent at a time. The paired timing control uses one worker.
 
 Set `QSL_SAFETY_CHECK_CLOSURE=1` to include the independent closure checker.
 Compare `through_evidence_s` and `through_evidence_peak_rss_kib` on that arm.
-Without this option a holding row reports only production of the closure.
+By default the harness skips independent checking and evidence writing.
+Candidate counts describe physical work on the selected route.
 The producer's `wall_s` and `peak_rss_kib` always end before independent
 checking or counterexample replay. Keep the same 600-second deadline.
 

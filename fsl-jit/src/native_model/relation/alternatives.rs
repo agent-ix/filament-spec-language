@@ -109,7 +109,7 @@ pub(super) fn prepare(
     Ok(terms.into_boxed_slice())
 }
 
-pub(in super::super) struct Solutions(Vec<Vec<(usize, u128)>>);
+pub(in super::super) struct Solutions(pub(in super::super) Vec<Vec<(usize, u128)>>);
 
 impl Solutions {
     pub(in super::super) fn contains(&self, locals: &[u128]) -> bool {
@@ -120,9 +120,8 @@ impl Solutions {
     }
 }
 
-/// Bind simultaneous writes against the immutable predecessor. Never change
-/// the odometer: it is the authority for aliases, duplicates, charges and
-/// stops, and surviving trials still execute the checked predicate.
+/// Bind simultaneous writes against the immutable predecessor. The frame
+/// layout determines candidate order. Survivors execute the checked predicate.
 #[implements("FR-120-AC-29", "FR-1070-AC-1")]
 pub(super) fn solve(
     terms: &[Term],
@@ -135,8 +134,10 @@ pub(super) fn solve(
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut enabled = true;
-    for &term in terms {
-        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+    for (index, &term) in terms.iter().enumerate() {
+        if index != 0 && index & 255 == 0 {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        }
         match term {
             Term::End => {
                 if enabled {

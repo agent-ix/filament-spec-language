@@ -1777,8 +1777,8 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
-    /// Live consumer that ignores non-successors. Providers may omit their
-    /// payloads, but must preserve every charge, ordinal and stopping point.
+    /// The live consumer only requires successful rows. Providers may
+    /// solve the relation directly while preserving canonical successor order.
     fn expand_successors(
         &self,
         system: &ModelSystem<'_>,
@@ -1931,23 +1931,38 @@ pub enum NativeModelPreparationError {
     Compile(NativeKernelCompileError),
 }
 
-/// One native expansion's candidate meter, backed by the reference walk's
-/// exact dispatch and cancellation accounting.
+/// Physical cursor position for one native expansion.
 pub struct NativeCandidateMeter {
-    inner: walk::CandidateCount,
+    position: u64,
+    limit: u64,
 }
 
 impl NativeCandidateMeter {
-    /// Charge one invocation or frame candidate through the original route
-    /// counter and cancellation handle.
-    pub fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        self.inner.charge(ctx)
+    /// Per-expansion semantic search bound.
+    pub fn limit(&self) -> u64 {
+        self.limit
     }
 
-    /// Candidate positions charged in this expansion so far.
+    /// Advance the cursor. Amortize cancellation checks during long walks.
+    pub fn advance(&mut self, ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        if self.position & 255 == 0 {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        }
+        if self.position == self.limit {
+            return Err(walk::exhausted(
+                ExpansionLimit::MaxCandidates,
+                self.limit,
+                self.limit.saturating_add(1),
+            ));
+        }
+        self.position += 1;
+        Ok(())
+    }
+
+    /// Physical positions visited so far.
     #[must_use]
     pub const fn used(&self) -> u64 {
-        self.inner.used()
+        self.position
     }
 }
 
@@ -3203,11 +3218,11 @@ impl<'a> ModelSystem<'a> {
         )))
     }
 
-    /// Create the native provider's per-parent candidate meter using the
-    /// same limits and route accounting as the reference frame walker.
+    /// Start the native provider's per-parent cursor.
     pub fn native_candidate_meter(&self) -> NativeCandidateMeter {
         NativeCandidateMeter {
-            inner: walk::CandidateCount::scoped(self.limits.max_candidates, self),
+            position: 0,
+            limit: self.limits.max_candidates,
         }
     }
 

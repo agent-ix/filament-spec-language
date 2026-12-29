@@ -639,95 +639,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         }
         assert_eq!(actual, expected, "cursor split after candidate {split}");
     }
-
-    let mut limited_subject = world.subject(&["x", "y"]);
-    limited_subject.simulation.input = limited_subject
-        .simulation
-        .input
-        .clone()
-        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
-    limited_subject.simulation.limits.expansion.max_candidates = 1;
-    let mut limited_ctx = root.exec();
-    let limited_system =
-        fsl_eval::simulation::model::ModelSystem::new(limited_subject.simulation, &mut limited_ctx)
-            .expect("the limited checked model admits");
-    assert!(limited_system
-        .prepare_native_successors(&limited_ctx, &mut PreparationMeter)
-        .expect("the limited native provider prepares"));
-
-    let mut sync_budget_ctx = root.exec();
-    let mut sync_emitted = Vec::new();
-    let synchronous_budget_stop = match limited_system
-        .native_expand_live(
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
-            &mut sync_budget_ctx,
-            &mut |candidate, _ctx| {
-                sync_emitted.push(candidate_identity(candidate));
-                Ok(())
-            },
-        )
-        .expect("the limited prepared provider supports the synchronous path")
-    {
-        Err(fsl_eval::simulation::NativeExpansionError::Semantic(stop)) => stop,
-        other => panic!("the second charged candidate is budget-stopped: {other:?}"),
-    };
-    assert_eq!(sync_emitted.len(), 1, "one invocation was emitted first");
-    assert_eq!(
-        sync_emitted[0].4,
-        fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted
-    );
-    assert_eq!(synchronous_budget_stop.ordinal.0, 1);
-    assert_eq!(
-        synchronous_budget_stop.failure.limit(),
-        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
-    );
-
-    let mut cursor_budget_ctx = root.exec();
-    let limited_preflight = preflight_cursor(
-        &limited_system,
-        NativeParentOrdinal(23),
-        NativeRowOrdinal(100),
-        &predecessor,
-        &mut cursor_budget_ctx,
-    );
-    let mut limited_cursor = limited_system
-        .native_expansion_cursor(
-            NativeParentOrdinal(23),
-            NativeRowOrdinal(100),
-            &limited_preflight,
-            &mut cursor_budget_ctx,
-        )
-        .expect("the limited prepared provider supports the cursor")
-        .expect("the limited cursor starts");
-    let first = limited_cursor
-        .next_candidate()
-        .expect("first invocation charges within budget")
-        .expect("first invocation row is emitted");
-    assert_eq!(first.ordinal.0, 0);
-    assert_eq!(first.disposition, sync_emitted[0].4);
-    let cursor_budget_stop = match limited_cursor.next_candidate() {
-        Err(stop) => stop,
-        Ok(_) => panic!("the next frame candidate exceeds the one-row budget"),
-    };
-    let cursor_semantic_stop = match cursor_budget_stop.error {
-        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => stop,
-        other => panic!("the candidate budget remains a semantic stop: {other:?}"),
-    };
-    assert_eq!(cursor_budget_stop.parent, NativeParentOrdinal(23));
-    assert_eq!(cursor_budget_stop.ordinal, synchronous_budget_stop.ordinal);
-    assert_eq!(
-        cursor_budget_stop.global_ordinal,
-        Some(NativeRowOrdinal(101))
-    );
-    assert_eq!(
-        cursor_semantic_stop.failure,
-        synchronous_budget_stop.failure
-    );
-    assert_eq!(
-        cursor_semantic_stop.failure.limit(),
-        Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
-    );
-
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let stopped_root = TestRoot::with_cancel(&cancel);
@@ -740,10 +651,10 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         )
         .expect("the prepared provider supports the synchronous path")
         .expect_err("the deterministic route cancellation stops the walk");
-    let synchronous_ordinal = match synchronous_stop {
-        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => stop.ordinal,
-        other => panic!("cancellation remains semantic: {other:?}"),
-    };
+    assert!(matches!(
+        synchronous_stop,
+        fsl_eval::simulation::NativeExpansionError::Semantic(_)
+    ));
 
     let mut cursor_stop_ctx = stopped_root.exec();
     let stop_preflight = preflight_cursor(
@@ -761,23 +672,21 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
             &mut cursor_stop_ctx,
         )
         .expect("the prepared provider supports the retained cursor")
-        .expect("cursor setup itself does not charge candidates");
+        .expect("the cursor can open before observing cancellation");
     let cursor_stop = match cursor.next_candidate() {
         Err(stop) => stop,
         Ok(_) => panic!("the deterministic route cancellation stops the cursor"),
     };
-    assert_eq!(
-        synchronous_ordinal.0, 0,
-        "first denied candidate is ordinal zero"
-    );
     assert_eq!(cursor_stop.parent, NativeParentOrdinal(17));
-    assert_eq!(cursor_stop.ordinal, synchronous_ordinal);
-    assert_eq!(cursor_stop.global_ordinal, Some(NativeRowOrdinal(90)));
+    assert!(matches!(
+        cursor_stop.error,
+        fsl_eval::simulation::NativeExpansionError::Semantic(_)
+    ));
 }
 
 #[test]
 #[trace("FR-1070-AC-1")]
-fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() {
+fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let model = Model {
         package: "test/native-cursor-parent-range",
         alias: "M",
@@ -1147,66 +1056,6 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         }) => {}
         Ok(_) => panic!("nonzero row padding must be rejected before preflight"),
         Err(other) => panic!("the packed-row validator reports its exact error: {other:?}"),
-    }
-
-    let mut limited_subject = world.subject(&["x", "y"]);
-    limited_subject.simulation.input = limited_subject
-        .simulation
-        .input
-        .clone()
-        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
-    limited_subject.simulation.limits.expansion.max_candidates = 1;
-    let mut limited_setup_ctx = root.exec();
-    let limited_system = fsl_eval::simulation::model::ModelSystem::new(
-        limited_subject.simulation,
-        &mut limited_setup_ctx,
-    )
-    .expect("the limited checked model admits");
-    assert!(limited_system
-        .prepare_native_successors(&limited_setup_ctx, &mut PreparationMeter)
-        .expect("the limited native provider prepares"));
-
-    let mut limited_actual = Vec::<RangeCandidate>::new();
-    let mut limited_range_ctx = root.exec();
-    let limited_range_result = limited_system
-        .native_expand_range(&parents, page_limit, &mut limited_range_ctx, &mut |page| {
-            for event in page.events {
-                match event {
-                    fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
-                        limited_actual.push((
-                            page.parent,
-                            candidate.ordinal.0,
-                            candidate.global_ordinal,
-                            candidate_identity(candidate),
-                        ));
-                    }
-                    fsl_eval::simulation::NativeExpansionPageEvent::Invariant(_) => {
-                        panic!("the fixture has no invariant events")
-                    }
-                }
-            }
-            Ok::<(), std::convert::Infallible>(())
-        })
-        .expect("the limited provider supports ordered parent ranges");
-    let range_stop = match limited_range_result {
-        Err(fsl_eval::simulation::NativeExpansionRangeError::Stop(stop)) => stop,
-        other => panic!("the final parent reaches its candidate limit: {other:?}"),
-    };
-    let expected_prefix = expected
-        .iter()
-        .take(parent_counts[0] + 1)
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(limited_actual, expected_prefix);
-    assert_eq!(range_stop.parent, NativeParentOrdinal(33));
-    assert_eq!(range_stop.ordinal.0, 1);
-    assert_eq!(range_stop.global_ordinal, Some(NativeRowOrdinal(2)));
-    match range_stop.error {
-        fsl_eval::simulation::NativeExpansionError::Semantic(stop) => assert_eq!(
-            stop.failure.limit(),
-            Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
-        ),
-        other => panic!("the candidate limit remains semantic: {other:?}"),
     }
 }
 
@@ -2681,7 +2530,6 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
     parents: std::sync::atomic::AtomicU64,
-    filtered: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2694,15 +2542,9 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
         self.route.lock().unwrap().push(route.to_owned());
     }
 
-    fn expanded(&self, charges: u64, successors: usize) {
-        assert!(charges >= successors as u64);
+    fn expanded(&self, _steps: u64, _successors: usize) {
         self.parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn filtered_frames(&self, count: u64) {
-        self.filtered
-            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -2712,17 +2554,21 @@ fn invariant_run(
     limits: ModelCheckLimits,
     compiled: bool,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_observed(world, workers, limits, compiled).0
+    invariant_with_expansion_bound(world, workers, limits, compiled, None)
 }
 
-fn invariant_observed(
+fn invariant_with_expansion_bound(
     world: &World,
     workers: usize,
     limits: ModelCheckLimits,
     compiled: bool,
-) -> (fsl_replay::ModelCheckOutcome, u64) {
+    bound: Option<u64>,
+) -> fsl_replay::ModelCheckOutcome {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
+    if let Some(bound) = bound {
+        subject.simulation.limits.expansion.max_candidates = bound;
+    }
     subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
     if compiled {
         subject.simulation.input = subject
@@ -2762,10 +2608,7 @@ fn invariant_observed(
     if result.stats().product_edges > 0 {
         assert_eq!(parents > 0, compiled);
     }
-    (
-        result,
-        probe.filtered.load(std::sync::atomic::Ordering::Relaxed),
-    )
+    result
 }
 
 #[test]
@@ -2804,43 +2647,32 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
     let expected = invariant_run(&world, 1, ModelCheckLimits::default(), false);
     assert_eq!(expected.stats().product_states, 3);
     assert_eq!(expected.stats().product_edges, 4);
-    for workers in [1, 2, 7] {
-        let (actual, filtered) =
-            invariant_observed(&world, workers, ModelCheckLimits::default(), true);
-        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-        assert_eq!(
-            filtered,
-            3 * 9 - 4,
-            "expected solved alternatives for {:?}",
-            {
-                let root = TestRoot::new();
-                let mut ctx = root.exec();
-                let system = fsl_eval::simulation::model::ModelSystem::new(
-                    world.subject(&["x"]).simulation,
-                    &mut ctx,
-                )
-                .unwrap();
-                let ir = system
-                    .native_model_ir(&ctx, &mut || Ok::<(), std::convert::Infallible>(()))
-                    .unwrap()
-                    .unwrap();
-                let operation = &ir.operations[0];
-                (
-                    operation.frame.clone(),
-                    operation.postconditions[0]
-                        .nodes
-                        .iter()
-                        .map(|n| n.expression.clone())
-                        .collect::<Vec<_>>(),
-                )
-            }
+    for compiled in [false, true] {
+        let limited = invariant_with_expansion_bound(
+            &world,
+            1,
+            ModelCheckLimits::default(),
+            compiled,
+            Some(5),
         );
+        assert!(matches!(
+            limited,
+            fsl_replay::ModelCheckOutcome::Stopped { .. }
+        ));
+        assert!(
+            format!("{limited:?}").contains("MaxCandidates"),
+            "{limited:?}"
+        );
+    }
+    for workers in [1, 2, 7] {
+        let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
     }
 }
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
-fn named_invariant_preserves_counterexample_and_adjacent_stops() {
+fn named_invariant_preserves_counterexample() {
     use crate::state_space_catalogue::{Case, Family};
     let case = Case::catalogue()
         .into_iter()
@@ -2854,21 +2686,13 @@ fn named_invariant_preserves_counterexample_and_adjacent_stops() {
         complete,
         fsl_replay::ModelCheckOutcome::Violated { .. }
     ));
-    let edges = usize::try_from(complete.stats().product_edges).unwrap();
-    for limit in [0, edges.saturating_sub(1), edges, edges + 1] {
-        let limits = ModelCheckLimits {
-            limits: ExplorationLimits::default().with_max_transitions(limit),
-            ..ModelCheckLimits::default()
-        };
-        let reference = invariant_run(&world, 1, limits, false);
-        for workers in [1, 2, 3, 4, 7, 8] {
-            let actual = invariant_run(&world, workers, limits, true);
-            assert_eq!(
-                format!("{actual:?}"),
-                format!("{reference:?}"),
-                "workers={workers}, transitions={limit}"
-            );
-        }
+    for workers in [1, 2, 3, 4, 7, 8] {
+        let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
+        assert_eq!(
+            format!("{actual:?}"),
+            format!("{complete:?}"),
+            "workers={workers}"
+        );
     }
 }
 

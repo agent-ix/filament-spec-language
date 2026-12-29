@@ -4207,7 +4207,7 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         name: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionFailure> {
-        ModelSystem::constraint_value(self, state, name, ctx)
+        ModelSystem::exploration_constraint_value(self, state, name, ctx)
     }
 }
 

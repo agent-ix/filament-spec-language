@@ -372,8 +372,13 @@ pub(super) fn application_ranges(
             solutions = alternatives::solve(&plan.alternatives, operation, &binding, value, ctx)?;
         }
         let mut pending = vec![clause.root];
+        let mut until_poll = 256;
         while let Some(index) = pending.pop() {
-            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            until_poll -= 1;
+            if until_poll == 0 {
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                until_poll = 256;
+            }
             match clause.nodes[index].expression {
                 Expr::And(left, right) => {
                     pending.extend([right, left]);

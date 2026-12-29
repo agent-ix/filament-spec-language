@@ -43,6 +43,7 @@ pub struct PreparedNativeModel {
     frames: CompiledFrames,
     receiver_order: Vec<usize>,
     invariant_order: Vec<(usize, usize)>,
+    candidate_ceiling: Option<u64>,
 }
 
 impl super::NativeModelCompiler {
@@ -71,7 +72,9 @@ impl PreparedNativeModel {
         meter_table::<usize>(meter, receiver_order.capacity())?;
         let invariant_order = invariant_order(&ir, meter)?;
         let frames = CompiledFrames::compile(&ir, meter)?;
+        let candidate_ceiling = super::frame_candidates::candidate_ceiling(&ir);
         Ok(Self {
+            candidate_ceiling,
             ir,
             clauses,
             verifier_binding: std::sync::Mutex::new(VerifierBindingCache::Empty),
@@ -380,6 +383,9 @@ impl PreparedNativeModel {
         ) -> Result<(), RunError>,
     ) -> Result<u64, RunError> {
         let mut meter = system.native_candidate_meter();
+        // Preserve a binding expansion search limit by retaining ordinary
+        // enumeration unless the complete parent fits by construction.
+        let direct = successors_only && self.candidate_ceiling.is_some_and(|n| n <= meter.limit());
         for (operation_index, operation) in self.ir.operations.iter().enumerate() {
             let ranks = operation
                 .parameters
@@ -410,7 +416,7 @@ impl PreparedNativeModel {
                     .collect::<Result<Vec<_>, _>>()?;
                 let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
                 *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
-                meter.charge(ctx)?;
+                meter.advance(ctx)?;
                 let enabled = self.preconditions_hold(
                     operation_index,
                     operation,
@@ -436,7 +442,7 @@ impl PreparedNativeModel {
                     ctx,
                 )?;
                 if enabled {
-                    let filtered = for_each_candidate(
+                    for_each_candidate(
                         FrameInputs {
                             ir: &self.ir,
                             operation_index,
@@ -449,7 +455,7 @@ impl PreparedNativeModel {
                         &arguments,
                         &mut meter,
                         ordinal,
-                        successors_only,
+                        direct,
                         ctx,
                         |trial, candidate_ordinal, ctx| {
                             let trial = if let Some(mut trial) = trial {
@@ -476,9 +482,6 @@ impl PreparedNativeModel {
                             )
                         },
                     )?;
-                    if let Some(probe) = system.input().native_probe() {
-                        probe.filtered_frames(filtered);
-                    }
                 }
             }
         }
@@ -508,7 +511,7 @@ struct PendingInvocation {
 
 /// Retains the canonical nested invocation and frame odometers across caller
 /// requests. It owns no emitted rows and keeps the original route context
-/// exclusively borrowed for exact charging and cancellation continuity.
+/// exclusively borrowed for the lifetime of the traversal.
 struct PreparedCandidateCursor<'a, 'system, 'ctx> {
     prepared: &'a PreparedNativeModel,
     system: &'a ModelSystem<'system>,
@@ -522,9 +525,9 @@ struct PreparedCandidateCursor<'a, 'system, 'ctx> {
     operation_index: usize,
     operation: Option<OperationCursor>,
     pending_frame: Option<InvocationCursor>,
-    charged_invocation: Option<PendingInvocation>,
+    pending_invocation: Option<PendingInvocation>,
     frame: Option<(InvocationCursor, FrameCursor)>,
-    charged_frame: Option<NativeExpansionOrdinal>,
+    pending_frame_ordinal: Option<NativeExpansionOrdinal>,
     ordinal: NativeExpansionOrdinal,
     done: bool,
 }
@@ -552,9 +555,9 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             operation_index: 0,
             operation: None,
             pending_frame: None,
-            charged_invocation: None,
+            pending_invocation: None,
             frame: None,
-            charged_frame: None,
+            pending_frame_ordinal: None,
             ordinal: NativeExpansionOrdinal(0),
             done: false,
         }
@@ -720,7 +723,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
     /// Conservative one-candidate upper bounds. These include all cursor-owned
     /// vectors that can grow with model objects, operation parameters, frame
     /// slots and fields, plus the pinned predecessor bytes. The reservation is
-    /// checked before `next_candidate_inner` can charge or materialize a row.
+    /// checked before `next_candidate_inner` can advance or materialize a row.
     fn advance_bounds(&self) -> (u64, u64) {
         let model = &self.prepared.ir;
         let packed_bytes = model.layout.bit_len.div_ceil(8) as u64;
@@ -843,7 +846,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
     ) -> Result<NativeCandidateAdvance, RunError> {
         loop {
             if self.frame.is_none()
-                && self.charged_invocation.is_none()
+                && self.pending_invocation.is_none()
                 && self.pending_frame.is_none()
                 && self.operation.is_none()
                 && self.operation_index >= self.prepared.ir.operations.len()
@@ -862,12 +865,12 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     });
                 }
             }
-            if let Some(pending) = self.charged_invocation.take() {
+            if let Some(pending) = self.pending_invocation.take() {
                 let (required_output_bytes, required_scratch_bytes) = self.advance_bounds();
                 if required_output_bytes > allowance.output_bytes
                     || required_scratch_bytes > allowance.scratch_bytes
                 {
-                    self.charged_invocation = Some(pending);
+                    self.pending_invocation = Some(pending);
                     return Ok(NativeCandidateAdvance::Paused {
                         required_output_bytes,
                         required_scratch_bytes,
@@ -972,14 +975,14 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     predecessor: &self.predecessor,
                     receiver: invocation.receiver,
                 };
-                let ordinal = if let Some(ordinal) = self.charged_frame {
+                let ordinal = if let Some(ordinal) = self.pending_frame_ordinal {
                     ordinal
                 } else {
                     if !frame.advance(&input)? {
                         continue;
                     }
-                    let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
-                    self.charged_frame = Some(ordinal);
+                    let ordinal = advance_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+                    self.pending_frame_ordinal = Some(ordinal);
                     ordinal
                 };
                 let trial = frame.apply(&input)?;
@@ -989,7 +992,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     NativeExpansionCandidateDisposition::FrameRejected
                 };
                 let candidate = self.candidate(&invocation, ordinal, disposition, trial)?;
-                self.charged_frame = None;
+                self.pending_frame_ordinal = None;
                 self.frame = Some((invocation, frame));
                 return Ok(NativeCandidateAdvance::Candidate {
                     candidate,
@@ -1050,8 +1053,8 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                 continue;
             }
             let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
-            let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
-            self.charged_invocation = Some(PendingInvocation {
+            let ordinal = advance_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+            self.pending_invocation = Some(PendingInvocation {
                 operation_index,
                 receiver,
                 digits: binding.digits,
@@ -1079,7 +1082,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                     receiver: invocation.receiver,
                 };
                 if frame.advance(&input)? {
-                    let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+                    let ordinal = advance_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
                     let trial = frame.apply(&input)?;
                     let disposition = if trial.is_some() {
                         NativeExpansionCandidateDisposition::Successor
@@ -1151,7 +1154,7 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                 .map(|(position, ranks)| ranks.encoding(position))
                 .collect::<Result<Vec<_>, _>>()?;
             let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
-            let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
+            let ordinal = advance_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
             let enabled = if let Some(observer) = self.phase_observer.as_deref_mut() {
                 self.prepared.preconditions_hold_observed(
                     operation_index,
@@ -1222,13 +1225,13 @@ fn action_last_slot_bound(action: &NativeFrameAction) -> u32 {
     }
 }
 
-fn charge_candidate(
+fn advance_candidate(
     meter: &mut fsl_eval::simulation::NativeCandidateMeter,
     ctx: &mut EvalContext<'_>,
     ordinal: &mut NativeExpansionOrdinal,
 ) -> Result<NativeExpansionOrdinal, RunError> {
     *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
-    meter.charge(ctx)?;
+    meter.advance(ctx)?;
     Ok(*ordinal)
 }
 

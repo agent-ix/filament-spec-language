@@ -1703,13 +1703,13 @@ impl ModelSystem<'_> {
         if let Some((ordinal, failure)) = operational {
             return Err(provider(ordinal, failure));
         }
-        let charged =
+        let steps =
             result.ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))??;
-        if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(charged)) {
+        if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(steps)) {
             return Err(malformed().at(last));
         }
         if let Some(probe) = self.input().native_probe() {
-            probe.expanded(charged, expansion.successors.len());
+            probe.expanded(steps, expansion.successors.len());
         }
         Ok(expansion)
     }
