@@ -1122,8 +1122,8 @@ struct Pending<S: SubjectSystem> {
     expansion: Option<SubjectExpansion<S>>,
 }
 
-/// An initial state of the subject: its key bytes, its position in the
-/// subject's list, its state key and the state.
+/// An initial state of the subject: its canonical key bytes, its position in
+/// the subject's list, its state key and the state.
 type Initial<S> = (Vec<u8>, usize, StateKey, <S as TransitionSystem>::State);
 
 /// A reached product state of a bounded instance waiting to be expanded.
@@ -1337,7 +1337,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
-    #[implements("FR-259-AC-7")]
+    #[implements("FR-259-AC-7", "FR-338-AC-32")]
     fn run(&mut self, instances: &mut [Instance]) -> Step<()> {
         self.poll()?;
         let mut initial = Vec::new();
@@ -1346,16 +1346,18 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         while let Some(state) = self.exec.eval(|ctx| stream.next_with(ctx)) {
             self.poll()?;
             let state = state.map_err(|error| ClosureRefusal::Protocol(error.into()))?;
-            let key = self
+            // The only ClauseConstraints subjects are ModelSystem (whose key
+            // memo is encoded in memory) and ProtocolSystem (whose default
+            // encoder returns an in-memory key). Keep this owned key directly;
+            // the initial sort still needs its original byte snapshot.
+            let state_key = self
                 .exec
                 .read(|ctx| {
                     self.system
                         .encoded_state_key(&state, self.limits.identity, ctx)
                 })
-                .map_err(key_halt)?
-                .as_bytes()
-                .to_vec();
-            let state_key = StateKey::from_canonical_bytes(key.clone());
+                .map_err(key_halt)?;
+            let key = state_key.as_bytes().to_vec();
             growth(&mut initial, 1, &self.exec)?;
             initial.push((key, index, state_key, state));
             index += 1;
@@ -2426,7 +2428,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
 
     /// The successors of an expansion in FR-101's canonical order, each
     /// with its state key.
-    #[implements("FR-259-AC-7")]
+    #[implements("FR-259-AC-7", "FR-338-AC-32")]
     fn ordered(&self, successors: Vec<(S::TransitionId, S::State)>) -> Step<Vec<Keyed<S>>> {
         let mut keyed = Vec::new();
         growth(&mut keyed, successors.len(), &self.exec)?;
@@ -2434,16 +2436,16 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             let order = self
                 .system
                 .encoded_transition_key(&transition, self.limits.identity)?;
-            let key = self
+            // ClauseConstraints currently admits only the in-memory key
+            // sources documented above; retaining their exact immutable key
+            // avoids a byte copy and re-wrapping the same identity.
+            let state_key = self
                 .exec
                 .read(|ctx| {
                     self.system
                         .encoded_state_key(&state, self.limits.identity, ctx)
                 })
-                .map_err(key_halt)?
-                .as_bytes()
-                .to_vec();
-            let state_key = StateKey::from_canonical_bytes(key);
+                .map_err(key_halt)?;
             keyed.push((order, state_key, transition, state));
         }
         keyed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
