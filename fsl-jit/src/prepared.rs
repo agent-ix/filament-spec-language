@@ -582,37 +582,46 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                     path.steps
                         .push(ValuePathStep::Member(field.name.to_owned()));
                 }
-                path
+                Some(path)
             }
             None if self.context_invocation.is_some()
                 && receiver == &self.receiver
                 && self.operand_is_receiver(operand) =>
             {
-                RuntimeValuePath {
+                Some(RuntimeValuePath {
                     observation: self.observation.clone(),
                     subject: ValuePathSubject::Invocation {
                         invocation: self.context_invocation.clone().expect("checked above"),
                         binding: InvocationBinding::Receiver,
                     },
                     steps: vec![ValuePathStep::Field(field.name.to_owned())],
-                }
+                })
             }
-            None => RuntimeValuePath {
+            None if receiver == &self.receiver && self.operand_is_receiver(operand) => None,
+            None => Some(RuntimeValuePath {
                 observation: self.observation.clone(),
                 subject: ValuePathSubject::Object(receiver.clone()),
                 steps: vec![ValuePathStep::Member(field.name.to_owned())],
-            },
+            }),
         };
-        let read_path = Self::copy_path(&mut self.report.storage, &path, exec)?;
+        let read_path = path
+            .as_ref()
+            .map(|path| Self::copy_path(&mut self.report.storage, path, exec))
+            .transpose()?;
         Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
-            path: Some(read_path),
+            path: read_path,
         });
-        self.reserve_path_mapping(location, exec)?;
-        let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
-        self.source_paths.insert(location.clone(), source_copy);
+        if let Some(path) = &path {
+            self.reserve_path_mapping(location, exec)?;
+            let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
+            self.source_paths.insert(location.clone(), source_copy);
+        }
         if matches!(value, Value::Collection(_)) {
+            let Some(path) = path else {
+                return Ok(());
+            };
             let context_field = match (&path.subject, path.steps.as_slice()) {
                 (
                     ValuePathSubject::Invocation {
