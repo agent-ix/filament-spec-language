@@ -270,11 +270,18 @@ fn outcome(output: &Output) -> Value {
 #[trace("FSpec-FR-180-AC-5", "FSpec-FR-049-AC-8", "FSpec-FR-046-AC-6")]
 fn related_workflow_stress_counts_delivered_refunds_by_identity() {
     const BOUND: usize = 64;
+    // The cloned VersionNumber declaration admits 0 through 1000 per amount.
+    const MAX_AMOUNT: usize = 1000;
+    const MAX_TOTAL: usize = BOUND * MAX_AMOUNT;
     const SELECTED_ORDER_REFUNDS: usize = 48;
     const OTHER_ORDER_REFUNDS: usize = 8;
     const DELIVERED_SELECTED_REFUNDS: usize = 28;
     let unit = UNIT
         .replace(">[4]", &format!(">[{BOUND}]"))
+        .replace(
+            "type Total = Int[0, 10000];",
+            &format!("type Total = Int[0, {MAX_TOTAL}];"),
+        )
         .replace("Int[0, 4]", &format!("Int[0, {BOUND}]"));
     let refund_rows = SELECTED_ORDER_REFUNDS + OTHER_ORDER_REFUNDS;
     let refunds = (0..refund_rows)
@@ -329,6 +336,7 @@ fn related_workflow_stress_counts_delivered_refunds_by_identity() {
         "qualification": "coverage_only",
         "route": "native",
         "authored_population_bound": BOUND,
+        "authored_total_upper_bound": MAX_TOTAL,
         "refund_rows": refund_rows,
         "receipt_rows": receipt_rows,
         "selected_order_refunds": SELECTED_ORDER_REFUNDS,
