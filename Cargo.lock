@@ -1014,7 +1014,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=47fbfe94888a849d3b8ac843b6a492c76b89690a#47fbfe94888a849d3b8ac843b6a492c76b89690a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0#d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -1053,7 +1053,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=47fbfe94888a849d3b8ac843b6a492c76b89690a#47fbfe94888a849d3b8ac843b6a492c76b89690a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0#d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1067,7 +1067,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=47fbfe94888a849d3b8ac843b6a492c76b89690a#47fbfe94888a849d3b8ac843b6a492c76b89690a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0#d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -1102,7 +1102,7 @@ dependencies = [
 [[package]]
 name = "filament-mltl"
 version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=d9fff05a0646c61f7172a58da03538f9be634d14#d9fff05a0646c61f7172a58da03538f9be634d14"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=fb50083c99b23c3e0b2d1ced0a0c7426d97796f5#fb50083c99b23c3e0b2d1ced0a0c7426d97796f5"
 dependencies = [
  "filament-observation",
  "serde",
@@ -1116,7 +1116,7 @@ dependencies = [
 [[package]]
 name = "filament-observation"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-observation?rev=c7d6c2391a59ad13ac3f53d19fad5da0001bcdd1#c7d6c2391a59ad13ac3f53d19fad5da0001bcdd1"
+source = "git+https://github.com/agent-ix/filament-observation?rev=714514149e11389521f8c053e900833bf5a38240#714514149e11389521f8c053e900833bf5a38240"
 dependencies = [
  "filament-canonical",
  "filament-exact",

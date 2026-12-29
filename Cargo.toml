@@ -31,11 +31,11 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "47fbfe94888a849d3b8ac843b6a492c76b89690a" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "47fbfe94888a849d3b8ac843b6a492c76b89690a" }
-filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "47fbfe94888a849d3b8ac843b6a492c76b89690a" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0" }
+filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "d2fc30b6bcf91a3f7a0fdae9e6e39ad3ceb16cf0" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 # The same revision as filament-core-data's extraction frontend below pins,
@@ -44,7 +44,7 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "0d7ebfb345e376
 # IR-owned staged identity, operation-member, and model-enum witness joins.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "cda265bd6fe87d8b9276daa49baa45a65777fbb2" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "c7d6c2391a59ad13ac3f53d19fad5da0001bcdd1" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "714514149e11389521f8c053e900833bf5a38240" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
 # extraction frontend's lowering and the semantic IR; the integration tests lift
 # fixtures through the frontend (`tests/support/lift_document.rs`).
