@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked source-to-projection tests using the actual package and exact kernel.
 
-use filament_eval::{CallFailure, Evaluation, FamilyOutcome, SessionLimits, StopAtStep};
+use filament_eval::{
+    result_wire, CallFailure, Evaluation, FamilyOutcome, SessionLimits, StopAtStep,
+};
 use filament_exact::{
     Cancel, CancelCause, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget, StorageClass,
     Undefined, Value,
@@ -972,13 +974,27 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     let evaluated = retained.as_result().expect("result is an evaluation");
     let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
         .expect("interpreter call");
-    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
+    let mut expected_result_bytes = Vec::new();
+    let expected_owners = native_result_owners(&value_bounds, &storage, graph.scope().types());
+    let mut expected_writer = filament_canonical::Writer::new(
+        &mut expected_result_bytes,
+        filament_canonical::Limits::new(1 << 20),
+    );
+    result_wire::write_result(&Ok(expected), &expected_owners, &mut expected_writer)
+        .expect("interpreter result uses the shared native result codec");
+    expected_writer
+        .finish()
+        .expect("complete interpreter result");
+    let expected_bytes = expected_result_bytes;
+    let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
+        .expect("interpreter call for value assertion");
+    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = &expected.outcome else {
         panic!("the interpreter completes");
     };
     let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluated.outcome else {
         panic!("the generated callable completes");
     };
-    assert_eq!(value, &expected_value);
+    assert_eq!(value, expected_value);
     let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
     assert!(matches!(
         NativeCallCodec::new(
@@ -1002,10 +1018,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
             identities: &identity_bytes,
             equality: &equality_bytes,
             request: &request_bytes,
-            expected: encode_element(&value, &wire)
-                .expect("interpreter value bytes")
-                .get()
-                .as_bytes(),
+            expected: &expected_bytes,
         },
         package_digest,
         ContentDigest::plan(&plan),

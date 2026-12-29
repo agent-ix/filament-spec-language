@@ -6,13 +6,12 @@ use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
 use filament_canonical::Node;
-use filament_eval::{FamilyOutcome, SessionLimits, StorageLimits};
-use filament_exact::{Bounds, Cancel, Outcome, StorageBudget, StorageClass, ValueLimits};
+use filament_eval::{result_wire, SessionLimits, StorageLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::execution::{CallLimits, PreparedCall};
 use fsl_foundation::identity_text::WireLimits;
-use fsl_foundation::value_wire::encode_element;
 use fsl_foundation::QualifiedName;
 use fsl_package::V2ReadLimits;
 use fsl_plan::aot::framing::{self, FrameBudget, FrameError};
@@ -113,20 +112,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     REQUEST_ID,
                     binding,
                 )?;
-                let evaluation = retained
-                    .as_result()
-                    .as_ref()
-                    .map_err(|_| io::Error::other("generated child returned a call failure"))?;
-                let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome
-                else {
-                    return Err(io::Error::other("generated child result did not complete").into());
-                };
-                let result = encode_element(value, &wire)
+                let mut result = Vec::new();
+                let mut writer = filament_canonical::Writer::new(
+                    &mut result,
+                    filament_canonical::Limits::new(1 << 20),
+                );
+                result_wire::write_result(retained.as_result(), &owners, &mut writer)
                     .map_err(|_| io::Error::other("generated child result encoding"))?;
-                if result.get().as_bytes() != expected.as_slice() {
+                writer.finish()?;
+                if result != expected {
                     return Err(io::Error::other("generated child differs from interpreter").into());
                 }
-                println!("generated Rust child matched the interpreter");
+                println!("generated Rust child matched the complete interpreter result");
                 return Ok(());
             }
             codec.serve(
