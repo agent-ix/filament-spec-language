@@ -270,8 +270,15 @@ fn public_commit_finite_induction_and_fallback_controls() {
     assert_explored(&unsupported);
     assert_eq!(unsupported["record"]["result"], "proved", "{unsupported}");
 
+    let mut bounded = request("TypeSafety");
+    bounded["items"][0]["temporal"] = json!({"max_depth": 1});
+    let bounded = analyze(&model, &[None], bounded);
+    assert_explored(&bounded);
+    assert_eq!(bounded["record"]["result"], "inconclusive", "{bounded}");
+    assert_eq!(bounded["record"]["cause"]["kind"], "bound-reached", "{bounded}");
+    assert_eq!(bounded["record"]["cause"]["depth"], 1, "{bounded}");
+
     for option in [
-        json!({"engine_set": "linked", "items": [{"claim": "TypeSafety", "temporal": {"max_depth": 1}}]}),
         json!({"engine_set": "linked", "items": [{"claim": "TypeSafety", "temporal": {"limits": {"max_candidates": 1000000}}}]}),
         json!({"engine_set": "linked", "items": [{"claim": "TypeSafety"}], "evidence": "checked"}),
     ] {
