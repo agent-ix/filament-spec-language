@@ -1641,9 +1641,10 @@ impl Executor<'_, '_> {
             .filter(|index| *index < self.sequences.len())
             .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = self.sequences.swap_remove(index);
-        if let (Some(observer), Some(element)) =
-            (self.observer.as_deref_mut(), state.element_location.as_ref())
-        {
+        if let (Some(observer), Some(element)) = (
+            self.observer.as_deref_mut(),
+            state.element_location.as_ref(),
+        ) {
             observer
                 .sequence_origins(location, element, &state.origins, self.exec)
                 .map_err(Halt::Stop)?;
@@ -2608,15 +2609,100 @@ impl Executor<'_, '_> {
         }
         let spec = Spec::new(data.shape, data.value_type);
         let keep_origins = observer.is_some()
-            && matches!(data.shape, IterationShape::Query(Visit::Filter | Visit::Map));
+            && matches!(
+                data.shape,
+                IterationShape::Query(Visit::Filter | Visit::Map)
+            );
         let finished = state
             .finish(&spec, keep_origins, exec)
             .map_err(iteration_halt)?;
-        if let (Some(observer), Some(source_location), Some((indices, _))) =
-            (observer.as_deref_mut(), source_location, finished.produced.as_ref())
-        {
+        if let (Some(observer), Some(source_location), Some((indices, produced))) = (
+            observer.as_deref_mut(),
+            source_location,
+            finished.produced.as_ref(),
+        ) {
+            let Value::Collection(collection) = &finished.value else {
+                return Err(Halt::Fault("executor-computed-origin-result-is-collection"));
+            };
+            let temporary_bytes = u64::try_from(
+                produced
+                    .len()
+                    .saturating_add(collection.elements().len())
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .map_err(|_| continuation_capacity())?;
+            let _temporary_storage = exec
+                .builder()
+                .reserve(temporary_bytes)
+                .map_err(Halt::Stop)?;
+            let mut order = Vec::new();
+            order.try_reserve_exact(produced.len()).map_err(|_| {
+                continuation_allocation(produced.len().saturating_mul(std::mem::size_of::<usize>()))
+            })?;
+            order.extend(0..produced.len());
+            if matches!(
+                collection.collection_type().kind(),
+                CollectionKind::Set | CollectionKind::Bag
+            ) {
+                for index in 1..order.len() {
+                    let mut cursor = index;
+                    while cursor > 0 {
+                        let ordering = filament_exact::compare_keys(
+                            &produced[order[cursor - 1]],
+                            &produced[order[cursor]],
+                            exec.bounds(),
+                            exec.builder(),
+                        )
+                        .map_err(Halt::Stop)?
+                        .unwrap_or(std::cmp::Ordering::Equal);
+                        if ordering != std::cmp::Ordering::Greater {
+                            break;
+                        }
+                        order.swap(cursor - 1, cursor);
+                        cursor -= 1;
+                    }
+                }
+            }
+            let mut formed_origins = Vec::new();
+            formed_origins
+                .try_reserve_exact(collection.elements().len())
+                .map_err(|_| {
+                    continuation_allocation(
+                        collection
+                            .elements()
+                            .len()
+                            .saturating_mul(std::mem::size_of::<usize>()),
+                    )
+                })?;
+            let mut candidate_cursor = 0usize;
+            for element in collection.elements() {
+                let mut found = None;
+                for (offset, candidate) in order[candidate_cursor..].iter().enumerate() {
+                    if filament_exact::compare_keys(
+                        &produced[*candidate],
+                        element,
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(Halt::Stop)?
+                        == Some(std::cmp::Ordering::Equal)
+                    {
+                        found = Some((candidate_cursor + offset, *candidate));
+                        break;
+                    }
+                }
+                let Some((next_cursor, produced_index)) = found else {
+                    return Err(Halt::Fault("executor-computed-origin-element-found"));
+                };
+                candidate_cursor = next_cursor.saturating_add(1);
+                let source_index = indices
+                    .get(produced_index)
+                    .copied()
+                    .ok_or(Halt::Fault("executor-computed-origin-index-aligned"))?;
+                formed_origins.push(source_index);
+            }
             observer
-                .computed_origins(location, &source_location, indices, exec)
+                .computed_origins(location, &source_location, &formed_origins, exec)
                 .map_err(Halt::Stop)?;
         }
         if data.result_boolean {

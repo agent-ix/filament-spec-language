@@ -1611,9 +1611,14 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             "exists(n in map(m in ints(sequence[0, 1, 2]): m + 1): n >= 3)",
             2,
         ),
+        (
+            "MappedSet",
+            "forall(n in map(m in nums(set[0, 1, 2]): 3 - m): n < 1)",
+            2,
+        ),
     ] {
-        let functions =
-            "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n";
+        let functions = "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n\
+                         function nums using v(xs: Set<Integer>[0, 3]): Set<Integer>[0, 3] pure { xs }\n";
         let package = orders_package_with_population_bound_and_functions(
             domain,
             &["Pump", "Tank"],
@@ -1738,11 +1743,15 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
     for (name, body) in [
         (
             "GuardedAll",
-            "let values = seq(i in 0 .. 3: i) in forall(x in values: x < 1 and self.home.level > 0)",
+            "self.home.level > 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+        ),
+        (
+            "GuardedAllAbsent",
+            "self.home.level < 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         ),
         (
             "MatchesParent",
-            "self.home.level = self.home.pump.home.level",
+            "self.home.level > 0 implies self.home.level = self.home.pump.home.level + 1",
         ),
     ] {
         let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
@@ -1811,21 +1820,42 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
             expected.decision(root.location()),
             "{name} decision"
         );
-        if name == "GuardedAll" {
+        if name.starts_with("GuardedAll") {
             let mut pending = vec![root];
             let query = loop {
-                let node = pending.pop().expect("GuardedAll contains its quantified query");
+                let node = pending
+                    .pop()
+                    .expect("GuardedAll contains its quantified query");
                 if matches!(node.kind(), NodeKind::Query { .. }) {
                     break node;
                 }
                 pending.extend(node.children());
             };
-            let actual_stop = actual.stop(query.location()).expect("JIT retains the decisive quantifier");
-            let expected_stop = expected.stop(query.location()).expect("interpreter retains the decisive quantifier");
-            assert_eq!(actual_stop.quantifier, expected_stop.quantifier);
-            assert_eq!(actual_stop.index, expected_stop.index);
-            assert_eq!(actual_stop.index, 1);
-            assert!(same_runtime_path(&actual_stop.value_path, &expected_stop.value_path));
+            if name == "GuardedAll" {
+                let actual_stop = actual
+                    .stop(query.location())
+                    .expect("the present guard enters the quantified body");
+                let expected_stop = expected
+                    .stop(query.location())
+                    .expect("the interpreter enters the quantified body");
+                assert_eq!(actual_stop.quantifier, expected_stop.quantifier);
+                assert_eq!(actual_stop.index, expected_stop.index);
+                assert_eq!(actual_stop.index, 1);
+                assert!(same_runtime_path(
+                    &actual_stop.value_path,
+                    &expected_stop.value_path
+                ));
+            } else {
+                assert!(
+                    actual.stop(query.location()).is_none(),
+                    "absent guard does not enter the quantified body"
+                );
+                assert!(
+                    expected.stop(query.location()).is_none(),
+                    "interpreter skips the quantified body"
+                );
+                assert_eq!(actual.completed_boolean(), Some(true));
+            }
         } else {
             let mut pending = vec![root];
             let mut compared = false;

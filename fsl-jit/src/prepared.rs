@@ -688,7 +688,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         })?;
         let source_path = self
             .source_paths
-            .get(source)
+            .get(indexed_source)
+            .or_else(|| self.source_paths.get(source))
             .or_else(|| self.source_paths.get(source_origin));
         let mut value_path = match (source_path, source_occurrence) {
             (Some(path), _) => Self::copy_path(&mut self.report.storage, path, exec)?,
