@@ -495,7 +495,7 @@ fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
     let request = |window_cases| GuidedSuiteRequest {
         sampler: &profile,
         seed: 31,
-        candidate_cases: 1,
+        candidate_cases: 2,
         window_cases,
         walk_horizon: 3,
         coverage: limits(),
@@ -503,7 +503,7 @@ fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
     };
     let baseline = run_guided_model_suite(
         &system,
-        request(NonZeroUsize::new(1).unwrap()),
+        request(NonZeroUsize::new(2).unwrap()),
         &mut route::root(&route::bounds()),
     )
     .unwrap();
@@ -520,7 +520,7 @@ fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
             cause: CancelCause::Requested,
         });
         let suite =
-            run_guided_model_suite(&system, request(NonZeroUsize::new(1).unwrap()), &mut ctx)
+            run_guided_model_suite(&system, request(NonZeroUsize::new(2).unwrap()), &mut ctx)
                 .unwrap();
         if let Some(GuidedSuiteStop::Replay { ordinal, cause }) = suite.stopped {
             if matches!(
@@ -537,7 +537,7 @@ fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
     assert_eq!(
         observed.map(|(_, ordinal)| ordinal),
         Some(0),
-        "the replay's typed stop must precede the score's inconsistent-case refusal"
+        "eager candidate 0 replay must precede score refusal; winner-only replay is checked separately under the same closure bound"
     );
 }
 
