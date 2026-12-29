@@ -497,7 +497,11 @@ fn qsl_inner(
                 ));
             }
             record["status"] = json!("holds");
-            record["proof_strength"] = json!("reachable_invariant_closure_produced_unchecked");
+            record["proof_strength"] = if closure.states.is_empty() {
+                json!("reachable_invariant_no_evidence")
+            } else {
+                json!("reachable_invariant_closure_produced_unchecked")
+            };
             if let Some(certificate_request) = certificate_request {
                 let checking = Instant::now();
                 let verdict = fsl_replay::check_closure(
@@ -737,11 +741,22 @@ pub(super) fn tlc_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode
 }
 
 fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
+    qsl_arm(family, size, case, false)
+}
+
+fn qsl_arm(family: Family, size: usize, case: Case, reference: bool) -> Result<Value, String> {
     // Keep per-arm QSL RSS and give the typed deadline time to settle, even
     // if fixture construction or an inner operation fails to poll it promptly.
     let executable = std::env::current_exe().map_err(|err| err.to_string())?;
     let started = Instant::now();
-    let output = Command::new("timeout")
+    let mut command = Command::new("timeout");
+    if reference {
+        command
+            .env("QSL_SAFETY_ROUTE", "reference")
+            .env("QSL_SAFETY_WORKERS", "1")
+            .env_remove("QSL_SAFETY_REQUIRE_PACKED");
+    }
+    let output = command
         .args(["--kill-after=5s", &format!("{CHILD_WALL_SECONDS}s")])
         .arg(executable)
         .args([
@@ -851,6 +866,19 @@ pub(super) fn controls(arguments: &mut impl Iterator<Item = String>) -> ExitCode
             (Family::Mutex, Case::Planted),
         ] {
             let qsl = qsl_child(family, size, case)?;
+            // TLC can choose a different shortest trace. Use the ordinary
+            // QSL reference explorer to check every ordered label and post-key.
+            if case.violation(size).is_some() {
+                let ordinary = qsl_arm(family, size, case, true)?;
+                if ordinary["status"] != "violated" || ordinary["witness"] != qsl["witness"] {
+                    return Err(format!(
+                        "ordered witness mismatch on {} {}: {ordinary} versus {qsl}",
+                        family.label(),
+                        case.label()
+                    ));
+                }
+                println!("{ordinary}");
+            }
             let reference = tlc(family, size, case, &jar, TlcTier::Ordinary)?;
             println!("{qsl}");
             println!("{reference}");
