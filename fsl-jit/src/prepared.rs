@@ -1049,49 +1049,48 @@ impl<'p> PreparedJit<'p> {
     /// Run the translated `compiled` over `arguments` with the root frame
     /// recorded on the execution's frame stack, and release that frame when
     /// the run ends.
-    fn run_entry<'e>(
-        &self,
+    fn run_entry<'call, 'e>(
+        &'call self,
         compiled: &Compiled,
         arguments: &[&Value],
-        environment: Option<&ObjectEnvironment>,
+        environment: Option<&'call ObjectEnvironment>,
         (live, live_limit): (u64, u64),
         population_preflight: Option<(
             &filament_checked::model::state_clause::CheckedStateClause,
             &AdmittedObservations,
         )>,
         admit_root_after_binding: bool,
-        observer: Option<&mut dyn fsl_plan::ExecutorObserver>,
-        exec: &mut EvalContext<'e>,
-    ) -> Result<Evaluation, CallFailure> {
+        observer: Option<&'call mut dyn fsl_plan::ExecutorObserver>,
+        exec: &'call mut EvalContext<'e>,
+    ) -> Result<Evaluation, CallFailure>
+    where
+        'p: 'call,
+        'e: 'call,
+    {
         let base = exec.frame_height();
         exec.push_frame(FrameRecord {
             callee: compiled.callee.clone(),
             site: None,
         });
-        let evaluation = {
-            let frame = EntryFrame::new_observed(
-                &mut *exec,
-                self.package.checker_record(),
-                environment,
-                live,
-                live_limit,
-                observer,
-            );
-            #[cfg(feature = "test-support")]
-            let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
-            drive(
-                compiled,
-                arguments,
-                frame,
-                population_preflight,
-                admit_root_after_binding,
-                live_limit,
-            )
-        };
-        while exec.frame_height() > base {
-            exec.pop_frame();
-        }
-        evaluation
+        let mut frame = EntryFrame::new_observed(
+            &mut *exec,
+            self.package.checker_record(),
+            environment,
+            live,
+            live_limit,
+            observer,
+        );
+        frame.set_root_frame_base(base);
+        #[cfg(feature = "test-support")]
+        let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
+        drive(
+            compiled,
+            arguments,
+            frame,
+            population_preflight,
+            admit_root_after_binding,
+            live_limit,
+        )
     }
 }
 

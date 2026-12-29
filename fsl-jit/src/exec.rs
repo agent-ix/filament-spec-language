@@ -77,6 +77,7 @@ pub(crate) struct EntryFrame<'a, 'e> {
     result: i64,
     state: KernelState<'a, 'e>,
     halt: Option<Halt>,
+    root_frame_base: Option<usize>,
     #[cfg(feature = "test-support")]
     checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
 }
@@ -136,6 +137,7 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
             result: 0,
             state,
             halt: None,
+            root_frame_base: None,
             #[cfg(feature = "test-support")]
             checkpoint: None,
         }
@@ -158,8 +160,12 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     }
 
     /// Why the run stopped, if it did.
-    pub(crate) fn into_halt(self) -> Option<Halt> {
-        self.halt
+    pub(crate) fn into_halt(&mut self) -> Option<Halt> {
+        self.halt.take()
+    }
+
+    pub(crate) fn set_root_frame_base(&mut self, base: usize) {
+        self.root_frame_base = Some(base);
     }
 
     #[implements("FR-1056-AC-3")]
@@ -239,6 +245,14 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     /// The record of a stop arising now: the frame stack and the step.
     pub(crate) fn stop_record(&self, stop: Option<&Stop>) -> Box<StopRecord> {
         self.state.stop_record(stop)
+    }
+}
+
+impl Drop for EntryFrame<'_, '_> {
+    fn drop(&mut self) {
+        if let Some(base) = self.root_frame_base {
+            self.state.pop_frames_to(base);
+        }
     }
 }
 
@@ -653,10 +667,16 @@ typed_shim!(
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>,
+                           record: &OperandRecord<()>,
+                           a,
+                           b| {
     state.run_and(a, b, &record.meta.location)
 });
-typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>,
+                          record: &OperandRecord<()>,
+                          a,
+                          b| {
     state.run_or(a, b, &record.meta.location)
 });
 typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,

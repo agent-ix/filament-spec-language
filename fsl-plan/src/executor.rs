@@ -657,6 +657,14 @@ impl<'a, 'e> Executor<'a, 'e> {
         self.exec
     }
 
+    /// Pop execution frames until `base` remains. A backend uses this after
+    /// its root entry finishes, including on early returns.
+    pub fn pop_frames_to(&mut self, base: usize) {
+        while self.exec.frame_height() > base {
+            self.exec.pop_frame();
+        }
+    }
+
     /// Attach a per-call observer to this executor.
     ///
     /// The observer receives report events during this executor's one run and
@@ -1332,21 +1340,11 @@ impl Executor<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub fn run_and(
-        &mut self,
-        a: i64,
-        b: i64,
-        _location: &ExpressionLocation,
-    ) -> Result<i64, Halt> {
+    pub fn run_and(&mut self, a: i64, b: i64, _location: &ExpressionLocation) -> Result<i64, Halt> {
         self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
     }
 
-    pub fn run_or(
-        &mut self,
-        a: i64,
-        b: i64,
-        _location: &ExpressionLocation,
-    ) -> Result<i64, Halt> {
+    pub fn run_or(&mut self, a: i64, b: i64, _location: &ExpressionLocation) -> Result<i64, Halt> {
         self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
     }
 
@@ -1365,9 +1363,7 @@ impl Executor<'_, '_> {
         value: bool,
     ) -> Result<(), Halt> {
         if let Some(observer) = self.observer.as_deref_mut() {
-            observer
-                .decision(location, value)
-                .map_err(Halt::Stop)?;
+            observer.decision(location, value).map_err(Halt::Stop)?;
         }
         Ok(())
     }
