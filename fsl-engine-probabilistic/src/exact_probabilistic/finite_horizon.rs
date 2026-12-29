@@ -1901,7 +1901,6 @@ fn action_groups<'p>(
                 item.poll()?;
                 group.push(edge);
             }
-            validate_probability_mass(&group, item)?;
             Ok(vec![group])
         };
     }
@@ -1957,26 +1956,15 @@ fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
 }
 
 fn weighted_value(edges: &[&ProbEdge], values: &[Q], item: &ItemExec<'_>) -> Result<Q, FhError> {
-    let mut sum: Option<Q> = None;
+    validate_probability_mass(edges, item)?;
+    let mut sum = item.zero()?;
     for edge in edges {
-        if edge.probability.is_zero() {
-            continue;
-        }
         item.visit()?;
         let value = values.get(edge.to.index()).ok_or(FhError::InvalidState)?;
-        if value.is_zero() {
-            continue;
-        }
         let term = item.mul(&edge.probability, value)?;
-        sum = Some(match sum {
-            Some(sum) => item.add(&sum, &term)?,
-            None => term,
-        });
+        sum = item.add(&sum, &term)?;
     }
-    match sum {
-        Some(value) => Ok(value),
-        None => Ok(item.zero()?),
-    }
+    Ok(sum)
 }
 
 fn weighted_interval(
@@ -1986,6 +1974,7 @@ fn weighted_interval(
     bits: u32,
     item: &ItemExec<'_>,
 ) -> Result<(Dyadic, Dyadic), FhError> {
+    validate_probability_mass(edges, item)?;
     let scale = item.from_integer(&power_of_two(bits, item)?)?;
     let mut lower_sum = item.zero()?;
     let mut upper_sum = item.zero()?;

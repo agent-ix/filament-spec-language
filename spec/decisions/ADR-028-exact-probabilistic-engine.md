@@ -847,11 +847,12 @@ The QSL-5088 field inputs live in
 minimum `24/25` and maximum `99/100`; `DeliverEven` uses the equal-weight
 workload and has value `391/400`; `NoFault-1000` has value
 `(9,999,999/10,000,000)^1000`. The large sparse control is a 10,001-state,
-10,001-transition chain with reachability value 1. In the bounded backward
-induction route, sparse repeated-matrix work is the measured time for the
-transition-row weighted sums against the current value vector. That interval
-is excluded from the rational-solve observation. A row with no such operation
-records the phase as not applicable.
+10,001-transition chain with reachability value 1. Its supported claim is
+`P >= 9/10 [ G healthy ]` over the finite 10,000-step horizon. In the bounded
+backward-induction route, sparse repeated-matrix work is the measured time for
+the transition-row weighted sums against the current value vector. That
+interval is excluded from the rational-solve observation. A row with no such
+operation records the phase as not applicable.
 
 Exact parity is a precondition for performance claims. EN-5 and Storm must
 agree exactly on the answer for each comparable row. PRISM is compared using

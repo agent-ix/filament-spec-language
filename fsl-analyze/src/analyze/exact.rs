@@ -5964,7 +5964,6 @@ fn settle_interval_claim<'exec>(
     let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
-    let evidence = super::AnalyzePhase::ExactEvidence.begin(cx.phases);
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
             match qualified_monitor(cx, formula, monitor, reference) {
@@ -7628,6 +7627,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
         .as_ref()
         .map(|outcomes| outcomes.iter().map(Option::is_some).collect::<Vec<_>>());
     let mut produce = |policy: &[Option<usize>]| {
+        let evidence = super::AnalyzePhase::ExactEvidence.begin(phases);
         let result = if let Some(stopped) = stopped.as_deref() {
             crate::exact_probabilistic::produce_witness_stopping(
                 product,
@@ -7645,6 +7645,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
                 product, policy, scope, initial, &accepting, None, &past, limits, exec,
             )
         };
+        drop(evidence);
         result
     };
     let mut produced = produce(policy);

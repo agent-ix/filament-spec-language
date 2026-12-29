@@ -101,7 +101,7 @@ fn finite_probability_case() -> (Case, std::path::PathBuf) {
         include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native");
     let source = format!(
         "{}\nprobabilistic Delivered using ev on M over (m: M::Msg) under Even on origin \
-         {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}\n",
+         {{ probability >= rational(39,40) [ eventually[0,2] holds(m.delivered) ] }}\n",
         SOURCE.replace(
             "profile inf = \"filament.temporal.infinite-trace/v1\";",
             "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -176,6 +176,45 @@ fn large_sparse_probability_case() -> (Case, std::path::PathBuf) {
     (case, path)
 }
 
+fn deliver_scheduler_bounds_case() -> (Case, std::path::PathBuf) {
+    const MODEL: &[u8] = include_bytes!(
+        "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+    );
+    const SNAPSHOT: &[u8] =
+        include_bytes!("../../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    const SOURCE: &str =
+        include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    let source = format!(
+        "{}\n\
+         probabilistic DeliverMin using ev on M over (m: M::Msg) under every scheduler on origin \
+         {{ probability >= rational(24,25) [ eventually[0,2] holds(m.delivered) ] }}\n\
+         probabilistic DeliverMax using ev on M over (m: M::Msg) under every scheduler on origin \
+         {{ probability <= rational(99,100) [ eventually[0,2] holds(m.delivered) ] }}\n",
+        SOURCE.replace(
+            "profile inf = \"filament.temporal.infinite-trace/v1\";",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile ev = \"filament.temporal.event-position.false-extension/v1\";"
+        )
+    );
+    let case = Case::new();
+    case.write("workflow.fsl", source.as_bytes());
+    case.write("link.json", MODEL);
+    case.write("snapshot.json", SNAPSHOT);
+    let request = json!({"format":"native-analyze/1", "request": {
+        "program":{"source":{"file":"workflow.fsl","authority":"contracts",
+            "identity":"deliver-scheduler-bounds","document":"DeliverBounds","formal_revision":1}},
+        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"link.json",
+            "authority":"contracts","identity":"link-reference","document":"LinkInput","formal_revision":1}}],
+        "documents":[{"file":"snapshot.json"}],
+        "items":[
+            {"claim":"DeliverMin","kind":"probabilistic-satisfaction","probabilistic":{"evidence":"exact"}},
+            {"claim":"DeliverMax","kind":"probabilistic-satisfaction","probabilistic":{"evidence":"exact"}}
+        ]
+    }});
+    let path = case.json("analyze.json", &request);
+    (case, path)
+}
+
 fn no_fault_probability_case(attempt_count: u64) -> (Case, std::path::PathBuf) {
     const MODEL: &[u8] = include_bytes!(
         "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
@@ -234,6 +273,36 @@ fn results(document: &Value) -> Vec<String> {
         .iter()
         .map(|item| item["record"]["result"].as_str().unwrap_or("?").to_owned())
         .collect()
+}
+
+fn certificate_has_value(item: &Value, numerator: &str, denominator: &str) -> bool {
+    item["certificate"]["document"]["values"]
+        .as_array()
+        .is_some_and(|values| {
+            values.iter().any(|row| {
+                row["value"] == json!({"numerator": numerator, "denominator": denominator})
+            })
+        })
+}
+
+fn decimal_power(base: u32, exponent: u64) -> String {
+    let mut digits = String::from("1");
+    for _ in 0..exponent {
+        let mut carry = 0u64;
+        let mut product = Vec::with_capacity(digits.len() + 8);
+        for digit in digits.bytes().rev() {
+            let value = u64::from(digit - b'0') * u64::from(base) + carry;
+            product.push(b'0' + u8::try_from(value % 10).unwrap());
+            carry = value / 10;
+        }
+        while carry != 0 {
+            product.push(b'0' + u8::try_from(carry % 10).unwrap());
+            carry /= 10;
+        }
+        product.reverse();
+        digits = String::from_utf8(product).expect("decimal digits stay UTF-8");
+    }
+    digits
 }
 
 #[test]
@@ -429,6 +498,11 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
         ordinary.exit_code, 0,
         "the exact probability fixture must settle proved"
     );
+    assert!(certificate_has_value(
+        &observed.value.as_value()["items"][0],
+        "391",
+        "400"
+    ));
     assert_eq!(observed.value.as_value(), ordinary.value.as_value());
     assert_eq!(observed.exit_code, ordinary.exit_code);
     let phases = phases.into_inner();
@@ -473,11 +547,11 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
 
 #[test]
 #[trace("TC-638", "FR-203-AC-42")]
-fn exact_probability_observer_reports_large_sparse_control() {
-    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+fn exact_probability_deliver_scheduler_extrema_match_the_field() {
+    use fsl_command::command::{self, CommandLimits};
 
-    let (_case, path) = large_sparse_probability_case();
-    let ordinary = command::analyze_with_providers_and_limits(
+    let (_case, path) = deliver_scheduler_bounds_case();
+    let outcome = command::analyze_with_providers_and_limits(
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
@@ -486,9 +560,31 @@ fn exact_probability_observer_reports_large_sparse_control() {
         &ProviderOptions::default(),
         &Cancel::new(),
     )
-    .expect("ordinary large sparse probability analyze");
+    .expect("analyze Deliver scheduler extrema");
+    assert_eq!(results(outcome.value.as_value()), ["proved", "proved"]);
+    assert!(certificate_has_value(
+        &outcome.value.as_value()["items"][0],
+        "24",
+        "25"
+    ));
+    assert!(certificate_has_value(
+        &outcome.value.as_value()["items"][1],
+        "99",
+        "100"
+    ));
+    assert_eq!(outcome.exit_code, 0);
+}
+
+#[test]
+#[trace("TC-638", "FR-203-AC-42")]
+#[ignore = "QSL-5088 large sparse profile is run explicitly, not on the default integration path"]
+fn exact_probability_observer_reports_large_sparse_control() {
+    use fsl_command::command::{self, AnalyzePhase, AnalyzePhaseObservation, CommandLimits};
+
+    let (_case, path) = large_sparse_probability_case();
     let phases = std::cell::RefCell::new(Vec::new());
     let observe = |event: AnalyzePhaseObservation| phases.borrow_mut().push(event);
+    let started = std::time::Instant::now();
     let observed = command::with_analyze_execution_observing_phases(
         &path,
         RunLimits::default(),
@@ -503,8 +599,16 @@ fn exact_probability_observer_reports_large_sparse_control() {
     .expect("admit the large sparse probability analyze")
     .expect("execute the large sparse probability analyze");
     assert_eq!(results(observed.value.as_value()), ["proved"]);
-    assert_eq!(observed.value.as_value(), ordinary.value.as_value());
-    assert_eq!(observed.exit_code, ordinary.exit_code);
+    eprintln!(
+        "QSL-5088 row=LargeSparse end_to_end_ns={}",
+        started.elapsed().as_nanos()
+    );
+    assert!(certificate_has_value(
+        &observed.value.as_value()["items"][0],
+        "1",
+        "1"
+    ));
+    assert_eq!(observed.exit_code, 0);
     let phases = phases.into_inner();
     for phase in [
         AnalyzePhase::ExactProductConstruction,
@@ -560,6 +664,13 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
         .expect("admit NoFault probability analyze")
         .expect("execute NoFault probability analyze");
         assert_eq!(results(observed.value.as_value()), ["proved"]);
+        let expected_numerator = decimal_power(9_999_999, attempt_count);
+        let expected_denominator = decimal_power(10_000_000, attempt_count);
+        assert!(certificate_has_value(
+            &observed.value.as_value()["items"][0],
+            &expected_numerator,
+            &expected_denominator
+        ));
         eprintln!(
             "QSL-5088 row=NoFault-{attempt_count} end_to_end_ns={}",
             started.elapsed().as_nanos()

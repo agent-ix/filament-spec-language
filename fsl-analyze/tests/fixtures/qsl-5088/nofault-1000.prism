@@ -1,7 +1,9 @@
-dtmc
+mdp
 module Health
   step : [0..1000] init 0;
   healthy : bool init true;
-  [tick] step < 1000 -> 9999999/10000000:(step'=step+1) & (healthy'=healthy) + 1/10000000:(step'=step+1) & (healthy'=false);
+  [send_a] step < 1000 & healthy -> 9999999/10000000:(step'=step+1) & (healthy'=true) + 1/10000000:(step'=step+1) & (healthy'=false);
+  [send_b] step < 1000 & healthy -> 9999999/10000000:(step'=step+1) & (healthy'=true) + 1/10000000:(step'=step+1) & (healthy'=false);
+  [stutter] !healthy -> (step'=step) & (healthy'=false);
 endmodule
 label "healthy" = healthy;

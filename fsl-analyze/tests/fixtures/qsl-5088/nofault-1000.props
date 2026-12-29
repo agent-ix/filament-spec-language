@@ -1,1 +1,2 @@
-P=? [ G "healthy" ]
+Pmin=? [ G "healthy" ]
+Pmax=? [ G "healthy" ]

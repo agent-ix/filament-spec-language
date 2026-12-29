@@ -2482,7 +2482,7 @@ fn check_reachability_values(
             for choice in &state.choices {
                 poll_cancel(cancel)?;
                 let mut mass = work.copy(&zero)?;
-                let mut value = None;
+                let mut value = work.copy(&zero)?;
                 for edge in choice {
                     poll_cancel(cancel)?;
                     if work.cmp(&edge.probability, &zero)?.is_lt() {
@@ -2501,13 +2501,7 @@ fn check_reachability_values(
                         ));
                     };
                     mass = work.add(&mass, &edge.probability)?;
-                    if !successor.is_zero() {
-                        let term = work.mul(&edge.probability, successor)?;
-                        value = Some(match value {
-                            Some(value) => work.add(&value, &term)?,
-                            None => term,
-                        });
-                    }
+                    value = work.add(&value, &work.mul(&edge.probability, successor)?)?;
                 }
                 if mass != one {
                     return Ok(rejected(
@@ -2515,10 +2509,7 @@ fn check_reachability_values(
                         key.clone(),
                     ));
                 }
-                choice_values.push(match value {
-                    Some(value) => value,
-                    None => work.copy(&zero)?,
-                });
+                choice_values.push(value);
             }
             let best = match objective {
                 ProbabilityObjective::Minimum => work.best(&choice_values, false)?,
@@ -2822,7 +2813,7 @@ fn choice_values(
     for choice in &state.choices {
         poll_cancel(cancel)?;
         let mut mass = work.copy(zero)?;
-        let mut value = None;
+        let mut value = work.copy(zero)?;
         for edge in choice {
             poll_cancel(cancel)?;
             if work.cmp(&edge.probability, zero)?.is_lt() {
@@ -2835,21 +2826,12 @@ fn choice_values(
                 return Ok(None);
             };
             mass = work.add(&mass, &edge.probability)?;
-            if !successor.is_zero() {
-                let term = work.mul(&edge.probability, successor)?;
-                value = Some(match value {
-                    Some(value) => work.add(&value, &term)?,
-                    None => term,
-                });
-            }
+            value = work.add(&value, &work.mul(&edge.probability, successor)?)?;
         }
         if mass != *one {
             return Ok(None);
         }
-        each.push(match value {
-            Some(value) => value,
-            None => work.copy(zero)?,
-        });
+        each.push(value);
     }
     let best = match objective {
         ProbabilityObjective::Minimum => work.best(&each, false)?,
