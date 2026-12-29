@@ -64,6 +64,10 @@ impl NativeResultLeafAuthorities for LeafOwners {
         None
     }
 
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        (operation == "filament.op.text.to_integer").then_some("filament.op.text.to_integer")
+    }
+
 }
 
 pub(super) fn owners<'a>(

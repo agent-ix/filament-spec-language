@@ -175,6 +175,12 @@ pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<fi
         invariant: &str,
     ) -> Option<filament_eval::result_wire::FaultIdentity>;
 
+    /// Resolve a native operation spelling to its admitted static identity.
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        let _ = operation;
+        None
+    }
+
 }
 
 /// The single `ResultOwners` adapter shared by native call encoding and decoding.
@@ -415,9 +421,8 @@ impl<L: NativeResultLeafAuthorities>
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_eval::result_wire::ResultWireError> {
         let wire = crate::expression_location_wire::ExpressionLocationWire::of(value);
-        let json = serde_json::to_string(&wire)
-            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-        write_json_text(&json, self.family.bounds, writer)
+        writer.serialize(&wire)?;
+        Ok(())
     }
 
     fn read(
@@ -429,6 +434,7 @@ impl<L: NativeResultLeafAuthorities>
         let json = canonical_text(value, scope)?;
         let wire: crate::expression_location_wire::ExpressionLocationWire = serde_json::from_str(&json)
             .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        scope.retain_bytes(wire.retained_bytes())?;
         Ok(wire.read())
     }
 }
@@ -463,6 +469,7 @@ impl<L: NativeResultLeafAuthorities>
         value: NodeRef<'_>,
         scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
     ) -> Result<filament_exact::StopRecord, filament_eval::result_wire::ResultWireError> {
+        scope.retain_bytes(stop_record_metadata_bytes(value)?)?;
         let json = canonical_text(value, scope)?;
         let mut deserializer = serde_json::Deserializer::from_str(&json);
         let record = filament_exact::DecodedStopRecord::<StopLocationWire>::decode(
@@ -473,6 +480,36 @@ impl<L: NativeResultLeafAuthorities>
         .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
         record.try_into_native(|location| resolve_stop_location(location, scope))
     }
+}
+
+fn stop_record_metadata_bytes(
+    value: NodeRef<'_>,
+) -> Result<usize, filament_eval::result_wire::ResultWireError> {
+    let Some(frames) = value.get("call_stack") else {
+        return Ok(0);
+    };
+    let Node::Array(frames) = frames.node() else {
+        if matches!(frames.node(), Node::Null) {
+            return Ok(0);
+        }
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let mut bytes = 0_usize;
+    for frame in frames {
+        let Some(callee) = frame.get("callee") else {
+            return Err(filament_eval::result_wire::ResultWireError::Invalid);
+        };
+        let callee_bytes = match callee.node() {
+            Node::String(text) => text.len(),
+            Node::Null => 0,
+            _ => return Err(filament_eval::result_wire::ResultWireError::Invalid),
+        };
+        bytes = bytes
+            .checked_add(core::mem::size_of::<filament_exact::CallFrame>())
+            .and_then(|total| total.checked_add(callee_bytes))
+            .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
+    }
+    Ok(bytes)
 }
 
 fn project_stop_location(
@@ -517,8 +554,7 @@ impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<fila
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_eval::result_wire::ResultWireError> {
         let limits = WireLimits::new(self.family.bounds, self.family.storage);
-        let raw = crate::value_wire::encode_element(value, &limits).map_err(value_wire_error)?;
-        write_json_text(raw.get(), self.family.bounds, writer)
+        crate::value_wire::write_element(value, &limits, writer).map_err(value_wire_error)
     }
 
     fn read(
@@ -547,8 +583,7 @@ impl<L: NativeResultLeafAuthorities>
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_eval::result_wire::ResultWireError> {
         let limits = WireLimits::new(self.family.bounds, self.family.storage);
-        let raw = crate::value_wire::encode_type_element(value, &limits).map_err(value_wire_error)?;
-        write_json_text(raw.get(), self.family.bounds, writer)
+        crate::value_wire::write_type_element(value, &limits, writer).map_err(value_wire_error)
     }
 
     fn read(
@@ -670,14 +705,67 @@ fn write_exact_object<S: Sink + ?Sized>(
     write_json_text(object.canonical_text(), bounds, writer)
 }
 
+struct CanonicalText {
+    text: String,
+    _scratch: StorageLease,
+}
+
+impl core::ops::Deref for CanonicalText {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
 fn canonical_text(
     value: NodeRef<'_>,
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
-) -> Result<String, filament_eval::result_wire::ResultWireError> {
+) -> Result<CanonicalText, filament_eval::result_wire::ResultWireError> {
+    struct Counter(usize);
+    impl Sink for Counter {
+        fn write_bytes(
+            &mut self,
+            bytes: &[u8],
+        ) -> Result<(), filament_canonical::Error> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or(filament_canonical::Error::Allocation {
+                    requested: bytes.len(),
+                })?;
+            Ok(())
+        }
+    }
+
+    let mut counter = Counter(0);
+    filament_canonical::encode(
+        &mut counter,
+        &value,
+        filament_canonical::Limits::new(u64::MAX),
+    )?;
+    let scratch = scope
+        .storage()
+        .reserve(filament_exact::length_amount(counter.0))?;
     let mut bytes = Vec::new();
-    filament_canonical::encode(&mut bytes, &value, filament_canonical::Limits::new(u64::MAX))?;
-    scope.retain_bytes(bytes.len())?;
-    String::from_utf8(bytes).map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
+    bytes.try_reserve_exact(counter.0).map_err(|_| {
+        filament_eval::result_wire::ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: counter.0,
+            },
+        ))
+    })?;
+    filament_canonical::encode(
+        &mut bytes,
+        &value,
+        filament_canonical::Limits::new(filament_exact::length_amount(counter.0)),
+    )?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+    Ok(CanonicalText {
+        text,
+        _scratch: scratch,
+    })
 }
 
 impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
@@ -689,6 +777,10 @@ impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
         invariant: &str,
     ) -> Option<filament_eval::result_wire::FaultIdentity> {
         self.leaves.fault_identity(stage, invariant)
+    }
+
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        self.leaves.operation_identity(operation)
     }
 
 }
