@@ -661,7 +661,7 @@ fn exact_induction_fixture_controls(
         let fixture = induction_fixture_from_source(&format!(
             "predicate P using v(x: {domain}): Boolean {{ x = x }}
              predicate B using v(x: {domain}): Boolean {{ {base} }}
-             predicate S using v(x: {domain}, y: {domain}): Boolean {{ {guard} and y = x + {offset} and x * x = x * x and x / x = x / x }}
+             predicate S using v(x: {domain}, y: {domain}): Boolean {{ {guard} and y = x + {offset} and x * x = x * x and x / {maximum} = x / {maximum} }}
              function O using v(x: {domain}): Integer pure {{ {rank} }}
              induction I of P {{ base B; step S; order O; }}"
         ));
