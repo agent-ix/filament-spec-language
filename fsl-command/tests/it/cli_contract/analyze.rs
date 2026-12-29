@@ -497,6 +497,7 @@ fn profile_exact_request(
     fsl_replay::ExactRowCounts::take();
     let phases = std::cell::RefCell::new(Vec::new());
     let mut routes = Vec::new();
+    let mut linked_en5 = true;
     let started = std::time::Instant::now();
     let observe = |event: AnalyzePhaseObservation| {
         phases.borrow_mut().push(event);
@@ -513,10 +514,9 @@ fn profile_exact_request(
         |execution| {
             execution.execute_observing_routes_and_phases(
                 &mut |receipt| {
-                    assert_eq!(
-                        receipt.backend.map(|backend| backend.as_str()),
-                        Some("en-5")
-                    );
+                    linked_en5 &= receipt
+                        .backend
+                        .is_some_and(|backend| backend.as_str() == "en-5");
                     routes.push(receipt.stage);
                 },
                 &observe,
@@ -551,6 +551,7 @@ fn profile_exact_request(
         .expect("read back result");
     assert_eq!(bytes, observed.value.to_bytes().expect("canonical result"));
     let phases = phases.into_inner();
+    assert!(linked_en5, "the measured request must enter linked EN-5");
     let answers = phases
         .iter()
         .filter(|event| event.phase == AnalyzePhase::ExactThroughAnswer)
@@ -560,6 +561,36 @@ fn profile_exact_request(
     assert!(answers.iter().all(|elapsed| *elapsed > 0));
     let production = product_construction_counts();
     let checking = fsl_replay::ExactRowCounts::take();
+    let elapsed = |phase| {
+        phases
+            .iter()
+            .filter(|event| event.phase == phase)
+            .map(|event| event.elapsed)
+            .sum::<std::time::Duration>()
+    };
+    let product = elapsed(AnalyzePhase::ExactProductConstruction);
+    let computation =
+        elapsed(AnalyzePhase::SparseRepeatedMatrix) + elapsed(AnalyzePhase::ExactRationalSolve);
+    let evidence = elapsed(AnalyzePhase::ExactEvidence);
+    let verification = elapsed(AnalyzePhase::IndependentChecking);
+    let fixed = elapsed(AnalyzePhase::Intake)
+        + elapsed(AnalyzePhase::Preparation)
+        + elapsed(AnalyzePhase::Settlement)
+        + writer_elapsed;
+    // The enclosing Evaluation and ThroughAnswer spans overlap these timers.
+    // Report gaps separately. Never remove them from the complete request.
+    let unattributed = wall
+        .checked_sub(product + computation + evidence + verification + fixed)
+        .expect("exclusive phase clocks must not overlap");
+    eprintln!(
+        "QSL-5088 row={row} P_ns={} C_ns={} E_ns={} V_ns={} F_measured_ns={} unattributed_ns={}",
+        product.as_nanos(),
+        computation.as_nanos(),
+        evidence.as_nanos(),
+        verification.as_nanos(),
+        fixed.as_nanos(),
+        unattributed.as_nanos()
+    );
     eprintln!(
         "QSL-5088 row={row} item_answers_ns={answers:?} through_answer_ns={} serialization_ns={} writer_ns={} output_bytes={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
         answers.iter().sum::<u128>(), serialized.as_nanos(), writer_elapsed.as_nanos(), bytes.len(), wall.as_nanos()
@@ -606,11 +637,7 @@ fn profile_exact_request(
         AnalyzePhase::ExactEvidence,
         AnalyzePhase::IndependentChecking,
     ] {
-        let elapsed = phases
-            .iter()
-            .filter(|event| event.phase == phase)
-            .map(|event| event.elapsed)
-            .sum::<std::time::Duration>();
+        let elapsed = elapsed(phase);
         assert!(
             !elapsed.is_zero(),
             "{row} has no elapsed interval for {phase:?}: {phases:?}"

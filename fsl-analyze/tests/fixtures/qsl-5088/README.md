@@ -53,6 +53,31 @@ decimal denominator and trailing newline was
 Storm's NoFault-1000 construction and checking took 0.109 s combined,
 giving a 0.327 s comparison point at 3× through answer.
 
+### Release measurement boundary
+
+The linked clock starts before request intake. It stops after the public
+`NativeResult::write_to` has written and flushed the canonical result to a
+local file. File creation, serialization and publication are included.
+Readback, independent decimal powers and reporting follow that clock.
+Serialization runs from encoder entry to the first destination write and
+is part of writer time. Each item has its own construction-through-answer
+clock, so Deliver's second answer excludes the first item's evidence.
+
+For the required NoFault ladder at horizons 10, 100, 300 and 1000, record
+construction P, sparse work plus rational solve C, evidence production E,
+independent checking V and measured intake, preparation, settlement and
+publication F. Report any unattributed wall separately. The 1000-step
+engineering limits in milliseconds are P ≤ 25, C ≤ 5, E ≤ 10, V ≤ 35,
+F ≤ 25 and complete accepted wall ≤ 100. These limits require a certified
+exact result, successful independent replay, adjacent bound parity and
+zero ordered fallback. An unsupported result has no performance credit.
+
+Deliver's scheduler extrema and DeliverEven's fixed workload remain
+explicit-product controls. The stationary calculation only covers a
+closed two-action survival process. It provides no evidence about MDP
+end components, improper schedulers, mixed-sign reward divergence or
+undefined expectations. Those cases retain the ordinary proof rules.
+
 ### Historical FSL debug timings
 
 FSL's DeliverEven row settled both ordinary and observed runs to `proved`. The
