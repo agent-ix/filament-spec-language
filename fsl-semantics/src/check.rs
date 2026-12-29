@@ -37,6 +37,7 @@ pub use fsl_semantics_check::check::{
     resolve_profiles, retain_model_population_domains, reward_node_key, schedule_claim_occurrence,
     schedule_claim_requirements, set_checking_bound, set_environment_bound, sort_clock_constraints,
     source_declarations_from_graph, source_declarations_from_graph_with_composites,
+    source_declarations_from_graph_with_composites_located,
     source_identity, source_object_owner_chain, source_type_node_key, source_use_text_order,
     state_clause_named_reads, state_graph_predicate_site, state_graph_requirements,
     strongly_connected_components_bounded, structural_node_key,

@@ -77,8 +77,10 @@ pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,
 ) -> Result<(), AccountingError> {
-    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop }) =
-        value.incomplete_cause()
+    if let Some(
+        fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop }
+        | fsl_replay_base::result::terminal_data::IncompleteCause::StoppedAtProducer { stop, .. },
+    ) = value.incomplete_cause()
     {
         super::super::accounting::incomplete_stop(accounting, stop)?;
     }
@@ -320,8 +322,13 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
-    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }) =
-        model.value().incomplete_cause()
+    if let Some(
+        fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }
+        | fsl_replay_base::result::terminal_data::IncompleteCause::StoppedAtProducer {
+            stop: reached,
+            ..
+        },
+    ) = model.value().incomplete_cause()
     {
         if let Some(limit) = reached
             .setting

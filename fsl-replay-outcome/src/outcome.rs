@@ -34,7 +34,6 @@ use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
@@ -62,6 +61,7 @@ use fsl_replay_base::result::runtime_value_path_json;
 use fsl_replay_base::result::terminal_data::{ExactRational, IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError;
+use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 pub(crate) use fsl_replay_base::statistical::wire as statistical_wire;
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
@@ -385,6 +385,9 @@ pub struct ItemCause {
     /// The native clause writer's portable stop, with typed occurrences.
     #[serde(skip_serializing_if = "Option::is_none")]
     stop: Option<Box<serde_json::Value>>,
+    /// The first unpaid source-use producer position for a settled limit stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    producer_locus: Option<fsl_replay_base::result::terminal_data::ProducerLocusWire>,
     /// A provider failure's FR-331 cause type.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     provider_type: Option<&'static str>,
@@ -766,6 +769,7 @@ impl ItemCause {
         Self {
             kind: Some(kind),
             stop: None,
+            producer_locus: None,
             provider_type: None,
             store: None,
             spill_operation: None,
@@ -859,10 +863,7 @@ impl ItemCause {
         }
     }
 
-    fn with_malformed_number_detail(
-        mut self,
-        detail: Option<MalformedNumberDetail>,
-    ) -> Self {
+    fn with_malformed_number_detail(mut self, detail: Option<MalformedNumberDetail>) -> Self {
         self.detail = detail;
         self
     }
@@ -2149,6 +2150,7 @@ impl RecordingHeaderStorage {
         let value = record.value();
         let mut cause_present = true;
         let (kind, code, source) = match value {
+            TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { .. }) => return None,
             TerminalValue::Declined {
                 cause,
                 code: DeclineCode::Fsl(code),
@@ -2158,11 +2160,12 @@ impl RecordingHeaderStorage {
             {
                 return None
             }
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => match stop_source(stop)
-            {
-                Some(source) => (Some("cancelled"), None, Some(source)),
-                None => (Some("limit-reached"), None, None),
-            },
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
+                match stop_source(stop) {
+                    Some(source) => (Some("cancelled"), None, Some(source)),
+                    None => (Some("limit-reached"), None, None),
+                }
+            }
             TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop)) => {
                 let (code, cause) =
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
@@ -2170,9 +2173,7 @@ impl RecordingHeaderStorage {
             }
             TerminalValue::Incomplete(
                 cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
-            ) => {
-                (Some(cause.as_str()), None, None)
-            }
+            ) => (Some(cause.as_str()), None, None),
             TerminalValue::Inconclusive(
                 cause @ (InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
@@ -3335,7 +3336,8 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         limit,
         value,
         setting,
-        stop: None,
+        stop,
+        producer_locus,
         provider_type: None,
         store: None,
         spill_operation: None,
@@ -3422,6 +3424,14 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     if let Some(source) = source {
         member!("source", cancel_source_text(*source));
+    }
+    match (stop.as_deref(), producer_locus) {
+        (None, None) => {}
+        _ => {
+            return Err(NativeProtocolPrefixRefusal::Fault(
+                "prepared prefix cause has no producer stop or locus",
+            ))
+        }
     }
     if let Some(limit) = limit {
         let CauseLimit::Name(name) = limit else {
@@ -4639,10 +4649,18 @@ impl OutcomeItem {
             diagnostic: clause_run_diagnostic(report),
             diagnostics: ItemDiagnostics::empty(),
             cause: ItemCauseMember::Present {
-                cause: record.stop.map_or_else(
-                    || clause_run_cause(report, clause),
-                    |stop| Some(ItemCause { stop: Some(stop), ..ItemCause::kind("stopped") }),
-                ).map(Box::new),
+                cause: record
+                    .stop
+                    .map_or_else(
+                        || clause_run_cause(report, clause),
+                        |stop| {
+                            Some(ItemCause {
+                                stop: Some(stop),
+                                ..ItemCause::kind("stopped")
+                            })
+                        },
+                    )
+                    .map(Box::new),
             },
             position: record.position,
             counterexample: record.counterexample.map(VerdictOutput::Native),
@@ -4851,9 +4869,9 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                         format!("position {}", undefined.at.index()),
                         undefined_reason(&undefined.cause),
                     )
-                    .with_malformed_number_detail(MalformedNumberDetail::from_cause(
-                        &undefined.cause,
-                    )),
+                    .with_malformed_number_detail(
+                        MalformedNumberDetail::from_cause(&undefined.cause),
+                    ),
                 )
             }
             TemporalVerdict::Indeterminate { at, reason } => Some(ItemCause {
@@ -5207,10 +5225,11 @@ fn fill_bound_stop(
 }
 
 /// The item cause of an FR-331 incomplete cause.
-#[implements("FSpec-FR-331-AC-74", "FR-277-AC-4")]
+#[implements("FSpec-FR-331-AC-74", "FR-277-AC-4", "FR-621-AC-52")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     let kind = match cause {
         IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
+        IncompleteCause::StoppedAtProducer { .. } => "stopped",
         IncompleteCause::Stopped { .. } => "limit-reached",
         _ => cause.as_str(),
     };
@@ -5227,6 +5246,21 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
             }
             _ => item = stop_cause(stop, "limit-reached", None),
         },
+        IncompleteCause::StoppedAtProducer {
+            stop,
+            producer_locus,
+        } => {
+            item = ItemCause::kind("stopped");
+            item.stop = Some(Box::new(
+                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .expect("FR-286 stop record has a portable JSON wire"),
+            ));
+            item.producer_locus = Some(
+                fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
+                    *producer_locus,
+                ),
+            );
+        }
         IncompleteCause::IdleTailUndecided(stop) => {
             item.state = Some((&stop.state).into());
             item.search_reason = Some(stop.reason.as_str());
@@ -5995,6 +6029,274 @@ fn read_outcome_document_in_context(
     read_outcome_document_owned_in_context(wire, context)
 }
 
+/// Admit the FR-286 producer-stop form only on an incomplete disposition
+/// record, with a typed source locus and catalog payload derived from its stop.
+#[implements("FR-621-AC-52")]
+fn validate_producer_stop_item(
+    item: &serde_json::Value,
+    index: usize,
+) -> Result<(), OutcomeReadError> {
+    use fsl_foundation::stop_record::{StopCause, StopUnit};
+    use fsl_replay_base::result::terminal_data::ProducerLocusWire;
+
+    let fail = |member: &str, message: &str| {
+        OutcomeReadError::Schema(LocatedReason::new(
+            format!("/items/{index}{member}"),
+            message.to_owned(),
+        ))
+    };
+    let Some(record) = item.get("record").and_then(serde_json::Value::as_object) else {
+        return Ok(());
+    };
+    let Some(cause) = record.get("cause").and_then(serde_json::Value::as_object) else {
+        return if record.get("settled_by").and_then(serde_json::Value::as_str)
+            == Some("disposition")
+            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
+            && has_source_use_limit_diagnostic(record)
+        {
+            Err(fail(
+                "/record/cause",
+                "source-use disposition is missing its stopped cause",
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let has_locus = cause.contains_key("producer_locus");
+    let source_setting = cause
+        .get("stop")
+        .and_then(|stop| stop.get("setting"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|setting| {
+            matches!(
+                setting,
+                "emit.use_location_steps" | "emit.use_location_storage"
+            )
+        });
+    let incomplete_disposition =
+        record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
+            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete");
+    let source_diagnostic = incomplete_disposition && has_source_use_limit_diagnostic(record);
+    let producer_disposition = has_locus
+        || source_diagnostic
+        || (incomplete_disposition
+            && source_setting
+            && cause.get("kind").and_then(serde_json::Value::as_str) == Some("stopped"));
+    if !producer_disposition {
+        return Ok(());
+    }
+    let Some(stop_value) = cause.get("stop") else {
+        return Err(fail(
+            "/record/cause/stop",
+            "source-use disposition is missing its FR-286 stop",
+        ));
+    };
+    let stop = fsl_replay_spine::spine::native_result::read_result_entry_stop(stop_value).map_err(
+        |_| {
+            fail(
+                "/record/cause/stop",
+                "producer stop has an invalid FR-286 stop",
+            )
+        },
+    )?;
+    let exceeds_bound = |needed: fsl_foundation::stop_record::StopNeeded| match needed.amount {
+        filament_exact::Needed::Exact(actual) | filament_exact::Needed::AtLeast(actual) => {
+            u128::from(actual) > u128::from(stop.bound.unwrap_or(0))
+        }
+        filament_exact::Needed::Unrepresentable => true,
+    };
+    let source_use_stop = match stop.setting {
+        Some("emit.use_location_steps") => {
+            stop.cause == StopCause::SearchLimit
+                && stop
+                    .needed
+                    .is_some_and(|needed| needed.unit == StopUnit::Count && exceeds_bound(needed))
+        }
+        Some("emit.use_location_storage") => {
+            stop.cause == StopCause::StorageLimit
+                && stop
+                    .needed
+                    .is_some_and(|needed| needed.unit == StopUnit::Bytes && exceeds_bound(needed))
+        }
+        _ => false,
+    };
+    if !source_use_stop && has_locus {
+        return Err(fail(
+            "/record/cause/producer_locus",
+            "producer locus requires a matching source-use stop",
+        ));
+    }
+    if !source_use_stop {
+        return if source_setting || source_diagnostic {
+            Err(fail(
+                "/record/cause/stop",
+                "diagnostic source-use setting disagrees with stop",
+            ))
+        } else {
+            Ok(())
+        };
+    }
+    if !has_locus {
+        return Err(fail(
+            "/record/cause/producer_locus",
+            "source-use stop is missing its producer locus",
+        ));
+    }
+    if cause.len() != 3
+        || record.len() != 4
+        || cause.get("kind").and_then(serde_json::Value::as_str) != Some("stopped")
+        || record.get("settled_by").and_then(serde_json::Value::as_str) != Some("disposition")
+        || record.get("result").and_then(serde_json::Value::as_str) != Some("incomplete")
+        || !item.get("request").is_some_and(serde_json::Value::is_null)
+    {
+        return Err(fail(
+            "/record/cause",
+            "producer stop requires an incomplete disposition",
+        ));
+    }
+    let locus_value = cause
+        .get("producer_locus")
+        .ok_or_else(|| fail("/record/cause/producer_locus", "producer locus is missing"))?;
+    let locus: ProducerLocusWire = serde_json::from_value(locus_value.clone()).map_err(|_| {
+        fail(
+            "/record/cause/producer_locus",
+            "producer locus is malformed",
+        )
+    })?;
+    if locus.into_source_use().is_none() {
+        return Err(fail(
+            "/record/cause/producer_locus/index",
+            "producer locus index is not canonical",
+        ));
+    }
+    let diagnostic = record
+        .get("diagnostic")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| fail("/record/diagnostic", "producer stop diagnostic is missing"))?;
+    if diagnostic.len() != 3 {
+        return Err(fail(
+            "/record/diagnostic",
+            "producer stop diagnostic has an invalid shape",
+        ));
+    }
+    let code_text = diagnostic
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| fail("/record/diagnostic/code", "diagnostic code is missing"))?;
+    let code = fsl_foundation::diagnostic::Code::from_code(code_text)
+        .ok_or_else(|| fail("/record/diagnostic/code", "diagnostic code is unknown"))?;
+    let catalog_cause = diagnostic
+        .get("cause")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| fail("/record/diagnostic/cause", "diagnostic cause is missing"))?;
+    let expected_catalog = fsl_foundation::stop_record::stage_limit_code(&stop);
+    if code.as_str() != expected_catalog.code() || catalog_cause != expected_catalog.cause() {
+        return Err(fail(
+            "/record/diagnostic",
+            "diagnostic catalog does not match the producer stop",
+        ));
+    }
+    let setting = stop
+        .setting
+        .and_then(fsl_foundation::Setting::from_name)
+        .ok_or_else(|| fail("/record/cause/stop/setting", "stop setting is unknown"))?;
+    let bound = stop
+        .bound
+        .ok_or_else(|| fail("/record/cause/stop/bound", "stop bound is missing"))?;
+    let actual = stop
+        .needed
+        .map(|needed| match needed.amount {
+            filament_exact::Needed::Exact(value) | filament_exact::Needed::AtLeast(value) => {
+                u128::from(value)
+            }
+            filament_exact::Needed::Unrepresentable => 1_u128 << 64,
+        })
+        .ok_or_else(|| fail("/record/cause/stop/needed", "stop needed amount is missing"))?;
+    let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
+    let detail = diagnostic
+        .get("detail")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| fail("/record/diagnostic/detail", "diagnostic detail is missing"))?;
+    let expected_detail = BTreeMap::from([
+        ("reason".to_owned(), format!("{limit} was reached")),
+        ("kind".to_owned(), setting.kind().catalog_cause().to_owned()),
+        ("bound".to_owned(), bound.to_string()),
+        ("actual".to_owned(), actual.to_string()),
+        ("setting".to_owned(), setting.name().to_owned()),
+    ]);
+    let supplied_detail = detail
+        .iter()
+        .map(|(key, value)| {
+            value
+                .as_str()
+                .map(|value| (key.clone(), value.to_owned()))
+                .ok_or_else(|| fail("/record/diagnostic/detail", "detail fields are text"))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    if supplied_detail != expected_detail {
+        return Err(fail(
+            "/record/diagnostic/detail",
+            "diagnostic detail does not match the producer stop",
+        ));
+    }
+    Ok(())
+}
+
+fn has_source_use_limit_diagnostic(record: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let Some(diagnostic) = record
+        .get("diagnostic")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    let Some(detail) = diagnostic
+        .get("detail")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    if detail.len() != 5 {
+        return false;
+    }
+    let Some(setting_name) = detail.get("setting").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Some(setting @ (fsl_foundation::Setting::EmitUseLocationSteps
+    | fsl_foundation::Setting::EmitUseLocationStorage)) =
+        fsl_foundation::Setting::from_name(setting_name)
+    else {
+        return false;
+    };
+    let Some(bound) = detail
+        .get("bound")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let Some(actual) = detail
+        .get("actual")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u128>().ok())
+    else {
+        return false;
+    };
+    if actual <= u128::from(bound)
+        || detail.get("kind").and_then(serde_json::Value::as_str)
+            != Some(setting.kind().catalog_cause())
+    {
+        return false;
+    }
+    let expected = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
+    let expected_reason = format!("{expected} was reached");
+    diagnostic.get("code").and_then(serde_json::Value::as_str)
+        == Some(fsl_foundation::Code::StageLimitExceeded.as_str())
+        && diagnostic.get("cause").and_then(serde_json::Value::as_str)
+            == Some(setting.kind().catalog_cause())
+        && detail.get("reason").and_then(serde_json::Value::as_str)
+            == Some(expected_reason.as_str())
+}
+
 /// Validate an already materialized outcome value through the shared semantic,
 /// schema and accounting readers. This admits shape, without native authority.
 /// Callers that accept bytes must first perform canonical byte admission.
@@ -6019,6 +6321,7 @@ fn read_outcome_document_owned_in_context(
     let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
+            validate_producer_stop_item(item, index)?;
             recording::read_in_document(item, item, &wire, &format!("/items/{index}"))?;
             if let Some(record) = item.get("record") {
                 recording::read_in_document(
@@ -11839,8 +12142,8 @@ mod tests {
     #[test]
     fn execution_stop_keeps_the_selected_construct_or_host_resource() {
         use filament_eval::{
-            EnvironmentRefusal, ExecutionBackendChoice, UntranslatableLocation, UnsupportedCause,
-            UnsupportedEntry, UntranslatableConstruct,
+            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
+            UntranslatableConstruct, UntranslatableLocation,
         };
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let unsupported = |cause| {

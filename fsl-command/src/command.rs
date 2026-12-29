@@ -1816,6 +1816,8 @@ pub(super) fn monitor_emission_limit_details(
             SourceUseLocus::SourceMap(index) => ("source-map", index),
             SourceUseLocus::OutputRow(index) => ("output-row", index),
             SourceUseLocus::ModelAlias(index) => ("model-alias", index),
+            SourceUseLocus::CompositeAlias(index) => ("composite-alias", index),
+            SourceUseLocus::SourceDeclaration(index) => ("source-declaration", index),
             SourceUseLocus::CanonicalNode(index) => ("canonical-node", index),
         };
         details.insert(

@@ -629,6 +629,7 @@ impl IncompleteCause {
             | Self::RetainedFamilySemanticIncomplete(_)
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::Stopped { .. } | Self::KernelStopped(_) => "stopped",
+            Self::StoppedAtProducer { .. } => "stopped",
             Self::TimedOut => "timed-out",
             Self::ResourceExhausted => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
@@ -669,6 +670,7 @@ impl IncompleteCauseExt for IncompleteCause {
                 unreachable!("family causes returned above")
             }
             Self::Stopped { .. }
+            | Self::StoppedAtProducer { .. }
             | Self::TimedOut
             | Self::KernelStopped(_)
             | Self::ResourceExhausted
@@ -2924,6 +2926,25 @@ impl<A> TerminalStorage<A> {
                 stop: Box::new(stop),
             }),
         )
+    }
+
+    /// Settle an unavailable-graph disposition whose emitter hit a
+    /// source-use ceiling, retaining its diagnostic and producer position.
+    #[implements("FR-620-AC-21", "FR-276-AC-1")]
+    pub fn disposition_unavailable_graph_stopped_at_producer(
+        request_index: RequestIndex,
+        code: Code,
+        diagnostic: fsl_foundation::diagnostic::CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+        stop: fsl_foundation::stop_record::StopRecord,
+        producer_locus: fsl_semantics::check::SourceUseLocus,
+    ) -> Self {
+        let mut record = Self::disposition_unavailable_graph(request_index, code, diagnostic, detail);
+        record.value = TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer {
+            stop: Box::new(stop),
+            producer_locus,
+        });
+        record
     }
 
     /// Enforce a stop observed by the caller during verdict work.

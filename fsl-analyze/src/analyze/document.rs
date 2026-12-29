@@ -7003,8 +7003,8 @@ fn source_emitter_cancelled_error(cause: filament_exact::CancelCause) -> Analyze
 
 #[cfg(test)]
 mod source_emitter_cancelled_error_tests {
-    use super::{source_emitter_cancelled_error, AnalyzeDocumentError};
     use super::super::{AnalyzeRefusal, GraphUnavailable};
+    use super::{source_emitter_cancelled_error, AnalyzeDocumentError};
     use filament_exact::CancelCause;
     use fsl_package::EmitRefusal;
     use ix_trace_rs::trace;
@@ -8265,43 +8265,60 @@ fn unavailable_graph_record(
 /// code decides its category, and its diagnostic keeps the stop's typed
 /// cause and reason.
 #[implements("FR-621-AC-30", "FR-621-AC-31")]
-#[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-1", "FR-621-AC-52")]
 pub(super) fn unavailable_graph_terminal(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
 ) -> TerminalRecord {
     let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal)
+            if matches!(
+                refusal.as_ref(),
+                fsl_package_base::EmitRefusal::UseLocationLimit { .. }
+            ) => refusal.limit().map_or_else(
+                || "source-use location limit was reached".to_owned(),
+                |limit| format!("{limit} was reached"),
+            ),
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
             "the package has no complete emitted node graph".to_owned()
         }
         super::GraphUnavailable::Unreadable(reason) => reason.clone(),
     };
-    TerminalRecord::disposition_unavailable_graph(
-        index,
-        cause.code(),
+    let diagnostic = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => {
+            refusal.limit().map(|limit| limit.catalog_code())
+        }
+        _ => None,
+    }
+    .unwrap_or_else(|| {
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        )
+    });
+    let detail = limit_detail(
+        reason,
         match cause {
             super::GraphUnavailable::EmitRefused(refusal) => {
-                refusal.limit().map(|limit| limit.catalog_code())
+                refusal.limit().and_then(|limit| limit.catalog_fields())
             }
             _ => None,
+        },
+    );
+    if let super::GraphUnavailable::EmitRefused(refusal) = cause {
+        if let fsl_package_base::EmitRefusal::UseLocationLimit { limit, locus } = refusal.as_ref() {
+            return TerminalRecord::disposition_unavailable_graph_stopped_at_producer(
+                index,
+                cause.code(),
+                diagnostic,
+                detail,
+                crate::provider::source_use_limit_stop(limit.clone()),
+                locus.clone(),
+            );
         }
-        .unwrap_or_else(|| {
-            CatalogCode::new(
-                cause.code().as_str(),
-                cause.cause().unwrap_or("invalid-value"),
-            )
-        }),
-        limit_detail(
-            reason,
-            match cause {
-                super::GraphUnavailable::EmitRefused(refusal) => {
-                    refusal.limit().and_then(|limit| limit.catalog_fields())
-                }
-                _ => None,
-            },
-        ),
-    )
+    }
+    TerminalRecord::disposition_unavailable_graph(index, cause.code(), diagnostic, detail)
 }
 
 /// The detail of an unavailable-graph disposition: its reason and, for a

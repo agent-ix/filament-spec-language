@@ -189,6 +189,7 @@ pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 pub use source_declarations::{
     source_declarations_from_graph, source_declarations_from_graph_with_composites,
+    source_declarations_from_graph_with_composites_located,
 };
 pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
 mod extension;

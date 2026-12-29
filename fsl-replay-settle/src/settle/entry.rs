@@ -1089,9 +1089,16 @@ fn typed_object<'a>(
     member_name: &str,
     table: Table,
 ) -> Result<(&'a Map<String, Value>, &'static str), Defect> {
-    let base = child("", member_name);
+    typed_object_at(value, &child("", member_name), table)
+}
+
+fn typed_object_at<'a>(
+    value: &'a Value,
+    base: &str,
+    table: Table,
+) -> Result<(&'a Map<String, Value>, &'static str), Defect> {
     let Value::Object(members) = value else {
-        return Err(Defect::wrong_kind(base));
+        return Err(Defect::wrong_kind(base.to_owned()));
     };
     let type_pointer = child(&base, "type");
     let kind = match members.get("type") {
