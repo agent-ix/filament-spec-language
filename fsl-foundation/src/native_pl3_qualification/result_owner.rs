@@ -1734,10 +1734,10 @@ fn result_pair(
     Ok([first, second])
 }
 
-fn result_array<const N: usize>(
-    node: NodeRef<'_>,
+fn result_array<'a, const N: usize>(
+    node: NodeRef<'a>,
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
-) -> Result<[NodeRef<'_>; N], filament_eval::result_wire::ResultWireError> {
+) -> Result<[NodeRef<'a>; N], filament_eval::result_wire::ResultWireError> {
     use filament_eval::result_wire::ResultWireError;
     let Node::Array(mut fields) = node.node() else {
         return Err(ResultWireError::Invalid);
