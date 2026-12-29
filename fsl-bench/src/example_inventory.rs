@@ -185,6 +185,7 @@ pub fn collect(root: &Path, expected_examples_revision: &str) -> Result<ExampleI
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(args)
         .current_dir(root)
         .output()
