@@ -3352,11 +3352,9 @@ impl<'a> ClauseState<'a> {
             .evaluated
             .map_or(0, |(seen, _)| seen)
             .min(self.seen.len());
-        let first = usize::try_from(
-            self.identity_base
-                .saturating_add(u64::try_from(from).unwrap_or(u64::MAX)),
-        )
-        .unwrap_or(usize::MAX);
+        let first = self
+            .identity_base
+            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
         let tail_len = self.seen.len().saturating_sub(from);
         if self.pending_requires_full_normalization {
             mark.pending_order_journal
@@ -3368,7 +3366,12 @@ impl<'a> ClauseState<'a> {
                 .map_err(journal_refusal)?;
             let tape_permutation = mark
                 .tape_journal
-                .prepare_swaps(&self.tape, first, tail_len, seen_permutation.swaps())
+                .prepare_swaps(
+                    &self.tape,
+                    usize::try_from(first).unwrap_or(usize::MAX),
+                    tail_len,
+                    seen_permutation.swaps(),
+                )
                 .map_err(tape_journal_refusal)?;
             mark.seen_journal
                 .apply_permutation(&mut self.seen, seen_permutation);
@@ -3406,7 +3409,12 @@ impl<'a> ClauseState<'a> {
             .map_err(journal_refusal)?;
         let tape_permutation = mark
             .tape_journal
-            .prepare_swaps(&self.tape, first, tail_len, seen_permutation.swaps())
+            .prepare_swaps(
+                &self.tape,
+                usize::try_from(first).unwrap_or(usize::MAX),
+                tail_len,
+                seen_permutation.swaps(),
+            )
             .map_err(tape_journal_refusal)?;
         mark.seen_journal
             .apply_permutation(&mut self.seen, seen_permutation);
@@ -4317,11 +4325,9 @@ impl<'a> ClauseState<'a> {
                 .all(|(offset, position)| *position == from + offset);
             self.pending_requires_full_normalization = !self.pending_identity;
         }
-        let first = usize::try_from(
-            self.identity_base
-                .saturating_add(u64::try_from(from).unwrap_or(u64::MAX)),
-        )
-        .unwrap_or(usize::MAX);
+        let first = self
+            .identity_base
+            .saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
         self.snapshot_order_view = !canonicalize_samples && self.reading == Reading::Snapshot;
         let changed = !self.pending_identity;
         let mut replacements = Vec::new();
@@ -4389,7 +4395,12 @@ impl<'a> ClauseState<'a> {
                     .map_err(journal_refusal)?;
                 let tape_permutation = mark
                     .tape_journal
-                    .prepare_swaps(&self.tape, first, tail_len, seen_permutation.swaps())
+                    .prepare_swaps(
+                        &self.tape,
+                        usize::try_from(first).unwrap_or(usize::MAX),
+                        tail_len,
+                        seen_permutation.swaps(),
+                    )
                     .map_err(tape_journal_refusal)?;
                 mark.seen_journal
                     .apply_permutation(&mut self.seen, seen_permutation);
@@ -5143,13 +5154,14 @@ impl<'a> ClauseState<'a> {
         self.identity_base = base;
         self.evaluated = self
             .evaluated
-            .map(|(seen, assertion)| (seen.saturating_sub(drop), assertion));
+            .map(|(seen, assertion)| (seen.saturating_sub(drop_count), assertion));
         // Pending indices address the physical `seen` vector. Evicting a
         // committed prefix shifts every retained pending row by the same
         // amount; discard anything that was itself evicted.
-        self.pending_order.retain(|position| *position >= drop);
+        self.pending_order
+            .retain(|position| *position >= drop_count);
         for position in &mut self.pending_order {
-            *position -= drop;
+            *position -= drop_count;
         }
         let pending_start = self.evaluated.map_or(0, |(seen, _)| seen);
         self.pending_identity = self
