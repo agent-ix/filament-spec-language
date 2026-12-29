@@ -731,66 +731,8 @@ impl PreparedEntries for PreparedJit<'_> {
         exec: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
-            selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
-        }) {
-            return unsupported_copy(reason, exec);
-        }
-        let Some(compiled) = self.compiled_clauses.get(clause) else {
-            return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
-        };
-        let graph = self.package.checker_record();
-        let checked_clause = graph
-            .checked()
-            .state_clause(&clause.render_double_colon())
-            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
-        if input.clause != *checked_clause.identity() {
-            return Err(InputRefusal::ObservationsMismatch.into());
-        }
-        let self_value = Value::Reference(input.self_object.clone());
-        let mut clause_arguments: Vec<&Value> =
-            Vec::with_capacity(checked_clause.parameters().len());
-        for (position, (name, _)) in checked_clause.parameters().iter().enumerate() {
-            let value = match (position, name.as_str()) {
-                (0, _) => &self_value,
-                (_, "result") => input
-                    .result
-                    .as_ref()
-                    .ok_or(InputRefusal::ObservationsMismatch)?,
-                _ => input
-                    .parameters
-                    .iter()
-                    .find(|(parameter, _)| parameter == name)
-                    .map(|(_, value)| value)
-                    .ok_or(InputRefusal::ObservationsMismatch)?,
-            };
-            clause_arguments.push(value);
-        }
-        // FR-107 clauses are evaluated against the observation selected for
-        // their anchor: `current` for invariants, `pre` for preconditions, and
-        // `post` for postconditions. Pre/post inputs intentionally leave
-        // `current` unset, so selecting only it made field-edge reaches fault
-        // before the kernel could inspect the admitted environment.
-        let selected_observation = match checked_clause.observation() {
-            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
-            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
-            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
-        }
-        .ok_or(InputRefusal::ObservationsMismatch)?;
-        let environment = Some(&selected_observation.environment);
-        self.run_entry(
-            compiled,
-            &clause_arguments,
-            environment,
-            (limits.session.held, limits.session.live_occurrences),
-            Some((checked_clause, input)),
-            true,
-            None,
-            exec,
-        )
+        <Self as PreparedEntries>::evaluate_clause(self, clause, input, limits, exec, cancel)
+            .map(|clause| clause.evaluation)
     }
 
     fn evaluate_clause(
