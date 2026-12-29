@@ -21,8 +21,8 @@ use fsl_analyze::semantic_mutation::{
 };
 use fsl_engine_mutation::ValueObservation;
 use fsl_eval::execution::{
-    CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall,
-    PreparedEntries,
+    CallLimits, EntrySelection, ExecutionBackend, Interpreter, PrepareFailure, PrepareLimits,
+    PreparedCall, PreparedEntries,
 };
 use fsl_foundation::{setting::default_value_limits, QualifiedName, SourceIdentity};
 use fsl_jit::{Jit, PreparedJit};
