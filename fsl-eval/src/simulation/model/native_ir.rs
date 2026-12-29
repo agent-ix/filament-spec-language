@@ -735,7 +735,7 @@ impl NativeStateLayout {
     /// Project the evaluator-owned checked layout into the stable shared
     /// backend view. No packing or state bytes are generated here.
     #[must_use]
-    fn packed_view(&self) -> Result<NativePackedLayoutView, NativePackedLayoutViewError> {
+    pub fn packed_view(&self) -> Result<NativePackedLayoutView, NativePackedLayoutViewError> {
         let dimensions = packed_row_dimensions(self.bit_len)?;
         let objects = self
             .objects
@@ -2634,7 +2634,7 @@ impl NativeCandidateVerifierBinding {
 impl NativeCandidatePhaseStop {
     /// Attribute the existing typed expansion failure to a row in this batch
     /// or to its exact first omitted continuation ordinal.
-    pub fn new(
+    pub(crate) fn new(
         batch: &NativePreparedCandidateBatch,
         ordinal: NativeRowOrdinal,
         failure: crate::simulation::ExpansionFailure,
@@ -2654,7 +2654,7 @@ impl NativeCandidatePhaseStop {
 
     /// Attribute an enumeration stop before a row could be prepared.
     #[must_use]
-    pub fn enumeration_at(
+    pub(crate) fn enumeration_at(
         parent: NativeParentOrdinal,
         ordinal: NativeRowOrdinal,
         failure: crate::simulation::ExpansionFailure,
@@ -2832,7 +2832,7 @@ impl NativePostconditionBatch {
     }
 
     /// Attribute an existing typed stop to a row of this parent.
-    pub fn stop_at(
+    pub(crate) fn stop_at(
         &self,
         ordinal: NativeRowOrdinal,
         failure: crate::simulation::ExpansionFailure,

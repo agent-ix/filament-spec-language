@@ -321,6 +321,8 @@ pub struct ModelCheckInput<'a> {
     pub read_rewards: Option<&'a PackageRewards>,
     /// The evaluator of the package's checked forms.
     pub evaluator: &'a dyn ModelEvaluator,
+    /// Optional compiler injected for complete finite-model preparation.
+    native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
     /// The source package the tables were read from; `None` on the package
     /// route.
     pub source: Option<&'a CheckedPackage>,
@@ -391,6 +393,26 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Inject the compiler used to prepare this admitted model's native
+    /// successor provider. The compiler receives only the system's exported
+    /// checked IR and cannot replace EN-1 settlement or replay.
+    #[must_use]
+    pub fn with_native_kernel_compiler(
+        mut self,
+        compiler: std::sync::Arc<dyn super::NativeKernelCompiler>,
+    ) -> Self {
+        self.native_kernel_compiler = Some(compiler);
+        self
+    }
+
+    /// The optional provider compiler selected by the caller.
+    #[must_use]
+    pub fn native_kernel_compiler(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn super::NativeKernelCompiler>> {
+        self.native_kernel_compiler.as_ref()
+    }
+
     /// Use the caller's live-occurrence ceiling for state-clause evaluation.
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
@@ -546,6 +568,7 @@ impl<'a> ModelCheckInput<'a> {
             }),
             read_rewards: None,
             evaluator: package,
+            native_kernel_compiler: None,
             source: Some(package),
             admitted: None,
             source_read: None,
@@ -3003,6 +3026,7 @@ impl<'p> PackageModelInput<'p> {
                 .collect()),
             read_rewards: Some(&self.rewards),
             evaluator: self.package,
+            native_kernel_compiler: None,
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,

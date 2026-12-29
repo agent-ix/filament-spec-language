@@ -189,6 +189,41 @@ impl<'a> super::ModelSystem<'a> {
             }
         }
 
+        // The v1 self codebook is exact-target only. Refuse a clause that
+        // actually binds `self` through a polymorphic receiver domain until
+        // the compiled clause ABI carries the full subtype reference set.
+        if let Some(NativeParameter {
+            name: Some(_),
+            domain: NativeValueDomain::Reference { target, .. },
+            ..
+        }) = parameters
+            .iter()
+            .find(|parameter| parameter.name.as_deref() == Some("self"))
+        {
+            for reference in &layout.references {
+                meter().map_err(NativeIrExportError::Meter)?;
+                let actual = reference.reference.object_type();
+                if actual != target
+                    && self
+                        .types
+                        .conforms(actual, target, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| {
+                            NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                        })?
+                {
+                    return Err(NativeIrExportError::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: NativeSourceLocus {
+                            declaration: declaration.clone(),
+                            node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    });
+                }
+            }
+        }
+
         let mut field_index = |field: &filament_semantic_value::declaration::FieldRef| {
             layout
                 .objects

@@ -2682,6 +2682,34 @@ fn model_refusal_borrowed(
         // An unobservable state settles by the stop's own cause, which is
         // the broken invariant for an internal failure.
         ModelCheckRefusal::StateUnobservable(ref stop) => native_construction(stop.clone()),
+        ModelCheckRefusal::NativeProvider(stop) => match stop.failure {
+            fsl_eval::simulation::NativeKernelProviderFailure::Allocation => {
+                Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+            }
+            fsl_eval::simulation::NativeKernelProviderFailure::Backend
+            | fsl_eval::simulation::NativeKernelProviderFailure::MalformedOutput => {
+                Refusal::Failed(BROKEN)
+            }
+        },
+        ModelCheckRefusal::NativeUnsupported { kind, locus } => Refusal::unsupported_with_detail(
+            NOT_YET,
+            [
+                (
+                    "construct".to_owned(),
+                    serde_json::json!(format!("{kind:?}")),
+                ),
+                (
+                    "declaration".to_owned(),
+                    serde_json::json!(format!("{:?}", locus.declaration)),
+                ),
+                (
+                    "node".to_owned(),
+                    serde_json::json!(format!("{:?}", locus.node)),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        ),
         ModelCheckRefusal::Protocol(ProtocolRefusal::Unsupported(construct)) => {
             Refusal::unsupported_with_detail(
                 NOT_YET,
@@ -3074,7 +3102,8 @@ pub(crate) fn model_settlement_refusal(
                 fsl_package::ImportViewRefusal::RootEmission { refusal }
                     if matches!(
                         refusal.code(),
-                        fsl_foundation::Code::RuntimeInvariant | fsl_foundation::Code::OutputFailure
+                        fsl_foundation::Code::RuntimeInvariant
+                            | fsl_foundation::Code::OutputFailure
                     ) =>
                 {
                     let fault = InternalFault::new("analyze", "package-emission");

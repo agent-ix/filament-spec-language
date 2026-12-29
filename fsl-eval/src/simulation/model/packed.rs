@@ -169,6 +169,11 @@ pub enum PackedValueCode {
 }
 
 impl PackedModelState {
+    /// Wrap bytes supplied by a native provider for owner-checked decoding.
+    pub(super) fn from_native_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     /// Borrow the canonical packed bytes. Their logical length is supplied by
     /// [`PackedLayoutView::bit_len`]; bytes use least-significant-bit-first
     /// order, with zero padding in the last byte.
