@@ -7389,7 +7389,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut observed = Vec::new();
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
-    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (2, 7), (3, 4)]
+    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (2, 7), (300_000, 4)]
         .into_iter()
         .enumerate()
     {
@@ -7480,7 +7480,21 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         filament_semantic_value::catalog::Category::Violation,
         "the trace contains a planted aggregate breach"
     );
-    assert!(batch.witness.is_some(), "the breach retains its first witness");
+    let counterexample = batch
+        .counterexample
+        .as_ref()
+        .expect("the breach retains an observed temporal counterexample");
+    let fsl_replay::spine::ClauseRunCounterexample::Observed(counterexample) = counterexample
+    else {
+        panic!("the record-sample breach has an observed counterexample");
+    };
+    let first_breach = usize::try_from(counterexample.trace_position.index()).unwrap();
+    assert_eq!(first_breach, 2, "the tied late sample is the first breach");
+    assert_eq!(
+        counterexample.prefix[first_breach].document,
+        spine::sample_position(&inputs[first_breach].1),
+        "the first witness retains the source document at the breach position"
+    );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
         assert_eq!(name, "MissingQuantile");
