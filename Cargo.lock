@@ -2010,7 +2010,6 @@ dependencies = [
  "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",
- "rayon",
  "serde_json",
  "tempfile",
 ]

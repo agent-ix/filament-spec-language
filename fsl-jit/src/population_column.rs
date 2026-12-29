@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use filament_eval::CallFailure;
 use filament_exact::{Bounds, Cancel, CollectionValue, Integer, ValueLimits, ValueType};
 use fsl_eval::value::{ClauseEvaluation, IntegerColumn, IntegerSubtotal, NamedSumObserver};
+use fsl_foundation::campaign_workers::WorkerTeam;
 use ix_trace_rs::implements;
-use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::PopulationColumnAssessment;
 
@@ -16,23 +16,22 @@ const MIN_PARALLEL_ROWS: usize = 4096;
 const SUM_CHUNK_ROWS: usize = 1024;
 const MAX_WORKERS: usize = 4;
 
-static POOL: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
-    let workers = std::thread::available_parallelism()
+struct PopulationWorkers {
+    team: WorkerTeam,
+    width: usize,
+}
+
+static WORKERS: LazyLock<Option<PopulationWorkers>> = LazyLock::new(|| {
+    let width = std::thread::available_parallelism()
         .ok()?
         .get()
         .min(MAX_WORKERS);
-    if workers == 1 {
+    if width == 1 {
         return None;
     }
-    ThreadPoolBuilder::new().num_threads(workers).build().ok()
+    let team = WorkerTeam::new(width).ok()?;
+    Some(PopulationWorkers { team, width })
 });
-
-fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
-    if rows < MIN_PARALLEL_ROWS {
-        return None;
-    }
-    POOL.as_ref()
-}
 
 /// Verify a completed native scalar sum with a bounded parallel column proof.
 ///
@@ -58,8 +57,11 @@ fn project_integer_sum(
     limits: &ValueLimits,
     cancel: &Cancel,
 ) -> Option<i64> {
-    let pool = population_pool(column.len())?;
-    let proof = pool.install(|| reduce_range(column, cancel, 0, column.len()))?;
+    if column.len() < MIN_PARALLEL_ROWS {
+        return None;
+    }
+    let workers = WORKERS.as_ref()?;
+    let proof = reduce_column(column, cancel, workers)?;
     if cancel.cause().is_some() {
         return None;
     }
@@ -117,25 +119,36 @@ impl NamedSumObserver for CpuSumObserver<'_> {
     }
 }
 
-fn reduce_range<'a>(
+fn reduce_column<'a>(
     column: IntegerColumn<'a>,
     cancel: &Cancel,
-    start: usize,
-    end: usize,
+    workers: &PopulationWorkers,
 ) -> Option<IntegerSubtotal<'a>> {
-    if cancel.cause().is_some() {
-        return None;
+    let mut slots: [Option<IntegerSubtotal<'a>>; MAX_WORKERS] = std::array::from_fn(|_| None);
+    let mut proof: Option<IntegerSubtotal<'a>> = None;
+    for base in (0..column.len()).step_by(workers.width * SUM_CHUNK_ROWS) {
+        let chunks = (column.len() - base)
+            .div_ceil(SUM_CHUNK_ROWS)
+            .min(workers.width);
+        let window = &mut slots[..chunks];
+        workers.team.fill(window, |ordinal| {
+            if cancel.cause().is_some() {
+                return None;
+            }
+            let start = base + ordinal * SUM_CHUNK_ROWS;
+            let end = start.saturating_add(SUM_CHUNK_ROWS).min(column.len());
+            column.subtotal(start..end)
+        });
+        // Join only adjacent ranges in canonical order, after workers return.
+        for slot in window {
+            let subtotal = slot.take()?;
+            proof = Some(match proof {
+                Some(previous) => previous.join(subtotal)?,
+                None => subtotal,
+            });
+        }
     }
-    let rows = end - start;
-    if rows <= SUM_CHUNK_ROWS {
-        return column.subtotal(start..end);
-    }
-    let middle = start + rows / 2;
-    let (left, right) = rayon::join(
-        || reduce_range(column, cancel, start, middle),
-        || reduce_range(column, cancel, middle, end),
-    );
-    left?.join(right?)
+    proof
 }
 
 #[cfg(test)]
@@ -169,21 +182,26 @@ mod tests {
         let input = (0..4096)
             .map(|position| if position % 2 == 0 { 3 } else { -2 })
             .collect::<Vec<_>>();
-        let cases: [(&[i64], &ValueType, Option<i64>); 6] = [
+        let mut uneven = input.clone();
+        uneven.push(3);
+        let cases: [(&[i64], &ValueType, Option<i64>); 7] = [
             (&input, &ValueType::Integer, Some(2048)),
+            (&uneven, &ValueType::Integer, Some(2051)),
             (&[i64::MIN, i64::MAX], &ValueType::Integer, Some(-1)),
             (&[i64::MAX, 1, -1], &ValueType::Integer, None),
             (&[3, 1, -1], &bounded, None),
             (&[2, -1, 1], &bounded, Some(2)),
             (&[], &bounded, None),
         ];
-        for lanes in [2, 4] {
-            let pool = ThreadPoolBuilder::new().num_threads(lanes).build().unwrap();
+        for width in [2, 4] {
+            let workers = PopulationWorkers {
+                team: WorkerTeam::new(width).unwrap(),
+                width,
+            };
             for (words, value_type, expected) in cases {
                 let values = integers(words);
                 let column = IntegerColumn::scalars(&values);
-                let actual = pool
-                    .install(|| reduce_range(column, bounds.cancel(), 0, column.len()))
+                let actual = reduce_column(column, bounds.cancel(), &workers)
                     .and_then(|proof| column.exact_total(proof, value_type, &bounds));
                 assert_eq!(actual, expected);
             }
