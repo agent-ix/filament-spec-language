@@ -779,11 +779,11 @@ typed_shim!(
 );
 typed_shim!(
     sequence_push_shim,
-    crate::shim::SequencePushData,
+    crate::shim::SequencePushData<'static>,
     |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<crate::shim::SequencePushData>,
+     record: &OperandRecord<crate::shim::SequencePushData<'static>>,
      a,
-     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b, &record.meta.location) }
+     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b) }
 );
 typed_shim!(
     sequence_finish_shim,

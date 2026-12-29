@@ -1587,11 +1587,10 @@ impl Executor<'_, '_> {
 
     pub fn run_sequence_push(
         &mut self,
-        data: &SequencePushData,
+        data: &SequencePushData<'_>,
         operands: [Repr; 2],
         handle: i64,
         value_word: i64,
-        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
@@ -1625,7 +1624,7 @@ impl Executor<'_, '_> {
         self.sequences[index].origin_storage.push(lease);
         self.sequences[index]
             .element_location
-            .get_or_insert_with(|| location.clone());
+            .get_or_insert_with(|| data.source.clone());
         Ok(handle)
     }
 

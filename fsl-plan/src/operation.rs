@@ -137,6 +137,7 @@ pub enum KernelOp<'g> {
     SequencePush {
         boolean: bool,
         integer: bool,
+        source: &'g ExpressionLocation,
     },
     SequenceFinish {
         collection_type: &'g CollectionType,

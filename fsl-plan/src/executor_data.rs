@@ -94,7 +94,9 @@ pub struct NamedAllInstancesData<'p> {
 }
 
 /// Element representation for sequence construction.
-pub struct SequencePushData {
+pub struct SequencePushData<'p> {
+    /// The checked expression that produces each element.
+    pub source: &'p ExpressionLocation,
     /// The element is a Boolean.
     pub boolean: bool,
     /// The element is an integer.

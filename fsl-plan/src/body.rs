@@ -211,6 +211,7 @@ enum Work<'g> {
         state: SlotId,
         head: BlockId,
         finish: BlockId,
+        body: CheckedNode<'g>,
     },
 }
 
@@ -528,6 +529,7 @@ impl<'g> Lower<'g, '_, '_> {
                 state,
                 head,
                 finish,
+                body,
             } => {
                 let value = self.pop()?;
                 self.kernel(
@@ -535,6 +537,7 @@ impl<'g> Lower<'g, '_, '_> {
                     KernelOp::SequencePush {
                         boolean: self.builder.rep(value) == Rep::Boolean,
                         integer: matches!(self.builder.rep(value), Rep::Int { .. }),
+                        source: body.location(),
                     },
                     [Some(state), Some(value)],
                     Rep::Handle,
@@ -899,6 +902,7 @@ impl<'g> Lower<'g, '_, '_> {
             state,
             head,
             finish,
+            body,
         });
         self.work.push(Work::Restore { local: binder, old });
         self.work.push(Work::Visit(body));

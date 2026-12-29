@@ -2210,7 +2210,11 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             );
         }
         if let Some(Operation {
-            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequencePush { boolean, integer }),
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequencePush {
+                boolean,
+                integer,
+                source,
+            }),
             ..
         }) = self.ops.get(id)
         {
@@ -2219,6 +2223,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::SequencePushData {
                     boolean: *boolean,
                     integer: *integer,
+                    source,
                 },
                 operands,
                 location,
