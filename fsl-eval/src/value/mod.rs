@@ -17,6 +17,10 @@ mod expression;
 mod population_column;
 pub use expression::{convert_exact_scalar, ScalarConversionStop};
 pub use expression::{evaluate_clause_observing_named_sum, NamedSumObserver, NamedSumSite};
+#[cfg(feature = "test-support")]
+pub use expression::{
+    evaluate_clause_with_prepared_named_population, prepare_named_population, PreparedNamedPopulation,
+};
 pub use population_column::{IntegerColumn, IntegerSubtotal};
 pub mod stop;
 pub use expression::{admitted_attribute_slot, AdmittedAttributeSlotError};

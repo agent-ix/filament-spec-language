@@ -12,7 +12,7 @@ description = "Partial Boolean and integer Cranelift backend adapted to the FSL 
 # (ADR-035); the build is Rust-only, with no C or C++ toolchain.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
-fsl-foundation = { path = "../fsl-foundation" }
+fsl-foundation = { path = "../fsl-foundation", features = ["campaign-workers"] }
 fsl-package = { path = "../fsl-package" }
 fsl-plan = { path = "../fsl-plan" }
 fsl-semantics = { path = "../fsl-semantics" }
@@ -26,13 +26,13 @@ cranelift-frontend = "0.137.1"
 cranelift-jit = "0.137.1"
 cranelift-module = "0.137.1"
 cranelift-native = "0.137.1"
-rayon = "1.12.0"
 
 [features]
 # The FR-568 test hooks of `PreparedJit`; no shipped build has them.
 test-support = ["fsl-plan/test-support"]
 
 [dev-dependencies]
+fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-gpu = { path = "../fsl-gpu" }
 fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 fsl-jit = { path = ".", features = ["test-support"] }

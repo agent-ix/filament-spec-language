@@ -252,11 +252,17 @@ fn admitted_reference<'a>(
     environment: &'a ObjectEnvironment,
     requested: &ObjectReference,
 ) -> Option<&'a ObjectReference> {
+    first_reference(environment, requested)
+        .filter(|candidate| same_object_reference(candidate, requested))
+}
+
+fn first_reference<'a>(
+    environment: &'a ObjectEnvironment,
+    requested: &ObjectReference,
+) -> Option<&'a ObjectReference> {
     let references = environment.references();
     let first = references.partition_point(|candidate| candidate < requested);
-    references
-        .get(first)
-        .filter(|candidate| same_object_reference(candidate, requested))
+    references.get(first)
 }
 
 #[implements("FR-106-AC-12")]
@@ -1114,6 +1120,8 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     checked_population_bounds: Option<CheckedBounds<'a>>,
     named_sum_observation: Option<NamedSumObservation<'a>>,
     observed_named_sum: bool,
+    #[cfg(feature = "test-support")]
+    prepared_named_cursor: Option<usize>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1560,6 +1568,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             checked_population_bounds: None,
             named_sum_observation: None,
             observed_named_sum: false,
+            #[cfg(feature = "test-support")]
+            prepared_named_cursor: None,
             clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
@@ -5294,6 +5304,19 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         .cloned()
                         .unwrap_or_default()
                 };
+                #[cfg(feature = "test-support")]
+                let (slot, witnessed) = match self.prepared_named_slot(node, objects, &reference) {
+                    Some(slot) => attribute_slot::admit_resolved_slot(
+                        self.world.types(),
+                        objects,
+                        &reference,
+                        field,
+                        slot,
+                        self.ctx,
+                    )?,
+                    None => self.admitted_slot(objects, &reference, field)?,
+                };
+                #[cfg(not(feature = "test-support"))]
                 let (slot, witnessed) = self.admitted_slot(objects, &reference, field)?;
                 self.log_field_read(node, objects, &reference, field)?;
                 // A model read is an application, located by its own row
@@ -7944,10 +7967,16 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         }
         self.push_value(finished.value, false)?;
         if iteration.observed_sum {
-            if let (Some(observation), Some(Value::Integer(value))) =
-                (self.named_sum_observation, self.values.last())
+            #[cfg(feature = "test-support")]
             {
-                observation.observer.settled(value);
+                self.prepared_named_cursor = None;
+            }
+            if let (
+                Some(NamedSumObservation::Diagnostic { observer, .. }),
+                Some(Value::Integer(value)),
+            ) = (self.named_sum_observation, self.values.last())
+            {
+                observer.settled(value);
             }
         }
         Ok(())
@@ -7956,6 +7985,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 
 mod named_sum;
 pub use named_sum::{NamedSumObserver, NamedSumSite};
+#[cfg(feature = "test-support")]
+pub use named_sum::PreparedNamedPopulation;
 pub(super) use named_sum::NamedSumObservation;
 #[cfg(test)]
 mod invariants;

@@ -2,15 +2,18 @@
 //! Coordinator-local window providers with native campaign settlement.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use filament_exact::{Bounds, Cancel, CancelCause};
-use fsl_engine_mutation::{Calls, Cell, ValueObservation, WorkerTeam};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
+use fsl_engine_mutation::{
+    Calls, Cell, DomainColumnDecline, PreparedDomainColumn, ValueObservation, WorkerTeam,
+};
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use ix_trace_rs::implements;
 
-use super::budget::{WorkBudget, CANCEL_RELAY_STACK_BYTES};
+use super::budget::{CANCEL_RELAY_STACK_BYTES, WorkBudget};
 use super::{
     BoundedCampaign, CallBudget, CampaignRefusal, CampaignReport, CampaignResources, CampaignStop,
     Domain, Predicate,
@@ -128,10 +131,90 @@ where
     )
 }
 
+/// Whether the optional prepared integer column ran or the ordinary CPU route
+/// was retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DomainColumnRoute {
+    /// The caller supplied no isolated optional-candidate storage owner.
+    FallbackNoWorkspace,
+    /// Optional preparation declined; ordinary campaign admission was used.
+    Fallback(DomainColumnDecline),
+    /// The column was prepared but the campaign stopped before reading it.
+    PreparedButUnused {
+        /// Number of prepared exact input rows.
+        rows: usize,
+        /// Bytes reserved from the isolated owner.
+        reserved_bytes: u64,
+    },
+    /// The column supplied one or more candidate calls to the ordinary
+    /// native comparison and witness settlement path.
+    Used {
+        /// Number of prepared exact input rows.
+        rows: usize,
+        /// Bytes reserved from the isolated owner.
+        reserved_bytes: u64,
+        /// Candidate call rows read from the prepared column.
+        column_call_rows: usize,
+    },
+    /// A partially covered campaign used both the column and ordinary path.
+    PartiallyUsed {
+        /// Number of prepared exact input rows.
+        rows: usize,
+        /// Bytes reserved from the isolated owner.
+        reserved_bytes: u64,
+        /// Candidate calls sourced from the prepared column.
+        column_call_rows: usize,
+        /// Candidate calls using ordinary domain projection.
+        fallback_call_rows: usize,
+    },
+}
+
+/// Report plus the explicit prepared-column route receipt.
+pub struct DomainColumnCampaign<'p> {
+    /// Native-settled campaign report.
+    pub report: CampaignReport<'p>,
+    /// Whether the optional candidate ran or fell back.
+    pub route: DomainColumnRoute,
+}
+
+/// Run an explicit CPU prepared-domain-column candidate.
+///
+/// The optional input column reserves only from `workspace`, a separate
+/// caller-owned storage budget. Declining that reservation falls back to the
+/// ordinary `run_bounded` route without changing its report/scratch budget.
+/// Every candidate cell still uses the same `PreparedEntries` invocation and
+/// `CallBudget`; `assess` independently compares it with the Interpreter and
+/// replays any retained witness.
+pub fn run_bounded_with_domain_column<'p, B>(
+    request: BoundedCampaign<'p>,
+    cpu: &B,
+    workspace_bytes: Option<u64>,
+    resources: CampaignResources<'_>,
+) -> Result<DomainColumnCampaign<'p>, CampaignRefusal>
+where
+    B: ExecutionBackend,
+    B::Prepared<'p>: Sync,
+{
+    let mut backend = DomainColumnCpu {
+        backend: cpu,
+        workspace_bytes,
+        workspace: None,
+        column: None,
+        route: DomainColumnRoute::FallbackNoWorkspace,
+    };
+    let report = super::assess::run(request, &mut backend, resources, false)?;
+    let route = backend.route();
+    Ok(DomainColumnCampaign { report, route })
+}
+
 pub(super) trait Screening<'p> {
     type Prepared: ScreeningWindow<'p>;
 
     fn allow_provider(&mut self, _allowed: bool) {}
+
+    /// Initialize optional candidate storage after ordinary campaign shape,
+    /// domain, report and scratch admission has succeeded.
+    fn after_admission(&mut self, _domain: Domain, _rows: usize, _bounds: &Bounds) {}
 
     fn prepare(
         &mut self,
@@ -215,6 +298,151 @@ impl<'p, P: PreparedEntries + Sync> ScreeningWindow<'p> for CpuWindow<P> {
         };
         input.team.fill(output, |offset| {
             Some(calls.row(input.window.domain, input.window.ordinals.start + offset))
+        });
+        work.work.attempted += output.len();
+        work.work.executed += output.len();
+        ScreeningResult::Cpu
+    }
+}
+
+struct DomainColumnCpu<'a, B> {
+    backend: &'a B,
+    workspace_bytes: Option<u64>,
+    workspace: Option<StorageBudget>,
+    column: Option<Arc<PreparedDomainColumn>>,
+    route: DomainColumnRoute,
+}
+
+struct DomainColumnWindow<P> {
+    prepared: P,
+    column: Option<Arc<PreparedDomainColumn>>,
+}
+
+impl<B> DomainColumnCpu<'_, B> {
+    fn route(&self) -> DomainColumnRoute {
+        let Some(column) = &self.column else {
+            return self.route;
+        };
+        let rows = column.len();
+        let reserved_bytes = column.reserved_bytes();
+        let (column_call_rows, fallback_call_rows) = column.call_rows();
+        if let Some(workspace) = &self.workspace {
+            debug_assert_eq!(workspace.live(), reserved_bytes);
+        }
+        if column_call_rows == 0 && fallback_call_rows == 0 {
+            DomainColumnRoute::PreparedButUnused {
+                rows,
+                reserved_bytes,
+            }
+        } else if column_call_rows != 0 && fallback_call_rows != 0 {
+            DomainColumnRoute::PartiallyUsed {
+                rows,
+                reserved_bytes,
+                column_call_rows,
+                fallback_call_rows,
+            }
+        } else if column_call_rows != 0 {
+            DomainColumnRoute::Used {
+                rows,
+                reserved_bytes,
+                column_call_rows,
+            }
+        } else {
+            DomainColumnRoute::Fallback(DomainColumnDecline::Domain)
+        }
+    }
+}
+
+impl<'a, 'p, B> Screening<'p> for DomainColumnCpu<'a, B>
+where
+    B: ExecutionBackend,
+    B::Prepared<'p>: Sync,
+{
+    type Prepared = DomainColumnWindow<B::Prepared<'p>>;
+
+    fn prepare(
+        &mut self,
+        entry: CheckedEntry<'p>,
+        work: &mut WorkBudget,
+        bounds: &Bounds,
+    ) -> Result<Self::Prepared, CampaignStop> {
+        let prepared = Cpu(self.backend).prepare(entry, work, bounds)?;
+        Ok(DomainColumnWindow {
+            prepared: prepared.0,
+            column: self.column.clone(),
+        })
+    }
+
+    fn after_admission(&mut self, domain: Domain, rows: usize, bounds: &Bounds) {
+        if bounds.cancel().cause().is_some() {
+            self.route = DomainColumnRoute::Fallback(DomainColumnDecline::Cancelled);
+            return;
+        }
+        let Some(workspace_bytes) = self.workspace_bytes else {
+            self.route = DomainColumnRoute::FallbackNoWorkspace;
+            return;
+        };
+        let workspace = StorageBudget::new(StorageClass::Retained, workspace_bytes);
+        let column = match PreparedDomainColumn::prepare(domain, &workspace, bounds.cancel()) {
+            Ok(column) if column.len() == rows => column,
+            Ok(_) => {
+                self.route = DomainColumnRoute::Fallback(DomainColumnDecline::Domain);
+                return;
+            }
+            Err(reason) => {
+                self.route = DomainColumnRoute::Fallback(reason);
+                return;
+            }
+        };
+        self.route = DomainColumnRoute::PreparedButUnused {
+            rows: column.len(),
+            reserved_bytes: column.reserved_bytes(),
+        };
+        self.workspace = Some(workspace);
+        self.column = Some(Arc::new(column));
+    }
+}
+
+impl<'p, P: PreparedEntries + Sync> ScreeningWindow<'p> for DomainColumnWindow<P> {
+    fn fill(
+        &mut self,
+        input: WindowInput<'_, 'p>,
+        output: &mut [Option<Cell>],
+        work: &mut WorkBudget,
+    ) -> ScreeningResult {
+        let calls = Calls {
+            predicate: input.predicate,
+            prepared: &self.prepared,
+            budget: input.call,
+            bounds: input.bounds,
+        };
+        let domain = input.window.domain;
+        let first = input.window.ordinals.start;
+        let end = input.window.ordinals.end;
+        let selected_column = self
+            .column
+            .as_ref()
+            .filter(|column| column.covers(domain, first, end));
+        input.team.fill(output, |offset| {
+            let ordinal = first + offset;
+            Some(match selected_column {
+                Some(column) => match column.input(domain, ordinal) {
+                    Some(value) => {
+                        column.record_call(true);
+                        calls.integer(value)
+                    }
+                    None => {
+                        column.record_call(false);
+                        calls.row(domain, ordinal)
+                    }
+                },
+                None => {
+                    if let Some(column) = self.column.as_deref() {
+                        column.record_call(false);
+                    }
+                    calls.row(domain, ordinal)
+                }
+            })
         });
         work.work.attempted += output.len();
         work.work.executed += output.len();
@@ -340,14 +568,16 @@ pub(super) fn with_parent_cancel<T>(
         let relay = std::thread::Builder::new()
             .name("qsl-cancel-relay".to_owned())
             .stack_size(CANCEL_RELAY_STACK_BYTES)
-            .spawn_scoped(scope, move || loop {
-                if let Some(cause) = parent.cause() {
-                    candidate.cancel(cause);
-                    break;
-                }
-                match pending.recv_timeout(Duration::from_millis(1)) {
-                    Err(RecvTimeoutError::Timeout) => {}
-                    _ => break,
+            .spawn_scoped(scope, move || {
+                loop {
+                    if let Some(cause) = parent.cause() {
+                        candidate.cancel(cause);
+                        break;
+                    }
+                    match pending.recv_timeout(Duration::from_millis(1)) {
+                        Err(RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
                 }
             })
             .map_err(|_| CampaignStop::Workers)?;

@@ -30,6 +30,9 @@ Candidates are ordered by mutant, distinction direction and corpus ordinal.
 Validate returned mutant ordinals and corpus indices before looking up
 witness evidence. Protocol replay preserves original admission stages,
 limits and typed dispositions.
+The shared CPU campaign worker team fills caller-admitted output slots by
+ordinal. The mutation owner sets the window and worker bounds, commits the
+canonical prefix, and performs the independent replay before scoring.
 Materialize enough input and evaluation identity to replay both sides and
 reproduce the same distinction, including a distinguishing undefined result
 when supported. A test-suite detection counts only when the fixed tests and

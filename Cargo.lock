@@ -1631,7 +1631,6 @@ dependencies = [
  "fsl-package",
  "fsl-semantics",
  "ix-trace-rs",
- "rayon",
 ]
 
 [[package]]
@@ -1889,6 +1888,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "ix-trace-rs",
  "proptest",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror",
@@ -2010,7 +2010,6 @@ dependencies = [
  "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",
- "rayon",
  "serde_json",
  "tempfile",
 ]

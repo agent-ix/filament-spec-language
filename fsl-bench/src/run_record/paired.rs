@@ -2,8 +2,8 @@
 //! Summaries of counter-free whole-request observations from one session.
 
 use super::{
-    IdentityMode, Instrumentation, Metric, PairedObservation, PairedSummary, RunOutcome, RunRecord,
-    WallScope,
+    ExecutionMode, IdentityMode, Instrumentation, Metric, PairedObservation, PairedSummary,
+    RunOutcome, RunRecord, WallScope,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -319,6 +319,76 @@ pub fn summarize_pairs(raw: &[RawPair<'_>]) -> Result<PairedSummary, SummaryErro
     })
 }
 
+/// Timing disposition for one matched population or mutation campaign.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarmCampaignDisposition {
+    /// Fewer than eleven eligible pairs.
+    InsufficientPairs,
+    /// At least one supplied round lacks exact parity or its intended route.
+    UnattestedRound,
+    /// The candidate median exceeds two thirds of the baseline median.
+    AboveThreshold,
+    /// The candidate meets the threshold while exceeding half the baseline median.
+    MeetsThreshold,
+    /// The candidate meets the target of at most half the baseline median.
+    MeetsTarget,
+}
+
+/// Same-session timing evidence for one campaign. Population and mutation
+/// campaigns receive independent scores, and coverage is judged separately.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WarmCampaignScore {
+    /// Rounds contributing to the comparison.
+    pub eligible_pairs: usize,
+    /// Timing disposition at the declared sample and parity boundary.
+    pub disposition: WarmCampaignDisposition,
+    /// The raw pair references, comparison statistics, and censored negatives.
+    pub timing: PairedSummary,
+}
+
+/// Score one reused-process warm campaign under NFR-151 or NFR-153. Each arm
+/// encloses the complete request through output. Callers attest the intended
+/// baseline and candidate routes, exact report parity, and matched hardware,
+/// request inputs and limits through the existing paired observation contract.
+///
+/// # Errors
+/// Returns the paired summary error for invalid or insufficient observations,
+/// or an incompatible mode when a supplied record is cold.
+pub fn score_warm_campaign(raw: &[RawPair<'_>]) -> Result<WarmCampaignScore, SummaryError> {
+    for record in raw.iter().flat_map(|pair| [pair.baseline, pair.candidate]) {
+        if record.execution_mode != ExecutionMode::ReusedProcessWarmRequest {
+            return Err(incompatible(record, "execution_mode"));
+        }
+    }
+    let timing = summarize_pairs(raw)?;
+    let eligible_pairs = timing
+        .pairs
+        .iter()
+        .filter(|pair| pair.exact_obligation_completed)
+        .count();
+    let baseline = timing.baseline_median_ns;
+    let candidate = timing.candidate_median_ns;
+    let threshold = (baseline / 3) * 2 + ((baseline % 3) * 2) / 3;
+    let disposition = if eligible_pairs < 11 {
+        WarmCampaignDisposition::InsufficientPairs
+    } else if eligible_pairs != raw.len() {
+        WarmCampaignDisposition::UnattestedRound
+    } else if candidate <= baseline / 2 {
+        WarmCampaignDisposition::MeetsTarget
+    } else if candidate <= threshold {
+        WarmCampaignDisposition::MeetsThreshold
+    } else {
+        WarmCampaignDisposition::AboveThreshold
+    };
+    Ok(WarmCampaignScore {
+        eligible_pairs,
+        disposition,
+        timing,
+    })
+}
+
 fn insufficient(supplied: usize, complete: usize) -> SummaryError {
     SummaryError::InsufficientCompletePairs {
         supplied,
@@ -529,6 +599,59 @@ mod tests {
                 parity: ExactParity::Attested,
             })
             .collect()
+    }
+
+    fn warm_rounds(round_count: usize, candidate: u128) -> Vec<(RunRecord, RunRecord)> {
+        let mut records = rounds(&vec![99; round_count], &vec![candidate; round_count]);
+        for (baseline, candidate) in &mut records {
+            baseline.execution_mode = ExecutionMode::ReusedProcessWarmRequest;
+            candidate.execution_mode = ExecutionMode::ReusedProcessWarmRequest;
+        }
+        records
+    }
+
+    #[test]
+    fn warm_campaign_scores_the_exact_median_boundaries() {
+        for (candidate, expected) in [
+            (49, WarmCampaignDisposition::MeetsTarget),
+            (50, WarmCampaignDisposition::MeetsThreshold),
+            (66, WarmCampaignDisposition::MeetsThreshold),
+            (67, WarmCampaignDisposition::AboveThreshold),
+        ] {
+            let records = warm_rounds(11, candidate);
+            let score = score_warm_campaign(&borrowed(&records)).unwrap();
+            assert_eq!(score.eligible_pairs, 11);
+            assert_eq!(score.disposition, expected);
+        }
+    }
+
+    #[test]
+    fn warm_campaign_keeps_insufficient_or_unattested_rounds_out_of_qualification() {
+        let ten = warm_rounds(10, 45);
+        assert_eq!(
+            score_warm_campaign(&borrowed(&ten)).unwrap().disposition,
+            WarmCampaignDisposition::InsufficientPairs
+        );
+
+        let twelve = warm_rounds(12, 45);
+        let mut raw = borrowed(&twelve);
+        raw[0].parity = ExactParity::Unestablished;
+        let score = score_warm_campaign(&raw).unwrap();
+        assert_eq!(score.eligible_pairs, 11);
+        assert_eq!(score.timing.pairs.len(), 12);
+        assert_eq!(score.disposition, WarmCampaignDisposition::UnattestedRound);
+    }
+
+    #[test]
+    fn warm_campaign_refuses_cold_control_timings() {
+        let cold = rounds(&[90; 11], &[35; 11]);
+        assert!(matches!(
+            score_warm_campaign(&borrowed(&cold)),
+            Err(SummaryError::IncompatibleObservation {
+                field: "execution_mode",
+                ..
+            })
+        ));
     }
 
     #[test]

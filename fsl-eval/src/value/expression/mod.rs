@@ -4129,6 +4129,8 @@ pub(crate) fn evaluate_source_clause_with_observation(
 }
 
 pub use evaluate::{NamedSumObserver, NamedSumSite};
+#[cfg(feature = "test-support")]
+pub use evaluate::PreparedNamedPopulation;
 
 struct ClauseObservationOptions<'a> {
     consequents: Option<ConsequentObservationLimits>,
@@ -4149,16 +4151,87 @@ pub fn evaluate_clause_observing_named_sum(
     site: NamedSumSite<'_>,
     observer: &dyn NamedSumObserver,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    let named_sum_observation = (observations.current.is_some() && observations.pre.is_none()
-        && observations.post.is_none() && observations.invocation.is_none())
-        .then_some(evaluate::NamedSumObservation { site, observer });
+    let named_sum_observation = (observations.current.is_some()
+        && observations.pre.is_none()
+        && observations.post.is_none()
+        && observations.invocation.is_none())
+    .then_some(evaluate::NamedSumObservation::Diagnostic { site, observer });
     evaluate_source_clause(
-        package, clause, observations, None, ctx.session_limits(), ctx,
+        package,
+        clause,
+        observations,
+        None,
+        ctx.session_limits(),
+        ctx,
         ClauseObservationOptions {
             consequents: None,
             named_sum_observation,
         },
     )
+}
+
+/// Prepare an experimental lookup projection for a checked current-view sum.
+///
+/// The byte ceiling funds an isolated workspace. An ineligible view or
+/// declined workspace leaves the original source evaluator available.
+#[cfg(feature = "test-support")]
+pub fn prepare_named_population<'a>(
+    package: &'a CheckedPackage,
+    clause: &QualifiedName,
+    observations: &'a fsl_semantics::model::observation::AdmittedObservations,
+    site: NamedSumSite<'a>,
+    workspace_bytes: u64,
+    cancel: &filament_exact::Cancel,
+) -> Option<PreparedNamedPopulation<'a>> {
+    if cancel.cause().is_some()
+        || observations.pre.is_some()
+        || observations.post.is_some()
+        || observations.invocation.is_some()
+        || !site.matches_clause(resolve_clause(package, clause, observations).ok()?)
+    {
+        return None;
+    }
+    let current = observations.current.as_ref()?;
+    PreparedNamedPopulation::prepare(
+        site,
+        &current.environment,
+        package.checked().scope().types(),
+        workspace_bytes,
+        cancel,
+    )
+}
+
+/// Exercise the experimental prepared lookup projection in a test.
+///
+/// The second component counts reached reads that used a cached slot. This
+/// test entry can differ from native evaluation at cancellation boundaries.
+#[cfg(feature = "test-support")]
+pub fn evaluate_clause_with_prepared_named_population(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &mut EvalContext<'_>,
+    view: &PreparedNamedPopulation<'_>,
+) -> (Result<ClauseEvaluation, CallFailure>, usize) {
+    let hits = std::cell::Cell::new(0);
+    let prepared = (observations.current.is_some()
+        && observations.pre.is_none()
+        && observations.post.is_none()
+        && observations.invocation.is_none())
+    .then_some(evaluate::NamedSumObservation::Prepared { view, hits: &hits });
+    let result = evaluate_source_clause(
+        package,
+        clause,
+        observations,
+        None,
+        ctx.session_limits(),
+        ctx,
+        ClauseObservationOptions {
+            consequents: None,
+            named_sum_observation: prepared,
+        },
+    );
+    (result, hits.get())
 }
 
 fn evaluate_source_clause(
@@ -4172,9 +4245,9 @@ fn evaluate_source_clause(
 ) -> Result<ClauseEvaluation, CallFailure> {
     let mut setup = ClauseSetup::of(package, clause, observations, ctx)?;
     setup.trail.consequents = options.consequents.map(ConsequentObservation::new);
-    let named_sum_observation = options.named_sum_observation.filter(|observation| {
-        observation.site.matches_clause(setup.declaration)
-    });
+    let named_sum_observation = options
+        .named_sum_observation
+        .filter(|observation| observation.site().matches_clause(setup.declaration));
     let identity = setup.declaration.identity();
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before

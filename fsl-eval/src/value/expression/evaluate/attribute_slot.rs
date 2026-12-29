@@ -4,7 +4,7 @@
 use filament_eval::{FamilyResult, StateModelUndefined};
 use filament_exact::{FieldValue, ObjectReference, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
+use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, TypeEnvironment};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::OutOfRange;
 use ix_trace_rs::implements;
@@ -40,13 +40,62 @@ pub fn admitted_attribute_slot<'o>(
         Halt::Located(_)
         | Halt::MalformedNumber { .. }
         | Halt::Unavailable { .. }
-        | Halt::Diagnostic(_) => {
-            AdmittedAttributeSlotError::Fault(InternalFault::new(
-                "FR-106",
-                "attribute-slot-admission-halt-is-covered",
-            ))
-        }
+        | Halt::Diagnostic(_) => AdmittedAttributeSlotError::Fault(InternalFault::new(
+            "FR-106",
+            "attribute-slot-admission-halt-is-covered",
+        )),
     })
+}
+
+#[implements("FR-106-AC-12")]
+pub(super) fn resolve_slot<'o, 't>(
+    types: &'t TypeEnvironment,
+    objects: &'o ObjectEnvironment,
+    reference: &ObjectReference,
+    field: &FieldRef,
+    find_reference: impl FnOnce(&'o ObjectEnvironment, &ObjectReference) -> Option<&'o ObjectReference>,
+) -> Result<ResolvedSlot<'o, 't>, SlotLookupMiss> {
+    let admitted = find_reference(objects, reference);
+    let admitted = match admitted {
+        Some(reference) => reference,
+        None if objects.references().is_empty() && objects.objects().contains(reference) => {
+            reference
+        }
+        None => return Err(SlotLookupMiss::Object),
+    };
+    let attributes = types
+        .attributes(reference.object_type().clone())
+        .ok_or(SlotLookupMiss::Field)?;
+    let attribute = attributes
+        .iter()
+        .find(|attribute| attribute.stands_for(field))
+        .ok_or(SlotLookupMiss::Declaration)?;
+    let slot = objects
+        .attribute(types, admitted, field)
+        .ok_or(SlotLookupMiss::Field)?;
+    Ok(ResolvedSlot {
+        field: attribute.field(),
+        slot,
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ResolvedSlot<'o, 't> {
+    field: &'t FieldDeclaration,
+    slot: &'o FieldValue,
+}
+
+#[cfg(feature = "test-support")]
+impl ResolvedSlot<'_, '_> {
+    pub(super) fn is_present_integer(self) -> bool {
+        matches!(self.slot, FieldValue::Present(Value::Integer(_)))
+    }
+}
+
+pub(super) enum SlotLookupMiss {
+    Object,
+    Field,
+    Declaration,
 }
 
 #[implements("FR-106-AC-12")]
@@ -57,64 +106,72 @@ pub(super) fn admitted_slot<'o>(
     field: &FieldRef,
     ctx: &EvalContext<'_>,
 ) -> Result<(&'o FieldValue, bool), Halt> {
-    let refuse = || {
-        Halt::Family(FamilyResult::Refused(Box::new(ObjectFieldIllTyped {
-            field: field.name.clone(),
-        })))
+    let resolved = match resolve_slot(types, objects, reference, field, admitted_reference) {
+        Ok(resolved) => resolved,
+        Err(SlotLookupMiss::Field) => return Err(ill_typed(field)),
+        Err(SlotLookupMiss::Declaration) => return Err(invariant("attribute-slot-unresolved")),
+        Err(SlotLookupMiss::Object) => return missing_object(objects, reference),
     };
+    admit_resolved_slot(types, objects, reference, field, resolved, ctx)
+}
+
+fn ill_typed(field: &FieldRef) -> Halt {
+    Halt::Family(FamilyResult::Refused(Box::new(ObjectFieldIllTyped {
+        field: field.name.clone(),
+    })))
+}
+
+fn missing_object<'o>(
+    objects: &'o ObjectEnvironment,
+    reference: &ObjectReference,
+) -> Result<(&'o FieldValue, bool), Halt> {
     // An admitted reference whose object is absent has no value to read;
     // the population correspondence distinguishes absence from a bad layout.
-    let admitted_reference = admitted_reference(objects, reference);
-    let is_admitted = admitted_reference.is_some()
-        || (objects.references().is_empty() && objects.objects().contains(reference));
-    if !is_admitted {
-        let binding = objects
-            .population_completeness()
-            .keys()
-            .find(|identity| {
-                objects
-                    .population_node(identity)
-                    .and_then(|node| objects.population_provenance(node))
-                    .is_some_and(|population| {
-                        population.member_types().iter().any(|(member, universe)| {
-                            member == reference.object_type() && universe == reference.universe()
-                        })
+    let binding = objects
+        .population_completeness()
+        .keys()
+        .find(|identity| {
+            objects
+                .population_node(identity)
+                .and_then(|node| objects.population_provenance(node))
+                .is_some_and(|population| {
+                    population.member_types().iter().any(|(member, universe)| {
+                        member == reference.object_type() && universe == reference.universe()
                     })
-                    || objects
-                        .population_binding(identity)
-                        .is_some_and(|binding| binding.universe() == reference.universe())
-            })
-            .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
-        return Err(Halt::Family(FamilyResult::Undefined(Box::new(
-            StateModelUndefined::AbsentKey {
-                binding: binding.as_str().to_owned(),
-                key: render_identity(reference.object().as_str().as_bytes()),
-            },
-        ))));
-    };
-    let admitted_reference = admitted_reference.unwrap_or(reference);
-    let declared = types
-        .attributes(reference.object_type().clone())
-        .ok_or_else(refuse)?;
-    let attribute = declared
-        .iter()
-        .find(|attribute| attribute.stands_for(field))
+                })
+                || objects
+                    .population_binding(identity)
+                    .is_some_and(|binding| binding.universe() == reference.universe())
+        })
         .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
-    let slot = objects
-        .attribute(types, admitted_reference, field)
-        .ok_or_else(refuse)?;
+    Err(Halt::Family(FamilyResult::Undefined(Box::new(
+        StateModelUndefined::AbsentKey {
+            binding: binding.as_str().to_owned(),
+            key: render_identity(reference.object().as_str().as_bytes()),
+        },
+    ))))
+}
+
+pub(super) fn admit_resolved_slot<'o>(
+    types: &TypeEnvironment,
+    objects: &'o ObjectEnvironment,
+    reference: &ObjectReference,
+    field: &FieldRef,
+    resolved: ResolvedSlot<'o, '_>,
+    ctx: &EvalContext<'_>,
+) -> Result<(&'o FieldValue, bool), Halt> {
     let witnesses: Vec<&OutOfRange> = objects.witnesses(types, reference, field).collect();
     match slot_admission::admits_slot(
         types,
-        attribute.field(),
-        slot,
+        resolved.field,
+        resolved.slot,
         &witnesses,
         objects.holds_out_of_range(),
         ctx.bounds(),
         ctx.builder(),
     ) {
-        Ok(true) => Ok((slot, !witnesses.is_empty())),
-        Ok(false) => Err(refuse()),
+        Ok(true) => Ok((resolved.slot, !witnesses.is_empty())),
+        Ok(false) => Err(ill_typed(field)),
         Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
             Err(Halt::Stop(stop))
         }

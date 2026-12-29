@@ -12,11 +12,10 @@ filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
-fsl-foundation = { path = "../fsl-foundation" }
+fsl-foundation = { path = "../fsl-foundation", features = ["campaign-workers"] }
 fsl-package = { path = "../fsl-package" }
 fsl-semantics = { path = "../fsl-semantics" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
-rayon = "1.12.0"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use filament_eval::{FamilyOutcome, StopAtStep, StopRecord};
+use filament_eval::{CallFailure, FamilyOutcome, StopAtStep, StopRecord};
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, LimitKind, Outcome, Refusal, SemanticStop, Stop,
-    ValueLimits, ValueType,
+    StorageBudget, StorageClass, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{PrepareLimits, PrepareSteps};
@@ -37,6 +37,10 @@ use crate::common::{
 
 #[path = "../../../fsl-semantics/tests/support/named_population.rs"]
 mod fixture;
+#[path = "named_object_sum/prepared_campaign.rs"]
+mod prepared_campaign;
+#[path = "named_object_sum/population_coverage.rs"]
+mod population_coverage;
 
 struct Assessment {
     package: CheckedPackage,
@@ -44,6 +48,7 @@ struct Assessment {
 }
 
 const CLAUSE: &str = "TotalIs4096";
+const MEASUREMENT_PAIRS: usize = 11;
 
 struct Snapshot {
     document: DocumentRef,
@@ -56,10 +61,15 @@ impl Assessment {
     }
 
     fn with_expression(expression: &str) -> Self {
+        Self::with_population_bound(expression, 4096, "Counter")
+    }
+
+    fn with_population_bound(expression: &str, maximum: usize, receiver_type: &str) -> Self {
+        let maximum_total = maximum.checked_mul(2).unwrap();
         let declaration = format!(
-            "bound B on M::counters [4096]\n\
-             type Total = Int[0, 8192];\n\
-             invariant TotalIs4096 using v on M::Counter at current {{ {expression} }}"
+            "bound B on M::counters [{maximum}]\n\
+             type Total = Int[0, {maximum_total}];\n\
+             invariant TotalIs4096 using v on M::{receiver_type} at current {{ {expression} }}"
         );
         let checked =
             fixture::check_with_checker(false, "", &declaration, |declarations, evaluator| {
@@ -87,10 +97,27 @@ impl Assessment {
         clause_name: &str,
         snapshot: &Snapshot,
     ) -> Result<AdmittedObservations, AdmissionFailure> {
+        self.admit_snapshot_under(
+            clause_name,
+            snapshot,
+            ("counters", "r000000"),
+            ObservationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+    }
+
+    fn admit_snapshot_under(
+        &self,
+        clause_name: &str,
+        snapshot: &Snapshot,
+        receiver: (&str, &str),
+        limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<AdmittedObservations, AdmissionFailure> {
         let graph = self.package.checker_record();
         let clause = graph.checked().state_clause(clause_name).unwrap();
-        let bounds = fixture_bounds();
-        let storage = fixture_storage();
         admit_observations(
             graph.checked().model_selections(),
             graph.scope().types(),
@@ -122,12 +149,12 @@ impl Assessment {
                         name: "validate".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: PopulationKey::decode(fixture::ident("counters")),
-                        key: "r000000".to_owned(),
+                        population: PopulationKey::decode(fixture::ident(receiver.0)),
+                        key: receiver.1.to_owned(),
                     }),
                 },
             },
-            ObservationLimits::default(),
+            limits,
             bounds,
             storage,
         )
@@ -431,18 +458,15 @@ fn named_object_gpu_matches_native_on_cuda() {
 impl Snapshot {
     fn new(rows: usize, missing: Option<usize>, complete: bool) -> Self {
         let ident = fixture::ident;
-        let objects = (0..rows)
-            .map(|row| {
-                let mut fields = json!({"link": {"absent": {}}});
-                if missing != Some(row) {
-                    fields["v"] = json!({"integer": if row % 2 == 0 { "2" } else { "0" }});
-                }
-                json!({"key": format!("r{row:06}"), "type": ident("Counter"), "fields": fields})
-            })
-            .collect::<Vec<_>>();
+        let identity = format!(
+            "current-{rows}-{}-{}",
+            if complete { "complete" } else { "partial" },
+            missing.map_or_else(|| "all-fields".to_owned(), |row| format!("missing-v-{row}"))
+        );
+        let objects: Vec<_> = (0..rows).map(|row| Self::counter(row, missing)).collect();
         let bytes = serde_json::to_vec(&json!({
             "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": "current"},
+            "identity": {"authority": "test", "identity": identity},
             "observation": "current",
             "anchor": {"kind": "handler", "name": "validate"},
             "model": {"identity": fixture::PACKAGE},
@@ -454,9 +478,72 @@ impl Snapshot {
             ]
         }))
         .unwrap();
+        Self::from_original_bytes(identity, bytes)
+    }
+
+    fn counter(row: usize, missing: Option<usize>) -> serde_json::Value {
+        let mut fields = json!({"link": {"absent": {}}});
+        if missing != Some(row) {
+            fields["v"] = json!({"integer": if row % 2 == 0 { "2" } else { "0" }});
+        }
+        json!({"key": format!("r{row:06}"), "type": fixture::ident("Counter"), "fields": fields})
+    }
+
+    // Emit one bounded original snapshot without retaining a JSON tree for
+    // its rows. The independently selected Widget also exists for zero rows.
+    fn with_widget_receiver(
+        rows: impl ExactSizeIterator<Item = usize>,
+        complete: bool,
+        byte_ceiling: usize,
+    ) -> Self {
+        let identity = format!("current-widget-receiver-{}-{complete}", rows.len());
+        let ident = fixture::ident;
+        let mut bytes = serde_json::to_vec(&json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "test", "identity": identity},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": fixture::PACKAGE},
+        }))
+        .unwrap();
+        assert_eq!(bytes.pop(), Some(b'}'));
+        bytes.extend_from_slice(br#","populations":[{"complete":"#);
+        serde_json::to_writer(&mut bytes, &complete).unwrap();
+        bytes.extend_from_slice(br#","population":"#);
+        serde_json::to_writer(&mut bytes, &ident("counters")).unwrap();
+        bytes.extend_from_slice(br#","objects":["#);
+        for (index, row) in rows.enumerate() {
+            if index != 0 {
+                bytes.push(b',');
+            }
+            serde_json::to_writer(&mut bytes, &Self::counter(row, None)).unwrap();
+            assert!(bytes.len() <= byte_ceiling);
+        }
+        bytes.extend_from_slice(b"]},");
+        for (index, population) in ["widgets", "watchers", "others"].into_iter().enumerate() {
+            if index != 0 {
+                bytes.push(b',');
+            }
+            let objects = if population == "widgets" {
+                vec![json!({"key":"w1","type":ident("Widget"),"fields":{}})]
+            } else {
+                Vec::new()
+            };
+            serde_json::to_writer(
+                &mut bytes,
+                &json!({"population": ident(population), "complete": true, "objects": objects}),
+            )
+            .unwrap();
+        }
+        bytes.extend_from_slice(b"]}");
+        assert!(bytes.len() <= byte_ceiling);
+        Self::from_original_bytes(identity, bytes)
+    }
+
+    fn from_original_bytes(identity: String, bytes: Vec<u8>) -> Self {
         let document = DocumentRef {
             authority: "test".to_owned(),
-            identity: "current".to_owned(),
+            identity,
         };
         Self {
             documents: BTreeMap::from([(document.clone(), bytes)]),
@@ -487,10 +574,12 @@ fn ordered_reads(evaluation: &ClauseEvaluation) -> Vec<String> {
 
 #[derive(Clone, Copy)]
 struct SampleTimes {
-    admission: Duration,
+    admission: Option<Duration>,
     evaluation: Duration,
-    evidence: Duration,
+    output: Duration,
     total: Duration,
+    observer_verified: Option<bool>,
+    observer_projected: Option<i64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -498,9 +587,24 @@ struct SampleEvidence {
     completed: Option<bool>,
     result: Rendered,
     stop: Option<Box<StopRecord>>,
-    receiver: String,
+    receiver: Option<String>,
     ordered_reads: Vec<String>,
     object_reads: Vec<ObservedRead>,
+    output_bytes: Vec<u8>,
+}
+
+impl SampleTimes {
+    fn report(self, output_bytes: usize) -> serde_json::Value {
+        json!({
+            "admission_ns": self.admission.map(|elapsed| elapsed.as_nanos()),
+            "evaluation_ns": self.evaluation.as_nanos(),
+            "output_ns": self.output.as_nanos(),
+            "wall_through_output_ns": self.total.as_nanos(),
+            "output_bytes": output_bytes,
+            "observer_projection": self.observer_projected,
+            "observer_verified": self.observer_verified,
+        })
+    }
 }
 
 fn measure(
@@ -513,19 +617,19 @@ fn measure(
     let start = Instant::now();
     let mut fresh;
     let (observations, admission) = match reused {
-        Some(observations) => (observations, Duration::ZERO),
+        Some(observations) => (observations, None),
         None => {
             fresh = assessment
                 .admit_snapshot(CLAUSE, snapshot)
                 .expect("the complete snapshot admits");
-            (&mut fresh, start.elapsed())
+            (&mut fresh, Some(start.elapsed()))
         }
     };
 
     let evaluation_start = Instant::now();
     let log = reset_read_log(observations);
     let bounds = crate::common::bounds(ROOMY);
-    let evaluated = with_ctx(&bounds, None, |ctx| {
+    let (evaluated, observer_verified, observer_projected) = with_ctx(&bounds, None, |ctx| {
         if let Some(site) = proof_site {
             let report = evaluate_clause_with_population_columns(
                 &assessment.package,
@@ -535,55 +639,152 @@ fn measure(
                 site,
                 &Cancel::new(),
             );
-            assert_ne!(report.verified, Some(false));
-            report.native
+            (report.native, report.verified, report.projected)
         } else {
-            assessment
-                .package
-                .evaluate_clause(clause, observations, ctx)
+            (
+                assessment
+                    .package
+                    .evaluate_clause(clause, observations, ctx),
+                None,
+                None,
+            )
         }
-    })
-    .expect("the admitted clause evaluates");
+    });
     let evaluation = evaluation_start.elapsed();
 
-    let evidence_start = Instant::now();
-    let completed = evaluated.completed_boolean();
-    let receiver = format!("{:?}", evaluated.receiver_path());
-    let ordered_reads = ordered_reads(&evaluated);
+    let output_start = Instant::now();
+    let evidence = capture_evidence(snapshot, observations, &log, evaluated);
+    (
+        SampleTimes {
+            admission,
+            evaluation,
+            output: output_start.elapsed(),
+            total: start.elapsed(),
+            observer_verified,
+            observer_projected,
+        },
+        evidence,
+    )
+}
+
+fn capture_evidence(
+    snapshot: &Snapshot,
+    observations: &AdmittedObservations,
+    log: &ReadLog,
+    evaluated: Result<ClauseEvaluation, CallFailure>,
+) -> SampleEvidence {
+    let completed = evaluated
+        .as_ref()
+        .ok()
+        .and_then(ClauseEvaluation::completed_boolean);
+    let receiver = evaluated
+        .as_ref()
+        .ok()
+        .map(|result| format!("{:?}", result.receiver_path()));
+    let ordered_reads = evaluated
+        .as_ref()
+        .ok()
+        .map(ordered_reads)
+        .unwrap_or_default();
     let object_reads = log.reads();
-    let rendered = rendered(Ok(evaluated.evaluation));
-    let evidence = SampleEvidence {
+    let rendered = rendered(evaluated.map(|result| result.evaluation));
+    let view = observations.current.as_ref().expect("a current snapshot");
+    assert_eq!(view.identity, snapshot.document);
+    let population = PopulationKey::decode(fixture::ident("counters"));
+    let declaration = view
+        .environment
+        .population_node(&population)
+        .expect("the population identity was admitted");
+    let identity = |key| {
+        fsl_foundation::node_wire::node_key_to_json(key, fixture_bounds(), fixture_storage())
+            .expect("the fixture's admitted structural identity encodes")
+    };
+    let output = json!({
+        "clause": identity(&observations.clause),
+        "view": {
+            "authority": view.identity.authority,
+            "identity": view.identity.identity,
+            "population": fixture::ident("counters"),
+            "declaration": identity(declaration),
+            "complete": view.environment.population_complete(&population),
+            "objects": observations.usage.objects,
+            "document_bytes": observations.usage.document_bytes,
+            "admitted_values": observations.usage.values,
+        },
+        "completed": completed,
+        "value_or_refusal": rendered.result.to_string(),
+        "stop": rendered.stop.as_ref().map(|stop| format!("{stop:?}")),
+        "receiver": receiver,
+        "ordered_claim_reads": ordered_reads,
+        "canonical_object_reads": object_reads.iter().map(|read| format!("{read:?}")).collect::<Vec<_>>(),
+    });
+    let output_bytes = fsl_foundation::canonical_json::encode_value(&output)
+        .expect("the benchmark's matched native evidence projection encodes");
+    SampleEvidence {
         completed,
         result: rendered.result,
         stop: rendered.stop,
         receiver,
         ordered_reads,
         object_reads,
-    };
-    (
-        SampleTimes {
-            admission,
-            evaluation,
-            evidence: evidence_start.elapsed(),
-            total: start.elapsed(),
-        },
-        evidence,
-    )
+        output_bytes,
+    }
 }
 
-fn report_medians(label: &str, samples: &[SampleTimes]) {
-    let median = |phase: fn(&SampleTimes) -> Duration| {
-        let mut times: Vec<_> = samples.iter().map(phase).collect();
-        times.sort_unstable();
-        times[times.len() / 2]
-    };
-    eprintln!(
-        "{label}: admission {:?}, evaluation {:?}, evidence {:?}, total {:?}",
-        median(|times| times.admission),
-        median(|times| times.evaluation),
-        median(|times| times.evidence),
-        median(|times| times.total),
-    );
+fn write_measurement(report: &serde_json::Value) {
+    let bytes = fsl_foundation::canonical_json::encode_value(report)
+        .expect("the population measurement encodes");
+    if let Some(path) = std::env::var_os("FSL_POPULATION_MEASUREMENT_OUT") {
+        std::fs::write(path, bytes).expect("write the population measurement artifact");
+    } else if report["format"] == "fsl-population-native-observer-failure/1"
+        || report["format"] == "fsl-population-prepared-view-failure/1"
+    {
+        eprintln!("{}", String::from_utf8(bytes).unwrap());
+    } else {
+        eprintln!(
+            "set FSL_POPULATION_MEASUREMENT_OUT to retain the paired timing and evidence rows"
+        );
+    }
+}
+
+fn require_sample(
+    context: serde_json::Value,
+    native: &(SampleTimes, SampleEvidence),
+    arm: &(SampleTimes, SampleEvidence),
+) {
+    let (reference_times, reference) = native;
+    let (times, actual) = arm;
+    let equal = actual == reference;
+    if equal && times.observer_verified != Some(false) {
+        return;
+    }
+    write_measurement(&json!({
+        "format": "fsl-population-native-observer-failure/1",
+        "context": context,
+        "same_typed_result_and_output_bytes": equal,
+        "reference": {
+            "measurement": reference_times.report(reference.output_bytes.len()),
+            "evidence_json": std::str::from_utf8(&reference.output_bytes).unwrap(),
+        },
+        "arm": {
+            "measurement": times.report(actual.output_bytes.len()),
+            "evidence_json": std::str::from_utf8(&actual.output_bytes).unwrap(),
+        },
+    }));
+    panic!("population observer control failed, see retained arm and reference evidence");
+}
+
+fn wall_distribution(mut walls: Vec<u128>) -> serde_json::Value {
+    walls.sort_unstable();
+    let lower_quartile = walls[walls.len() / 4];
+    let median = walls[walls.len() / 2];
+    let upper_quartile = walls[walls.len() * 3 / 4];
+    json!({
+        "lower_quartile_ns": lower_quartile,
+        "median_ns": median,
+        "upper_quartile_ns": upper_quartile,
+        "iqr_ns": upper_quartile - lower_quartile,
+    })
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
@@ -593,25 +794,22 @@ fn named_object_sum_paired_measurement() {
     let cold = Instant::now();
     let assessment = Assessment::new();
     let clause = name(CLAUSE);
-    eprintln!(
-        "model and clause check/link {:?}, host parallelism {:?}",
-        cold.elapsed(),
-        std::thread::available_parallelism(),
-    );
+    let native_setup = cold.elapsed();
     let cold_proof = Instant::now();
     let site = named_sum_site(&assessment, &[0]);
-    eprintln!(
-        "shared sum descriptor preparation {:?}",
-        cold_proof.elapsed()
-    );
+    let observer_setup = cold_proof.elapsed();
+    let mut cases = Vec::new();
 
     for rows in [16, 4096] {
         let snapshot = Snapshot::new(rows, None, true);
-        let bytes = snapshot.documents[&snapshot.document].len();
-        eprintln!("{rows} rows, {bytes} snapshot bytes, one required integer field");
-        let (serial, expected) = measure(&assessment, &clause, &snapshot, None, None);
-        let (parallel, actual) = measure(&assessment, &clause, &snapshot, None, Some(site));
-        assert_eq!(actual, expected);
+        let first_native = measure(&assessment, &clause, &snapshot, None, None);
+        let first_observer = measure(&assessment, &clause, &snapshot, None, Some(site));
+        require_sample(
+            json!({"rows":rows,"arm":"first_observer"}),
+            &first_native,
+            &first_observer,
+        );
+        let expected = &first_native.1;
         assert_eq!(expected.completed, Some(rows == 4096));
         assert_eq!(
             expected
@@ -621,35 +819,266 @@ fn named_object_sum_paired_measurement() {
                 .count(),
             rows,
         );
-        report_medians("first native serial sample", &[serial]);
-        report_medians("first opt-in CPU columns sample", &[parallel]);
-
+        let mut reuse_modes = Vec::new();
         for reuse in [false, true] {
-            let mut live = reuse.then(|| assessment.admit_snapshot(CLAUSE, &snapshot).unwrap());
-            let mut serial = Vec::new();
-            let mut parallel = Vec::new();
-            for pair in 0..11 {
+            let mut preadmission_ns = None;
+            let mut live = reuse.then(|| {
+                let start = Instant::now();
+                let observations = assessment.admit_snapshot(CLAUSE, &snapshot).unwrap();
+                preadmission_ns = Some(start.elapsed().as_nanos());
+                observations
+            });
+            let mut pair_rows = Vec::with_capacity(MEASUREMENT_PAIRS);
+            let mut native_walls = Vec::with_capacity(MEASUREMENT_PAIRS);
+            let mut observer_walls = Vec::with_capacity(MEASUREMENT_PAIRS);
+            for pair in 0..MEASUREMENT_PAIRS {
+                let mut native = None;
+                let mut observer = None;
                 for enabled in [pair % 2 == 1, pair % 2 == 0] {
-                    let (times, actual) = measure(
+                    let sample = measure(
                         &assessment,
                         &clause,
                         &snapshot,
                         live.as_mut(),
                         enabled.then_some(site),
                     );
-                    assert_eq!(actual, expected);
+                    let arm = if enabled { "observer" } else { "native" };
+                    require_sample(
+                        json!({"rows":rows,"reuse_admitted_view":reuse,"pair":pair,"arm":arm}),
+                        &first_native,
+                        &sample,
+                    );
+                    let (times, actual) = sample;
                     if enabled {
-                        parallel.push(times);
+                        observer_walls.push(times.total.as_nanos());
+                        observer = Some(times.report(actual.output_bytes.len()));
                     } else {
-                        serial.push(times);
+                        native_walls.push(times.total.as_nanos());
+                        native = Some(times.report(actual.output_bytes.len()));
                     }
                 }
+                pair_rows.push(json!({
+                    "pair": pair,
+                    "first": if pair % 2 == 0 { "native" } else { "observer" },
+                    "native": native.expect("the native reference ran"),
+                    "native_with_observer": observer.expect("the observer control ran"),
+                    "same_typed_result_and_output_bytes": true,
+                }));
             }
-            eprintln!("{rows} rows, reuse {reuse}, 11 pairs");
-            report_medians("native serial", &serial);
-            report_medians("opt-in CPU columns", &parallel);
+            let native_wall = wall_distribution(native_walls);
+            let observed_wall = wall_distribution(observer_walls);
+            eprintln!(
+                "{rows} rows, reused view {reuse}: native {native_wall}; native with observer {observed_wall}"
+            );
+            reuse_modes.push(json!({
+                "reuse_admitted_view": reuse,
+                "preadmission_ns": preadmission_ns,
+                "pairs": pair_rows,
+                "native_wall": native_wall,
+                "native_with_observer_wall": observed_wall,
+            }));
         }
+        cases.push(json!({
+            "rows": rows,
+            "snapshot_bytes": snapshot.documents[&snapshot.document].len(),
+            "required_integer_fields": 1,
+            "first_native": first_native.0.report(expected.output_bytes.len()),
+            "first_native_with_observer": first_observer.0.report(expected.output_bytes.len()),
+            "reuse_modes": reuse_modes,
+            "native_evidence_json": std::str::from_utf8(&expected.output_bytes).unwrap(),
+        }));
     }
+
+    let over_bound = Snapshot::new(4097, None, true);
+    let boundary_native = measure(&assessment, &clause, &over_bound, None, None);
+    let boundary_observer = measure(&assessment, &clause, &over_bound, None, Some(site));
+    require_sample(
+        json!({"rows":4097,"arm":"boundary_observer"}),
+        &boundary_native,
+        &boundary_observer,
+    );
+    let expected = boundary_native.1;
+    let observer = boundary_observer.0;
+    assert_eq!(expected.completed, None);
+    assert!(expected.result.contains("CardinalityOutOfBound"));
+    assert_eq!(observer.observer_verified, None);
+    let report = json!({
+        "format": "fsl-population-native-observer/1",
+        "selected_route": "native",
+        "observer_is_optimization_candidate": false,
+        "warm_wall_scope": "through_matched_benchmark_evidence_encoding",
+        "checked_sum_site": [0],
+        "available_parallelism": std::thread::available_parallelism().ok().map(|width| width.get()),
+        "native_model_intake_check_and_link_ns": native_setup.as_nanos(),
+        "observer_site_prepare_ns": observer_setup.as_nanos(),
+        "retained_memory": {
+            "availability": "not_measured",
+            "reason": "the observer does not produce a reusable admitted column"
+        },
+        "boundary_control": {
+            "rows": 4097,
+            "same_typed_result_and_output_bytes": true,
+            "native_evidence_json": String::from_utf8(expected.output_bytes).unwrap(),
+        },
+        "cases": cases,
+    });
+    write_measurement(&report);
+}
+
+#[trace("FR-1077-AC-1", "FR-1077-AC-2")]
+#[test]
+fn prepared_named_population_reproduces_unqualified_poll_schedule() {
+    use fsl_eval::value::{
+        evaluate_clause_with_prepared_named_population, prepare_named_population,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Arm {
+        Native,
+        NativeAfterPreparation,
+        Prepared,
+    }
+
+    let clause = name(CLAUSE);
+    let evaluate = |arm, at| {
+        // Each arm gets its own exact checked identities and admitted view.
+        // A warm checked package could share identity caches across arms.
+        let assessment = Assessment::new();
+        let site = named_sum_site(&assessment, &[0]);
+        let snapshot = Snapshot::new(16, None, true);
+        let (observations, log) =
+            attach_read_log(assessment.admit_snapshot(CLAUSE, &snapshot).unwrap());
+        let prepared = match arm {
+            Arm::Native => None,
+            Arm::NativeAfterPreparation | Arm::Prepared => Some(
+                prepare_named_population(
+                    &assessment.package,
+                    &clause,
+                    &observations,
+                    site,
+                    4096,
+                    &Cancel::new(),
+                )
+                .expect("the bounded canonical slot table prepares"),
+            ),
+        };
+        let (result, polls) = with_native_deadline(ROOMY, at, |bounds| {
+            with_ctx(bounds, None, |ctx| match arm {
+                Arm::Prepared => {
+                    evaluate_clause_with_prepared_named_population(
+                        &assessment.package,
+                        &clause,
+                        &observations,
+                        ctx,
+                        prepared.as_ref().unwrap(),
+                    )
+                }
+                Arm::Native | Arm::NativeAfterPreparation => (
+                    assessment
+                        .package
+                        .evaluate_clause(&clause, &observations, ctx),
+                    0,
+                ),
+            })
+        });
+        let (evaluation, hits) = result;
+        let evidence = capture_evidence(&snapshot, &observations, &log, evaluation);
+        (evidence, polls, hits)
+    };
+
+    let reference = evaluate(Arm::Native, None);
+    let observed = evaluate(Arm::Prepared, None);
+    let repeat_native = evaluate(Arm::Native, None);
+    let native_after_preparation = evaluate(Arm::NativeAfterPreparation, None);
+    assert_eq!(
+        observed.2, 16,
+        "the reached reads actually use their prepared slots"
+    );
+    let report = |(sample, polls, hits): &(SampleEvidence, usize, usize)| {
+        json!({
+            "polls": polls,
+            "prepared_slot_reads": hits,
+            "canonical_evidence": std::str::from_utf8(&sample.output_bytes).unwrap(),
+        })
+    };
+    let stops: Vec<_> = [1, reference.1 / 2, reference.1]
+        .into_iter()
+        .map(|at| {
+            let native = evaluate(Arm::Native, Some(at));
+            let candidate = evaluate(Arm::Prepared, Some(at));
+            json!({
+                "poll": at, "native": report(&native), "candidate": report(&candidate),
+                "same_typed_stop": native.0.stop == candidate.0.stop,
+                "same_canonical_bytes": native.0.output_bytes == candidate.0.output_bytes,
+            })
+        })
+        .collect();
+    let poll_report = json!({
+        "format": "fsl-population-prepared-view-poll-control/1",
+        "qualification": "censored",
+        "reason": "test_only_prepared_slot_cache_has_no_deadline_parity",
+        "native": report(&reference),
+        "native_repeat": report(&repeat_native),
+        "native_after_unused_preparation": report(&native_after_preparation),
+        "candidate": report(&observed),
+        "counted_deadlines": stops,
+    });
+    eprintln!("{poll_report}");
+    assert_eq!(reference, repeat_native, "the native poll baseline is stable");
+    assert_eq!(observed.0, reference.0);
+    assert_eq!(native_after_preparation.0, reference.0);
+    assert!(
+        observed.1 != reference.1
+            || stops.iter().any(|stop| {
+                stop["same_typed_stop"] == false || stop["same_canonical_bytes"] == false
+            }),
+        "revisit the experimental route if the negative control no longer reproduces"
+    );
+
+    let assessment = Assessment::new();
+    let site = named_sum_site(&assessment, &[0]);
+    let owner = assessment.admit(CLAUSE, 16, None, true).unwrap();
+    let cancelled = Cancel::observing(|| panic!("optional preparation must not poll cancellation"));
+    cancelled.cancel(CancelCause::Requested);
+    assert!(
+        prepare_named_population(&assessment.package, &clause, &owner, site, 4096, &cancelled)
+            .is_none(),
+        "pre-cancellation declines an otherwise eligible projection"
+    );
+    assert_eq!(cancelled.cause(), Some(CancelCause::Requested));
+    assert!(prepare_named_population(
+        &assessment.package,
+        &clause,
+        &owner,
+        site,
+        0,
+        &Cancel::new(),
+    )
+    .is_none());
+    let prepared = prepare_named_population(
+        &assessment.package,
+        &clause,
+        &owner,
+        site,
+        4096,
+        &Cancel::new(),
+    )
+    .unwrap();
+    let separate_view = assessment.admit(CLAUSE, 16, None, true).unwrap();
+    let (actual, hits) = with_ctx(&crate::common::bounds(ROOMY), None, |ctx| {
+        evaluate_clause_with_prepared_named_population(
+            &assessment.package,
+            &clause,
+            &separate_view,
+            ctx,
+            &prepared,
+        )
+    });
+    assert_eq!(
+        hits, 0,
+        "the same document identity does not authenticate a different view"
+    );
+    assert_eq!(actual.unwrap().completed_boolean(), Some(false));
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
