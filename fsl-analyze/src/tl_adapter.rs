@@ -3,7 +3,7 @@
 //! cross-evaluation live beside the analysis engines, while request decoding
 //! and result envelope composition remain at the command edge.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tl_lowering_result::{
     Classification, ClassificationFault, ClassificationLossKind, CorrespondenceLossKind,
@@ -1377,8 +1377,9 @@ fn cross_evaluate(
         #[cfg(feature = "test-support")]
         let staging_started = std::time::Instant::now();
         context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
-        // Resolve the producer's atom order once. Repeated linear lookup here
-        // made the 512-position route quadratic in the number of atoms.
+        // Resolve producer atom columns by binary search in the arena-ordered
+        // atom table. A repeated linear lookup made this staging path
+        // quadratic in the number of atoms.
         let staged_rows = positions
             .activations
             .iter()
@@ -1392,11 +1393,7 @@ fn cross_evaluate(
             .checked_mul(atom_count)
             .and_then(|cells| {
                 let row_headers = staged_rows.checked_mul(std::mem::size_of::<Vec<bool>>())?;
-                let column_storage = positions
-                    .atoms
-                    .len()
-                    .checked_mul(std::mem::size_of::<(FormulaNodeId, usize)>())?
-                    .checked_add(atom_count.checked_mul(std::mem::size_of::<usize>())?)?;
+                let column_storage = atom_count.checked_mul(std::mem::size_of::<usize>())?;
                 let anchor_storage = positions
                     .activations
                     .len()
@@ -1412,31 +1409,14 @@ fn cross_evaluate(
             .builder()
             .reserve(staged_bytes)
             .map_err(TlLoweringError::Stopped)?;
-        let mut native_columns = HashMap::new();
-        let column_map_bytes = positions
-            .atoms
-            .len()
-            .checked_mul(std::mem::size_of::<(FormulaNodeId, usize)>())
-            .ok_or(TlLoweringError::TraceTooLong)?;
-        native_columns
-            .try_reserve(positions.atoms.len())
-            .map_err(|_| {
-                TlLoweringError::Stopped(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: column_map_bytes,
-                    },
-                ))
-            })?;
-        for (column, atom) in positions.atoms.iter().enumerate() {
-            native_columns.entry(*atom).or_insert(column);
-        }
         let mut columns = Vec::new();
         reserve_adapter_vec(&mut columns, atom_count)?;
         for (atom, _) in &lowered.atoms {
-            let column = native_columns
-                .get(atom)
-                .copied()
-                .ok_or(TlLoweringError::AtomNotNative)?;
+            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+            let column = positions
+                .atoms
+                .binary_search(atom)
+                .map_err(|_| TlLoweringError::AtomNotNative)?;
             columns.push(column);
         }
         // Build the evaluator's dense atom row directly. Going through a
@@ -1475,7 +1455,11 @@ fn cross_evaluate(
                 positions.readings.len(),
                 columns.len(),
                 anchors.len(),
-                positions.readings.len().saturating_add(1),
+                positions
+                    .readings
+                    .len()
+                    .saturating_add(columns.len())
+                    .saturating_add(1),
             );
         }
         let verdicts = shared_verdicts(
@@ -1769,6 +1753,7 @@ fn shared_verdicts(
     let max_work = u64::MAX;
     #[cfg(feature = "test-support")]
     let lasso_copy_started = std::time::Instant::now();
+    #[cfg(feature = "test-support")]
     let mut lasso_copies = 0_usize;
     let mut owned_values = values;
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
@@ -1800,6 +1785,7 @@ fn shared_verdicts(
                 reserve_adapter_vec(&mut extended, source_values.len())?;
                 extended.extend_from_slice(source_values);
                 owned_values.push(extended);
+                #[cfg(feature = "test-support")]
                 lasso_copies = lasso_copies.saturating_add(1);
             }
         }
