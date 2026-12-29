@@ -1497,6 +1497,80 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
     assert!(mutation_control_checked);
 }
 
+#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[test]
+fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
+    let package = orders_package_with_population_bound(
+        "forall(x in seq(i in 0 .. 3: i): x < 1)",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let observations = navigation_observations(&package);
+    let clause_name = crate::common::name("TankLevel");
+    let selection = EntrySelection::clause(clause_name.clone());
+    let prepared = Jit
+        .prepare(
+            &package,
+            std::slice::from_ref(&selection),
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the JIT prepares the quantified clause");
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&clause_name, &observations, ctx)
+    })
+    .expect("the interpreter evaluates the quantifier");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &clause_name,
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT returns its same-run quantifier report");
+    let mut pending = vec![package
+        .checked()
+        .state_clause("TankLevel")
+        .expect("the invariant is checked")
+        .body()
+        .root()];
+    let mut query_location = None;
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Query { .. }) {
+            query_location = Some(node.location().clone());
+            break;
+        }
+        pending.extend(node.children());
+    }
+    let location = query_location.expect("the body contains forall");
+    let actual_stop = actual.stop(&location).expect("JIT reports the stop");
+    let expected_stop = expected
+        .stop(&location)
+        .expect("interpreter reports the stop");
+    assert_eq!(actual_stop.quantifier, expected_stop.quantifier);
+    assert_eq!(actual_stop.index, expected_stop.index);
+    assert_eq!(actual_stop.index, 1);
+    assert!(crate::common::same_value(
+        &actual_stop.element,
+        &expected_stop.element
+    ));
+    assert!(same_runtime_path(
+        &actual_stop.value_path,
+        &expected_stop.value_path
+    ));
+}
+
 #[trace("TC-1381", "FR-560-AC-5")]
 #[test]
 fn option_boolean_and_bounded_integer_reads_match_the_interpreter() {
