@@ -142,6 +142,19 @@ pub enum NativeIrExportError<E> {
     UnrepresentableLayout,
 }
 
+/// Failure while metering or allocating the shared format-v1 packed view.
+#[derive(Debug)]
+pub enum NativePackedLayoutProjectionError<E> {
+    /// The caller's work or retained-byte meter stopped before allocation.
+    Meter(E),
+    /// The conservative output-size bound overflowed.
+    SizeOverflow,
+    /// A projection allocation failed.
+    Allocation,
+    /// The source layout could not form a valid packed descriptor.
+    Layout(NativePackedLayoutViewError),
+}
+
 /// A fixed object layout. Presence and variant are state bits; `identity` is
 /// constant across the whole exploration and is never inferred from them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -381,6 +394,7 @@ pub enum NativePackedLayoutViewError {
 
 impl NativePackedLayoutView {
     /// Project the authoritative current packed owner into format v1.
+    #[implements("FR-101-AC-21")]
     pub fn from_packed_owner(
         owner: &super::packed::PackedLayoutView,
         checked_layout: &NativeStateLayout,
@@ -396,17 +410,37 @@ impl NativePackedLayoutView {
         {
             return Err(NativePackedLayoutViewError::InvalidDimensions);
         }
-        let mut fields = std::collections::BTreeMap::new();
-        let mut references = std::collections::BTreeSet::new();
-        let mut objects = Vec::with_capacity(owner.objects.len());
+        let mut fields = Vec::<(DeclarationKey, u32)>::new();
+        let mut references = Vec::new();
+        let mut objects = Vec::new();
+        objects
+            .try_reserve_exact(owner.objects.len())
+            .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
         for object in &owner.objects {
-            let mut variants = Vec::with_capacity(object.variants.len());
+            let mut variants = Vec::new();
+            variants
+                .try_reserve_exact(object.variants.len())
+                .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
             for variant in &object.variants {
-                let mut codes = Vec::with_capacity(variant.fields.len());
+                let mut codes = Vec::new();
+                codes
+                    .try_reserve_exact(variant.fields.len())
+                    .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
                 for field in &variant.fields {
-                    let next = u32::try_from(fields.len())
-                        .map_err(|_| NativePackedLayoutViewError::FieldIndexOutOfRange)?;
-                    let index = *fields.entry(field.identity.clone()).or_insert(next);
+                    let index = if let Some((_, index)) = fields
+                        .iter()
+                        .find(|(identity, _)| identity == &field.identity)
+                    {
+                        *index
+                    } else {
+                        let next = u32::try_from(fields.len())
+                            .map_err(|_| NativePackedLayoutViewError::FieldIndexOutOfRange)?;
+                        fields
+                            .try_reserve(1)
+                            .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+                        fields.push((try_declaration_key(&field.identity)?, next));
+                        next
+                    };
                     let bit_width = u8::try_from(field.bit_width)
                         .map_err(|_| NativePackedLayoutViewError::FieldWidthOutOfRange)?;
                     let value_bit_width = field
@@ -421,24 +455,24 @@ impl NativePackedLayoutView {
                         .ok_or(NativePackedLayoutViewError::InvalidDimensions)?;
                     codes.push(NativePackedFieldCode {
                         index,
-                        declaration: field.identity.clone(),
+                        declaration: try_declaration_key(&field.identity)?,
                         bit_offset: field.bit_offset,
                         bit_width,
                         value_bit_offset,
                         value_bit_width,
                         optional: field.optional,
-                        finite_code: native_finite_code(&field.code, &mut references),
+                        finite_code: native_finite_code(&field.code, &mut references)?,
                     });
                 }
                 variants.push(NativePackedVariantRow {
-                    declaration: variant.identity.clone(),
+                    declaration: try_declaration_key(&variant.identity)?,
                     fields: codes,
                 });
             }
             objects.push(NativePackedObjectRow {
                 identity: NativeObjectIdentity {
-                    population: object.population.clone(),
-                    key: object.key.as_bytes().to_vec(),
+                    population: try_declaration_key(&object.population)?,
+                    key: try_copy_vec(object.key.as_bytes())?,
                     // `(population, key)` is the packed row identity. The
                     // packed owner does not retain a per-row UniverseId.
                     universe: None,
@@ -449,7 +483,9 @@ impl NativePackedLayoutView {
                 variants,
             });
         }
-        let mut view = packed_view_from_owner(owner, objects, references.into_iter().collect())?;
+        references.sort_unstable();
+        references.dedup();
+        let mut view = packed_view_from_owner(owner, objects, references)?;
         let checked = checked_layout.packed_view()?;
         let object_shapes_match = view.objects.len() == checked.objects.len()
             && view
@@ -478,7 +514,7 @@ impl NativePackedLayoutView {
         // `(population, key)`. Universe identity comes from the checked model
         // projection and is restored only after the owner shape has matched.
         for (owner_row, checked_row) in view.objects.iter_mut().zip(&checked.objects) {
-            owner_row.identity = checked_row.identity.clone();
+            owner_row.identity = try_object_identity(&checked_row.identity)?;
         }
         view.references = checked.references;
         Ok(view)
@@ -538,24 +574,12 @@ impl NativePackedLayoutView {
         if !self.has_valid_row_dimensions() {
             return Err(NativePackedRowError::InvalidLayout);
         }
-        if row.len() != self.row_stride_bytes {
-            return Err(NativePackedRowError::RowStrideLength {
-                expected: self.row_stride_bytes,
-                actual: row.len(),
-            });
+        NativePackedRowShape {
+            logical_byte_len: self.logical_byte_len,
+            row_stride_bytes: self.row_stride_bytes,
+            trailing_byte_padding_bits: self.trailing_byte_padding_bits,
         }
-        if self.trailing_byte_padding_bits > 0
-            && self.logical_byte_len > 0
-            && row
-                .get(self.logical_byte_len - 1)
-                .is_some_and(|last| *last >> (8 - self.trailing_byte_padding_bits) != 0)
-        {
-            return Err(NativePackedRowError::NonzeroPadding);
-        }
-        if row[self.logical_byte_len..].iter().any(|byte| *byte != 0) {
-            return Err(NativePackedRowError::NonzeroPadding);
-        }
-        Ok(())
+        .validate_padded_row(row)
     }
 }
 
@@ -632,7 +656,9 @@ pub enum NativeFiniteCode {
     /// `None = 0`; `Some(value) = 1 + inner_code(value)`.
     OptionalNoneThenPayloadPlusOne {
         /// Injective payload code.
-        inner: Box<NativeFiniteCode>,
+        /// This is a triomphe Arc so the fallible projector can report
+        /// allocation failure rather than abort while building nested code.
+        inner: triomphe::Arc<NativeFiniteCode>,
     },
 }
 
@@ -678,6 +704,50 @@ struct PackedRowDimensions {
     trailing_row_padding_bytes: usize,
 }
 
+/// Allocation-free dimensions needed to validate an evaluator-owned padded row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativePackedRowShape {
+    logical_byte_len: usize,
+    row_stride_bytes: usize,
+    trailing_byte_padding_bits: u8,
+}
+
+impl NativePackedRowShape {
+    /// Logical payload byte count before whole-word row padding.
+    #[must_use]
+    pub const fn logical_byte_len(self) -> usize {
+        self.logical_byte_len
+    }
+
+    /// Physical row size in bytes, including zero padding to complete words.
+    #[must_use]
+    pub const fn row_stride_bytes(self) -> usize {
+        self.row_stride_bytes
+    }
+
+    /// Validate row length and all zero padding required by packed v1.
+    pub fn validate_padded_row(self, row: &[u8]) -> Result<(), NativePackedRowError> {
+        if row.len() != self.row_stride_bytes {
+            return Err(NativePackedRowError::RowStrideLength {
+                expected: self.row_stride_bytes,
+                actual: row.len(),
+            });
+        }
+        if self.trailing_byte_padding_bits > 0
+            && self.logical_byte_len > 0
+            && row
+                .get(self.logical_byte_len - 1)
+                .is_some_and(|last| *last >> (8 - self.trailing_byte_padding_bits) != 0)
+        {
+            return Err(NativePackedRowError::NonzeroPadding);
+        }
+        if row[self.logical_byte_len..].iter().any(|byte| *byte != 0) {
+            return Err(NativePackedRowError::NonzeroPadding);
+        }
+        Ok(())
+    }
+}
+
 fn packed_row_dimensions(
     bit_len: usize,
 ) -> Result<PackedRowDimensions, NativePackedLayoutViewError> {
@@ -704,10 +774,10 @@ fn packed_row_dimensions(
 
 fn native_finite_code(
     code: &super::packed::PackedValueCode,
-    references: &mut std::collections::BTreeSet<NativeReferenceIdentity>,
-) -> NativeFiniteCode {
+    references: &mut Vec<NativeReferenceIdentity>,
+) -> Result<NativeFiniteCode, NativePackedLayoutViewError> {
     use super::packed::PackedValueCode;
-    match code {
+    Ok(match code {
         PackedValueCode::Boolean => NativeFiniteCode::BooleanZeroOne,
         PackedValueCode::Binary64 => NativeFiniteCode::Binary64BitPattern,
         PackedValueCode::Integer { .. } => NativeFiniteCode::IntegerOffsetFromLower,
@@ -717,18 +787,25 @@ fn native_finite_code(
             ..
         } => NativeFiniteCode::EnumerationOrdinal {
             declaration: declaration.clone(),
-            variants: variants.clone(),
+            variants: try_copy_vec(variants)?,
         },
         PackedValueCode::Reference {
             target,
             references: values,
             ..
         } => {
-            let identities = values
-                .iter()
-                .cloned()
-                .map(|reference| NativeReferenceIdentity { reference })
-                .collect::<Vec<_>>();
+            let mut identities = Vec::new();
+            identities
+                .try_reserve_exact(values.len())
+                .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+            for reference in values {
+                identities.push(NativeReferenceIdentity {
+                    reference: reference.clone(),
+                });
+            }
+            references
+                .try_reserve(identities.len())
+                .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
             references.extend(identities.iter().cloned());
             NativeFiniteCode::ReferenceOrdinal {
                 target: target.clone(),
@@ -736,66 +813,83 @@ fn native_finite_code(
             }
         }
         PackedValueCode::Option { payload } => NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
-            inner: Box::new(native_finite_code(payload, references)),
+            inner: try_shared(native_finite_code(payload, references)?)?,
         },
-    }
+    })
 }
 
 impl NativeStateLayout {
+    /// Return the fixed row dimensions without allocating or copying the
+    /// layout's identity and finite-domain tables.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_row_shape(&self) -> Result<NativePackedRowShape, NativePackedLayoutViewError> {
+        let dimensions = packed_row_dimensions(self.bit_len)?;
+        Ok(NativePackedRowShape {
+            logical_byte_len: dimensions.logical_byte_len,
+            row_stride_bytes: dimensions.row_stride_bytes,
+            trailing_byte_padding_bits: dimensions.trailing_byte_padding_bits,
+        })
+    }
+
     /// Project the evaluator-owned checked layout into the stable shared
     /// backend view. No packing or state bytes are generated here.
     #[must_use]
     pub fn packed_view(&self) -> Result<NativePackedLayoutView, NativePackedLayoutViewError> {
         let dimensions = packed_row_dimensions(self.bit_len)?;
-        let objects = self
-            .objects
-            .iter()
-            .map(|object| {
-                let variants = object
-                    .variants
-                    .iter()
-                    .map(|variant| {
-                        let fields = variant
-                            .fields
-                            .iter()
-                            .map(|field| {
-                                Ok(NativePackedFieldCode {
-                                    index: field.index,
-                                    declaration: field.declaration.clone(),
-                                    bit_offset: field.bit_offset,
-                                    bit_width: field.bit_width,
-                                    value_bit_offset: field
-                                        .bit_offset
-                                        .checked_add(usize::from(field.optional))
-                                        .ok_or(NativePackedLayoutViewError::InvalidDimensions)?,
-                                    value_bit_width: field
-                                        .bit_width
-                                        .checked_sub(u8::from(field.optional))
-                                        .ok_or(NativePackedLayoutViewError::InvalidDimensions)?,
-                                    optional: field.optional,
-                                    finite_code: finite_code(&field.domain),
-                                })
-                            })
-                            .collect::<Result<Vec<_>, NativePackedLayoutViewError>>()?;
-                        Ok(NativePackedVariantRow {
-                            declaration: variant.declaration.clone(),
-                            fields,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, NativePackedLayoutViewError>>()?;
-                Ok(NativePackedObjectRow {
-                    identity: NativeObjectIdentity {
-                        population: object.identity.population.clone(),
-                        key: object.identity.key.clone(),
-                        universe: object.identity.universe.clone(),
-                    },
-                    presence_bit_offset: object.presence_bit,
-                    variant_tag_bit_offset: object.variant_bit,
-                    variant_tag_bit_width: object.variant_width,
-                    variants,
-                })
-            })
-            .collect::<Result<Vec<_>, NativePackedLayoutViewError>>()?;
+        let mut objects = Vec::new();
+        objects
+            .try_reserve_exact(self.objects.len())
+            .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+        for object in &self.objects {
+            let mut variants = Vec::new();
+            variants
+                .try_reserve_exact(object.variants.len())
+                .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+            for variant in &object.variants {
+                let mut fields = Vec::new();
+                fields
+                    .try_reserve_exact(variant.fields.len())
+                    .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+                for field in &variant.fields {
+                    fields.push(NativePackedFieldCode {
+                        index: field.index,
+                        declaration: try_declaration_key(&field.declaration)?,
+                        bit_offset: field.bit_offset,
+                        bit_width: field.bit_width,
+                        value_bit_offset: field
+                            .bit_offset
+                            .checked_add(usize::from(field.optional))
+                            .ok_or(NativePackedLayoutViewError::InvalidDimensions)?,
+                        value_bit_width: field
+                            .bit_width
+                            .checked_sub(u8::from(field.optional))
+                            .ok_or(NativePackedLayoutViewError::InvalidDimensions)?,
+                        optional: field.optional,
+                        finite_code: try_finite_code(&field.domain)?,
+                    });
+                }
+                variants.push(NativePackedVariantRow {
+                    declaration: try_declaration_key(&variant.declaration)?,
+                    fields,
+                });
+            }
+            objects.push(NativePackedObjectRow {
+                identity: NativeObjectIdentity {
+                    population: try_declaration_key(&object.identity.population)?,
+                    key: try_copy_vec(&object.identity.key)?,
+                    universe: object.identity.universe.clone(),
+                },
+                presence_bit_offset: object.presence_bit,
+                variant_tag_bit_offset: object.variant_bit,
+                variant_tag_bit_width: object.variant_width,
+                variants,
+            });
+        }
+        let mut references = Vec::new();
+        references
+            .try_reserve_exact(self.references.len())
+            .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+        references.extend(self.references.iter().cloned());
         Ok(NativePackedLayoutView {
             format_version: 1,
             bit_len: self.bit_len,
@@ -810,7 +904,7 @@ impl NativeStateLayout {
             trailing_byte_padding_bits: dimensions.trailing_byte_padding_bits,
             trailing_row_padding_bytes: dimensions.trailing_row_padding_bytes,
             objects,
-            references: self.references.clone(),
+            references,
             successor_order: NativeSuccessorIdentityOrder {
                 operations: NativeOperationIdentityOrder::DeclaringTypeThenNameBytes,
                 receivers: NativeReceiverIdentityOrder::PopulationThenObjectKey,
@@ -827,33 +921,45 @@ impl NativeStateLayout {
     /// nested finite-domain identity. The projection itself is performed once
     /// after this bounded preflight, so callers can retain and reuse its result
     /// without repeating an unmetered deep clone for each observed clause.
+    #[implements("FR-1070-AC-16")]
     pub fn packed_view_metered<E>(
         &self,
         visit: &mut impl FnMut() -> Result<(), E>,
         retain: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<NativePackedLayoutView, NativeIrExportError<E>> {
-        visit().map_err(NativeIrExportError::Meter)?;
+    ) -> Result<NativePackedLayoutView, NativePackedLayoutProjectionError<E>> {
+        visit().map_err(NativePackedLayoutProjectionError::Meter)?;
         for object in &self.objects {
-            visit().map_err(NativeIrExportError::Meter)?;
+            visit().map_err(NativePackedLayoutProjectionError::Meter)?;
             for variant in &object.variants {
-                visit().map_err(NativeIrExportError::Meter)?;
+                visit().map_err(NativePackedLayoutProjectionError::Meter)?;
                 for field in &variant.fields {
-                    visit().map_err(NativeIrExportError::Meter)?;
-                    meter_native_domain(&field.domain, visit)?;
+                    visit().map_err(NativePackedLayoutProjectionError::Meter)?;
+                    meter_native_domain(&field.domain, visit).map_err(|error| match error {
+                        NativeIrExportError::Meter(error) => {
+                            NativePackedLayoutProjectionError::Meter(error)
+                        }
+                        _ => NativePackedLayoutProjectionError::Layout(
+                            NativePackedLayoutViewError::InvalidDimensions,
+                        ),
+                    })?;
                 }
             }
         }
         for _ in &self.references {
-            visit().map_err(NativeIrExportError::Meter)?;
+            visit().map_err(NativePackedLayoutProjectionError::Meter)?;
         }
         let bytes = u64::try_from(
             native_packed_view_bytes(self)
-                .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+                .map_err(|_| NativePackedLayoutProjectionError::SizeOverflow)?,
         )
-        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
-        retain(bytes).map_err(NativeIrExportError::Meter)?;
-        self.packed_view()
-            .map_err(|_| NativeIrExportError::UnrepresentableLayout)
+        .map_err(|_| NativePackedLayoutProjectionError::SizeOverflow)?;
+        retain(bytes).map_err(NativePackedLayoutProjectionError::Meter)?;
+        self.packed_view().map_err(|error| match error {
+            NativePackedLayoutViewError::OwnerAllocation => {
+                NativePackedLayoutProjectionError::Allocation
+            }
+            error => NativePackedLayoutProjectionError::Layout(error),
+        })
     }
 }
 
@@ -904,22 +1010,11 @@ fn native_packed_view_bytes(
             .checked_add(string(key.package.len())?)?
             .checked_add(string(key.node.len())?)
     }
-    fn effective(identity: &filament_exact::EffectiveId) -> Option<usize> {
-        identity
-            .owner_chain()
-            .iter()
-            .try_fold(0_usize, |total, key| {
-                total
-                    .checked_add(std::mem::size_of::<filament_exact::OriginalDeclarationKey>())?
-                    .checked_add(string(key.package().len())?)?
-                    .checked_add(string(key.node().len())?)
-            })
-    }
     fn reference(identity: &NativeReferenceIdentity) -> Option<usize> {
+        // ObjectReference components are retained StorageBox/Arc handles;
+        // cloning them shares the already-owned identity payloads.
         std::mem::size_of::<NativeReferenceIdentity>()
-            .checked_add(std::mem::size_of::<filament_exact::NodeKey>())?
-            .checked_add(effective(identity.reference.object_type())?)?
-            .checked_add(string(identity.reference.object().as_str().len())?)
+            .checked_add(std::mem::size_of::<filament_exact::ObjectReference>())
     }
     fn finite_code(domain: &NativeValueDomain) -> Option<usize> {
         let mut bytes = std::mem::size_of::<NativeFiniteCode>();
@@ -936,7 +1031,8 @@ fn native_packed_view_bytes(
                 )?;
             }
             NativeValueDomain::Reference { target, identities } => {
-                add(&mut bytes, effective(target)?)?;
+                // EffectiveId is a shared StorageBox handle when cloned.
+                add(&mut bytes, std::mem::size_of_val(target))?;
                 add(
                     &mut bytes,
                     allocation(array(
@@ -959,7 +1055,7 @@ fn native_packed_view_bytes(
     }
 
     let mut bytes = std::mem::size_of::<NativePackedLayoutView>()
-        .checked_add(std::mem::size_of::<std::sync::Arc<NativePackedLayoutView>>())
+        .checked_add(std::mem::size_of::<triomphe::Arc<NativePackedLayoutView>>())
         .and_then(allocation)
         .ok_or(NativeIrExportError::UnrepresentableLayout)?;
     add(
@@ -1043,8 +1139,51 @@ fn native_packed_view_bytes(
     Ok(bytes)
 }
 
-fn finite_code(domain: &NativeValueDomain) -> NativeFiniteCode {
-    match domain {
+fn try_copy_vec<T: Clone>(values: &[T]) -> Result<Vec<T>, NativePackedLayoutViewError> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(values.len())
+        .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+    copied.extend(values.iter().cloned());
+    Ok(copied)
+}
+
+fn try_copy_string(value: &str) -> Result<String, NativePackedLayoutViewError> {
+    let mut copied = String::new();
+    copied
+        .try_reserve_exact(value.len())
+        .map_err(|_| NativePackedLayoutViewError::OwnerAllocation)?;
+    copied.push_str(value);
+    Ok(copied)
+}
+
+fn try_declaration_key(
+    key: &DeclarationKey,
+) -> Result<DeclarationKey, NativePackedLayoutViewError> {
+    Ok(DeclarationKey {
+        package: try_copy_string(&key.package)?,
+        node: try_copy_string(&key.node)?,
+    })
+}
+
+fn try_object_identity(
+    identity: &NativeObjectIdentity,
+) -> Result<NativeObjectIdentity, NativePackedLayoutViewError> {
+    Ok(NativeObjectIdentity {
+        population: try_declaration_key(&identity.population)?,
+        key: try_copy_vec(&identity.key)?,
+        universe: identity.universe.clone(),
+    })
+}
+
+fn try_shared<T>(value: T) -> Result<triomphe::Arc<T>, NativePackedLayoutViewError> {
+    triomphe::Arc::try_new(value).map_err(|_| NativePackedLayoutViewError::OwnerAllocation)
+}
+
+fn try_finite_code(
+    domain: &NativeValueDomain,
+) -> Result<NativeFiniteCode, NativePackedLayoutViewError> {
+    Ok(match domain {
         NativeValueDomain::Boolean => NativeFiniteCode::BooleanZeroOne,
         NativeValueDomain::Binary64 => NativeFiniteCode::Binary64BitPattern,
         NativeValueDomain::Integer { .. } => NativeFiniteCode::IntegerOffsetFromLower,
@@ -1054,18 +1193,18 @@ fn finite_code(domain: &NativeValueDomain) -> NativeFiniteCode {
             ..
         } => NativeFiniteCode::EnumerationOrdinal {
             declaration: declaration.clone(),
-            variants: variants.clone(),
+            variants: try_copy_vec(variants)?,
         },
         NativeValueDomain::Reference { target, identities } => NativeFiniteCode::ReferenceOrdinal {
             target: target.clone(),
-            identities: identities.clone(),
+            identities: try_copy_vec(identities)?,
         },
         NativeValueDomain::Optional { inner, .. } => {
             NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
-                inner: Box::new(finite_code(inner)),
+                inner: try_shared(try_finite_code(inner)?)?,
             }
         }
-    }
+    })
 }
 
 /// A stable checked source locus carried by copied IR nodes.
@@ -2569,7 +2708,7 @@ pub enum NativeCandidateVerifierError<E> {
 #[derive(Clone, Debug)]
 pub struct NativeCandidateVerifierBinding {
     model: std::sync::Arc<NativeModelIr>,
-    layout: std::sync::Arc<NativePackedLayoutView>,
+    layout: triomphe::Arc<NativePackedLayoutView>,
     operation: u32,
 }
 
@@ -2578,8 +2717,30 @@ pub struct NativeCandidateVerifierBinding {
 pub enum NativeCandidateBindingProjectionError<E> {
     /// The caller's preparation meter stopped the projection preflight.
     Meter(E),
+    /// The checked layout could not be retained because allocation failed.
+    Allocation,
     /// The checked model or operation did not match the supplied identity.
     Binding(NativeCandidateBindingError),
+}
+
+fn binding_projection_error<E>(
+    error: NativePackedLayoutProjectionError<E>,
+) -> NativeCandidateBindingProjectionError<E> {
+    match error {
+        NativePackedLayoutProjectionError::Meter(error) => {
+            NativeCandidateBindingProjectionError::Meter(error)
+        }
+        NativePackedLayoutProjectionError::Allocation
+        | NativePackedLayoutProjectionError::Layout(NativePackedLayoutViewError::OwnerAllocation) => {
+            NativeCandidateBindingProjectionError::Allocation
+        }
+        NativePackedLayoutProjectionError::SizeOverflow
+        | NativePackedLayoutProjectionError::Layout(_) => {
+            NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::LayoutMismatch,
+            )
+        }
+    }
 }
 
 /// A candidate batch did not match its verifier's bound model context.
@@ -2642,21 +2803,15 @@ impl NativeCandidateVerifierBinding {
                 NativeCandidateBindingError::UnknownOperation,
             ));
         }
-        let layout =
-            model
-                .layout
-                .packed_view_metered(visit, retain)
-                .map_err(|error| match error {
-                    NativeIrExportError::Meter(error) => {
-                        NativeCandidateBindingProjectionError::Meter(error)
-                    }
-                    _ => NativeCandidateBindingProjectionError::Binding(
-                        NativeCandidateBindingError::LayoutMismatch,
-                    ),
-                })?;
+        let layout = model
+            .layout
+            .packed_view_metered(visit, retain)
+            .map_err(binding_projection_error)?;
+        let layout = triomphe::Arc::try_new(layout)
+            .map_err(|_| NativeCandidateBindingProjectionError::Allocation)?;
         Ok(Self {
             model,
-            layout: std::sync::Arc::new(layout),
+            layout,
             operation,
         })
     }
@@ -2679,26 +2834,20 @@ impl NativeCandidateVerifierBinding {
                 NativeCandidateBindingError::UnknownOperation,
             ));
         }
-        let checked =
-            model
-                .layout
-                .packed_view_metered(visit, retain)
-                .map_err(|error| match error {
-                    NativeIrExportError::Meter(error) => {
-                        NativeCandidateBindingProjectionError::Meter(error)
-                    }
-                    _ => NativeCandidateBindingProjectionError::Binding(
-                        NativeCandidateBindingError::LayoutMismatch,
-                    ),
-                })?;
+        let checked = model
+            .layout
+            .packed_view_metered(visit, retain)
+            .map_err(binding_projection_error)?;
         if checked != layout {
             return Err(NativeCandidateBindingProjectionError::Binding(
                 NativeCandidateBindingError::LayoutMismatch,
             ));
         }
+        let layout = triomphe::Arc::try_new(layout)
+            .map_err(|_| NativeCandidateBindingProjectionError::Allocation)?;
         Ok(Self {
             model,
-            layout: std::sync::Arc::new(layout),
+            layout,
             operation,
         })
     }
@@ -2716,7 +2865,7 @@ impl NativeCandidateVerifierBinding {
         }
         Ok(Self {
             model: std::sync::Arc::clone(&self.model),
-            layout: std::sync::Arc::clone(&self.layout),
+            layout: triomphe::Arc::clone(&self.layout),
             operation,
         })
     }
@@ -2756,8 +2905,10 @@ impl NativeCandidateVerifierBinding {
     }
 
     /// Shared owner of the exact metered packed-layout projection.
+    /// The return type is triomphe Arc to preserve fallible allocation at bind
+    /// time; callers should use [`Self::layout`] when they only need a borrow.
     #[must_use]
-    pub fn layout_arc(&self) -> &std::sync::Arc<NativePackedLayoutView> {
+    pub fn layout_arc(&self) -> &triomphe::Arc<NativePackedLayoutView> {
         &self.layout
     }
 
@@ -3342,6 +3493,16 @@ mod packed_view_tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[test]
+    #[trace("FR-1070-AC-16")]
+    fn packed_projection_allocation_failure_is_typed_for_verifier_bindings() {
+        let error = binding_projection_error::<()>(NativePackedLayoutProjectionError::Allocation);
+        assert!(matches!(
+            error,
+            NativeCandidateBindingProjectionError::Allocation
+        ));
+    }
+
     fn verifier_binding(
         model: std::sync::Arc<NativeModelIr>,
         layout: NativePackedLayoutView,
@@ -3562,7 +3723,7 @@ mod packed_view_tests {
         assert_eq!(
             view_field.finite_code,
             NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
-                inner: Box::new(NativeFiniteCode::BooleanZeroOne),
+                inner: triomphe::Arc::new(NativeFiniteCode::BooleanZeroOne),
             }
         );
         assert_eq!(

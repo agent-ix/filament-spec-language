@@ -163,6 +163,63 @@ impl NativeKernelPreparationMeter for PreparationMeter {
     }
 }
 
+#[derive(Default)]
+struct RecordingPreparationMeter {
+    visits: u64,
+    retained_bytes: u64,
+}
+
+impl NativeKernelPreparationMeter for RecordingPreparationMeter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        self.visits = self.visits.saturating_add(1);
+        Ok(())
+    }
+
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+        Ok(())
+    }
+}
+
+struct BudgetPreparationMeter {
+    visit_limit: u64,
+    byte_limit: u64,
+    visits: u64,
+    retained_bytes: u64,
+}
+
+impl BudgetPreparationMeter {
+    fn new(visit_limit: u64, byte_limit: u64) -> Self {
+        Self {
+            visit_limit,
+            byte_limit,
+            visits: 0,
+            retained_bytes: 0,
+        }
+    }
+}
+
+impl NativeKernelPreparationMeter for BudgetPreparationMeter {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        if self.visits >= self.visit_limit {
+            return Err(NativeKernelPreparationStopped);
+        }
+        self.visits += 1;
+        Ok(())
+    }
+
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        let Some(retained_bytes) = self.retained_bytes.checked_add(bytes) else {
+            return Err(NativeKernelPreparationStopped);
+        };
+        if retained_bytes > self.byte_limit {
+            return Err(NativeKernelPreparationStopped);
+        }
+        self.retained_bytes = retained_bytes;
+        Ok(())
+    }
+}
+
 struct FailingPhaseObserver {
     binding: NativeCandidateVerifierBinding,
 }
@@ -750,8 +807,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
     let packed_view = layout
-        .packed_view()
-        .expect("the shared packed-layout view exports");
+        .packed_view_metered(&mut || Ok::<(), std::convert::Infallible>(()), &mut |_| {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .expect("the shared packed-layout view is metered before projection");
     assert!(
         packed_view.row_stride_bytes > packed_view.logical_byte_len,
         "the fixture layout has padded bytes after its non-byte-aligned logical row"
@@ -1180,8 +1239,10 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
     let packed_view = layout
-        .packed_view()
-        .expect("the shared packed-layout view exports");
+        .packed_view_metered(&mut || Ok::<(), std::convert::Infallible>(()), &mut |_| {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .expect("the shared packed-layout view is metered before projection");
     let mut parent = vec![0; layout.bit_len.div_ceil(8)];
     let object = layout
         .objects
@@ -1703,13 +1764,36 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the same admitted model exports")
         .expect("the model has a finite native layout");
-    let mut verifier_meter = PreparationMeter;
+    let mut measured_compiler_budget = RecordingPreparationMeter::default();
+    fsl_jit::NativeModelCompiler
+        .prepare(ir.clone(), &mut measured_compiler_budget)
+        .expect("the baseline compiler preparation succeeds");
+    let mut exact_cpu_budget = BudgetPreparationMeter::new(
+        measured_compiler_budget.visits,
+        measured_compiler_budget.retained_bytes,
+    );
+    let mut verifier_meter = RecordingPreparationMeter::default();
     let prepared_verifier = fsl_jit::NativeModelCompiler
-        .prepare(ir, &mut verifier_meter)
-        .expect("the same checked model compiles for phase comparison");
+        .prepare(ir, &mut exact_cpu_budget)
+        .expect("CPU-only preparation succeeds at exactly its measured work/code budget");
+    assert_eq!(exact_cpu_budget.visits, measured_compiler_budget.visits);
+    assert_eq!(
+        exact_cpu_budget.retained_bytes,
+        measured_compiler_budget.retained_bytes
+    );
     let verifier = prepared_verifier
-        .candidate_phase_verifier(0)
+        .candidate_phase_verifier(0, &mut verifier_meter)
         .expect("the operation phase verifier binds");
+    assert!(verifier_meter.visits > 0);
+    assert!(verifier_meter.retained_bytes > 0);
+    let requested_work = verifier_meter.visits;
+    let requested_bytes = verifier_meter.retained_bytes;
+    let verifier_again = prepared_verifier
+        .candidate_phase_verifier(0, &mut verifier_meter)
+        .expect("the cached operation verifier reuses the admitted binding");
+    assert_eq!(verifier_meter.visits, requested_work);
+    assert_eq!(verifier_meter.retained_bytes, requested_bytes);
+    drop(verifier_again);
     let mut observer = RecordingPhaseObserver {
         verifier,
         seen: Vec::new(),

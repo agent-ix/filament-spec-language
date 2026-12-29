@@ -10,7 +10,7 @@ use super::native_expansion::{
     NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
 };
 use super::native_ir::{
-    NativeIrExportError, NativePackedLayoutView, NativePackedLayoutViewError, NativePackedRowError,
+    NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
     NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
@@ -217,8 +217,8 @@ pub enum NativeStoredParentRangeBuildError<E> {
     ParentOrder(NativeParentRangeError),
     /// The checked model's native layout export stopped or refused.
     Layout(NativeIrExportError<E>),
-    /// The exported owner layout could not form the stable packed descriptor.
-    PackedView(NativePackedLayoutViewError),
+    /// The checked layout's row dimensions could not be represented.
+    PackedShape(NativePackedLayoutViewError),
 }
 
 /// Result of starting the next stored parent.
@@ -244,7 +244,7 @@ pub enum NativeStoredParentSessionStart<'session, 'range, 'model> {
 pub struct NativeStoredParentRange<'rows, 'model> {
     system: &'rows ModelSystem<'model>,
     arena: &'rows ModelRowArena,
-    layout: NativePackedLayoutView,
+    layout: NativePackedRowShape,
     rows: &'rows [NativeStoredParentRow],
     parent_index: usize,
     global_base: NativeRowOrdinal,
@@ -255,9 +255,9 @@ pub struct NativeStoredParentRange<'rows, 'model> {
 impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
     /// Bind an ordered stored-parent range to one exact prepared model.
     ///
-    /// The authoritative packed view is derived once from `system`, then
-    /// retained by the range. Row ownership and padded-row shape are checked
-    /// as each parent starts.
+    /// Only allocation-free packed row dimensions are retained. The full
+    /// shared identity descriptor is built lazily by an explicitly requested
+    /// verifier under its own caller-owned meter.
     pub fn new<E>(
         system: &'rows ModelSystem<'model>,
         arena: &'rows ModelRowArena,
@@ -277,8 +277,8 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         let layout = system
             .native_state_layout(ctx, meter)
             .map_err(NativeStoredParentRangeBuildError::Layout)?
-            .packed_view()
-            .map_err(NativeStoredParentRangeBuildError::PackedView)?;
+            .packed_row_shape()
+            .map_err(NativeStoredParentRangeBuildError::PackedShape)?;
         Ok(Self {
             system,
             arena,
@@ -363,7 +363,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
                 Ok::<_, NativePackedRowError>(system.native_parent_preflight(
                     parent_ordinal,
                     global_base,
-                    NativeExpansionParent::Packed(&packed_state[..layout.logical_byte_len]),
+                    NativeExpansionParent::Packed(&packed_state[..layout.logical_byte_len()]),
                     ctx,
                     invariant_output_bytes,
                     invariant_scratch_bytes,

@@ -3,11 +3,39 @@
 
 use super::{CompileError, PreparedNativeModel};
 use fsl_eval::simulation::{
-    NativeCandidateBindingError, NativeCandidatePhase, NativeCandidatePhaseDisposition,
-    NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseVerifier,
-    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativePackedLayoutViewError,
-    NativePreparedCandidateBatch,
+    NativeCandidateBindingError, NativeCandidateBindingProjectionError, NativeCandidatePhase,
+    NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome, NativeCandidatePhaseReply,
+    NativeCandidatePhaseVerifier, NativeCandidateVerifierBinding, NativeCandidateVerifierError,
+    NativeKernelPreparationMeter, NativePackedLayoutViewError, NativePreparedCandidateBatch,
 };
+
+struct VerifierBindingBuildGuard<'a> {
+    cache: &'a std::sync::Mutex<super::provider::VerifierBindingCache>,
+    armed: bool,
+}
+
+impl<'a> VerifierBindingBuildGuard<'a> {
+    fn new(cache: &'a std::sync::Mutex<super::provider::VerifierBindingCache>) -> Self {
+        Self { cache, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for VerifierBindingBuildGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut state) = self.cache.lock() {
+            if matches!(*state, super::provider::VerifierBindingCache::Building) {
+                *state = super::provider::VerifierBindingCache::Empty;
+            }
+        }
+    }
+}
 
 /// Operational failure of a compiled candidate verifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,6 +52,11 @@ pub enum NativeModelProviderError {
     EntryUnavailable,
     /// The provider could not allocate the complete reply.
     Allocation,
+    /// The caller-owned verifier-projection meter stopped before allocation.
+    PreparationStopped,
+    /// Another call is currently constructing the one cached verifier binding.
+    /// Retry after the in-progress construction returns.
+    VerifierBindingBusy,
 }
 
 impl From<CompileError> for NativeModelProviderError {
@@ -31,6 +64,22 @@ impl From<CompileError> for NativeModelProviderError {
         match error {
             CompileError::Allocation => Self::Allocation,
             _ => Self::EntryUnavailable,
+        }
+    }
+}
+
+fn verifier_projection_failure(
+    error: NativeCandidateBindingProjectionError<
+        fsl_eval::simulation::NativeKernelPreparationStopped,
+    >,
+) -> NativeModelProviderError {
+    match error {
+        NativeCandidateBindingProjectionError::Meter(_) => {
+            NativeModelProviderError::PreparationStopped
+        }
+        NativeCandidateBindingProjectionError::Allocation => NativeModelProviderError::Allocation,
+        NativeCandidateBindingProjectionError::Binding(error) => {
+            NativeModelProviderError::Binding(error)
         }
     }
 }
@@ -46,29 +95,81 @@ impl PreparedNativeModel {
     /// Borrow the compiled precondition/postcondition phase verifier for one
     /// operation of this model.
     ///
-    /// The binding owns the checked context used to decode its input rows.
+    /// The first explicit verifier request projects and caches the checked
+    /// packed layout under `meter`. CPU-only prepared models do not allocate
+    /// or retain this optional verifier view.
     ///
     /// # Errors
-    /// The operation does not exist or its packed layout cannot be represented.
+    /// The operation does not exist, projection allocation fails, the caller's
+    /// preparation meter stops, or the packed layout cannot be represented.
+    #[implements("FR-1070-AC-16")]
     pub fn candidate_phase_verifier(
         &self,
         operation: u32,
+        meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<NativeModelVerifier<'_>, NativeModelProviderError> {
-        let binding = self
-            .verifier_binding
-            .as_ref()
-            .ok_or(NativeModelProviderError::Binding(
-                NativeCandidateBindingError::UnknownOperation,
-            ))?
-            .for_operation(operation)
-            .map_err(NativeModelProviderError::Binding)?;
-        let operation = usize::try_from(operation).map_err(|_| {
+        let operation_index = usize::try_from(operation).map_err(|_| {
             NativeModelProviderError::Binding(NativeCandidateBindingError::UnknownOperation)
         })?;
+        if self.ir.operations.get(operation_index).is_none() {
+            return Err(NativeModelProviderError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            ));
+        }
+        let cached = {
+            let mut state = self
+                .verifier_binding
+                .lock()
+                .map_err(|_| NativeModelProviderError::EntryUnavailable)?;
+            match &*state {
+                super::provider::VerifierBindingCache::Ready(binding) => Some(binding.clone()),
+                super::provider::VerifierBindingCache::Building => {
+                    return Err(NativeModelProviderError::VerifierBindingBusy);
+                }
+                super::provider::VerifierBindingCache::Empty => {
+                    *state = super::provider::VerifierBindingCache::Building;
+                    None
+                }
+            }
+        };
+        let binding = if let Some(binding) = cached {
+            binding
+        } else {
+            let mut build_guard = VerifierBindingBuildGuard::new(&self.verifier_binding);
+            // Meter callbacks run without the mutex. Reentrant or concurrent
+            // cold requests see Building and return the typed busy result.
+            let meter = std::cell::RefCell::new(meter);
+            let projected = NativeCandidateVerifierBinding::from_model_layout_metered(
+                std::sync::Arc::clone(&self.ir),
+                0,
+                &mut || meter.borrow_mut().visit(),
+                &mut |bytes| meter.borrow_mut().retain_code(bytes),
+            )
+            .map_err(verifier_projection_failure);
+            let mut state = self
+                .verifier_binding
+                .lock()
+                .map_err(|_| NativeModelProviderError::EntryUnavailable)?;
+            match projected {
+                Ok(binding) => {
+                    *state = super::provider::VerifierBindingCache::Ready(binding.clone());
+                    build_guard.disarm();
+                    binding
+                }
+                Err(error) => {
+                    *state = super::provider::VerifierBindingCache::Empty;
+                    build_guard.disarm();
+                    return Err(error);
+                }
+            }
+        };
+        let binding = binding
+            .for_operation(operation)
+            .map_err(NativeModelProviderError::Binding)?;
         Ok(NativeModelVerifier {
             prepared: self,
             binding,
-            operation,
+            operation: operation_index,
         })
     }
 
@@ -76,8 +177,9 @@ impl PreparedNativeModel {
     pub fn postcondition_verifier(
         &self,
         operation: u32,
+        meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<NativeModelVerifier<'_>, NativeModelProviderError> {
-        self.candidate_phase_verifier(operation)
+        self.candidate_phase_verifier(operation, meter)
     }
 }
 
@@ -236,4 +338,32 @@ impl NativeModelVerifier<'_> {
 pub(super) fn has_nonzero_padding(bytes: &[u8], logical_bits: usize) -> bool {
     let used = logical_bits % 8;
     used != 0 && bytes.last().is_some_and(|last| last >> used != 0)
+}
+
+#[cfg(test)]
+mod projection_failure_tests {
+    use super::{verifier_projection_failure, NativeModelProviderError};
+    use fsl_eval::simulation::{
+        NativeCandidateBindingProjectionError, NativeKernelPreparationStopped,
+    };
+
+    #[test]
+    fn verifier_projection_allocation_failure_remains_operational() {
+        assert_eq!(
+            verifier_projection_failure(
+                NativeCandidateBindingProjectionError::<NativeKernelPreparationStopped>::Allocation,
+            ),
+            NativeModelProviderError::Allocation
+        );
+    }
+
+    #[test]
+    fn verifier_projection_meter_failure_remains_typed() {
+        assert_eq!(
+            verifier_projection_failure(NativeCandidateBindingProjectionError::Meter(
+                NativeKernelPreparationStopped
+            ),),
+            NativeModelProviderError::PreparationStopped
+        );
+    }
 }
