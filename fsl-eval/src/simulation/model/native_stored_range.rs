@@ -195,7 +195,9 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
                 return Err(self.record_error(error));
             }
             Some(Err(stop)) => {
-                return Err(self.record_error(NativeStoredParentStartError::Expansion(stop)));
+                return Err(self.record_error(NativeStoredParentStartError::Expansion(
+                    range_stop(parent_ordinal, global_base.0, stop),
+                )));
             }
             Some(Ok(NativeParentPreflightResult::Paused {
                 required_output_bytes,
