@@ -1368,7 +1368,30 @@ fn admission_failure(
         observation::AdmissionFailure::Refused(record)
         | observation::AdmissionFailure::Incomplete(record) => Ok(Execution {
             actual: Deep::new(
-                json!({"code": record.catalog.code(), "cause": record.catalog.cause(), "fields": record.fields, "path": record.path.iter().map(|step| match step { observation::PathStep::Field(name) => json!({"kind":"field", "name":name}), observation::PathStep::OptionValue => json!({"kind":"option-value"}), observation::PathStep::Index(index) => json!({"kind":"index", "index":index}) }).collect::<Vec<_>>()}),
+                json!({
+                    "code": record.catalog.code(),
+                    "cause": record.catalog.cause(),
+                    "fields": record
+                        .fields
+                        .into_iter()
+                        .map(|(name, value)| (name, Value::String(value)))
+                        .collect::<serde_json::Map<String, Value>>(),
+                    "path": record
+                        .path
+                        .iter()
+                        .map(|step| match step {
+                            observation::PathStep::Field(name) => {
+                                json!({"kind":"field", "name":name})
+                            }
+                            observation::PathStep::OptionValue => {
+                                json!({"kind":"option-value"})
+                            }
+                            observation::PathStep::Index(index) => {
+                                json!({"kind":"index", "index":index})
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                }),
             ),
             bytes: None,
             partition,
