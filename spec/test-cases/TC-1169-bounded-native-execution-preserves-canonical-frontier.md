@@ -5,19 +5,16 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-1070
     type: verifies
-  - target: ix://agent-ix/filament-specification/FR-390
-    type: verifies
 ---
 # TC-1169: Bound native candidate tiles while preserving canonical prefixes
 
 ## Description
 
 Exercise candidate preparation and ordered edge admission with independent
-resident bounds. Compare each run against the one-worker reference at the
-canonical semantic boundary and preserve exact charges, stop records, graph
-prefixes, and evidence.
+resident bounds. Confirm the native route stays within its own capacity limits
+and preserves native result order and graph semantics.
 
-Scope: FR-1070-AC-14, FR-1070-AC-15, FSpec-FR-390-AC-11.
+Scope: FR-1070-AC-14, FR-1070-AC-15.
 
 ## Test Procedure
 
@@ -36,54 +33,41 @@ Scope: FR-1070-AC-14, FR-1070-AC-15, FSpec-FR-390-AC-11.
    descriptor step available, run a parent whose fanout exceeds one tile and
    total staged-output capacity. Drain and resume bounded pages until the
    parent preparation barrier completes and ordered admission proceeds. Record
-   physical execution work, logical charges, and event/finding/discovery
-   publications. Confirm no successor set, parent level, or candidate page
-   exceeds its resident bounds.
-4. Run same-budget parity controls against the one-worker reference. Compare
-   stop records, charge deltas, first parent, candidate and edge positions,
-   ordered frontier, node open/closed state, canonical result bytes, evidence,
-   replay result, and certificate bytes. Confirm bounded page production or
-   processing does not repeat a logical charge or publish a duplicate event,
-   finding, edge, or discovery.
+   physical execution work only when explicitly requested. Confirm no
+   successor set, parent level, or candidate page exceeds its resident bounds.
+4. Check the native route's values, findings, verdicts, canonical result order,
+   value-size refusals, and search-bound stops. Do not compare route-local
+   charges, dispatch counts, poll positions, or time, cancellation, memory, or
+   capacity stop points with another route.
 5. For each resource independently, run a zero-demand case, an exact minimum
    case, and a one-below minimum case. The zero-demand case does not stop; the
    exact minimum admits the first required use; one below stops before
    retention with the corresponding setting, cause, unit, bound, nullable
-   needed amount, and canonical boundary. At fixed preflight, make two fields
-   simultaneously insufficient and confirm the earlier
-   `NativeExecutionLimitsV1` field wins. At one candidate, make a logical
-   charge and a value-dependent output-capacity denial coincide and confirm
-   the logical charge denial wins. At another candidate where both staged
-   output slots and bytes are insufficient, confirm slot denial wins.
-6. Cancel at each tile checkpoint during preparation, during private bounded
-   page work, and during ordered admission. Compare against the corresponding
-   canonical checkpoint in the one-worker reference. A preparation stop
+   needed amount, and canonical boundary. Exercise each resource limit
+   independently so each route-local typed refusal is covered.
+6. Cancel at representative tile checkpoints during preparation, during
+   private bounded page work, and during ordered admission. A preparation stop
    discards staged edges and parent-local findings while preserving settled
    state findings and leaving the parent open. An admission stop retains
    exactly its admitted edge prefix and leaves the parent open. After global
    stop selection, already-started work may finish privately but publishes no
    later effects.
 
-Tag tests `#[trace("TC-1169", "FR-1070-AC-14")]`,
-`#[trace("TC-1169", "FR-1070-AC-15")]`, and
-`#[trace("TC-1169", "FSpec-FR-390-AC-11")]`.
+Tag tests `#[trace("TC-1169", "FR-1070-AC-14")]` and
+`#[trace("TC-1169", "FR-1070-AC-15")]`.
 
 ## Expected Results
 
 - Steps 1–3: fanout, empty-parent count, and physical completion order vary
   independently. Every resident owner stays within its configured bound; a
   sufficient-capacity run completes without candidate spill even when fanout
-  exceeds a tile and total staged output. Physical work is reported.
-- Step 4: bounded and one-worker runs preserve identical semantic charges,
-  stop and prefix observations, result/evidence bytes, replay output, and
-  certificate bytes. No event, finding, discovery, edge, or logical charge is
-  duplicated.
-- Step 5: the first required use determines the typed capacity stop. A fixed
-  preflight follows `NativeExecutionLimitsV1` field order, logical charge
-  denial wins over a value-dependent denial at its owner point, and
-  simultaneous staged-output slot/byte denial chooses the slot setting.
-  StopRecord members and the coordinator's full canonical boundary are read
-  separately.
-- Step 6: cancellation preserves the matching canonical prefix. Preparation
+  exceeds a tile and total staged output. Physical work is reported only
+  when explicitly requested.
+- Step 4: native results preserve the semantic outcomes and canonical order;
+  route-local execution counts and resource stop details are not compared.
+- Step 5: each first required use determines its native route's typed capacity
+  stop. StopRecord members and the coordinator's full canonical boundary are
+  read separately.
+- Step 6: cancellation preserves the native route's own committed prefix. Preparation
   and admission stops keep their distinct edge/findings behavior, and work
   after stop selection has no published effects.

@@ -861,26 +861,6 @@ mod tests {
             assert_eq!(result.location.as_ref(), Some(expected_location));
             assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
 
-            // A stop at the root's first dispatch is located at the root body,
-            // exactly as the cancellation observed there.
-            let first_bounds = bounds(&Cancel::new());
-            let mut first_ctx = route(&first_bounds).stopping_at(filament_eval::StopAtStep {
-                step: std::num::NonZeroU64::MIN,
-                cause: CancelCause::Deadline,
-            });
-            let result = handle
-                .registry()
-                .begin_call_default(callable, vec![int(3)], &environment, first_ctx.exec_mut())
-                .expect("begin root stop")
-                .run()
-                .expect("located root stop");
-            assert!(matches!(
-                result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Deadline
-                }))
-            ));
-            assert_eq!(result.location.as_ref(), Some(expected_location));
         }
 
         let baseline_bounds = bounds(&Cancel::new());

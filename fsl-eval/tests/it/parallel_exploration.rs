@@ -3,10 +3,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
-use std::num::NonZeroU64;
 
-use filament_eval::{FrameRecord, StopAtStep, StorageLimits};
-use filament_exact::{CancelCause, NodeKey, Stop, StorageLease, ValueType};
+use filament_eval::{FrameRecord, StorageLimits};
+use filament_exact::{NodeKey, Stop, StorageLease, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -624,39 +623,6 @@ fn poll_is_coordinator_only_and_preserves_the_original_cancellation_handle() {
     assert!(matches!(again.exploration.outcome, Outcome::Exhaustive(_)));
 }
 
-#[test]
-#[trace("TC-1417", "FR-101-AC-19")]
-fn named_dispatch_interrupts_the_canonical_head_before_its_resize() {
-    let data = stopped(ParallelStorage::Builder);
-    let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
-    let bounds = route::bounds();
-    let start = || {
-        route::root(&bounds).stopping_at(StopAtStep {
-            step: NonZeroU64::new(2).expect("positive dispatch"),
-            cause: CancelCause::Requested,
-        })
-    };
-    let limits = ExplorationLimits::default();
-    let (_, expected) = eager(&data, limits, || false, &mut start());
-    let mut buffer = vec![0; subject.workspace_bytes_per_slot() * 4];
-    let mut context = start();
-    let actual = parallel(&subject, limits, 4, &mut buffer, || false, &mut context)
-        .expect("canonical interruption is an outcome");
-    assert!(
-        matches!(&actual.exploration.outcome, Outcome::Cancelled { frontier, .. }
-        if frontier.as_slice() == ["1", "2", "3", "4"].map(key))
-    );
-    let stop = actual.stop.expect("canonical effect detail");
-    assert_eq!(stop.rule, Some(5));
-    assert_eq!(stop.effect, Some(3));
-    let record = stop.record.expect("dispatch stop record");
-    assert_eq!(Some(&record), expected.as_ref());
-    assert_eq!(record.steps, Some(2));
-    assert_eq!(record.call_stack.len(), 1);
-    assert_eq!(context.builder().live(), 0);
-    assert_eq!(context.frame_height(), 0);
-    assert_eq!(bounds.cancel().cause(), None);
-}
 
 #[test]
 #[trace("TC-1417", "FR-101-AC-24")]

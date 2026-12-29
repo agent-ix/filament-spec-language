@@ -22,7 +22,7 @@ fn population_preserves_complete_empty_sparse_and_partial_admission() {
         )?;
         let (observations, log) = attach_read_log(observations);
         let site = named_sum_site(assessment, &[0]);
-        let native = with_ctx(bounds, None, |ctx| {
+        let native = with_ctx(bounds, |ctx| {
             assessment
                 .package
                 .evaluate_clause(&clause, &observations, ctx)
@@ -30,7 +30,7 @@ fn population_preserves_complete_empty_sparse_and_partial_admission() {
         let native = capture_evidence(snapshot, &observations, &log, native);
         log.clear_for_test();
         let observer = FakeSumObserver::default();
-        let observed = with_ctx(bounds, None, |ctx| {
+        let observed = with_ctx(bounds, |ctx| {
             evaluate_clause_observing_named_sum(
                 &assessment.package,
                 &clause,

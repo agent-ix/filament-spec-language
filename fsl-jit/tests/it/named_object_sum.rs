@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use filament_eval::{CallFailure, FamilyOutcome, StopAtStep, StopRecord};
+use filament_eval::{CallFailure, FamilyOutcome, StopRecord};
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, LimitKind, Outcome, Refusal, SemanticStop, Stop,
     StorageBudget, StorageClass, ValueLimits, ValueType,
@@ -217,7 +217,7 @@ fn named_object_gpu_observes_only_the_bound_checked_occurrence() {
     let mut observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
     let bounds = crate::common::bounds(ROOMY);
     let baseline_log = reset_read_log(&mut observations);
-    let baseline = with_ctx(&bounds, None, |ctx| {
+    let baseline = with_ctx(&bounds, |ctx| {
         assessment
             .package
             .evaluate_clause(&clause, &observations, ctx)
@@ -228,7 +228,7 @@ fn named_object_gpu_observes_only_the_bound_checked_occurrence() {
     for (site, reached) in [(first, true), (second, false), (crossed, false)] {
         let log = reset_read_log(&mut observations);
         let fake = FakeSumObserver::default();
-        let actual = with_ctx(&bounds, None, |ctx| {
+        let actual = with_ctx(&bounds, |ctx| {
             evaluate_clause_observing_named_sum(
                 &assessment.package,
                 &clause,
@@ -246,64 +246,6 @@ fn named_object_gpu_observes_only_the_bound_checked_occurrence() {
         assert_eq!(ordered_reads(&actual), ordered_reads(&baseline));
         assert_eq!(log.reads(), baseline_log.reads());
     }
-}
-
-fn two_sums() -> Assessment {
-    Assessment::with_expression(
-        "sum<Total>(o in M::counters : o.v) = 4 and sum<Total>(o in M::counters : o.v) = 4",
-    )
-}
-
-fn later_stop_after_first_sum(
-    assessment: &Assessment,
-    observations: &mut AdmittedObservations,
-) -> (StopAtStep, ClauseEvaluation, ReadLog) {
-    let site = named_sum_site(assessment, &[0, 0]);
-    let clause = name(CLAUSE);
-    for step in 1..128 {
-        let at = StopAtStep {
-            step: std::num::NonZeroU64::new(step).unwrap(),
-            cause: CancelCause::Requested,
-        };
-        let fake = FakeSumObserver::default();
-        let log = reset_read_log(observations);
-        let actual = with_ctx(&crate::common::bounds(ROOMY), Some(at), |ctx| {
-            evaluate_clause_observing_named_sum(
-                &assessment.package,
-                &clause,
-                observations,
-                ctx,
-                site,
-                &fake,
-            )
-        })
-        .unwrap();
-        if !fake.matched.get() || actual.evaluation.stop.is_none() {
-            continue;
-        }
-        let baseline_log = reset_read_log(observations);
-        let baseline = with_ctx(&crate::common::bounds(ROOMY), Some(at), |ctx| {
-            assessment
-                .package
-                .evaluate_clause(&clause, observations, ctx)
-        })
-        .unwrap();
-        assert_eq!(actual.completed_boolean(), None);
-        assert_eq!(actual.evaluation.stop, baseline.evaluation.stop);
-        assert_eq!(actual.evaluation.location, baseline.evaluation.location);
-        assert_eq!(ordered_reads(&actual), ordered_reads(&baseline));
-        assert_eq!(log.reads(), baseline_log.reads());
-        return (at, baseline, baseline_log);
-    }
-    panic!("the fixture must expose a native stop after the observed sum");
-}
-
-#[trace("FR-1077-AC-2", "FR-1077-AC-3")]
-#[test]
-fn named_object_gpu_observer_preserves_a_native_stop_after_the_sum() {
-    let assessment = two_sums();
-    let mut observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
-    later_stop_after_first_sum(&assessment, &mut observations);
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
@@ -344,7 +286,7 @@ fn named_object_gpu_matches_native_on_cuda() {
     let mut observations = assessment.admit(CLAUSE, 4096, None, true).unwrap();
     let bounds = crate::common::bounds(ROOMY);
     let baseline_log = reset_read_log(&mut observations);
-    let baseline = with_ctx(&bounds, None, |ctx| {
+    let baseline = with_ctx(&bounds, |ctx| {
         assessment
             .package
             .evaluate_clause(&name, &observations, ctx)
@@ -361,7 +303,7 @@ fn named_object_gpu_matches_native_on_cuda() {
         assert_eq!(log.reads(), baseline_log.reads());
     };
     let log = reset_read_log(&mut observations);
-    let actual = with_ctx(&bounds, None, |ctx| {
+    let actual = with_ctx(&bounds, |ctx| {
         probe.observe(&assessment.package, &name, &observations, ctx)
     });
     assert!(
@@ -372,7 +314,7 @@ fn named_object_gpu_matches_native_on_cuda() {
     compare(actual.native.unwrap(), &log);
 
     let log = reset_read_log(&mut observations);
-    let failed = with_ctx(&bounds, None, |ctx| {
+    let failed = with_ctx(&bounds, |ctx| {
         tiny.observe(&assessment.package, &name, &observations, ctx)
     });
     assert!(matches!(
@@ -381,35 +323,9 @@ fn named_object_gpu_matches_native_on_cuda() {
     ));
     compare(failed.native.unwrap(), &log);
 
-    let at = Some(StopAtStep {
-        step: std::num::NonZeroU64::new(150).unwrap(),
-        cause: CancelCause::Requested,
-    });
-    let baseline_log = reset_read_log(&mut observations);
-    let baseline = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
-        assessment
-            .package
-            .evaluate_clause(&name, &observations, ctx)
-    })
-    .unwrap();
-    let log = reset_read_log(&mut observations);
-    let stopped = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
-        probe.observe(&assessment.package, &name, &observations, ctx)
-    });
-    assert!(matches!(
-        stopped.probe,
-        NamedSumStatus::ProjectedMatch(4096)
-    ));
-    let stopped = stopped.native.unwrap();
-    assert!(stopped.evaluation.stop.is_some());
-    assert_eq!(stopped.evaluation.stop, baseline.evaluation.stop);
-    assert_eq!(stopped.evaluation.location, baseline.evaluation.location);
-    assert_eq!(ordered_reads(&stopped), ordered_reads(&baseline));
-    assert_eq!(log.reads(), baseline_log.reads());
-
     cancel.cancel(CancelCause::Requested);
     let log = reset_read_log(&mut observations);
-    let cancelled = with_ctx(&bounds, None, |ctx| {
+    let cancelled = with_ctx(&bounds, |ctx| {
         probe.observe(&assessment.package, &name, &observations, ctx)
     });
     assert!(matches!(
@@ -418,41 +334,12 @@ fn named_object_gpu_matches_native_on_cuda() {
     ));
     compare(cancelled.native.unwrap(), &log);
     let log = reset_read_log(&mut observations);
-    let exhausted = with_ctx(&bounds, None, |ctx| {
+    let exhausted = with_ctx(&bounds, |ctx| {
         probe.observe(&assessment.package, &name, &observations, ctx)
     });
     assert!(matches!(exhausted.probe, NamedSumStatus::InvocationLimit));
     compare(exhausted.native.unwrap(), &log);
 
-    let assessment = two_sums();
-    let mut observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
-    let (at, baseline, baseline_log) = later_stop_after_first_sum(&assessment, &mut observations);
-    let independent = Cancel::new();
-    let mut later_probe = NamedSumKernel::lower(
-        assessment.package.checker_record(),
-        CLAUSE,
-        &[0, 0],
-        &mut PrepareSteps::new(&PrepareLimits::default(), &independent),
-    )
-    .unwrap()
-    .prepare(&device, limits, independent)
-    .unwrap();
-    let log = reset_read_log(&mut observations);
-    let report = with_ctx(&crate::common::bounds(ROOMY), Some(at), |ctx| {
-        later_probe.observe(&assessment.package, &name, &observations, ctx)
-    });
-    assert!(
-        matches!(report.probe, NamedSumStatus::ProjectedMatch(4)),
-        "{:?}",
-        report.probe
-    );
-    let native = report.native.unwrap();
-    assert_eq!(native.completed_boolean(), None);
-    assert!(native.evaluation.stop.is_some());
-    assert_eq!(native.evaluation.stop, baseline.evaluation.stop);
-    assert_eq!(native.evaluation.location, baseline.evaluation.location);
-    assert_eq!(ordered_reads(&native), ordered_reads(&baseline));
-    assert_eq!(log.reads(), baseline_log.reads());
 }
 
 impl Snapshot {
@@ -629,7 +516,7 @@ fn measure(
     let evaluation_start = Instant::now();
     let log = reset_read_log(observations);
     let bounds = crate::common::bounds(ROOMY);
-    let (evaluated, observer_verified, observer_projected) = with_ctx(&bounds, None, |ctx| {
+    let (evaluated, observer_verified, observer_projected) = with_ctx(&bounds, |ctx| {
         if let Some(site) = proof_site {
             let report = evaluate_clause_with_population_columns(
                 &assessment.package,
@@ -963,7 +850,7 @@ fn prepared_named_population_reproduces_unqualified_poll_schedule() {
             ),
         };
         let (result, polls) = with_native_deadline(ROOMY, at, |bounds| {
-            with_ctx(bounds, None, |ctx| match arm {
+            with_ctx(bounds, |ctx| match arm {
                 Arm::Prepared => {
                     evaluate_clause_with_prepared_named_population(
                         &assessment.package,
@@ -1065,7 +952,7 @@ fn prepared_named_population_reproduces_unqualified_poll_schedule() {
     )
     .unwrap();
     let separate_view = assessment.admit(CLAUSE, 16, None, true).unwrap();
-    let (actual, hits) = with_ctx(&crate::common::bounds(ROOMY), None, |ctx| {
+    let (actual, hits) = with_ctx(&crate::common::bounds(ROOMY), |ctx| {
         evaluate_clause_with_prepared_named_population(
             &assessment.package,
             &clause,
@@ -1089,14 +976,14 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     let observations = assessment.admit("TotalIs4096", 4096, None, true).unwrap();
     let (observations, reference_reads) = attach_read_log(observations);
     let bounds = crate::common::bounds(ROOMY);
-    let reference = with_ctx(&bounds, None, |ctx| {
+    let reference = with_ctx(&bounds, |ctx| {
         assessment
             .package
             .evaluate_clause(&clause, &observations, ctx)
     })
     .unwrap();
     let (observations, column_reads) = attach_read_log(observations);
-    let actual = with_ctx(&bounds, None, |ctx| {
+    let actual = with_ctx(&bounds, |ctx| {
         evaluate_clause_with_population_columns(
             &assessment.package,
             &clause,
@@ -1114,46 +1001,6 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     assert_eq!(column_reads.reads(), reference_reads.reads());
     assert_counter_field_reads(&column_reads, 4096);
 
-    let at = Some(StopAtStep {
-        step: std::num::NonZeroU64::new(150).unwrap(),
-        cause: CancelCause::Requested,
-    });
-    let (mut observations, reference_reads) = attach_read_log(observations);
-    let reference = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
-        assessment
-            .package
-            .evaluate_clause(&clause, &observations, ctx)
-    })
-    .unwrap();
-    let column_reads = reset_read_log(&mut observations);
-    let actual = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
-        let report = evaluate_clause_with_population_columns(
-            &assessment.package,
-            &clause,
-            &observations,
-            ctx,
-            named_sum_site(&assessment, &[0]),
-            &Cancel::new(),
-        );
-        assert_eq!(
-            report.verified, None,
-            "a stopped clause cannot verify the sum"
-        );
-        report.native
-    })
-    .unwrap();
-    assert!(reference.evaluation.stop.is_some());
-    assert_eq!(actual.evaluation.stop, reference.evaluation.stop);
-    assert_eq!(ordered_reads(&actual), ordered_reads(&reference));
-    assert_eq!(column_reads.reads(), reference_reads.reads());
-    let fields = column_reads
-        .reads()
-        .iter()
-        .filter(|read| matches!(read, ObservedRead::Field { .. }))
-        .count();
-    assert!((1..4096).contains(&fields));
-    assert_counter_field_reads(&column_reads, fields);
-
     #[derive(Clone, Copy)]
     enum Mode {
         Native,
@@ -1165,7 +1012,7 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     let mut run = |mode: Mode, deadline| {
         let log = reset_read_log(&mut observations);
         let (evaluated, polls) = with_native_deadline(ROOMY, deadline, |bounds| {
-            with_ctx(bounds, None, |ctx| match mode {
+            with_ctx(bounds, |ctx| match mode {
                 Mode::Native => assessment
                     .package
                     .evaluate_clause(&clause, &observations, ctx),
@@ -1248,7 +1095,7 @@ fn named_object_sum_withholds_cpu_verification_after_private_cancellation() {
     let site = named_sum_site(&assessment, &[0]);
     let mut observations = assessment.admit(CLAUSE, 4096, None, true).unwrap();
     let baseline_log = reset_read_log(&mut observations);
-    let baseline = with_ctx(&crate::common::bounds(ROOMY), None, |ctx| {
+    let baseline = with_ctx(&crate::common::bounds(ROOMY), |ctx| {
         assessment
             .package
             .evaluate_clause(&clause, &observations, ctx)
@@ -1273,7 +1120,7 @@ fn named_object_sum_withholds_cpu_verification_after_private_cancellation() {
         }
     });
     let bounds = Bounds::new(ROOMY, native);
-    let actual = with_ctx(&bounds, None, |ctx| {
+    let actual = with_ctx(&bounds, |ctx| {
         evaluate_clause_with_population_columns(
             &assessment.package,
             &clause,
@@ -1313,13 +1160,13 @@ fn named_object_sum_preserves_admission_and_row_bounds() {
     let bounds = crate::common::bounds(ROOMY);
     let observations = assessment.admit("TotalIs4096", 4097, None, true).unwrap();
     let clause = name("TotalIs4096");
-    let reference = with_ctx(&bounds, None, |ctx| {
+    let reference = with_ctx(&bounds, |ctx| {
         assessment
             .package
             .evaluate_clause(&clause, &observations, ctx)
     })
     .unwrap();
-    let actual = with_ctx(&bounds, None, |ctx| {
+    let actual = with_ctx(&bounds, |ctx| {
         evaluate_clause_with_population_columns(
             &assessment.package,
             &clause,
@@ -1354,7 +1201,7 @@ fn named_object_sum_observer_inherits_the_native_session_limit() {
     let site = named_sum_site(&assessment, &[0]);
     let observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
     let bounds = crate::common::bounds(ROOMY);
-    let expected = with_ctx(&bounds, None, |ctx| {
+    let expected = with_ctx(&bounds, |ctx| {
         ctx.under_live_occurrences(0, |ctx| {
             assessment
                 .package
@@ -1362,7 +1209,7 @@ fn named_object_sum_observer_inherits_the_native_session_limit() {
         })
     })
     .unwrap();
-    let actual = with_ctx(&bounds, None, |ctx| {
+    let actual = with_ctx(&bounds, |ctx| {
         ctx.under_live_occurrences(0, |ctx| {
             evaluate_clause_with_population_columns(
                 &assessment.package,

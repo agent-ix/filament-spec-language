@@ -40,7 +40,7 @@ mod backend_conformance {
             let environment = ObjectEnvironment::default();
             for borrowed in [true, false] {
                 let mut run = supplied_run(&bounds);
-                let result = with_ctx(&bounds, None, |ctx| {
+                let result = with_ctx(&bounds, |ctx| {
                     if borrowed {
                         entry.call(&[], &environment, &limits, ctx, &mut run)
                     } else {
@@ -102,7 +102,6 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
         &[int(1)],
         &bounds,
         filament_eval::SessionLimits::default(),
-        None,
     );
     assert!(matches!(
         result,

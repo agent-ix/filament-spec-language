@@ -2,7 +2,7 @@
 //! Fixtures shared by the `fsl-jit` tests.
 
 use filament_eval::{
-    CallFailure, Evaluation, FamilyOutcome, StopAtStep, StopRecord, StorageLimits,
+    CallFailure, Evaluation, FamilyOutcome, StopRecord, StorageLimits,
 };
 use filament_exact::{
     admit_text, form, planned_equality, Bounds, Cancel, CollectionType, Decimal, Integer,
@@ -154,11 +154,9 @@ const SETTINGS: StorageSettings = StorageSettings {
 /// The byte bound of each of the test route's storage owners.
 const STORAGE_BYTES: u64 = 1 << 31;
 
-/// Run `body` over a route-root context under `bounds`, stopping before
-/// dispatch `stop_at` when one is named.
+/// Run `body` over a route-root context under `bounds`.
 pub fn with_ctx<R>(
     bounds: &Bounds,
-    stop_at: Option<StopAtStep>,
     body: impl FnOnce(&mut EvalContext<'_>) -> R,
 ) -> R {
     let mut ctx = EvalContext::route_root(
@@ -169,9 +167,6 @@ pub fn with_ctx<R>(
         },
         SETTINGS,
     );
-    if let Some(stop_at) = stop_at {
-        ctx = ctx.stopping_at(stop_at);
-    }
     body(&mut ctx)
 }
 
@@ -328,23 +323,11 @@ pub fn interpreted(
     arguments: &[Value],
     limits: ValueLimits,
 ) -> Run {
-    interpreted_stopping(package, function, arguments, limits, None)
-}
-
-/// `interpreted` stopping before dispatch `stop_at`.
-pub fn interpreted_stopping(
-    package: &CheckedPackage,
-    function: &str,
-    arguments: &[Value],
-    limits: ValueLimits,
-    stop_at: Option<StopAtStep>,
-) -> Run {
     rendered(interpreted_over(
         package,
         function,
         arguments,
         &bounds(limits),
-        stop_at,
     ))
 }
 
@@ -354,10 +337,9 @@ pub fn interpreted_over(
     function: &str,
     arguments: &[Value],
     bounds: &Bounds,
-    stop_at: Option<StopAtStep>,
 ) -> Result<Evaluation, CallFailure> {
     let mut run = supplied_run(bounds);
-    with_ctx(bounds, stop_at, |ctx| {
+    with_ctx(bounds, |ctx| {
         package.call_supplied(
             &name(function),
             copied(arguments),
@@ -394,24 +376,9 @@ pub fn jitted_with_session(
     limits: ValueLimits,
     session: filament_eval::SessionLimits,
 ) -> Run {
-    jitted_stopping(
-        prepared, package, function, arguments, limits, session, None,
-    )
-}
-
-/// `jitted` stopping before dispatch `stop_at`.
-pub fn jitted_stopping(
-    prepared: &PreparedJit<'_>,
-    _package: &CheckedPackage,
-    function: &str,
-    arguments: &[Value],
-    limits: ValueLimits,
-    session: filament_eval::SessionLimits,
-    stop_at: Option<StopAtStep>,
-) -> Run {
     let bounds = bounds(limits);
     rendered(jitted_over(
-        prepared, function, arguments, &bounds, session, stop_at,
+        prepared, function, arguments, &bounds, session,
     ))
 }
 
@@ -422,11 +389,10 @@ pub fn jitted_over(
     arguments: &[Value],
     bounds: &Bounds,
     session: filament_eval::SessionLimits,
-    stop_at: Option<StopAtStep>,
 ) -> Result<Evaluation, CallFailure> {
     let mut run = supplied_run(bounds);
     let arguments = copied(arguments);
-    with_ctx(bounds, stop_at, |ctx| {
+    with_ctx(bounds, |ctx| {
         prepared.call(PreparedCall {
             entry: &name(function),
             arguments: &arguments,
@@ -466,7 +432,6 @@ pub fn jitted_call(
         arguments,
         &bounds(ROOMY),
         filament_eval::SessionLimits::default(),
-        None,
     )
 }
 

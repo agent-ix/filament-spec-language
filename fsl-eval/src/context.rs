@@ -259,19 +259,6 @@ impl<'b> EvalContext<'b> {
         self.stop_at_step
     }
 
-    /// The count of successful evaluator dispatches through this context.
-    pub(crate) const fn dispatch_count(&self) -> u64 {
-        self.dispatch_count
-    }
-
-    /// Replay route-owned evaluator charges from a retained expansion.
-    pub(crate) fn replay_dispatches(&mut self, count: u64) -> Result<(), Stop> {
-        for _ in 0..count {
-            self.begin_dispatch()?;
-        }
-        Ok(())
-    }
-
     /// The immutable value limits and cancellation handle.
     #[must_use]
     pub const fn bounds(&self) -> &'b Bounds {
@@ -432,7 +419,6 @@ fn call_stack(frames: &[FrameRecord], bounds: &Bounds, storage: &StorageBudget) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::num::NonZeroU64;
 
     use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
     use fsl_foundation::stop_record::StopCause;
@@ -466,28 +452,6 @@ mod tests {
         }
     }
 
-    /// Run `dispatches` dispatches under `frames` open frames and return the
-    /// portable record of the stop the last one reports.
-    fn stop_after(
-        ctx: &mut EvalContext<'_>,
-        frames: usize,
-        dispatches: u64,
-    ) -> Option<Box<StopRecord>> {
-        for _ in 0..frames {
-            ctx.push_frame(FrameRecord {
-                callee: None,
-                site: None,
-            });
-        }
-        for _ in 0..dispatches {
-            if let Err(stop) = ctx.begin_dispatch() {
-                let at = ctx.stop_record(None, None);
-                return Some(ctx.portable_stop(stop, Some(&at)).expect("a stop"));
-            }
-        }
-        None
-    }
-
     #[test]
     #[trace("FR-286-AC-5")]
     fn a_stop_under_a_tripped_handle_still_names_its_callees() {
@@ -507,32 +471,6 @@ mod tests {
         assert_eq!(record.call_stack.len(), 1);
         assert_ne!(record.call_stack[0].callee, UNRENDERED_FRAME);
         assert_ne!(record.call_stack[0].callee, EXPRESSION_FRAME);
-    }
-
-    #[test]
-    #[trace("FR-286-AC-5", "FR-620-AC-6")]
-    fn a_deadline_stop_reports_its_call_stack_and_steps_and_replays_at_its_step() {
-        let cancel = Cancel::new();
-        let bounds = bounds(cancel.clone());
-        let mut live = EvalContext::route_root(&bounds, limits(), SETTINGS);
-        assert!(stop_after(&mut live, 2, 4).is_none());
-        cancel.cancel(CancelCause::Deadline);
-        let recorded = stop_after(&mut live, 0, 1).expect("deadline stop");
-        assert_eq!(recorded.cause, StopCause::Deadline);
-        assert_eq!(recorded.call_stack.len(), 2);
-        assert_eq!(recorded.call_stack[0].callee, EXPRESSION_FRAME);
-        assert_eq!(recorded.steps, Some(5));
-
-        let fresh = Bounds::new(*bounds.limits(), Cancel::new());
-        let step = NonZeroU64::new(recorded.steps.expect("steps")).expect("numbered from 1");
-        let mut replay =
-            EvalContext::route_root(&fresh, limits(), SETTINGS).stopping_at(StopAtStep {
-                step,
-                cause: CancelCause::Deadline,
-            });
-        let reproduced = stop_after(&mut replay, 2, 5).expect("reproduced");
-        assert_eq!(reproduced, recorded);
-        assert_eq!(reproduced.steps, recorded.steps);
     }
 
     #[test]
@@ -576,41 +514,4 @@ mod tests {
         assert_eq!(storage.live(), 0);
     }
 
-    #[test]
-    #[trace("FR-286-AC-5")]
-    fn an_evaluation_that_stopped_converts_and_a_completed_one_does_not() {
-        let bounds = bounds(Cancel::new());
-        let mut ctx =
-            EvalContext::route_root(&bounds, limits(), SETTINGS).stopping_at(StopAtStep {
-                step: NonZeroU64::new(2).expect("nonzero"),
-                cause: CancelCause::Requested,
-            });
-        ctx.push_frame(FrameRecord {
-            callee: None,
-            site: None,
-        });
-        ctx.begin_dispatch().expect("first dispatch");
-        let stop = ctx
-            .begin_dispatch()
-            .expect_err("stop at the second dispatch");
-        let evaluation = |outcome| Evaluation {
-            outcome,
-            location: None,
-            losses: Vec::new(),
-            stop: None,
-            peak_live_occurrences: 0,
-        };
-        let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop)));
-        stopped.stop = Some(Box::new(ctx.stop_record(None, None)));
-        let record = ctx
-            .portable_stop_of(&stopped)
-            .expect("a stopped evaluation");
-        assert_eq!(record.cause, StopCause::Cancelled);
-        assert_eq!(record.steps, Some(2));
-        assert_eq!(record.call_stack.len(), 1);
-        let completed = evaluation(FamilyOutcome::Evaluated(Outcome::Completed(
-            filament_exact::Value::Boolean(true),
-        )));
-        assert!(ctx.portable_stop_of(&completed).is_none());
-    }
 }

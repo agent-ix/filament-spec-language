@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1056: recursive JIT calls use heap activations and preserve interpreter behavior.
 
-use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use filament_eval::{CallFailure, StopAtStep};
-use filament_exact::{Bounds, Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel};
 use fsl_eval::execution::PreparedEntries;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    int, interpreted, jitted, jitted_over, jitted_stopping, jitted_with_session, package_of,
+    int, interpreted, jitted, jitted_over, jitted_with_session, package_of,
     prepare, unsupported_names, ROOMY,
 };
 
@@ -434,79 +432,4 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
         .expect("the small-stack thread starts")
         .join()
         .expect("non-tail recursion completes on the limited native stack");
-}
-
-#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20", "FR-294-AC-9")]
-#[test]
-fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellation() {
-    let package = package_of(
-        "function recursive_total using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-         if n = 0 then 0 else recursive_total(n - 1) + n\
-         }",
-    );
-    let prepared = prepare(&package, &["recursive_total"]);
-    let arguments = [int(32)];
-
-    // A reached dispatch boundary retains the cause and open native frames.
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let at = Some(StopAtStep {
-            step: NonZeroU64::new(40).expect("a step"),
-            cause,
-        });
-        let stopped = jitted_stopping(
-            &prepared,
-            &package,
-            "recursive_total",
-            &arguments,
-            ROOMY,
-            filament_eval::SessionLimits::default(),
-            at,
-        );
-        assert!(stopped.cancelled, "{}", stopped.result);
-        let record = stopped.stop.expect("a stop carries its record");
-        assert_eq!(record.steps, 40);
-        assert!(
-            matches!(record.canonical.as_ref().map(|common| common.cause),
-            Some(found) if found == filament_exact::StopCause::from(cause))
-        );
-        assert!(
-            record.frames.len() > 1,
-            "a recursive stop retains its open frames: {record:?}"
-        );
-    }
-    let expected = interpreted(&package, "recursive_total", &arguments, ROOMY);
-    let again = jitted(&prepared, &package, "recursive_total", &arguments, ROOMY);
-    assert_eq!(again.result, expected.result);
-
-    // A handle tripped before the call stops it before any dispatch.
-    let pre_cancel = Cancel::new();
-    pre_cancel.cancel(CancelCause::Requested);
-    let stopped_before_growth = call_under(&prepared, &pre_cancel, 32);
-    assert!(matches!(
-        stopped_before_growth,
-        Err(CallFailure::Cancelled(CancelCause::Requested))
-    ));
-
-    assert!(
-        jitted(&prepared, &package, "recursive_total", &[int(4)], ROOMY)
-            .result
-            .contains("Completed")
-    );
-}
-
-/// One `recursive_total(n)` call whose bounds carry `cancel`, under a session
-/// roomy enough that only the cancellation can stop it.
-fn call_under(
-    prepared: &fsl_jit::PreparedJit<'_>,
-    cancel: &Cancel,
-    n: i64,
-) -> Result<filament_eval::Evaluation, CallFailure> {
-    jitted_over(
-        prepared,
-        "recursive_total",
-        &[int(n)],
-        &Bounds::new(ROOMY, cancel.clone()),
-        session_for_depth(1_000_000),
-        None,
-    )
 }

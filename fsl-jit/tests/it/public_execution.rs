@@ -78,14 +78,13 @@ fn compare(
     limits: ValueLimits,
 ) -> Evaluation {
     let bounds = bounds(limits);
-    let expected = interpreted_over(package, function, arguments, &bounds, None).unwrap();
+    let expected = interpreted_over(package, function, arguments, &bounds).unwrap();
     let got = jitted_over(
         prepared,
         function,
         arguments,
         &bounds,
         filament_eval::SessionLimits::default(),
-        None,
     )
     .unwrap();
     let label = format!("{function} integer_bits {}", limits.integer_bits);

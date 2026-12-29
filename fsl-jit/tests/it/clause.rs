@@ -334,7 +334,7 @@ fn navigation_observations_with_levels_and_parent(
     };
     let pump_type = object_type("Pump").clone();
     let tank_type = object_type("Tank").clone();
-    let (pump, tank, parent, levels, pump_levels) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (pump, tank, parent, levels, pump_levels) = crate::common::with_ctx(&bounds, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("navigation".to_owned())],
@@ -653,7 +653,7 @@ fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservat
         .context()
         .checked_copy(&bounds, crate::common::fixture_storage())
         .expect("the node type is admitted");
-    let (first, second) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (first, second) = crate::common::with_ctx(&bounds, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("reach".to_owned())],
@@ -760,7 +760,7 @@ fn jit_returns_a_clause_report_from_its_single_execution() {
     assert!(prepared.unsupported().is_empty());
 
     let prepared: &dyn PreparedEntries = &prepared;
-    crate::common::with_ctx(&bounds, None, |ctx| {
+    crate::common::with_ctx(&bounds, |ctx| {
         let actual = prepared
             .evaluate_clause(
                 &name,
@@ -808,7 +808,7 @@ fn four_workers_share_one_prepared_jit_with_independent_bindings_and_dispatches(
     let inputs = [false, true].map(|cycle| reach_observations(&package, cycle));
     let evaluate = |backend: &dyn PreparedEntries, input: &AdmittedObservations| {
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        crate::common::with_ctx(&bounds, None, |ctx| {
+        crate::common::with_ctx(&bounds, |ctx| {
             let evaluation = backend
                 .evaluate(
                     &clause,
@@ -868,7 +868,7 @@ fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
     for (id, expected) in cases {
         let input = reach_observations(&package, expected);
         let evaluation =
-            crate::common::with_ctx(&crate::common::bounds(crate::common::ROOMY), None, |ctx| {
+            crate::common::with_ctx(&crate::common::bounds(crate::common::ROOMY), |ctx| {
                 package.evaluate_clause(&crate::common::name("Reach"), &input, ctx)
             })
             .expect("the interpreter evaluates the reaches clause");
@@ -995,11 +995,11 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
             "low" => low_location.clone(),
             _ => high_location.clone(),
         };
-        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let expected = crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&crate::common::name(clause_name), &input, ctx)
         })
         .expect("the interpreter returns the bounded sequence stop");
-        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let actual = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate(
                 &crate::common::name(clause_name),
                 &input,
@@ -1073,7 +1073,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             .take()
             .expect("the fixture has its pre snapshot");
         input.pre = Some(pre);
-        input.clause = crate::common::with_ctx(&bounds, None, |ctx| {
+        input.clause = crate::common::with_ctx(&bounds, |ctx| {
             let clause = package
                 .checker_record()
                 .checked()
@@ -1091,7 +1091,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             Value::Reference(input.self_object.clone()),
         )];
 
-        let expected_evaluation = crate::common::with_ctx(&bounds, None, |ctx| {
+        let expected_evaluation = crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&crate::common::name("PreReach"), &input, ctx)
         })
         .expect("the interpreter evaluates the precondition");
@@ -1099,7 +1099,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             expected_evaluation.evaluation.outcome,
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) if value == expected
         ));
-        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let actual = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate(
                 &crate::common::name("PreReach"),
                 &input,
@@ -1129,7 +1129,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             .with_population_sizes([(population, 3)].into()),
         ..pre
     });
-    over_bound.clause = crate::common::with_ctx(&bounds, None, |ctx| {
+    over_bound.clause = crate::common::with_ctx(&bounds, |ctx| {
         let clause = package
             .checker_record()
             .checked()
@@ -1146,11 +1146,11 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         "target".to_owned(),
         Value::Reference(over_bound.self_object.clone()),
     )];
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&crate::common::name("PreReach"), &over_bound, ctx)
     })
     .expect("the interpreter returns the authored bound refusal");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate(
             &crate::common::name("PreReach"),
             &over_bound,
@@ -1184,7 +1184,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         live_occurrences: 0,
         ..filament_eval::SessionLimits::default()
     };
-    let expected_zero_live = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected_zero_live = crate::common::with_ctx(&bounds, |ctx| {
         evaluate_clause_with_session_limits(
             &package,
             &crate::common::name("PreReach"),
@@ -1194,7 +1194,7 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         )
     })
     .expect("the interpreter reports the population refusal before root admission");
-    let actual_zero_live = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual_zero_live = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate(
             &crate::common::name("PreReach"),
             &over_bound,
@@ -1237,14 +1237,14 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         ..crate::common::ROOMY
     };
     let binding_bounds = crate::common::bounds(zero_value_occurrences);
-    let expected = crate::common::with_ctx(&binding_bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&binding_bounds, |ctx| {
         package.evaluate_clause(&crate::common::name("PreReach"), &over_bound, ctx)
     });
     assert!(matches!(
         expected,
         Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
     ));
-    let actual = crate::common::with_ctx(&binding_bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&binding_bounds, |ctx| {
         prepared.evaluate(
             &crate::common::name("PreReach"),
             &over_bound,
@@ -1286,7 +1286,7 @@ fn relationship_end_reaches_is_reported_as_an_unlisted_operation() {
     assert!(matches!(construct, UntranslatableConstruct::Operation(_)));
     let observations = reach_observations(&package, true);
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &crate::common::name("ReachEnd"),
             &observations,
@@ -1498,11 +1498,11 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
             let observations =
                 navigation_observations_with_levels(&package, &[0, 1], 0, home_level, true);
             let bounds = crate::common::bounds(crate::common::ROOMY);
-            let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            let mut expected = crate::common::with_ctx(&bounds, |ctx| {
                 package.evaluate_clause(&clause, &observations, ctx)
             })
             .expect("the interpreter returns the complete clause report");
-            let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            let mut actual = crate::common::with_ctx(&bounds, |ctx| {
                 prepared.evaluate_clause(
                     &clause,
                     &observations,
@@ -1550,11 +1550,11 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         .expect("the comparison fixture prepares");
     let observations = navigation_observations_with_levels(&comparison, &[0, 600], 0, 600, true);
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut expected = crate::common::with_ctx(&bounds, |ctx| {
         comparison.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the interpreter returns the comparison report");
-    let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
@@ -1618,7 +1618,7 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
     );
 
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let (mut observations, members) = crate::common::with_ctx(&bounds, None, |ctx| {
+    let (mut observations, members) = crate::common::with_ctx(&bounds, |ctx| {
         let root = NodeKey::construct(
             "test".to_owned(),
             vec![PathSegment::Text("root".to_owned())],
@@ -1686,11 +1686,11 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
         .with_population_sizes([(population.clone(), u64::try_from(rows).unwrap())].into())
         .with_population_completeness(current.populations.clone())
         .with_population_members([(population, members)].into());
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
     })
     .expect("the interpreter evaluates the clause");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &crate::common::name("TankLevel"),
             &observations,
@@ -1846,11 +1846,11 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
         prepared.unsupported()
     );
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
     })
     .expect("the interpreter evaluates the navigation clause");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &crate::common::name("TankLevel"),
             &observations,
@@ -1958,11 +1958,11 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
         prepared.unsupported()
     );
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&clause_name, &observations, ctx)
     })
     .expect("the interpreter evaluates the quantifier");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &clause_name,
             &observations,
@@ -2099,11 +2099,11 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             prepared.unsupported()
         );
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut expected = crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&clause_name, &observations, ctx)
         })
         .expect("the interpreter evaluates the witness clause");
-        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut actual = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate_clause(
                 &clause_name,
                 &observations,
@@ -2115,7 +2115,7 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             )
         })
         .expect("the JIT returns the witness report");
-        let scalar = crate::common::with_ctx(&bounds, None, |ctx| {
+        let scalar = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate(
                 &clause_name,
                 &observations,
@@ -2187,7 +2187,7 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             stop_matches(actual_stop, expected_stop),
             "{name} complete stop detail matches the interpreter"
         );
-        let mut mutated = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut mutated = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate_clause(
                 &clause_name,
                 &observations,
@@ -2256,11 +2256,11 @@ fn jit_reference_binder_paths_match_the_interpreter() {
         )
         .expect("the report clause prepares");
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the interpreter returns its clause report");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
@@ -2316,11 +2316,11 @@ fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
         )
         .expect("the report clause prepares");
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut expected = crate::common::with_ctx(&bounds, |ctx| {
         package.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the interpreter returns its clause report");
-    let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
@@ -2408,11 +2408,11 @@ fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
             with_parent,
         );
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut expected = crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&clause, &observations, ctx)
         })
         .expect("the interpreter returns its complete report");
-        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut actual = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate_clause(&clause, &observations, &limits, ctx, bounds.cancel())
         })
         .expect("the JIT returns its complete report");
@@ -2506,11 +2506,11 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
             session: filament_eval::SessionLimits::default(),
         };
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut expected = crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&clause_name, &observations, ctx)
         })
         .expect("the interpreter returns the complete report");
-        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut actual = crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate_clause(&clause_name, &observations, &limits, ctx, bounds.cancel())
         })
         .expect("the JIT returns the complete report");
@@ -2683,11 +2683,11 @@ fn jit_clause_stop_inside_called_function_preserves_call_site() {
         ..filament_eval::SessionLimits::default()
     };
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let expected = crate::common::with_ctx(&bounds, |ctx| {
         evaluate_clause_with_session_limits(&package, &clause, &observations, session, ctx)
     })
     .expect("the interpreter returns the stopped clause evaluation");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let actual = crate::common::with_ctx(&bounds, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
@@ -2757,14 +2757,14 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
 
     let interpret = || {
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        crate::common::with_ctx(&bounds, None, |ctx| {
+        crate::common::with_ctx(&bounds, |ctx| {
             package.evaluate_clause(&clause, &observations, ctx)
         })
         .expect("interpreter clause call succeeds")
     };
     let jit = || {
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        crate::common::with_ctx(&bounds, None, |ctx| {
+        crate::common::with_ctx(&bounds, |ctx| {
             prepared.evaluate_clause(
                 &clause,
                 &observations,
@@ -2779,7 +2779,7 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let jit_with_storage = || {
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        crate::common::with_ctx(&bounds, None, |ctx| {
+        crate::common::with_ctx(&bounds, |ctx| {
             let before = ctx.builder().live();
             let report = prepared.evaluate_clause(
                 &clause,

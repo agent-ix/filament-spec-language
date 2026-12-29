@@ -17,8 +17,8 @@ relationships:
 ## Description
 
 Verify that opt-in exploration, model checking and statistical sampling
-return the same result for every admitted worker count, that budgets stop a run at the same
-state whatever the count, that a hash-indexed seen set never coalesces two
+preserve semantic results for every admitted worker count, that search bounds
+stop at the same logical boundary whatever the count, that a hash-indexed seen set never coalesces two
 states with different key bytes, and that a packed state layout is a
 bijection with the canonical key bytes, which stay every output's identity.
 Scope includes FR-101-AC-16 to FR-101-AC-22, FR-101-AC-24,
@@ -39,31 +39,19 @@ results, except where it says otherwise.
    guarded rules produce findings and a branching frontier. Run the
    subject through the eager serial interpreter and the parallel entry.
    Use scheduler instrumentation to make a higher canonical position
-   complete first, outside the checked operations.
+   complete first.
 2. Request `workers` 0. Use the same entry with `workers` 4 and
-   `max_states` 5 on a wide subject. Record starts, merges, discards
-   and the canonical key of the refused successor.
-3. Run a wide subject with `max_states` and `max_transitions` stops,
-   and a subject with two distinct declared stops whose later slot
-   finishes first. Use a first stopping head whose rule enters a frame,
-   dispatches, acquires four builder bytes, dispatches again, resizes
-   the builder slot to seven bytes, releases it, then leaves the frame.
-   Let `L` be caller builder storage already held at the start of the
-   rule. Set the bound to `L + 6`. Use the eager interpreter that
-   executes and checks each effect directly without staging or replay.
-   Compare the public parallel stop detail to that result and to the
-   hand-derived denial at zero-based effect 4, dispatch 2 in an
-   otherwise fresh execution, one local frame and needed `L + 7`.
-   Give a later slot a distinct charge and finding and force its
-   provisional completion first. Repeat the lease check using the
-   pending owner and verify that it reports the pending setting.
-4. With four workers, cancel via the caller's poll at a known merge
-   boundary with later slots outstanding. Compare the serial run at the
-   same boundary. Exercise another evaluation using the original caller
-   context after the poll-only cancellation. Separately run step 3 with
-   an injected `StopAtStep` on the second dispatch. Compare that
-   returned interruption detail with the eager serial run and verify
-   the later resize is not reached.
+   `max_states` 5 on a wide subject. Check the typed search-bound result and
+   canonical refused successor without comparing internal dispatch counts.
+3. Run a wide subject with `max_states` and `max_transitions` stops, and a
+   subject with two distinct declared stops whose later slot finishes first.
+   Check each route's own stop detail, lease release and canonical search
+   boundary. Do not compare route-local capacity causes, needed values,
+   dispatches, poll positions or stop points.
+4. With four workers, cancel through the caller's cancellation handle while
+   later slots are outstanding. Verify no effects publish after the local
+   stop, all staging is reclaimed, and a subsequent operation succeeds using
+   the original caller context.
 5. Through the probe, on each explorer (`explore_request`, `explore_request_parallel` with a closed scalar subject, and the FR-126 and FR-142 product explorers): a constant hash, over 100 distinct states and over two initial states with equal hashes and different keys; then two other hash functions.
 6. Pack and unpack every reachable state of a finite system and compare every pair
    of 200 states, including `float64` zero and negative zero and each end of
@@ -83,12 +71,10 @@ results, except where it says otherwise.
    holds no additional strong references. Check provenance, origin
    indices, origin writes and key memo at restoration, and include a
    downstream evaluation that uses the original provenance.
-   - In each product run a violating case with a witness, and a holding
-     case with a certificate. Compare the witnesses and certificates
-     byte for byte across the producer modes. Cross-replay the canonical
-     trace or counterexample from each producer through the ordinary
-     replay path with the other mode's model inputs. Check both
-     producers' holding certificates with the ordinary checker.
+   - Independent checking and evidence writing are disabled by default.
+     For subcases that explicitly enable them, run a violating case with a
+     witness and a holding case with a certificate. Check the semantic
+     witness/certificate results and cross-replay only when requested.
    - Repeat Auto with the setting absent, with an explicit zero, with
      and a positive capacity one byte below a required backing
      reservation. Under sufficient capacity, inject a conversion refusal
@@ -101,15 +87,13 @@ results, except where it says otherwise.
      state use the same capacity and observe typed retention and
      restore for that state. Exercise an out-of-layout state and a
      mixed product branch with no admitted restoration.
-   - Independently set an ordinary caller budget to the first denied
-     operation in a fixture with admitted packing. Use a builder or
-     pending denial after a restore and a deterministic retained-byte
-     denial where the route charges it. Capture the ordered caller
-     charges through the first refusal in both modes.
-   - Trigger cancellation at the same named ordinary evaluation
-     boundary in paired Auto and Off runs. Use an eligible state that
-     Auto converts or restores before the boundary. Record the caller
-     poll and observer sequences, stop record and ordered prefix.
+   - Independently set ordinary caller limits in each route. Use a builder
+     or pending denial after a restore and a retained-byte denial where the
+     route requires it. Check each route's own typed refusal without comparing
+     charge sequences or stop positions.
+   - Trigger cancellation in Auto and Off runs without requiring the same
+     poll position. Use an eligible state that Auto converts or restores
+     before the cancellation is observed.
    - Run the opaque serial and closed scalar parallel subjects in both
      modes and observe their retained representation.
 8. `check_model` over the `Counter` subject with a violated claim, a holding
@@ -131,11 +115,11 @@ results, except where it says otherwise.
     envelope and again with one byte less. Include a later head whose
     staging demand reaches the envelope, and verify the same
     reusable slot covers it. Observe peak reserved staging, including
-    job descriptors, and exact caller charges. With several backed slots,
-    observe the active runtime worker count separately. Decline the first
-    optional launch and compare the result and caller charges with the
-    serial reference. Under the smaller buffer also check an empty
-    frontier and a no-expand horizon, which take no slot.
+    job descriptors. With several backed slots, observe the active runtime
+    worker count separately. Decline the first optional launch and check the
+    route's own result without comparing caller charges with the serial
+    reference. Under the smaller buffer also check an empty frontier and a
+    no-expand horizon, which take no slot.
 
 Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
 
@@ -149,18 +133,14 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
   the interrupted parent. At most four expansions are unsettled,
   none rerun, and at most three start beyond the interrupted parent's
   canonical position.
-- Step 3: the same limit and value, stopped state, cause and frontier
-  for every count. The returned denial detail matches the serial
-  reference and the hand-derived charge and dispatch sequence. The
-  successful temporary lease and frame are gone after the stop. The
-  later slot contributes no charge, refusal, successor or finding.
-- Step 4: `Cancelled` with the stats, findings and frontier of the
-  serial run cancelled after `n` merges. Only the caller invoked
-  the poll, no skipped-slot effect reached the caller, staging is
+- Step 3: each route-local capacity refusal has the correct typed
+  classification and catalog fields. Successful temporary leases and
+  frames are released after a stop. Do not compare charge sequences,
+  dispatch positions or stop positions with the serial route.
+- Step 4: caller cancellation eventually returns `Cancelled`, staging is
   reclaimed and the follow-up evaluation succeeds under the original
-  handle with unchanged cause and tripped fields. The named dispatch
-  interruption exposes effect 3 and dispatch 2 in the head's rule,
-  with the local frame and no resize denial. No later slot commits.
+  handle. Do not require the parallel and serial routes to observe or
+  report cancellation at the same merge, poll or observer position.
 - Step 5: `Stats.states` 100 and results equal to the default hash's;
   both initial states admitted.
 - Step 6: `unpack(pack(s))` equals `s`, with equal canonical key bytes;
@@ -178,27 +158,38 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
   states and the mixed branch retain the native state without an
   additional stop. A later state reuses the capacity released by the
   failed conversion. Peak backing stays within the resolved capacity.
-  The tight-limit runs agree on the ordered charges, first refusal,
-  diagnostic and preceding ordered result. The paired cancellation runs
-  give the same caller poll and observer sequences, stop and ordered
-  prefix. The packing field, value and metadata stay out of stop records,
+  Tight-limit runs preserve their own typed refusal and diagnostics. The
+  cancellation run returns `Cancelled` and preserves its own canonical
+  committed prefix. Independent checking and evidence writing are
+  explicitly enabled only by the caller and are off by default. The
+  packing field, value and metadata stay out of stop records,
   evidence and wire results. The opaque and scalar controls retain the
   ordinary representation in both modes.
-- Step 8: equal verdict, counterexample, certificate bytes and stop for
-  every count; the same `MaxCandidates` stop at the seventh state; `Stopped{Cancelled, None}`
-  with counts and frontier of a one-worker prefix for the delayed cancel; the `workers` 0 refusal.
-- Step 9: the Okamoto run is a preflight stop with required N 9,210,341 and zero samples/draws; byte-equal SPRT results and provenance; the `max_samples` 100 run counts no sample beyond trace index 99; the cancelled run equals the one-worker result at its trace index; the refusal.
+- Step 8: equal verdict, counterexample and certificate bytes for every
+  count, with canonical ordered results; route-local capacity details may
+  differ. Search-bound stops remain at their specified search boundary.
+  Caller cancellation eventually returns `Stopped{Cancelled, None}`;
+  it need not match the one-worker prefix or poll position. The `workers`
+  0 refusal remains.
+- Step 9: the Okamoto run is a preflight stop with required N 9,210,341
+  and zero samples/draws; SPRT results and provenance are byte-equal; the
+  `max_samples` 100 run counts no sample beyond trace index 99; caller
+  cancellation eventually returns its typed cancellation result; the
+  refusal. Independent checking and evidence writing are opt-in and
+  default off.
 - Step 10: invalid data produces the expected typed subject refusals,
   indexed to the offending input as applicable. Each compile failure
   identifies the parallel subject or closed input type, and the positive
   control compiles. The serial system still reads its original budget.
-- Step 11: the one-slot run has the serial result and logical charges.
+- Step 11: the one-slot run preserves the semantic result and canonical
+  result order. Independent checking and evidence writing are opt-in and
+  default off.
   Its live reservations never exceed the workspace, including the
   later head and each job descriptor. Runtime workers remain within the
   active optional width. An optional launch refusal reduces that width
-  without changing the result or caller charges. At one byte short,
+  without changing the semantic result. At one byte short,
   `NotSimulated::ParallelWorkspace`
   reports `available = needed - 1` and the full envelope as `needed`
-  with the expected catalog fields and code. No expansion starts or
-  charges a caller budget. Empty and horizon results take precedence
+  with the expected catalog fields and code. No expansion starts.
+  Empty and horizon results take precedence
   over the staging refusal.

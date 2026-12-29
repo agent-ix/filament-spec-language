@@ -46,7 +46,9 @@ relationships:
 
 ## Description
 
-EN-5 SHALL emit every proof with a `ProbabilityCertificate` (ADR-028 CE-1).
+When an EN-5 request explicitly selects probability evidence, EN-5 SHALL emit
+the requested `ProbabilityCertificate` (ADR-028 CE-1). Ordinary exact-route
+requests do not write evidence or invoke this independent checker.
 FSpec FR-412 defines the certificate contract and the exact conditions its
 checker verifies. The layer-6 facade entry
 `fsl_replay::check_probability_certificate` SHALL apply that contract using
@@ -54,6 +56,17 @@ FSL's recompile, product enumeration and graph code, without an engine
 present. It solves no equation and runs no iteration. The checker is part of
 the qualified core (ADR-028 CE-7): an EN-5 `proved` SHALL count only after
 this checker accepts its certificate.
+
+EN-5 consumes FSpec FR-412's exact-probability request options. An omitted
+`options.exact_probability_route` selects `product/v1`; the accepted values
+are `product/v1` and `stationary-survival/v1`. An omitted
+`options.exact_probability_evidence` requests no certificate writing and no
+independent checking. The accepted explicit values are `expanded` and
+`stationary-survival/v1`; either requests evidence writing and independent
+checking. `expanded` is compatible with either route. The compact
+`stationary-survival/v1` evidence is compatible only with the
+`stationary-survival/v1` route. Unknown or non-string option values follow
+FR-741's item-option type/value refusal behavior.
 
 ## Use case
 
@@ -137,23 +150,26 @@ Other profiles SHALL retain their own policy coverage and presence rules.
 
 ### Emission
 
-- EN-5 SHALL build a certificate for every `proved` outcome, check it with
-  this checker before emitting it, and on rejection raise precision or move
-  to its exact method; it SHALL emit no proof without an accepted
-  certificate.
-- From an exact value it SHALL emit an `Exact` certificate; from a dyadic
-  interval a `Lower` and an `Upper` certificate; from a long-run result a
+- When `options.exact_probability_evidence` explicitly opts in, EN-5 SHALL
+  build the requested certificate for a `proved` outcome, check it with this
+  checker before writing it, and on rejection raise precision or move to its
+  exact method. With the option omitted, EN-5 writes no certificate and does
+  not invoke this independent checker.
+- For an opted-in evidence request, an exact value yields an `Exact`
+  certificate; a dyadic interval yields a `Lower` and an `Upper` certificate;
+  a long-run result yields a
   `LongRun` certificate with the gain–bias pairs of FR-199; for a conditioned
   reading other than a quantile over every scheduler, a `Conditional`
   certificate (see "Conditional certificates").
-- EN-5 SHALL emit an accepted certificate for every exact proof of every
+- For an opted-in evidence request, EN-5 SHALL emit an accepted certificate
+  for every exact proof of every
   class FSpec FR-641 requires: finite-horizon forms, unbounded reachability,
   until and always, expected rewards and long-run fractions, each under a
   workload and under every scheduler with or without a fairness set, and the
   timed forms through digital clocks (FR-204). A class with a closed document
   profile below is written in that profile; every other class is written in
   the general `ProbabilityCertificate` form above and checked by the general
-  conditions below. No class settles `proved` labelled `uncertified`.
+  conditions below. Ordinary proofs do not require independent checking.
   Further closed profiles certify an unbounded eventual claim under a
   fairness set ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)),
   a `ValueBounds` proof by a `lower` and an `upper` document
@@ -163,7 +179,8 @@ Other profiles SHALL retain their own policy coverage and presence rules.
   undefined evaluation refutes with FR-202's `Undefined` evidence, which its
   checked-subject undefined entry replays.
 - The independent checker binary `fsl-probability-check` SHALL accept, in a
-  process that links no `fsl-analyze` code, every certificate EN-5 emits,
+  process that links no `fsl-analyze` code, every certificate EN-5 emits
+  when evidence is explicitly requested,
   of each of the kinds `Exact`, `Lower`, `Upper`, `LongRun` and
   `Conditional`, from the
   certificate bytes, the byte provision and the subject binding.
@@ -691,8 +708,9 @@ AST or additional body field is added.
   `ranking`. Identity conflict SHALL refuse before enumeration, and a
   changed event, targets, optimization, fairness or profile SHALL refuse
   objective mismatch. Source spelling is not an identity field.
-- Emission. EN-5 SHALL certify every `proved` claim in these admitted
-  shapes with the profile's exact document, converting its own solution to
+- Emission. When `options.exact_probability_evidence` explicitly opts in,
+  EN-5 SHALL certify each `proved` claim in these admitted shapes with the
+  profile's exact document, converting its own solution to
   the violated quantity (for example, one minus the claim value under
   `>= θ`). It SHALL NOT settle such a claim `unsupported` because of the
   cycle. A `Bounds` result for these forms SHALL NOT be serialized as an
@@ -1848,7 +1866,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-1 | §15.4 at threshold 0.95: the `Exact` certificate with values `24/25`, `4/5`, 1 at delivered states and 0 at the two-loss state is accepted with side `AtLeast`. The same certificate with `4/5` replaced by `9/10` is rejected, naming the first state in canonical order where the minimum over actions differs from the certified value; the item settles `inconclusive`, `CertificateRejected`. | Test (TC-636) |
 | FR-201-AC-2 | §15.3's `LongRun` certificate (component value `1800/1801`, reward `[up] − 1800/1801`, gain 0, bias 0 at `up` and `−2000/1801` at `down`) is accepted; with the bias at `down` changed to `−2001/1801` it is rejected. §15.1's dyadic `Lower` certificate at 64 bits, ranked by remaining horizon, is accepted with side `AtLeast`. | Test (TC-636) |
 | FR-201-AC-3 | A `Lower` certificate for §15.4 with its ranking omitted is rejected; one whose identity names a different claim is refused before any re-enumeration; §15.6's `FairTerminates` `Exact` certificate is accepted only after the checker recomputes that no fair end component exists, and the same certificate with its fairness set removed is rejected. With no authored fairness, FR-196's geometric timed policy is checked for derived TS-5 progress and its exact values5/4/3; rank3/2/1 has a positive-probability goal edge to rank0. Missing observation progress, an Observe-as-Delay policy, a finite maximum3 or a fabricated infinite-wait infinity witness is rejected. | Test (TC-636) |
-| FR-201-AC-4 | A proof whose certificate the checker accepts settles `proved`; with a checker `max_states` of 2 the check stops and the item settles `Incomplete(LimitReached{…})` naming `max_states`. The same applies while rederiving R/waiting components or checking randomized observation evidence, with the actual consumed value/setting retained. | Test (TC-636) |
+| FR-201-AC-4 | When independent evidence checking is explicitly requested, a proof whose certificate the checker accepts settles `proved`; with a checker `max_states` of 2 the check stops and the item settles `Incomplete(LimitReached{…})` naming `max_states`. The same applies while rederiving R/waiting components or checking randomized observation evidence, with the actual consumed value/setting retained. | Test (TC-636) |
 | FR-201-AC-5 | An `Opt` model whose initial state has the actions `go`, which activates and then sets `M` to 1 with probability `1/4` and to 3 with `3/4`, and `skip`, which never activates. For `quantile 0.5 of (M) >= 3` (`M` is a placeholder for the claim's parenthesised measure) over every scheduler, the `Upper` certificate with `y = 0` at the initial state and `−1/4` after `go` is accepted with side `AtLeast`: only `skip` is tight, and no activated state is reachable through it. The same claim over a variant whose `go` sets `M` to 1 and 3 with `1/2` each, with `y = 0` at both states, is rejected, naming the activated state after `go`, since `go` is tight. | Test (TC-636) |
 | FR-201-AC-7 | Given a `ReplayRequestWire` whose measured encoded size is `B`, when the checker receives caller-configured `ReplayLimits` with `input_bytes = B - 1`, it returns `ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(BoundExceeded { bound: B - 1, actual: B }))` before byte-provision lookup or recompile. | Test |
 | FR-201-AC-6 | Rejection rules and loci: AC-1's certificate with `4/5` replaced by `9/10` is rejected `InequalityFails` at the `ProbabilisticProductState` of that first state; AC-2's `LongRun` certificate with the changed bias, `InequalityFails` at the `down` state; AC-3's probability-profile `Lower` certificate with its ranking omitted, `Malformed` at `CertificateMember("ranking")` before any re-enumeration; expected-reward `Lower` certificates omit ranking and reject a supplied ranking as `Malformed` at that member; AC-2's `Lower` certificate with one named non-target state's rank removed, `RankMissing` at it, and with that rank raised to the rank of its only positive successor, `RankBroken` at it; AC-1's accepted certificate offered for a `>=` threshold above its initial state's value, `ThresholdMissed` at the initial state; AC-5's rejected variant, `InequalityFails` at the activated state after `go`. Each rejection is written with FSpec FR-331's rule spelling at its `{product_key}` or `{member}` form. | Test (TC-1197) |
@@ -1906,7 +1924,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-59 | Workload chain: `s` satisfies A and not B and moves to `b` with `1/4`, to `n` with `1/4` and to `c` with `1/2`; `b` satisfies B and not A and `n` satisfies neither, and each returns to `s`; `c` and `d` satisfy A and not B and alternate deterministically. `holds(A) until holds(B)` has value `1/4`. For `probability >= 1/4` the checker classifies `{c, d}`, which holds no decided state, as rejecting and derives the rejecting union `{n, c, d}`; it accepts targets `{c, n}`, values `s = 3/4`, `b = 0`, `c = 1`, `n = 1` and ranks 1, 0, 0, 0, with no row for `d`, which is reachable only through `c` (`3/4 <= 3/4`). For `probability <= 1/4` it accepts targets `{b}`, values `s = 1/4`, `b = 1` and 0 at `n`, `c` and `d`, rank 1 at `s` and 0 elsewhere. The valid documents at `>= 3/10` and `<= 1/5` reject `ThresholdMissed` at `s`. Separately, the `>= 1/4` document with rank 2 at `s`, checked at `>= 1/4`, rejects `RankBroken` at `s`. For the false claim `probability >= 1/2`, a producer document with targets `{n}` and harmonic values `s = 1/4`, `n = 1`, `b = c = d = 0`, whose initial value would pass `1/4 <= 1/2`, refuses objective mismatch because the checker derives `{c, n}`. | Test |
 | FR-201-AC-60 | Every scheduler: `s` satisfies P with actions `a`, to terminal P state `g` with `3/4` and to `f` with `1/4`, and `b`, to `s` with `1/2`, `f` with `1/4` and `g` with `1/4`; `f` does not satisfy P and returns to `s`. The minimum of `always holds(P)` is `1/2` and the maximum `3/4`. For `probability >= 1/2` the `cyclic-mdp-state-predicate/v1` document with optimization `maximum`, targets `{f}`, values `s = 1/2`, `f = 1`, `g = 0` and ranks 1, 0, 0 is accepted: `Q_a = 1/4`, `Q_b = 1/2` is tight and reaches `f` of rank 0, and `1/2 <= 1/2`. For `probability <= 3/4` targets `{g}`, values `s = 3/4`, `g = 1`, `f = 0` and ranks 1, 0, 0 are accepted: `Q_a = 3/4` is tight, `Q_b = 5/8`. `>= 3/5` and `<= 7/10` reject `ThresholdMissed`. The single-policy value `s = 1/4` of action `a` under targets `{f}`, offered for the false claim `>= 3/4`, rejects `InequalityFails` at `s` since `Q_b = 3/8`. Rank 0 at `s` in the `<= 3/4` document rejects `RankBroken` at `s`. A `workload` optimization refuses objective mismatch. | Test |
 | FR-201-AC-61 | Every scheduler, end components: (i) `s` satisfies A and not B with actions `wait`, to `s`, and `go`, to a B state `b`. For `probability >= 1/2 [holds(A) until holds(B)]` the checker derives the end component `{s}` under `wait` as rejecting, since it holds no decided state, so the only row is the initial target `s` with value 1 and rank 0, and the document rejects `ThresholdMissed` (`1 > 1/2`), as the minimum is 0. A producer document with empty targets and values `s = 0`, `b = 0`, which satisfies maximum Bellman equality, refuses objective mismatch. (ii) `ok` satisfies P with actions `stay`, to `ok`, and `leave`, to `down`; `down` does not satisfy P and returns to `ok`. For `probability <= 1/2 [always holds(P)]` the checker derives `{ok}` under `stay` as accepting, so `ok` is the only row with value 1 and rank 0 and the document rejects `ThresholdMissed`; empty targets with values 0 refuse objective mismatch. For `probability >= 1/2` the targets are `{down}`; values `ok = 1`, `down = 1` with ranks 1, 0 reject `ThresholdMissed`; here `ok` lies in the accepting end component `{ok}` outside the union yet has value 1 and rank 1 through `leave`. Values `ok = 0`, `down = 1` with ranks 0, 0 reject `InequalityFails` at `ok`, since `Q_leave = 1` breaks maximum Bellman equality. | Test |
-| FR-201-AC-62 | EN-5 settles AC-59's `probability >= 1/4` and AC-60's `probability >= 1/2` claims `proved` with their exact values and emits the AC-59 and AC-60 documents, which round-trip byte for byte and which `fsl-probability-check` accepts in a process with no `fsl-analyze` linkage; neither claim settles `unsupported` because of its cycle. An acyclic until or always subject keeps `state-predicate/v1` bytes and verdicts; a cyclic subject's document offered under `state-predicate/v1` is unsupported. Changing `event`, `optimization`, `fairness` or `profile`, a foreign identity, a model-only key, a foreign binding, missing, duplicate, extra or out-of-order rows, nonreduced rationals or noncanonical bytes prevent acceptance with the existing rule and locus. Every admitted initial state is covered and compared according to FR-203-AC-23. Fairness, clocks, rewards, nested, bounded or event-predicate forms, multiple bindings, an unresolved workload and `lower`, `upper` or interval documents issue no proof in these profiles. | Test |
+| FR-201-AC-62 | With `options.exact_probability_evidence` explicitly set to `expanded`, EN-5 settles AC-59's `probability >= 1/4` and AC-60's `probability >= 1/2` claims `proved` with their exact values and emits the AC-59 and AC-60 documents, which round-trip byte for byte and which `fsl-probability-check` accepts in a process with no `fsl-analyze` linkage; neither claim settles `unsupported` because of its cycle. An acyclic until or always subject keeps `state-predicate/v1` bytes and verdicts; a cyclic subject's document offered under `state-predicate/v1` is unsupported. Changing `event`, `optimization`, `fairness` or `profile`, a foreign identity, a model-only key, a foreign binding, missing, duplicate, extra or out-of-order rows, nonreduced rationals or noncanonical bytes prevent acceptance with the existing rule and locus. Every admitted initial state is covered and compared according to FR-203-AC-23. Fairness, clocks, rewards, nested, bounded or event-predicate forms, multiple bindings, an unresolved workload and `lower`, `upper` or interval documents issue no proof in these profiles. | Test |
 | FR-201-AC-63 | Pre-cancellation, Requested or Deadline cancellation and byte, state, edge, work, storage, representation and arithmetic exhaustion during original admission, classification-graph construction, end-component and bottom-component decomposition, certificate-graph construction, predicate evaluation, full-key materialization, Bellman or harmonic sums and rank passes over AC-59 and AC-60 preserve the actual typed cause with no accepted truth or proof. An undefined predicate is not read as false. | Test |
 | FR-201-AC-64 | FR-201-AC-58's chain over every scheduler, each live state having one semantic enabled distribution. For `probability >= 1/2 [always holds(P)]` the `cyclic-dtmc-state-predicate/v1` document with optimization `maximum`, targets `{t}`, values `s = 1/2`, `t = 1`, `u = 0` and ranks 1, 0, 0 is accepted, and for `probability <= 1/2` the document with optimization `maximum`, targets `{u}` and AC-58's accepting-union values and ranks is accepted. Either document with optimization `minimum` or `workload` refuses objective mismatch. EN-5 settles both claims `proved` and emits the DTMC profile, not `cyclic-mdp-state-predicate/v1`, for this subject. | Test |
 | FR-201-AC-65 | FR-201-AC-59's `probability >= 1/4 [holds(A) until holds(B)]` claim, whose exact violated quantity is `3/4`, with `max_rational_bits` 1 settles `Incomplete(LimitReached{MaxRationalBits, 1, exact_prob.max_rational_bits})` with no certificate and no truth value, and not `proved`, `unsupported` or `failed`; EN-5 emits no FR-1042 document for it. With the default setting the claim settles `proved` as in FR-201-AC-62. | Test |

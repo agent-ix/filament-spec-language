@@ -9000,7 +9000,6 @@ struct OrderedMemoEntry {
     provenance: ModelStateProvenance,
     origin_custody: OriginCustodyIdentity,
     expanded: OrderedModelExpansion,
-    dispatches: u64,
     _lease: filament_exact::StorageLease,
 }
 
@@ -9192,15 +9191,9 @@ impl WalkMemo {
                 entries
                     .iter_mut()
                     .find(|entry| Self::same_payload(entry, state))
-                    .map(|found| (found.expanded.clone(), found.dispatches))
             })
         };
-        if let Some((expanded, dispatches)) = hit {
-            if let Err(stop) = ctx.replay_dispatches(dispatches) {
-                return Ok(std::sync::Arc::new(Expanded::Stopped(
-                    ExpansionFailure::from_stop(stop),
-                )));
-            }
+        if let Some(expanded) = hit {
             let mut counters = self.counters.get();
             counters.hits = counters.hits.saturating_add(1);
             self.counters.set(counters);
@@ -9211,9 +9204,7 @@ impl WalkMemo {
         self.counters.set(counters);
         let anchor = state.anchor();
         let provenance = state.provenance();
-        let dispatch_start = ctx.dispatch_count();
         let expanded = expand(system, state, identity_limits(), ctx)?;
-        let dispatches = ctx.dispatch_count().saturating_sub(dispatch_start);
         let Expanded::Successors {
             successors,
             findings,
@@ -9334,7 +9325,6 @@ impl WalkMemo {
                         .origin_custody()
                         .map(|(indices, writes)| (indices.clone(), writes.cloned())),
                     expanded: expanded.clone(),
-                    dispatches,
                     _lease: lease,
                 });
         }

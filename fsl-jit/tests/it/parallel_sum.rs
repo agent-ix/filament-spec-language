@@ -83,7 +83,6 @@ fn parallel_sum_uses_exact_results_and_preserves_canonical_stops() {
                 &alternating,
                 bounds,
                 SessionLimits::default(),
-                None,
             ))
         })
     };
@@ -113,7 +112,6 @@ fn parallel_sum_uses_exact_results_and_preserves_canonical_stops() {
         &alternating,
         &bounds(ROOMY),
         SessionLimits::default(),
-        None,
     )
     .unwrap();
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(native))) = checked.outcome
@@ -155,7 +153,6 @@ fn parallel_sum_paired_measurement() {
                 input,
                 &native_bounds,
                 SessionLimits::default(),
-                None,
             );
             if verify {
                 let [Value::Collection(values)] = input else {
