@@ -115,7 +115,7 @@ fn read_initial_snapshot(
                     Code::InvalidRuntimeInput.as_str(),
                     "invalid-value",
                 ),
-                fields: std::collections::BTreeMap::from([("schema_reason", error.reason)]),
+                fields: std::collections::BTreeMap::from([("schema_reason", error.reason)]).into(),
                 path: error
                     .at
                     .strip_prefix("observations.synthesis.initial.")
@@ -537,7 +537,7 @@ fn policy_population_failure(initial: &str, identity: String) -> RunCause {
                 "incomplete_population",
                 "missing-required-artifact",
             ),
-            fields: std::collections::BTreeMap::from([("population", identity)]),
+            fields: std::collections::BTreeMap::from([("population", identity)]).into(),
             path: Vec::new(),
             kernel: None,
         }),
@@ -832,7 +832,8 @@ fn population_bound_failure(
                 ("population", population.to_string()),
                 ("count", count.to_string()),
                 ("maximum", maximum.to_string()),
-            ]),
+            ])
+            .into(),
             path: Vec::new(),
             kernel: None,
         }),

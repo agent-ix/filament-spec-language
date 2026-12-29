@@ -735,7 +735,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                         "pointer".to_owned(),
                         serde_json::json!("/request/synthesis/initial"),
                     ),
-                    ("fields".to_owned(), serde_json::json!(record.fields)),
+                    (
+                        "fields".to_owned(),
+                        serde_json::json!(serde_json::Map::from_iter(
+                            record
+                                .fields
+                                .iter()
+                                .map(|(name, text)| (name.to_owned(), serde_json::json!(text))),
+                        )),
+                    ),
                     ("kernel".to_owned(), serde_json::json!(kernel)),
                 ])),
             )

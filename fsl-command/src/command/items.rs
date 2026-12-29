@@ -1135,7 +1135,7 @@ fn value_invariant_items(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
                     code: record.catalog.code().to_owned(),
                     cause: record.catalog.cause().to_owned(),
-                    fields: record.fields,
+                    fields: record.fields.into_iter().collect(),
                 },
                 &fsl_semantics::model::observation::AdmissionUsage::default(),
                 package_id,
