@@ -43,6 +43,7 @@ mod ieee_node_charges;
 mod ieee_ordering_route_parity;
 mod int_arithmetic_expected_type;
 mod kernel_refusal_payloads;
+mod mltl_differential;
 mod narrowing_conversions;
 mod native_literals;
 mod native_scalar_equality;
