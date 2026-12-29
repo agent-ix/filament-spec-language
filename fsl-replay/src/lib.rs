@@ -1334,7 +1334,7 @@ pub use model_check::refinement_replay::{
     ProtocolAssumptionReplaySettlement,
 };
 pub use model_check::refinement_settle::{
-    settle_refinement, settle_refinement_refusal, settle_refinement_safety,
+    settle_refinement, settle_refinement_native_safety_finding, settle_refinement_refusal, settle_refinement_safety,
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
     settle_refinement_with_evidence_mode, settle_refinement_without_finding,
     RefinementHalfValue, RefinementRecord, RetainedRefinementTraceSettlement,

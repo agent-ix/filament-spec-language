@@ -53,7 +53,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::refinement_kernel::{
-    read::object_mappings, step::check_initial, subject::RefinementSystems,
+    read::object_mappings, subject::RefinementSystems,
 };
 use fsl_engine_kernel::model_check::refinement_liveness::{
     abstract_classes, candidate_lasso_has_fair_run,
@@ -107,6 +107,7 @@ use fsl_replay_base::refinement::vocabulary::{
     ProtocolSystemsRefusal, SubjectRefusal,
 };
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
@@ -252,6 +253,26 @@ struct Failure {
     initial_index: usize,
     failure: RefinementFailure,
     kind: CounterexampleKind,
+    failed_image: Option<ModelState>,
+}
+
+type ProjectFinding<'a> = dyn FnMut(
+        &ModelSystem<'_>,
+        &ModelSystem<'_>,
+        &TemporalCounterexample<ConcreteTransition>,
+        &[ModelState],
+        &EvalContext<'_>,
+    ) + 'a;
+
+struct Evidence<'a> {
+    mode: EvidenceMode,
+    project: Option<&'a mut ProjectFinding<'a>>,
+}
+
+impl From<EvidenceMode> for Evidence<'_> {
+    fn from(mode: EvidenceMode) -> Self {
+        Self { mode, project: None }
+    }
 }
 
 /// Why the run ended before its frontier emptied.
@@ -300,13 +321,43 @@ pub fn check_refinement_with_accounting(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    check_refinement_accounted(request, evidence_mode.into(), packing_workspace_bytes, accounting, ctx)
+}
+
+/// Visit an ordinary exact model safety finding while its original systems
+/// and ordered mapped positions are still available.
+#[doc(hidden)]
+pub fn check_refinement_projecting(
+    request: RefinementCheckRequest<'_>,
+    evidence_mode: EvidenceMode,
+    mut project: impl FnMut(
+        &ModelSystem<'_>, &ModelSystem<'_>, &TemporalCounterexample<ConcreteTransition>,
+        &[ModelState], &EvalContext<'_>,
+    ),
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    check_refinement_accounted(
+        request, Evidence { mode: evidence_mode, project: Some(&mut project) },
+        packing_workspace_bytes, accounting, ctx,
+    )
+}
+
+fn check_refinement_accounted(
+    request: RefinementCheckRequest<'_>,
+    evidence: Evidence<'_>,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
     #[cfg(feature = "test-support")]
     let _observed = fsl_eval::simulation::model::begin_product_observation();
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let result = check_with_evidence(
         request,
         abstract_classes,
-        evidence_mode,
+        evidence,
         packing_workspace_bytes,
         Some(accounting),
         ctx,
@@ -323,7 +374,7 @@ pub fn check_refinement_with_probe_counters(
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let result = check_with_probe(
-        request, abstract_classes, EvidenceMode::Checked, None, None, Some(probe), ctx,
+        request, abstract_classes, EvidenceMode::Checked.into(), None, None, Some(probe), ctx,
     );
     settle_refinement_stop(result, ctx)
 }
@@ -365,14 +416,14 @@ fn check_with(
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     check_with_evidence(
-        request, classes_of, EvidenceMode::Checked, packing_workspace_bytes, accounting, ctx,
+        request, classes_of, EvidenceMode::Checked.into(), packing_workspace_bytes, accounting, ctx,
     )
 }
 
 fn check_with_evidence(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
-    evidence_mode: EvidenceMode,
+    evidence: Evidence<'_>,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -382,7 +433,7 @@ fn check_with_evidence(
         return check_with_probe(
             request,
             classes_of,
-            evidence_mode,
+            evidence,
             packing_workspace_bytes,
             accounting,
             None,
@@ -393,7 +444,7 @@ fn check_with_evidence(
     check_with_inner(
         request,
         classes_of,
-        evidence_mode,
+        evidence,
         packing_workspace_bytes,
         accounting,
         ctx,
@@ -404,7 +455,7 @@ fn check_with_evidence(
 fn check_with_probe(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
-    evidence_mode: EvidenceMode,
+    evidence: Evidence<'_>,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     probe: Option<&super::probe::ModelCheckProbe>,
@@ -413,7 +464,7 @@ fn check_with_probe(
     check_with_inner(
         request,
         classes_of,
-        evidence_mode,
+        evidence,
         packing_workspace_bytes,
         accounting,
         probe,
@@ -424,7 +475,7 @@ fn check_with_probe(
 fn check_with_inner(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
-    evidence_mode: EvidenceMode,
+    evidence: Evidence<'_>,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -439,7 +490,7 @@ fn check_with_inner(
                 &request,
                 world,
                 classes_of,
-                evidence_mode,
+                evidence,
                 packing_workspace_bytes,
                 accounting,
                 #[cfg(feature = "engine-probe")]
@@ -458,7 +509,7 @@ fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
     classes_of: ClassesOf,
-    evidence_mode: EvidenceMode,
+    evidence: Evidence<'_>,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -482,7 +533,7 @@ fn check_with_world(
                 request,
                 systems,
                 classes_of,
-                evidence_mode,
+                evidence,
                 packing_workspace_bytes,
                 accounting,
                 #[cfg(feature = "engine-probe")]
@@ -559,7 +610,7 @@ fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
     classes_of: ClassesOf,
-    evidence_mode: EvidenceMode,
+    mut evidence: Evidence<'_>,
     packing_workspace_bytes: Option<u64>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
@@ -718,7 +769,7 @@ fn check_opened(
                 },
             },
             Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
-            Ok(()) if !evidence_mode.is_checked() => {
+            Ok(()) if !evidence.mode.is_checked() => {
                 SafetyOutcome::HoldsUncertified { stats: run.stats() }
             }
             Ok(()) => match run.certificate_positions(ctx) {
@@ -742,10 +793,21 @@ fn check_opened(
                 fault,
                 stats: run.stats(),
             },
-            Err(End::Violated(failure)) => SafetyOutcome::Violated {
-                counterexample: Box::new(run.counterexample(*failure)),
-                stats: run.stats(),
-            },
+            Err(End::Violated(failure)) => {
+                let ordinary_exact = !evidence.mode.is_checked()
+                    && run.fingerprint.is_none()
+                    && run.concrete_protocol.is_none()
+                    && run.abstract_protocol.is_none();
+                let project = evidence.project.take().filter(|_| ordinary_exact);
+                let (counterexample, mapped) = run.safety_finding(*failure, project.is_some());
+                if let (Some(project), Some(mapped)) = (project, mapped) {
+                    project(run.concrete, run.abstract_system, &counterexample, &mapped, ctx);
+                }
+                SafetyOutcome::Violated {
+                    counterexample: Box::new(counterexample),
+                    stats: run.stats(),
+                }
+            }
         }
     } else {
         SafetyOutcome::Undecided {
@@ -2760,8 +2822,9 @@ impl Run<'_, '_> {
         for (index, state) in initial {
             let key = self.concrete_key(&state, ctx)?;
             let (state, candidate) = state.split();
-            let verdict = self.abstract_initial(index, &state, ctx)?;
-            let (mut position, _) = self.judge(verdict, None, None, index, &key, ctx)?;
+            let mut failed_image = None;
+            let verdict = self.abstract_initial(index, &state, &mut failed_image, ctx)?;
+            let (mut position, _) = self.judge(verdict, None, None, index, &key, failed_image, ctx)?;
             position.concrete_protocol = candidate;
             let at = self.create(key, state, position, 0, None, index, ctx)?;
             let mut cursor = index;
@@ -2820,6 +2883,7 @@ impl Run<'_, '_> {
                 initial_index: self.nodes[at].initial_index,
                 failure: RefinementFailure::UndefinedContract { position, clause },
                 kind: CounterexampleKind::UndefinedEvaluation(evaluation),
+                failed_image: None,
             })));
         }
         if let Some((transition, clause)) = expansion.findings.iter().find_map(|finding| {
@@ -2990,6 +3054,7 @@ impl Run<'_, '_> {
             }
             self.transitions += 1;
             self.edges += 1;
+            let mut failed_image = None;
             let StepResult {
                 verdict,
                 abstract_successors,
@@ -3000,6 +3065,7 @@ impl Run<'_, '_> {
                     transition: transition.as_ref(),
                     post: &state,
                 },
+                &mut failed_image,
                 ctx,
             )?;
             if let StepVerdict::ProtocolContractUndetermined {
@@ -3043,6 +3109,7 @@ impl Run<'_, '_> {
                 step.as_ref().map(untimed_step),
                 initial_index,
                 &key,
+                failed_image,
                 ctx,
             )?;
             position.concrete_protocol = candidate;
@@ -3104,6 +3171,7 @@ impl Run<'_, '_> {
                         initial_index: self.nodes[at].initial_index,
                         failure,
                         kind: CounterexampleKind::Formula,
+                        failed_image: None,
                     })));
                 }
                 ProtocolStateRelation::Undetermined { .. } => {
@@ -3120,6 +3188,7 @@ impl Run<'_, '_> {
     /// The position and `Taken` a passing verdict gives, or the end the
     /// verdict is.
     #[implements("FR-142-AC-9")]
+    #[allow(clippy::too_many_arguments, reason = "Pair the failure with its original visible image")]
     fn judge(
         &self,
         verdict: StepVerdict,
@@ -3127,6 +3196,7 @@ impl Run<'_, '_> {
         edge: Option<ModelStep<ConcreteTransition>>,
         initial_index: usize,
         concrete_key: &[u8],
+        failed_image: Option<ModelState>,
         ctx: &EvalContext<'_>,
     ) -> Result<(RefinementPosition, Taken), End> {
         let failed = |failure, kind| {
@@ -3136,6 +3206,7 @@ impl Run<'_, '_> {
                 initial_index,
                 failure,
                 kind,
+                failed_image,
             }))
         };
         match verdict {
@@ -3371,10 +3442,33 @@ impl Run<'_, '_> {
     /// The canonical counterexample: the breadth-first tree path to the
     /// node the failing edge leaves, then the edge.
     fn counterexample(&self, failure: Failure) -> TemporalCounterexample<ConcreteTransition> {
+        self.safety_finding(failure, false).0
+    }
+
+    /// Recover the canonical prefix and the original mapped positions in the
+    /// same traversal. Reproducing a formula failure requires a failed
+    /// initial state or a concrete edge with a final visible image.
+    fn safety_finding(
+        &self,
+        failure: Failure,
+        project: bool,
+    ) -> (TemporalCounterexample<ConcreteTransition>, Option<Vec<ModelState>>) {
         let mut prefix = Vec::new();
+        let needs_final_image = matches!(&failure.kind, CounterexampleKind::Formula);
+        let carries_final_image = failure.failed_image.is_some()
+            && (failure.from.is_none() || failure.edge.is_some());
+        let mut mapped = (project && (!needs_final_image || carries_final_image)).then(Vec::new);
         let mut cursor = failure.from;
         while let Some(index) = cursor {
-            match &self.nodes[index].parent {
+            let node = &self.nodes[index];
+            if let Some(positions) = &mut mapped {
+                if let Some(image) = node.position.abstract_states.first() {
+                    positions.push(image.clone());
+                } else {
+                    mapped = None;
+                }
+            }
+            match &node.parent {
                 Some((parent, step)) => {
                     prefix.push(untimed_step(step));
                     cursor = Some(*parent);
@@ -3384,7 +3478,11 @@ impl Run<'_, '_> {
         }
         prefix.reverse();
         prefix.extend(failure.edge);
-        TemporalCounterexample {
+        if let Some(positions) = &mut mapped {
+            positions.reverse();
+            positions.extend(failure.failed_image);
+        }
+        let counterexample = TemporalCounterexample {
             initial_state: failure.initial_index,
             prefix,
             over_binding: None,
@@ -3395,7 +3493,8 @@ impl Run<'_, '_> {
             blocked: Vec::new(),
             final_delay: None,
             closure_stutters: Vec::new(),
-        }
+        };
+        (counterexample, mapped)
     }
 }
 

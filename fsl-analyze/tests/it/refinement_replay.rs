@@ -82,26 +82,27 @@ fn check(subject: &Subject<'_>) -> SafetyOutcome {
 }
 
 fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
-    check_refinement(
-        RefinementCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            refinement: &subject.refinement,
-            concrete: ModelSubject {
-                simulation: subject.concrete.clone(),
-                proof_bounds: Vec::new(),
-            },
-            abstract_package: subject.package,
-            abstract_initial: subject.abstract_initials.clone().into(),
-            concrete_protocol_binding: None,
-            abstract_protocol_binding: None,
-            max_depth: None,
-            limits: ModelCheckLimits::default(),
-            retained: None,
+    check_refinement(request(subject), &mut TestRoot::new().exec())
+        .expect("the refinement is checked")
+}
+
+fn request<'a>(subject: &'a Subject<'_>) -> RefinementCheckRequest<'a> {
+    RefinementCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        refinement: &subject.refinement,
+        concrete: ModelSubject {
+            simulation: subject.concrete.clone(),
+            proof_bounds: Vec::new(),
         },
-        &mut TestRoot::new().exec(),
-    )
-    .expect("the refinement is checked")
+        abstract_package: subject.package,
+        abstract_initial: subject.abstract_initials.clone().into(),
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    }
 }
 
 fn counterexample(outcome: SafetyOutcome) -> TemporalCounterexample<ConcreteTransition> {
@@ -237,6 +238,7 @@ fn the_initial_and_stutter_counterexamples_replay() {
         reproduced(replay(&subject, &payload)).0,
         RefinementFailure::InitialNotAbstract { initial: 0 }
     );
+    assert_native_mapped_finding(&subject, &payload);
 
     let stutter = World::new(&mutated(
         &cas_refines_counter(),
@@ -249,6 +251,49 @@ fn the_initial_and_stutter_counterexamples_replay() {
         reproduced(replay(&subject, &payload)).0,
         RefinementFailure::StutterChanged { position: 2 }
     );
+    assert_native_mapped_finding(&subject, &payload);
+}
+
+fn assert_native_mapped_finding(
+    subject: &Subject<'_>,
+    payload: &TemporalCounterexample<ConcreteTransition>,
+) {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let RefinementTraceSettlement::Reproduced { mapped: expected, .. } =
+        replay(subject, payload).expect("the reference replays")
+    else {
+        panic!("the reference must reproduce the mapped finding");
+    };
+    let mut visited = false;
+    let mut accounting = ItemAccounting::new(fsl_replay::RequestIndex::new(0), AccountingSettlement::Result);
+    let outcome = fsl_engine_explicit::model_check::check_refinement_projecting(
+        request(subject),
+        fsl_foundation::evidence::EvidenceMode::Off,
+        |_, abstract_system, found, mapped, exec| {
+            assert!(!visited);
+            visited = true;
+            assert_eq!(found, payload);
+            assert_eq!(mapped.len(), expected.len());
+            for (native, replayed) in mapped.iter().zip(&expected) {
+                let (_, native) = abstract_system.state_key_of(native, exec).expect("native mapped key");
+                let (_, replayed) = abstract_system.state_key_of(replayed, exec).expect("replayed mapped key");
+                assert_eq!(native, replayed);
+            }
+        },
+        None,
+        &mut accounting,
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the native search completes");
+    assert!(visited);
+    let settled = fsl_replay::settle_refinement_native_safety_finding(
+        outcome, &ModelCheckLimits::default(),
+    )
+    .expect("the native safety finding settles");
+    assert_eq!(settled.record.finding(), Some(payload));
+    assert!(!settled.record.evidence_checked());
+    assert!(settled.replay_settlement.is_none());
 }
 
 /// TC-550 step 3): the lost-update counterexample with its

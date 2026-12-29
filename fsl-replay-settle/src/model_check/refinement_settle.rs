@@ -336,6 +336,24 @@ pub fn settle_refinement_without_finding(
     Ok(refinement_record(safety, liveness, None))
 }
 
+/// Settle a native exact safety refutation whose mapped finding has already
+/// been projected from the original run. Other outcomes use their own rows.
+#[must_use]
+pub fn settle_refinement_native_safety_finding(
+    outcome: RefinementOutcome,
+    limits: &ModelCheckLimits,
+) -> Option<RefinementRecord> {
+    let RefinementOutcome {
+        safety: SafetyOutcome::Violated { counterexample, .. },
+        liveness: None,
+    } = outcome else {
+        return None;
+    };
+    let record = record_of(row_refuted(SettlementBasis::EngineFinding), limits, None, None)
+        .with_finding(Some(counterexample));
+    Some(refinement_record(record, None, None))
+}
+
 /// FR-144/FR-145: settle a refinement while replaying typed protocol
 /// assumption-relation witnesses in its safety half.
 /// # Errors

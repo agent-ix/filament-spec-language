@@ -113,6 +113,8 @@ pub use reduce::{
 };
 #[doc(hidden)]
 pub use refine::check_refinement_with_accounting;
+#[doc(hidden)]
+pub use refine::check_refinement_projecting;
 #[cfg(feature = "engine-probe")]
 pub use refine::check_refinement_with_probe_counters;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
