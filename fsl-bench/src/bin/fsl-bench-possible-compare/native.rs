@@ -12,9 +12,8 @@ use fsl_eval::simulation::{
     model::{ModelSimState, ModelSystem},
     TransitionSystem,
 };
-use fsl_replay::{
-    GraphWitness, ModelCheckLimits, ModelTransitionRead, OpenCause, RunEnd, StateGraphOutcome,
-};
+use fsl_replay::spine::ModelTransitionRead;
+use fsl_replay::{GraphWitness, ModelCheckLimits, OpenCause, RunEnd, StateGraphOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

@@ -23,6 +23,8 @@ struct Process {
     stdout: String,
     stderr: String,
     stop: Option<&'static str>,
+    #[serde(skip)]
+    trace: Option<Result<Vec<u8>, String>>,
 }
 
 fn bounded_command(directory: &Path) -> Command {
@@ -41,13 +43,17 @@ fn bounded_command(directory: &Path) -> Command {
     command
 }
 
-fn measure(mut command: Command, directory: &Path) -> Result<Process, String> {
+fn measure(mut command: Command, directory: &Path, apalache: bool) -> Result<Process, String> {
     let start = Instant::now();
     let output = command
         .output()
         .map_err(|error| format!("start measurement process: {error}"))?;
-    let process_wall_s = start.elapsed().as_secs_f64();
     let exit = output.status.code();
+    let trace = (apalache && exit == Some(12)).then(|| {
+        std::fs::read(directory.join("receipt/violation1.itf.json"))
+            .map_err(|error| format!("Apalache ITF counterexample receipt: {error}"))
+    });
+    let process_wall_s = start.elapsed().as_secs_f64();
     let stop = match exit {
         Some(124) => Some("wall_timeout"),
         Some(137) | None => Some("hard_kill_unattributed"),
@@ -63,6 +69,7 @@ fn measure(mut command: Command, directory: &Path) -> Result<Process, String> {
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         stop,
+        trace,
     })
 }
 
@@ -101,11 +108,11 @@ fn row(tool: &apalache::Tool, root: &Path, size: usize, horizon: usize) -> Resul
         let apalache = tool.prepare(size, horizon, &apalache_dir)?;
         let qsl_first = (size + horizon + pair) % 2 == 0;
         let (qsl, apalache) = if qsl_first {
-            let qsl = measure(qsl, &qsl_dir);
-            (qsl, measure(apalache, &apalache_dir))
+            let qsl = measure(qsl, &qsl_dir, false);
+            (qsl, measure(apalache, &apalache_dir, true))
         } else {
-            let apalache = measure(apalache, &apalache_dir);
-            (measure(qsl, &qsl_dir), apalache)
+            let apalache = measure(apalache, &apalache_dir, true);
+            (measure(qsl, &qsl_dir, false), apalache)
         };
         let replay = Instant::now();
         let qsl_result = qsl.as_ref().map_err(Clone::clone).and_then(|process| {

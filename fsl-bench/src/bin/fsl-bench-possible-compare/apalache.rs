@@ -155,9 +155,13 @@ pub(super) fn validate(
             .lines()
             .any(|line| line.contains("The outcome is: Error"))
     {
-        let trace = fs::read(directory.join("receipt/violation1.itf.json"))
-            .map_err(|error| format!("Apalache ITF counterexample receipt: {error}"))?;
-        let trace: Value = serde_json::from_slice(&trace).map_err(|error| error.to_string())?;
+        let trace = process
+            .trace
+            .as_ref()
+            .ok_or("missing Apalache receipt")?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let trace: Value = serde_json::from_slice(trace).map_err(|error| error.to_string())?;
         replay_trace(&trace, size, horizon)?;
         return Ok(json!({"outcome": "Counterexample", "first_hit": horizon,
             "proof_strength": "finite_counterexample", "trace": trace}));
