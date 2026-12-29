@@ -2314,13 +2314,30 @@ pub struct NativeCandidatePhaseStop {
     failure: crate::simulation::ExpansionFailure,
 }
 
-/// A verifier call either preserved an existing CPU semantic stop or failed
-/// to provide a usable provider result. Provider failures are not model stops.
+/// Operational failure from an optional candidate verifier.
+///
+/// CPU phase evaluation and enumeration report their own stops separately.
+///
+/// Trace: FR-1070-AC-14
+///
+/// ```compile_fail,E0599
+/// use fsl_eval::simulation::{
+///     ExpansionFailure, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
+///     NativeCandidateVerifierError, NativeParentOrdinal, NativeRowOrdinal,
+/// };
+///
+/// fn report_device_oom() -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<()>> {
+///     let stop = NativeCandidatePhaseStop::enumeration_at(
+///         NativeParentOrdinal(0),
+///         NativeRowOrdinal(0),
+///         ExpansionFailure::allocation(4096),
+///     );
+///     Err(NativeCandidateVerifierError::SemanticStop(stop))
+/// }
+/// ```
+#[implements("FR-1070-AC-14")]
 #[derive(Debug)]
 pub enum NativeCandidateVerifierError<E> {
-    /// The CPU-owned phase evaluation stopped with its exact existing
-    /// expansion failure and candidate attribution.
-    SemanticStop(NativeCandidatePhaseStop),
     /// The optional provider could not return a result. The whole provider
     /// reply, including any partial outcomes, must be discarded. The caller
     /// must either rerun the complete same-input batch on the CPU or propagate
@@ -2858,11 +2875,10 @@ impl NativePostconditionBatch {
 /// Implementations may check only the named phase and must preserve the row
 /// order and exact ordinals. They do not enumerate candidates, apply writes,
 /// charge or settle work, materialize EN-1 results, or replay counterexamples.
-/// Their phase reply is a verification result; the CPU path remains the
-/// authority for final successor results. `SemanticStop` is reserved for an
-/// exact CPU-owned [`NativeCandidatePhaseStop`]. Device unavailability,
-/// device-memory limits, driver/device retirement, host allocation failure,
-/// and malformed provider replies are provider failures, never semantic stops.
+/// The CPU path owns final successor results and any
+/// [`NativeCandidatePhaseStop`]. Device unavailability, device-memory limits,
+/// driver/device retirement, host allocation failure, and malformed provider
+/// replies are operational failures.
 /// On any provider failure the caller discards the whole batch reply and must
 /// either run the complete same-input batch through the CPU phase evaluator or
 /// propagate the provider failure outside the semantic model result. A
@@ -2888,9 +2904,9 @@ pub trait NativeCandidatePhaseVerifier: Send + Sync {
     ) -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<Self::ProviderError>>;
 }
 
-/// Synchronously consume one bounded page before the provider advances any
-/// further. Visitor failures use the same semantic-stop/provider distinction
-/// as [`NativeCandidatePhaseVerifier`].
+/// Synchronously consume one bounded page before enumeration advances.
+/// Visitor failures are operational. The CPU enumerator owns any semantic
+/// stop in the candidate stream.
 pub type NativePostconditionVisitor<'a, E> =
     dyn FnMut(&NativePostconditionBatch) -> Result<(), NativeCandidateVerifierError<E>> + 'a;
 

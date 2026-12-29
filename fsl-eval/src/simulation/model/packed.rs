@@ -219,7 +219,6 @@ pub enum PackedValueCode {
     },
 }
 
-
 /// A packed model payload with the provenance needed to restore its simulator
 /// state exactly.
 #[derive(Clone, Debug)]
@@ -520,7 +519,9 @@ impl PackedLayout {
                 }
                 objects.try_reserve(1).map_err(|_| {
                     Stop::Physical(PhysicalStop::Allocation {
-                        requested_bytes: objects.len().saturating_add(1)
+                        requested_bytes: objects
+                            .len()
+                            .saturating_add(1)
                             .saturating_mul(std::mem::size_of::<PackedObjectView>()),
                     })
                 })?;
@@ -583,7 +584,9 @@ impl PackedLayout {
                             continue;
                         }
                         meter().map_err(PackedLayoutProjectionError::Meter)?;
-                        let domain = field.value.native_domain(&field.key, bounds, storage, 0, meter)?;
+                        let domain = field
+                            .value
+                            .native_domain(&field.key, bounds, storage, 0, meter)?;
                         domains.insert(field.key.clone(), domain);
                     }
                 }
@@ -1083,12 +1086,18 @@ fn unsupported_native_field<E>(
 ) -> PackedLayoutProjectionError<E> {
     use super::native_ir::NativeIrUnsupported;
     let kind = match value {
-        PackedValueType::Collection { kind: CollectionKind::Sequence, .. } => NativeIrUnsupported::Sequence,
+        PackedValueType::Collection {
+            kind: CollectionKind::Sequence,
+            ..
+        } => NativeIrUnsupported::Sequence,
         PackedValueType::Collection { .. } => NativeIrUnsupported::Set,
         PackedValueType::Map { .. } => NativeIrUnsupported::Map,
         _ => NativeIrUnsupported::ValueShape,
     };
-    PackedLayoutProjectionError::Unsupported { field: field.clone(), kind }
+    PackedLayoutProjectionError::Unsupported {
+        field: field.clone(),
+        kind,
+    }
 }
 
 impl PackedValueType {
@@ -1205,7 +1214,9 @@ impl PackedValueType {
                     payload: Box::new(payload.view_code_metered(field, meter)?),
                 })
             }
-            Self::Collection { .. } | Self::Map { .. } => Err(unsupported_native_field(self, field)),
+            Self::Collection { .. } | Self::Map { .. } => {
+                Err(unsupported_native_field(self, field))
+            }
         }
     }
 
@@ -1423,8 +1434,7 @@ impl PackedValueType {
                     bounds,
                     storage,
                     meter,
-                )
-                ?
+                )?
                 else {
                     return Ok(None);
                 };
@@ -3007,7 +3017,8 @@ mod tests {
     }
 
     fn assert_optional_row(packed: &PackedModelState) {
-        packed.with_row_bytes(|row| assert_eq!(row, &[0x09, 0, 0, 0, 0, 0, 0, 0]))
+        packed
+            .with_row_bytes(|row| assert_eq!(row, &[0x09, 0, 0, 0, 0, 0, 0, 0]))
             .expect("packed row is live");
     }
 
@@ -3043,7 +3054,11 @@ mod tests {
 
         // Object-present bit, nested None tag, zeroed Boolean payload, true.
         assert_optional_row(&packed);
-        assert_eq!(layout.view().expect("native layout projects").objects[0].variants[0].fields[0].bit_offset, 1);
+        assert_eq!(
+            layout.view().expect("native layout projects").objects[0].variants[0].fields[0]
+                .bit_offset,
+            1
+        );
         let unpacked = unpack(&layout, &packed).expect("state unpacks");
         let object = &unpacked.populations[&declaration("population")]["member"];
         assert!(matches!(
@@ -3096,7 +3111,13 @@ mod tests {
         let nested_field = &nested_native.objects[0].variants[0].fields[0];
         assert_eq!(
             nested_field.bit_offset,
-            nested_layout.view().expect("native layout projects").objects[0].variants[0].fields[0].bit_offset
+            nested_layout
+                .view()
+                .expect("native layout projects")
+                .objects[0]
+                .variants[0]
+                .fields[0]
+                .bit_offset
         );
         assert_eq!(nested_field.bit_width, 2);
         assert!(!nested_field.optional);

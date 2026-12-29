@@ -4034,7 +4034,10 @@ impl<'a> ModelSystem<'a> {
                 Error::Model(ExpansionFailure::from_stop(stop))
             }
             packed::PackedLayoutProjectionError::Unsupported { field, kind } => {
-                Error::Unsupported { kind, locus: locus(field) }
+                Error::Unsupported {
+                    kind,
+                    locus: locus(field),
+                }
             }
         };
         let field_domains = layout
