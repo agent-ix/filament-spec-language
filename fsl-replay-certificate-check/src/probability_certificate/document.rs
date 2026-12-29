@@ -30,6 +30,8 @@ pub struct ExactRowCounts {
     pub verified: usize,
     /// Nonterminal rows checked with ordinary arithmetic.
     pub ordinary: usize,
+    /// Single choices routed to ordered arithmetic before verification.
+    pub ordered_fallbacks: usize,
     /// Canonical pairs reused in the writer's self-read.
     pub written: usize,
     /// Canonical pairs reused during independent checking.
@@ -3476,56 +3478,96 @@ impl EqualityCheck<'_, '_, '_> {
     #[implements("FR-201-AC-11")]
     fn exact_action_holds(
         &self,
+        key: &ProbabilityProductKey,
         choice: &ProbabilityChoice,
         value: &Rational,
     ) -> Result<bool, ProbabilityDocumentError> {
         let meter = self.meter;
         meter.visit_edges(choice.len())?;
-        let zero = meter.integer(0)?;
-        let mut mass = meter.integer(0)?;
-        let mut inline = [(&zero, &zero); 4];
-        let mut wide = Vec::new();
-        let terms = if let Some(terms) = inline.get_mut(..choice.len()) {
-            terms
-        } else {
-            meter.kernel(crate::certificate::exact_ops::growth(
-                &mut wide,
-                choice.len(),
+        // The verifier checks mass before products. Only reorder when all
+        // ordered scalar operations on the weighted values provably fit.
+        // On a miss the original loop owns the first diagnostic and visits
+        // have already been charged once. Never retry a verifier stop.
+        let ordered = || {
+            #[cfg(feature = "test-support")]
+            ExactRowCounts::observe(|counts| {
+                counts.ordered_fallbacks += 1;
+                counts.ordinary += 1;
+            });
+            action_sum(
+                key,
+                0,
+                choice,
+                self.values,
+                None,
+                self.limits,
+                self.cancel,
                 meter,
-            ))?;
-            wide.resize(choice.len(), (&zero, &zero));
-            wide.as_mut_slice()
+                self.control,
+            )
+            .map(|sum| &sum == value)
         };
+        let mut inline = [(value, value); 4];
+        let Some(terms) = inline.get_mut(..choice.len()) else {
+            return ordered();
+        };
+        let width = |q: &Rational| {
+            q.numerator()
+                .magnitude_bits()
+                .max(q.denominator().magnitude_bits())
+        };
+        let cap = meter
+            .bounds()
+            .limits()
+            .integer_bits
+            .min(self.limits.scalar_bits);
+        let mut bits = 0_u64;
         for (term, edge) in terms.iter_mut().zip(choice) {
+            meter.poll()?;
+            let Some(next) = self.values.get(&edge.target) else {
+                return ordered();
+            };
+            // Multiplication adds factor widths, cross-multiplication
+            // adds the previous width and the sum needs one carry bit.
+            let Some(next_bits) = bits
+                .checked_add(width(&edge.probability))
+                .and_then(|n| n.checked_add(width(next)))
+                .and_then(|n| n.checked_add(1))
+            else {
+                return ordered();
+            };
+            if next_bits > cap || negative(&edge.probability) {
+                return ordered();
+            }
+            bits = next_bits;
+            *term = (&edge.probability, next);
+        }
+        let mut mass = meter.integer(0)?;
+        for &(probability, _) in terms.iter() {
             self.control
                 .phase(super::reward::RewardProbabilityPhase::Arithmetic)?;
-            if negative(&edge.probability) {
-                return Err(ProbabilityDocumentError::Malformed);
-            }
-            check_scalar(&edge.probability, self.limits)?;
-            let next = self
-                .values
-                .get(&edge.target)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            check_scalar(next, self.limits)?;
             mass = arithmetic(
-                filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
+                filament_exact::RationalArithmetic::Add(&mass, probability),
                 meter,
                 self.cancel,
             )?;
             check_scalar(&mass, self.limits)?;
-            *term = (&edge.probability, next);
         }
         if mass != meter.integer(1)? {
             return Err(ProbabilityDocumentError::Malformed);
         }
         poll(self.cancel)?;
-        meter.finish(filament_exact::verify_rational_sum_of_products(
+        let verified = meter.finish(filament_exact::verify_rational_sum_of_products(
             terms,
             value,
             meter.bounds(),
             meter.storage(),
-        ))
+        ))?;
+        #[cfg(feature = "test-support")]
+        if verified {
+            ExactRowCounts::observe(|counts| counts.verified += 1);
+        }
+        Ok(verified)
     }
 }
 
@@ -3561,14 +3603,12 @@ fn check_document_equalities(
             && meter.bounds().limits().integer_bits <= limits.scalar_bits
         {
             if let [choice] = state.choices.as_slice() {
-                if !input.exact_action_holds(choice, value)? {
+                if !input.exact_action_holds(key, choice, value)? {
                     return Ok(rejected(
                         ProbabilityCertificateRule::InequalityFails,
                         key.clone(),
                     ));
                 }
-                #[cfg(feature = "test-support")]
-                ExactRowCounts::observe(|counts| counts.verified += 1);
                 continue;
             }
         }
@@ -3770,7 +3810,10 @@ mod tests {
         let control = Cancel::new();
         let document = document();
         let bytes = write_probability_certificate(&document, limits(), &control).unwrap();
-        assert_eq!(read_probability_certificate(&bytes, limits(), &control).unwrap(), document);
+        assert_eq!(
+            read_probability_certificate(&bytes, limits(), &control).unwrap(),
+            document
+        );
 
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
@@ -3781,7 +3824,9 @@ mod tests {
                 cancel.cancel(cause);
             });
             assert!(charged > 0, "a real reader allocation was admitted");
-            assert!(matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause)
+            );
         }
     }
 
@@ -4672,81 +4717,184 @@ mod tests {
             states: BTreeMap::new(),
             scheduler_actions: Default::default(),
         };
-        let run = |verify: bool, storage_bytes, visits, cancelled| {
-            let cancel = Cancel::new();
-            let limits = ProbabilityDocumentLimits {
-                scalar_bits: 256,
-                storage_bytes,
-                state_edge_visits: visits,
-                ..limits()
-            };
-            let bounds = ProbabilityBounds::new(&limits, &cancel);
-            let meter = ProbabilityCheck::start(&bounds);
-            let control = super::super::reward::RewardControl::new(&cancel);
-            if cancelled {
-                cancel.cancel(filament_exact::CancelCause::Deadline);
+        let mut choice = choice;
+        for edges in [1, 5] {
+            while choice.len() < edges {
+                choice.push(ProbabilityEdge {
+                    target: choice[0].target.clone(),
+                    probability: rational(0),
+                });
             }
-            let result = if verify {
-                EqualityCheck {
-                    verify_supplied_rows: true,
-                    graph: &graph,
-                    values: &values,
-                    objective: ProbabilityObjective::Workload,
-                    bound: &Bound::AtLeast(rational(0)),
-                    relation: ValueRelation::Exact,
-                    named: None,
-                    reward: None,
-                    limits,
-                    cancel: &cancel,
-                    meter: &meter,
-                    control: &control,
+            let visits_needed = u64::try_from(edges).unwrap();
+            let run = |verify: bool, storage_bytes, visits, cancelled| {
+                let cancel = Cancel::new();
+                let limits = ProbabilityDocumentLimits {
+                    scalar_bits: 256,
+                    storage_bytes,
+                    state_edge_visits: visits,
+                    ..limits()
+                };
+                let bounds = ProbabilityBounds::new(&limits, &cancel);
+                let meter = ProbabilityCheck::start(&bounds);
+                let control = super::super::reward::RewardControl::new(&cancel);
+                if cancelled {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
                 }
-                .exact_action_holds(&choice, value)
-            } else {
-                meter.visit_edges(choice.len()).and_then(|()| {
-                    action_sum(
-                        &root, 0, &choice, &values, None, limits, &cancel, &meter, &control,
-                    )
-                    .map(|sum| &sum == value)
-                })
-            };
-            assert_eq!(meter.storage().live(), 0);
-            result
-        };
-        for (visits, cancelled) in [(0, false), (1, true)] {
-            let stop = |verify| match run(verify, 4096, visits, cancelled) {
-                Err(ProbabilityDocumentError::Stopped(stop)) => stop,
-                other => panic!("expected the first route stop, got {other:?}"),
-            };
-            assert_eq!(stop(true), stop(false));
-        }
-        for verify in [false, true] {
-            // Advance to each denied live total. The final successful cap
-            // is the peak, since every preceding smaller cap refused.
-            let mut cap = 0;
-            loop {
-                match run(verify, cap, 1, false) {
-                    Ok(true) => break,
-                    Err(ProbabilityDocumentError::Stopped(stop)) => {
-                        assert_eq!(stop.setting, Some("exact_prob.storage_bytes"));
-                        assert_eq!(stop.bound, Some(cap));
-                        let Some(filament_exact::Needed::Exact(next)) =
-                            stop.needed.map(|n| n.amount)
-                        else {
-                            panic!("missing live total: {stop:?}")
-                        };
-                        assert!(next > cap && next <= 4096);
-                        cap = next;
+                let result = if verify {
+                    EqualityCheck {
+                        verify_supplied_rows: true,
+                        graph: &graph,
+                        values: &values,
+                        objective: ProbabilityObjective::Workload,
+                        bound: &Bound::AtLeast(rational(0)),
+                        relation: ValueRelation::Exact,
+                        named: None,
+                        reward: None,
+                        limits,
+                        cancel: &cancel,
+                        meter: &meter,
+                        control: &control,
                     }
-                    other => panic!("unexpected equality outcome: {other:?}"),
-                }
+                    .exact_action_holds(&root, &choice, value)
+                } else {
+                    meter.visit_edges(choice.len()).and_then(|()| {
+                        action_sum(
+                            &root, 0, &choice, &values, None, limits, &cancel, &meter, &control,
+                        )
+                        .map(|sum| &sum == value)
+                    })
+                };
+                assert_eq!(meter.storage().live(), 0);
+                result
+            };
+            for (visits, cancelled) in [(visits_needed - 1, false), (visits_needed, true)] {
+                let stop = |verify| match run(verify, 4096, visits, cancelled) {
+                    Err(ProbabilityDocumentError::Stopped(stop)) => stop,
+                    other => panic!("expected the first route stop, got {other:?}"),
+                };
+                assert_eq!(stop(true), stop(false));
             }
-            assert!(cap > 0);
-            assert!(matches!(run(verify, cap - 1, 1, false),
+            for verify in [false, true] {
+                // Advance to each denied live total. The final successful cap
+                // is the peak, since every preceding smaller cap refused.
+                let mut cap = 0;
+                loop {
+                    match run(verify, cap, visits_needed, false) {
+                        Ok(true) => break,
+                        Err(ProbabilityDocumentError::Stopped(stop)) => {
+                            assert_eq!(stop.setting, Some("exact_prob.storage_bytes"));
+                            assert_eq!(stop.bound, Some(cap));
+                            let Some(filament_exact::Needed::Exact(next)) =
+                                stop.needed.map(|n| n.amount)
+                            else {
+                                panic!("missing live total: {stop:?}")
+                            };
+                            assert!(next > cap && next <= 4096);
+                            cap = next;
+                        }
+                        other => panic!("unexpected equality outcome: {other:?}"),
+                    }
+                }
+                assert!(cap > 0);
+                assert!(matches!(run(verify, cap - 1, visits_needed, false),
                 Err(ProbabilityDocumentError::Stopped(stop))
                 if stop.setting == Some("exact_prob.storage_bytes") && stop.bound == Some(cap - 1)
                     && stop.needed.map(|n| n.amount) == Some(filament_exact::Needed::Exact(cap))));
-            eprintln!("QSL-5088 verify={verify} peak_live_bytes={cap} final_live_bytes=0");
+                eprintln!("QSL-5088 edges={edges} verify={verify} peak_live_bytes={cap} final_live_bytes=0");
+            }
+        }
+    }
+
+    #[trace("FR-201-AC-11", "FR-203-AC-13")]
+    #[test]
+    fn single_choice_exact_row_preserves_the_first_scalar_stop() {
+        let fraction = fsl_replay_base::test_support::fixture_rational;
+        let root = fixture_key(0);
+        let graph = CheckerGraph {
+            initial_states: vec![root.clone()],
+            initial: root.clone(),
+            actions_by_state: None,
+            states: BTreeMap::new(),
+            scheduler_actions: Default::default(),
+        };
+        for (bits, needed, entries) in [
+            (
+                8,
+                14,
+                vec![(1, 34, 251), (1, 38, 1), (16, 34, 1), (18, 38, 1)],
+            ),
+            (4, 5, vec![(1, 4, 5), (3, 4, 0)]),
+            (4, 5, vec![(1, 4, 5), (1, 4, 1)]),
+            (4, 5, vec![(1, 3, 1), (1, 4, 2), (5, 12, 0)]),
+            (4, 5, vec![(1, 3, 1), (1, 4, 2), (1, 12, 1)]),
+        ] {
+            let mut values = BTreeMap::new();
+            let mut choice = Vec::new();
+            for (i, (n, d, successor)) in entries.into_iter().enumerate() {
+                let target = large_key(i + 16);
+                if successor != 0 {
+                    values.insert(target.clone(), fraction(1, successor));
+                }
+                choice.push(ProbabilityEdge {
+                    target,
+                    probability: fraction(n, d),
+                });
+            }
+            let edges = u64::try_from(choice.len()).unwrap();
+            for visits in [edges - 1, edges] {
+                let run = |verify: bool| {
+                    let cancel = Cancel::new();
+                    let limits = ProbabilityDocumentLimits {
+                        scalar_bits: bits,
+                        state_edge_visits: visits,
+                        ..limits()
+                    };
+                    let bounds = ProbabilityBounds::new(&limits, &cancel);
+                    let meter = ProbabilityCheck::start(&bounds);
+                    let control = super::super::reward::RewardControl::new(&cancel);
+                    let value = rational(1);
+                    let outcome = if verify {
+                        EqualityCheck {
+                            verify_supplied_rows: true,
+                            graph: &graph,
+                            values: &values,
+                            objective: ProbabilityObjective::Workload,
+                            bound: &Bound::AtLeast(rational(0)),
+                            relation: ValueRelation::Exact,
+                            named: None,
+                            reward: None,
+                            limits,
+                            cancel: &cancel,
+                            meter: &meter,
+                            control: &control,
+                        }
+                        .exact_action_holds(&root, &choice, &value)
+                    } else {
+                        meter.visit_edges(choice.len()).and_then(|()| {
+                            action_sum(
+                                &root, 0, &choice, &values, None, limits, &cancel, &meter, &control,
+                            )
+                            .map(|sum| sum == value)
+                        })
+                    };
+                    let Err(ProbabilityDocumentError::Stopped(stop)) = outcome else {
+                        panic!("expected ordered stop, got {outcome:?}");
+                    };
+                    assert_eq!(meter.storage().live(), 0);
+                    assert!(
+                        matches!(meter.visit(), Err(ProbabilityDocumentError::Stopped(next))
+                        if next.needed.map(|n| n.amount) == Some(filament_exact::Needed::Exact(visits + 1)))
+                    );
+                    stop
+                };
+                let reference = run(false);
+                assert_eq!(run(true), reference);
+                let expected = if visits == edges { needed } else { edges };
+                assert_eq!(
+                    reference.needed.map(|n| n.amount),
+                    Some(filament_exact::Needed::Exact(expected))
+                );
+            }
         }
     }
 

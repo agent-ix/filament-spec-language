@@ -3805,6 +3805,7 @@ fn run_product<'a>(
     let mut candidate_budget = shape.candidate_limits.map(|limits| {
         candidate::CandidateBudget::new(accounting::candidate(accounting, limits), exec)
     });
+    let through_answer = super::AnalyzePhase::ExactThroughAnswer.begin(phases);
     let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
@@ -3852,6 +3853,7 @@ fn run_product<'a>(
         Ok(verdict) => verdict,
         Err(report) => return *report,
     };
+    drop(through_answer);
     let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,

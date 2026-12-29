@@ -100,6 +100,8 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::Preparation => Phase::Preparation,
             AnalyzePhase::Evaluation => Phase::Evaluation,
             AnalyzePhase::ExactProductConstruction => Phase::ExactProductConstruction,
+            // This aggregate overlaps construction and both solve phases.
+            AnalyzePhase::ExactThroughAnswer => return,
             AnalyzePhase::SparseRepeatedMatrix => Phase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
             AnalyzePhase::ExactEvidence => Phase::ExactEvidence,

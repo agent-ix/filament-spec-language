@@ -6409,6 +6409,9 @@ pub enum AnalyzePhase {
     Evaluation,
     /// Construct and prepare an EN-5 probabilistic product.
     ExactProductConstruction,
+    /// Per-item product construction through the exact answer, before evidence.
+    /// This span contains the individual construction and solve phases.
+    ExactThroughAnswer,
     /// Repeated sparse transition-row times probability-vector work.
     SparseRepeatedMatrix,
     /// Solve the prepared EN-5 probabilistic product exactly.

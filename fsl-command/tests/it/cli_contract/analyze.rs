@@ -481,12 +481,8 @@ fn profile_exact_request(
     fsl_replay::ExactRowCounts::take();
     let phases = std::cell::RefCell::new(Vec::new());
     let mut routes = Vec::new();
-    let answer = std::cell::Cell::new(None);
     let started = std::time::Instant::now();
     let observe = |event: AnalyzePhaseObservation| {
-        if event.phase == AnalyzePhase::ExactEvidence {
-            answer.set(Some(started.elapsed().saturating_sub(event.elapsed)));
-        }
         phases.borrow_mut().push(event);
     };
     let observed = command::with_analyze_execution_observing_phases(
@@ -513,12 +509,26 @@ fn profile_exact_request(
     )
     .expect("admit exact probability analyze")
     .expect("execute exact probability analyze");
+    let writer = std::time::Instant::now();
+    let bytes = observed
+        .value
+        .to_bytes()
+        .expect("write canonical native result");
     let wall = started.elapsed();
+    let writer_elapsed = writer.elapsed();
+    let phases = phases.into_inner();
+    let answers = phases
+        .iter()
+        .filter(|event| event.phase == AnalyzePhase::ExactThroughAnswer)
+        .map(|event| event.elapsed.as_nanos())
+        .collect::<Vec<_>>();
+    assert_eq!(answers.len(), items);
+    assert!(answers.iter().all(|elapsed| *elapsed > 0));
     let production = product_construction_counts();
     let checking = fsl_replay::ExactRowCounts::take();
     eprintln!(
-        "QSL-5088 row={row} last_answer_ns={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
-        answer.get().expect("exact evidence boundary").as_nanos(), wall.as_nanos()
+        "QSL-5088 row={row} item_answers_ns={answers:?} through_answer_ns={} writer_ns={} output_bytes={} end_to_end_ns={} routes={routes:?} producer={production:?} checker={checking:?}",
+        answers.iter().sum::<u128>(), writer_elapsed.as_nanos(), bytes.len(), wall.as_nanos()
     );
     assert_eq!(
         routes,
@@ -538,13 +548,13 @@ fn profile_exact_request(
     assert!(checking.checked > 0);
     assert_eq!(checking.written, checking.checked);
     if items == 1 {
+        assert_eq!(checking.ordered_fallbacks, 0);
         assert_eq!(checking.ordinary, 0);
         assert!(checking.verified > 0);
     } else {
         // The two Deliver extrema have genuine nondeterministic choices.
         assert!(checking.ordinary > 0);
     }
-    let phases = phases.into_inner();
     assert_eq!(
         phases
             .iter()
@@ -553,6 +563,9 @@ fn profile_exact_request(
         items,
     );
     for phase in [
+        AnalyzePhase::Intake,
+        AnalyzePhase::Preparation,
+        AnalyzePhase::Settlement,
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,

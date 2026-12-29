@@ -1111,72 +1111,93 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
         .expect("the first send can be lost")
         .to;
 
-    let FhResult::Exact {
-        values: minimum,
-        policy: minimum_policy,
-    } = decide_bounded_event(
-        &minimum_product,
-        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
-        &limits,
-        &item_exec(&limits),
-    )
-    .expect("the bounded scheduler product is acyclic")
-    else {
-        panic!("the §15.4 minimum remains exact");
+    use fsl_analyze::exact_probabilistic::{
+        decide_bounded_event_observing_sparse_work, product_construction_counts,
+        reset_product_construction_counts,
     };
-    assert_eq!(minimum[initial.index()].as_ref(), &ratio(24, 25));
-    assert_eq!(minimum[lost.index()].as_ref(), &ratio(4, 5));
-    assert!(selected_operation(
-        &minimum_product,
-        initial,
-        minimum_policy[initial.index()].expect("the initial state has actions"),
-    )
-    .contains("send_b"));
-    assert!(selected_operation(
-        &minimum_product,
-        lost,
-        minimum_policy[lost.index()].expect("the post-loss state has actions"),
-    )
-    .contains("send_b"));
+    for optimized in [false, true] {
+        reset_product_construction_counts();
+        let decide = |product: &ProbProduct,
+                      bound: &filament_checked::model::probabilistic::Bound| {
+            if optimized {
+                decide_bounded_event_observing_sparse_work(
+                    product,
+                    bound,
+                    &limits,
+                    &item_exec(&limits),
+                    None,
+                )
+            } else {
+                decide_bounded_event(product, bound, &limits, &item_exec(&limits))
+            }
+        };
+        let FhResult::Exact {
+            values: minimum,
+            policy: minimum_policy,
+        } = decide(
+            &minimum_product,
+            &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
+        )
+        .expect("the bounded scheduler product is acyclic")
+        else {
+            panic!("the §15.4 minimum remains exact");
+        };
+        assert_eq!(minimum[initial.index()].as_ref(), &ratio(24, 25));
+        assert_eq!(minimum[lost.index()].as_ref(), &ratio(4, 5));
+        assert!(selected_operation(
+            &minimum_product,
+            initial,
+            minimum_policy[initial.index()].expect("the initial state has actions"),
+        )
+        .contains("send_b"));
+        assert!(selected_operation(
+            &minimum_product,
+            lost,
+            minimum_policy[lost.index()].expect("the post-loss state has actions"),
+        )
+        .contains("send_b"));
 
-    let FhResult::Exact {
-        values: maximum, ..
-    } = decide_bounded_event(
-        &maximum_product,
-        &filament_checked::model::probabilistic::Bound::AtMost(ratio(97, 100)),
-        &limits,
-        &item_exec(&limits),
-    )
-    .expect("the bounded scheduler product is acyclic")
-    else {
-        panic!("the §15.4 maximum remains exact");
-    };
-    assert_eq!(maximum[initial.index()].as_ref(), &ratio(99, 100));
+        let FhResult::Exact {
+            values: maximum, ..
+        } = decide(
+            &maximum_product,
+            &filament_checked::model::probabilistic::Bound::AtMost(ratio(97, 100)),
+        )
+        .expect("the bounded scheduler product is acyclic")
+        else {
+            panic!("the §15.4 maximum remains exact");
+        };
+        assert_eq!(maximum[initial.index()].as_ref(), &ratio(99, 100));
 
-    let FhResult::Exact {
-        values: workload, ..
-    } = decide_bounded_event(
-        &workload_product,
-        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
-        &limits,
-        &item_exec(&limits),
-    )
-    .expect("the workload product is acyclic")
-    else {
-        panic!("the §15.4 workload values remain exact");
-    };
-    let workload_initial = start(&workload_product);
-    let workload_lost = workload_product
-        .outgoing(workload_initial)
-        .iter()
-        .find(|edge| edge.draw.as_ref().is_some_and(|draw| boolean_of(&draw[0])))
-        .expect("the first workload send can be lost")
-        .to;
-    assert_eq!(
-        workload[workload_initial.index()].as_ref(),
-        &ratio(391, 400)
-    );
-    assert_eq!(workload[workload_lost.index()].as_ref(), &ratio(17, 20));
+        let FhResult::Exact {
+            values: workload, ..
+        } = decide(
+            &workload_product,
+            &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
+        )
+        .expect("the workload product is acyclic")
+        else {
+            panic!("the §15.4 workload values remain exact");
+        };
+        let workload_initial = start(&workload_product);
+        let workload_lost = workload_product
+            .outgoing(workload_initial)
+            .iter()
+            .find(|edge| edge.draw.as_ref().is_some_and(|draw| boolean_of(&draw[0])))
+            .expect("the first workload send can be lost")
+            .to;
+        assert_eq!(
+            workload[workload_initial.index()].as_ref(),
+            &ratio(391, 400)
+        );
+        assert_eq!(workload[workload_lost.index()].as_ref(), &ratio(17, 20));
+        let counts = product_construction_counts();
+        assert_eq!(counts.prefix_rows > 0, optimized);
+        if optimized {
+            assert_eq!(counts.bounded_passes, 3);
+            assert_eq!(counts.interval_retries, 0);
+        }
+    }
 }
 
 /// FR-200-AC-4 (TC-635): bounded decisions are unchanged by fairness, while

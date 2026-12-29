@@ -2165,7 +2165,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-197-AC-1", "FR-203-AC-13")]
+    #[trace("FR-203-AC-13")]
     fn bounded_prefix_matches_ordered_values_and_visit_stops() {
         let kit = Kit::new();
         let product = kit.product();
