@@ -3,7 +3,7 @@
 
 use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
 use ix_trace_rs::implements;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -23,6 +23,11 @@ pub struct ModelCheckProbe {
     fingerprint_key_inputs: AtomicU64,
     stored_state_bytes: AtomicU64,
     stored_identity_bytes: AtomicU64,
+    liveness_automaton_key_occurrences: AtomicU64,
+    liveness_automaton_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
+    liveness_automaton_cache_slots: AtomicU64,
+    liveness_automaton_cache_key_bytes: AtomicU64,
+    liveness_product_ref_capacity_slots: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
@@ -64,11 +69,27 @@ pub struct ModelCheckProbeSnapshot {
     pub stored_state_bytes: u64,
     /// Bytes charged for the exact or fingerprint identity buffers retained by EN-1.
     pub stored_identity_bytes: u64,
+    /// Product-state occurrences that carry an automaton key into a liveness certificate.
+    pub liveness_automaton_key_occurrences: u64,
+    /// Distinct canonical automaton keys across all liveness bindings.
+    pub liveness_distinct_automaton_keys: u64,
+    /// Distinct keys appearing in more than one binding.
+    pub liveness_automaton_keys_shared_between_bindings: u64,
+    /// Capacity slots in the per-binding StateId-to-key memo tables.
+    pub liveness_automaton_cache_capacity_slots: u64,
+    /// Canonical key bytes retained by the per-binding memo tables while built.
+    pub liveness_automaton_cache_key_bytes: u64,
+    /// Capacity slots of the ProductStateRef vectors handed to certificate assembly.
+    pub liveness_product_ref_capacity_slots: u64,
 }
 
 impl ModelCheckProbe {
     /// Snapshot the counters accumulated by the run using this probe.
     pub fn snapshot(&self) -> ModelCheckProbeSnapshot {
+        let automaton_bindings = self
+            .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         ModelCheckProbeSnapshot {
             raw_state_encodes: self.identity_work[0].load(Ordering::Relaxed),
             budgeted_state_encodes: self.identity_work[1].load(Ordering::Relaxed),
@@ -96,6 +117,27 @@ impl ModelCheckProbe {
             fingerprint_key_inputs: self.fingerprint_key_inputs.load(Ordering::Relaxed),
             stored_state_bytes: self.stored_state_bytes.load(Ordering::Relaxed),
             stored_identity_bytes: self.stored_identity_bytes.load(Ordering::Relaxed),
+            liveness_automaton_key_occurrences: self
+                .liveness_automaton_key_occurrences
+                .load(Ordering::Relaxed),
+            liveness_distinct_automaton_keys: u64::try_from(automaton_bindings.len())
+                .unwrap_or(u64::MAX),
+            liveness_automaton_keys_shared_between_bindings: u64::try_from(
+                automaton_bindings
+                    .values()
+                    .filter(|count| **count > 1)
+                    .count(),
+            )
+            .unwrap_or(u64::MAX),
+            liveness_automaton_cache_capacity_slots: self
+                .liveness_automaton_cache_slots
+                .load(Ordering::Relaxed),
+            liveness_automaton_cache_key_bytes: self
+                .liveness_automaton_cache_key_bytes
+                .load(Ordering::Relaxed),
+            liveness_product_ref_capacity_slots: self
+                .liveness_product_ref_capacity_slots
+                .load(Ordering::Relaxed),
         }
     }
 
@@ -142,6 +184,40 @@ impl ModelCheckProbe {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .insert(key.to_vec());
+    }
+
+    pub(super) fn liveness_automaton_keys(
+        &self,
+        occurrences: usize,
+        keys: &BTreeSet<Vec<u8>>,
+        cache_slots: usize,
+        cache_key_bytes: usize,
+        product_ref_slots: usize,
+    ) {
+        saturating_add(
+            &self.liveness_automaton_key_occurrences,
+            u64::try_from(occurrences).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_automaton_cache_slots,
+            u64::try_from(cache_slots).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_automaton_cache_key_bytes,
+            u64::try_from(cache_key_bytes).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_product_ref_capacity_slots,
+            u64::try_from(product_ref_slots).unwrap_or(u64::MAX),
+        );
+        let mut bindings = self
+            .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for key in keys {
+            let count = bindings.entry(key.clone()).or_default();
+            *count = count.saturating_add(1);
+        }
     }
 }
 

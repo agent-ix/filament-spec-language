@@ -118,33 +118,48 @@ impl<S: LiveSubject> Run<'_, S> {
         let keys = translation.keys();
         let mut automaton_keys =
             HashMap::<fsl_eval::automaton::StateId, fsl_eval::automaton::AutomatonStateKey>::new();
-        run.graph
-            .states()
-            .iter()
-            .map(|state| {
-                let Property::After(at) = &state.reconstruction.property else {
-                    return Err(fault("a-proved-product-state-has-a-letter"));
+        let mut refs = Vec::with_capacity(run.graph.states().len());
+        #[cfg(feature = "engine-probe")]
+        let mut distinct_keys = BTreeSet::new();
+        for state in run.graph.states() {
+            let Property::After(at) = &state.reconstruction.property else {
+                return Err(fault("a-proved-product-state-has-a-letter"));
+            };
+            let automaton_key = if let Some(key) = automaton_keys.get(at) {
+                key.clone()
+            } else {
+                let structural = {
+                    let automaton = run.product.automaton.borrow();
+                    automaton
+                        .buchi_state(*at, keys.max_key_bytes())
+                        .map_err(ModelCheckRefusal::Translation)?
                 };
-                let automaton_key = if let Some(key) = automaton_keys.get(at) {
-                    key.clone()
-                } else {
-                    let structural = {
-                        let automaton = run.product.automaton.borrow();
-                        automaton
-                            .buchi_state(*at, keys.max_key_bytes())
-                            .map_err(ModelCheckRefusal::Translation)?
-                    };
-                    let key = keys.key(&structural)?;
-                    automaton_keys.insert(*at, key.clone());
-                    key
-                };
-                let state = ProductStateRef {
-                    model_state: state.reconstruction.model_key.clone(),
-                    automaton_state: automaton_key,
-                };
-                Ok(state)
-            })
-            .collect()
+                let key = keys.key(&structural)?;
+                automaton_keys.insert(*at, key.clone());
+                key
+            };
+            #[cfg(feature = "engine-probe")]
+            distinct_keys.insert(automaton_key.as_bytes().to_vec());
+            refs.push(ProductStateRef {
+                model_state: state.reconstruction.model_key.clone(),
+                automaton_state: automaton_key,
+            });
+        }
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.request.probe {
+            let cache_key_bytes = automaton_keys
+                .values()
+                .map(|key| key.as_bytes().len())
+                .sum();
+            probe.liveness_automaton_keys(
+                refs.len(),
+                &distinct_keys,
+                automaton_keys.capacity(),
+                cache_key_bytes,
+                refs.capacity(),
+            );
+        }
+        Ok(refs)
     }
 
     /// The transitions of every binding's graph, ascending by canonical
