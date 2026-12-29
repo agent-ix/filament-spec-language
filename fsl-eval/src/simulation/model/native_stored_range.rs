@@ -12,7 +12,8 @@ use super::native_expansion::{
 };
 use super::native_ir::{
     NativeIrExportError, NativePackedLayoutView, NativePackedLayoutViewError, NativePackedRowError,
-    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal,
+    NativeParentOrdinal, NativeParentRangeError, NativeRowOrdinal, NativeStateLayout,
+    NativeValueDomain,
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
@@ -104,15 +105,23 @@ impl NativeStoredParentRow {
             .ok_or(NativeStoredParentOriginError::UnpackableState)?;
         let row = packed
             .with_row_bytes(|bytes| {
+                let logical = bytes.get(..layout.logical_byte_len).ok_or(
+                    NativeStoredParentOriginError::PackedRow(NativePackedRowError::LogicalLength {
+                        expected: layout.logical_byte_len,
+                        actual: bytes.len(),
+                    }),
+                )?;
                 let padded = layout
-                    .pad_logical_row(bytes)
+                    .pad_logical_row(logical)
                     .map_err(NativeStoredParentOriginError::PackedRow)?;
                 arena
                     .intern(&padded)
                     .map_err(NativeStoredParentOriginError::RowStorage)
             })
             .map_err(NativeStoredParentOriginError::PackedRowStorage)??;
-        let origin_custody = if let Some((indices, writes)) = state.origin_custody() {
+        let origin_custody = if !layout_has_reference_fields(&checked_layout) {
+            None
+        } else if let Some((indices, writes)) = state.origin_custody() {
             let indices = indices.clone();
             let writes = writes.cloned();
             let requested = origin_sidecar_allocation_bytes();
@@ -178,6 +187,23 @@ fn origin_sidecar_allocation_bytes() -> usize {
         .extend(Layout::new::<NativeStoredParentOriginCustody>())
         .map(|(layout, _)| layout.pad_to_align().size())
         .unwrap_or(usize::MAX)
+}
+
+fn layout_has_reference_fields(layout: &NativeStateLayout) -> bool {
+    fn domain_has_references(domain: &NativeValueDomain) -> bool {
+        match domain {
+            NativeValueDomain::Reference { .. } => true,
+            NativeValueDomain::Optional { inner, .. } => domain_has_references(inner),
+            _ => false,
+        }
+    }
+
+    layout
+        .objects
+        .iter()
+        .flat_map(|object| &object.variants)
+        .flat_map(|variant| &variant.fields)
+        .any(|field| domain_has_references(&field.domain))
 }
 
 fn candidate_global_ordinal(

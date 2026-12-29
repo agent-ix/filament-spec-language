@@ -1428,13 +1428,22 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         .pack_state(&state, &initial_ctx)
         .expect("reference state packs")
         .expect("the finite reference state is admitted");
+    let logical_len = system
+        .packed_layout(&initial_ctx)
+        .expect("reference packed layout")
+        .expect("the finite reference state has a packed layout")
+        .logical_byte_len();
     let mut expected_ctx = root.exec();
     let expected_writes = packed
         .with_row_bytes(|bytes| {
             let mut writes = Vec::new();
             system
                 .native_expand_live(
-                    fsl_eval::simulation::NativeExpansionParent::Packed(bytes),
+                    fsl_eval::simulation::NativeExpansionParent::Packed(
+                        bytes
+                            .get(..logical_len)
+                            .expect("packed logical state bytes"),
+                    ),
                     &mut expected_ctx,
                     &mut |candidate, _| {
                         writes.push(candidate.writes.clone());
@@ -1507,10 +1516,18 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             .origin_custody()
             .expect("every page retains its exact reference-origin sidecar");
         assert_eq!(sidecar.parent(), NativeParentOrdinal(91));
-        assert!(
-            sidecar.writes().is_some(),
-            "the generated reference state keeps its exact write-mask root"
-        );
+        match (
+            sidecar.writes(),
+            state
+                .product_test_origin_custody()
+                .and_then(|(_, writes)| writes),
+        ) {
+            (Some(actual), Some(expected)) => {
+                assert!(std::sync::Arc::ptr_eq(actual, expected));
+            }
+            (None, None) => {}
+            _ => panic!("stored parent preserves the exact optional write-mask root"),
+        }
         let identity = std::ptr::from_ref(sidecar);
         assert!(sidecar_identity.is_none_or(|first| first == identity));
         sidecar_identity = Some(identity);
@@ -1525,13 +1542,18 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         for delta in origin_page.deltas() {
             assert_eq!(delta.parent(), NativeParentOrdinal(91));
             assert_eq!(delta.global_ordinal().0, delta.ordinal().0);
-            assert_eq!(delta.writes().len(), 1);
-            assert!(delta.writes()[0]
+            assert_eq!(delta.writes().len(), 2);
+            assert!(delta.writes().iter().all(|write| write
                 .holder()
                 .population
                 .node
-                .ends_with("/config_history"));
-            assert!(delta.writes()[0].field().node.ends_with("/parent"));
+                .ends_with("/config_history")));
+            assert_eq!(delta.writes()[0].holder().key, b"c1");
+            assert_eq!(delta.writes()[1].holder().key, b"c2");
+            assert!(delta
+                .writes()
+                .iter()
+                .all(|write| write.field().node.ends_with("/parent")));
             page_origin_deltas.push((delta.ordinal().0, format!("{:?}", delta.indices())));
         }
         for event in &page.events {
