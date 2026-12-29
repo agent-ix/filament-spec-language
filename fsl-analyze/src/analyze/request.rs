@@ -739,9 +739,10 @@ fn supplied_model_closure_selection(
     let native_en1 =
         negotiated.disposition.target().is_some_and(|backend| {
             backend.id().as_str() == crate::model_check::manifest::BACKEND_ID
-        }) && engines
-            .get(crate::model_check::manifest::BACKEND_ID)
-            .is_some_and(|engine| engine.provider().is_none());
+                && engines
+                    .get(backend.id())
+                    .is_some_and(|engine| engine.provider().is_none())
+        });
     if item.kind != Capability::OperationContract || !native_en1 {
         return Err(super::SuppliedClosureIneligible::NotNativeEn1Invariant);
     }
@@ -1137,7 +1138,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 ));
             }
             let index = supplied.selection.request_index;
-            let Some(item_position) = items.iter().position(|item| item.request_index() == index)
+            let Some(item_position) = items.iter().position(|item| item.index == index)
             else {
                 return Err(StageFailure::Refused(
                     super::AnalyzeRefusal::SuppliedClosureIneligible(

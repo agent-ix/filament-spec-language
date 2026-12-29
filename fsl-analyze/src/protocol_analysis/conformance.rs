@@ -3119,7 +3119,7 @@ fn every_behavior_result(
         crate::analyze::settlement::accounting::model_metadata(
             accounting,
             &record,
-            crate::analyze::settlement::accounting::exploration_method(record.value()),
+            Some(crate::analyze::settlement::accounting::exploration_method(record.value())),
             output_owner,
             exec,
         )

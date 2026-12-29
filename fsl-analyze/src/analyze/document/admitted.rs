@@ -931,7 +931,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Returns the existing settlement error unchanged.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<(AnalyzeSelection<'a>, SettledRun), E> {
-        let result = (self.execute)(None, None, None)?;
+        let result = (self.execute)(None, None, None, None)?;
         Ok((self.selection, result))
     }
 
@@ -953,7 +953,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         B::Error: 'static,
     {
         let mut backend = super::super::simulation_item::ErasedWalkBackend(backend);
-        let result = (self.execute)(Some(&mut backend), None, None)?;
+        let result = (self.execute)(Some(&mut backend), None, None, None)?;
         Ok((self.selection, result))
     }
 

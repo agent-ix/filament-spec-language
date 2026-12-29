@@ -12,6 +12,7 @@
 //! `state_clause` target (FR-128).
 
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
@@ -23,7 +24,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::clause_item::{ReplayShape, CLAUSE_TRANSCRIPT};
-use super::items::{run_model_item_with_closure, ModelItem};
+use super::items::{run_model_item, run_model_item_with_closure, ModelItem};
 use super::request::NativeModelClosure;
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
@@ -177,7 +178,7 @@ pub(super) fn selects_invariant(
 fn selected_invariant<'a>(
     package: &'a fsl_package::CheckedPackage,
     claim: &OccurrenceKey,
-) -> Option<&'a fsl_eval::simulation::model::StateClauseEntry> {
+) -> Option<&'a CheckedStateClause> {
     package.checked().state_clauses().iter().find(|clause| {
         clause.is_invariant()
             && clause.identity() == claim.node()
