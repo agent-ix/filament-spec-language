@@ -276,10 +276,23 @@ truths or decisions.
 
 **Bounds and release.** Retained bytes have one physical owner under the
 existing storage ledgers. Reserve for actual allocations before growth,
-including spare capacity and overlapping old and new buffers. Preserve
-the original logical checks, accounting fields, cancellation and denial order
-when sharing avoids an allocation. A hit never imports another caller's
-allowance. Cache publication happens only after complete validation under
+including spare capacity and overlapping old and new buffers. Keep the
+existing caller bounds and storage allowance authoritative. Apply the
+reference route's deterministic admission checks, with their original
+order, attempted counts and loci, even when sharing avoids the allocation
+that formerly accompanied a check. Check the same caller's live allowance
+at each such point, with the same charge and release ordering. These
+logical admission checks need no allocation of discarded scratch. Report
+the contractual accounting fields unchanged and measure actual live bytes,
+allocation requests and RSS separately. If an actual allocation fails after
+admission, return the existing typed allocator stop at that allocation.
+
+A clause-root metadata hit is subject to the same deterministic checks as
+a cold lookup, including the storage checks for resolving the root and its
+ordered capture parameters. The lookup applies those checks under the
+current caller's allowance and polls its cancellation at the original check
+points before returning the metadata. A denied hit leaves the existing
+entry intact. Cache publication happens only after complete validation under
 the current bounds. A refusal or cancellation releases unfinished scratch
 and leaves no new entry visible to a consumer. Drop backing allocations
 and associated leases at the last authorized use. Sharing is confined to

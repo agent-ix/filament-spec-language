@@ -37,19 +37,28 @@ revisions. Check ownership isolation and the first refusal at each boundary.
    ordered logical charge points and reported charges, last published
    output, and each stop's stage, code, cause, locus, setting, bound and
    attempted count. Measure physical allocations separately. Inject
-   allocation failure during buffer growth to verify the existing typed
-   allocation stop and release of unfinished buffers. A stopped attempt
-   leaves no newly admitted result or reusable partial cache entry.
+   allocator failure at a buffer growth on each route that performs it,
+   after deterministic admission succeeds. Check the existing typed
+   allocator stop at that allocation and release of unfinished buffers.
+   A stopped attempt leaves no newly admitted result or reusable partial
+   cache entry.
 3. Resolve two claim occurrences of one checked node through the same
    reader. Repeat the same occurrence to exercise a metadata hit. Read the
    same bytes independently and attempt to reuse the first owner's node
    range, witness and cached root on the second owner. Swap the occurrence
    role or ordinal and change a bound import/source witness independently.
    Verify foreign-owner rejection and distinct results for legitimately
-   distinct occurrences. Replay a recorded witness after the producer and
-   its cache have been dropped. Mutate a clock, capture binding and trace
-   authentication input one at a time on the repeated-step path. Compare
-   each resulting refusal or replay outcome with the uncached reference.
+   distinct occurrences. Seed an entry with sufficient bounds, then replay
+   the lookup with a fresh caller allowance. Match the caller's live usage
+   and limits to the cold reference, including the storage bound one short
+   of the reference demand at a root or capture lookup check and a bound
+   that admits it. Compare the first typed denial's original locus, bound
+   and attempted count, then check that the warm lookup succeeds under the
+   admitting bound and has incurred no full graph rebuild. A denied hit
+   leaves the seeded entry unchanged. Replay a recorded witness after the
+   producer and its cache have been dropped. Mutate a clock, capture
+   binding and trace authentication input one at a time on the repeated-step
+   path. Compare each outcome with the uncached reference.
 4. Retain the 1,000- and 4,000-function breadth controls, the 100,000-step
    small-stack Debug controls for sum, else-if and let, and the existing
    deep comparison and protocol location controls. Retain the depth-500
