@@ -46,7 +46,7 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
 
     let mut source = String::from(
         "type Total = Integer;\
-         function bounded using v(n: Int[0, 100]): Int[0, 100] pure { n + 1 }\
+         function bounded_entry using v(n: Int[0, 100]): Int[0, 100] pure { n + 1 }\
          function even using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then true else odd(n - 1) }\
          function odd using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then false else even(n - 1) }\
          function input_values using v(n: Int[0, 4]): Sequence<Total> pure { sequence[n] }\
@@ -66,7 +66,7 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
     }
     let package = package_of(&source);
     let workloads = [
-        ("bounded", "bounded", vec![int(5)]),
+        ("bounded", "bounded_entry", vec![int(5)]),
         ("mutual", "even", vec![int(24)]),
         ("fold", "folded", vec![int(4)]),
         ("chain", "chain_0", vec![int(1)]),
