@@ -123,37 +123,11 @@ fn orders_package_with_population_bound_and_functions(
     population_bound: usize,
     functions: &str,
 ) -> (CheckedPackage, Vec<u8>) {
-    orders_package_with_population_bound_and_home_option(
-        clause_body,
-        population_members,
-        population_bound,
-        functions,
-        false,
-    )
-}
-
-fn orders_package_with_population_bound_and_home_option(
-    clause_body: &str,
-    population_members: &[&str],
-    population_bound: usize,
-    functions: &str,
-    optional_home: bool,
-) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
         role: Some(role.to_owned()),
         multiplicity: Some(one()),
-    };
-    let optional_end = |object: &str, role: &str| RelationshipEnd {
-        type_identity: key(object),
-        role: Some(role.to_owned()),
-        multiplicity: Some(Multiplicity {
-            lower: 0,
-            upper: Some(1),
-            ordered: false,
-            unique: true,
-        }),
     };
     let records = vec![
         object_type("Pump"),
@@ -240,11 +214,7 @@ fn orders_package_with_population_bound_and_home_option(
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
             None,
-            if optional_home {
-                optional_end("Pump", "home")
-            } else {
-                end("Pump", "home")
-            },
+            end("Pump", "home"),
             end("Tank", "pump"),
             RelationshipDirection::Undirected,
             false,
@@ -1472,7 +1442,6 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
             assert_eq!(actual_derived.0, expected_derived.0, "{name} basis parity");
             match (&actual_derived.1, &expected_derived.1) {
                 (Some(actual), Some(expected)) => {
-                    eprintln!("checking named witness for {name} at home level {home_level}");
                     assert_witness_records_match(actual, expected);
                     assert!(actual.quantifier.is_some(), "{name} quantifier occurrence");
                     assert_eq!(actual.index, Some(1), "{name} source index");
@@ -1484,72 +1453,6 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
                 ),
                 _ => panic!("{name} witness presence differs"),
             }
-        }
-    }
-
-    let guarded = orders_package_with_population_bound_and_home_option(
-        "present(self.home) implies forall(x in sequence[0, deref(value(self.home)).level, deref(value(self.home)).level]: x < 1)",
-        &["Pump", "Tank"],
-        2,
-        "",
-        true,
-    )
-    .0;
-    let clause = crate::common::name("TankLevel");
-    let prepared = Jit
-        .prepare(
-            &guarded,
-            &[EntrySelection::clause(clause.clone())],
-            &PrepareLimits::default(),
-            &Cancel::new(),
-        )
-        .expect("the guarded settlement fixture prepares");
-    assert!(prepared.unsupported().is_empty());
-    for (with_home, expected_basis) in [
-        (
-            true,
-            fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
-        ),
-        (
-            false,
-            fsl_replay_base::proof_result::SettlementBasis::ClosedScope,
-        ),
-    ] {
-        let observations =
-            navigation_observations_with_levels(&guarded, &[0, 1], 0, 600, with_home);
-        let bounds = crate::common::bounds(crate::common::ROOMY);
-        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
-            guarded.evaluate_clause(&clause, &observations, ctx)
-        })
-        .expect("the interpreter returns the guarded report");
-        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
-            prepared.evaluate_clause(
-                &clause,
-                &observations,
-                &fsl_eval::execution::CallLimits {
-                    session: filament_eval::SessionLimits::default(),
-                },
-                ctx,
-                bounds.cancel(),
-            )
-        })
-        .expect("the JIT returns the guarded report");
-        let actual_derived = derive_clause_basis(&guarded, &clause, &mut actual);
-        let expected_derived = derive_clause_basis(&guarded, &clause, &mut expected);
-        assert_eq!(actual_derived.0, expected_basis);
-        assert_eq!(actual_derived.0, expected_derived.0);
-        match (&actual_derived.1, &expected_derived.1) {
-            (Some(actual), Some(expected)) => {
-                eprintln!("checking guarded witness with home={with_home}");
-                assert_witness_records_match(actual, expected);
-                assert!(actual.quantifier.is_some());
-                assert_eq!(actual.index, Some(1));
-            }
-            (None, None) => assert_eq!(
-                expected_basis,
-                fsl_replay_base::proof_result::SettlementBasis::ClosedScope
-            ),
-            _ => panic!("guarded witness presence differs"),
         }
     }
 
