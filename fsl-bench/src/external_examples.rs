@@ -300,7 +300,7 @@ fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Obser
         typed_cause: format!("{:?}", error.cause),
     });
     let typed_outcome_category = match &result {
-        Ok(outcome) => native_result_category(&encoded).or_else(|| {
+        Ok(outcome) => native_result_category(outcome.value.as_value()).or_else(|| {
             outcome
                 .outcome
                 .as_ref()
@@ -326,8 +326,7 @@ fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Obser
     })
 }
 
-fn native_result_category(encoded: &[u8]) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_slice(encoded).ok()?;
+fn native_result_category(value: &serde_json::Value) -> Option<String> {
     value
         .get("category")
         .and_then(serde_json::Value::as_str)

@@ -64,7 +64,8 @@ pub struct CaseCampaign {
     pub expected_manifest_exit: i32,
     /// Limit source used by this native call; request limits are bound by the request digest.
     pub limit_source: String,
-    /// Root revision for the request and its transitive fixture files.
+    /// Revision of the examples checkout containing this request, not a
+    /// transitive dependency attestation.
     pub examples_revision: Metric<String>,
     /// Relative request file selected by the manifest.
     pub request_path: String,
@@ -106,6 +107,10 @@ pub struct Trial {
     pub observation_id: String,
     /// A or B; both arms are the same executable and arguments.
     pub arm: String,
+    /// Expected exit resolved by the collector from the parent manifest.
+    pub parent_expected_manifest_exit: i32,
+    /// Whether the child's manifest agreed with the collector's resolution.
+    pub child_expected_exit_matches_parent: Option<bool>,
     /// Explicit collector boundary for `collector_wall_ns`.
     pub measurement_scope: String,
     /// The full request, including native preparation and settlement, is enclosed.
@@ -114,8 +119,8 @@ pub struct Trial {
     pub execution_mode: ExecutionMode,
     /// No semantic, route, allocation, or engine counters are enabled.
     pub instrumentation: Instrumentation,
-    /// Exact outcome identity; no fingerprint route is requested.
-    pub identity_mode: IdentityMode,
+    /// Exact/fingerprint identity selection is not observed by this probe.
+    pub identity_mode: Metric<IdentityMode>,
     /// Whole-process wall from spawn through captured stdout, stderr, and exit.
     pub collector_wall_ns: u128,
     /// One-off native interval reported by the child, separate from collector wall.
@@ -174,9 +179,8 @@ pub fn collect(
     {
         return Err("expected examples revision must be a full 40-digit SHA-1".to_owned());
     }
-    let examples_revision = git_revision(examples_root);
-    match &examples_revision {
-        Metric::Observed { value } if value == expected_examples_revision => {}
+    let examples_revision = match git_revision(examples_root) {
+        Metric::Observed { value } if value == expected_examples_revision => value,
         Metric::Observed { value } => {
             return Err(format!(
             "example source revision differs from expected {expected_examples_revision}: {value}"
@@ -190,7 +194,7 @@ pub fn collect(
         Metric::NotApplicable { .. } | Metric::NotMeasured { .. } => {
             return Err("example campaign source revision is not available".to_owned())
         }
-    }
+    };
     ensure_clean_snapshot(examples_root)?;
 
     let mut cases = if selected.is_empty() {
@@ -241,7 +245,22 @@ pub fn collect(
     let metadata = collect_metadata(&executable);
     let mut campaigns = Vec::with_capacity(cases.len());
     for selected_case in cases {
-        campaigns.push(collect_case(&executable, selected_case, pair_count)?);
+        campaigns.push(collect_case(
+            &executable,
+            selected_case,
+            pair_count,
+            &examples_revision,
+        )?);
+    }
+    ensure_clean_snapshot(examples_root)?;
+    if let Metric::Observed { value } = git_revision(examples_root) {
+        if value != examples_revision {
+            return Err(format!(
+                "example source revision changed during collection: expected {examples_revision}, got {value}"
+            ));
+        }
+    } else {
+        return Err("example source revision unavailable at collection close".to_owned());
     }
     Ok(Campaign {
         schema: SCHEMA.to_owned(),
@@ -256,6 +275,7 @@ fn collect_case(
     executable: &Path,
     selected: SelectedCase,
     pair_count: usize,
+    verified_examples_revision: &str,
 ) -> Result<CaseCampaign, String> {
     let resolved = external_examples::resolve(&selected.root, &selected.system, &selected.id)?;
     if selected.control && resolved.expected_exit != 20 {
@@ -270,7 +290,9 @@ fn collect_case(
                 .to_owned(),
         }
     } else {
-        git_revision(&selected.root)
+        Metric::Observed {
+            value: verified_examples_revision.to_owned(),
+        }
     };
     let request_path = resolved
         .request
@@ -302,6 +324,7 @@ fn collect_case(
             &selected.root,
             &selected.system,
             &selected.id,
+            resolved.expected_exit,
             round,
             launch_order[0],
         );
@@ -310,6 +333,7 @@ fn collect_case(
             &selected.root,
             &selected.system,
             &selected.id,
+            resolved.expected_exit,
             round,
             launch_order[1],
         );
@@ -368,6 +392,7 @@ fn run_trial(
     examples_root: &Path,
     system: &str,
     id: &str,
+    parent_expected_exit: i32,
     round: usize,
     arm: &str,
 ) -> Trial {
@@ -388,11 +413,15 @@ fn run_trial(
             return Trial {
                 observation_id,
                 arm: arm.to_owned(),
+                parent_expected_manifest_exit: parent_expected_exit,
+                child_expected_exit_matches_parent: None,
                 measurement_scope: collector_scope(),
                 wall_scope: WallScope::CompleteRequest,
                 execution_mode: ExecutionMode::FreshProcessColdRequest,
                 instrumentation: Instrumentation::CounterFree,
-                identity_mode: IdentityMode::Exact,
+                identity_mode: Metric::NotMeasured {
+                    reason: "example observer does not report identity mode".to_owned(),
+                },
                 collector_wall_ns,
                 native_request_wall_ns: None,
                 native_measurement_scope: None,
@@ -414,6 +443,7 @@ fn run_trial(
     trial_from_output(
         observation_id,
         arm,
+        parent_expected_exit,
         collector_wall_ns,
         load_before,
         load_after,
@@ -424,6 +454,7 @@ fn run_trial(
 fn trial_from_output(
     observation_id: String,
     arm: &str,
+    parent_expected_exit: i32,
     collector_wall_ns: u128,
     load_before: Metric<String>,
     load_after: Metric<String>,
@@ -445,6 +476,8 @@ fn trial_from_output(
     let expected_manifest_exit = parsed
         .as_ref()
         .map(|observation| observation.expected_manifest_exit);
+    let child_expected_exit_matches_parent = expected_manifest_exit
+        .map(|child_expected_exit| child_expected_exit == parent_expected_exit);
     let returned_exit = parsed.as_ref().map(|observation| observation.returned_exit);
     let typed_outcome_category = parsed
         .as_ref()
@@ -458,6 +491,7 @@ fn trial_from_output(
     let expected_outcome_completed = parsed.as_ref().is_some_and(|observation| {
         process_succeeded
             && observation.matches_manifest
+            && child_expected_exit_matches_parent == Some(true)
             && matches!(
                 observation.typed_outcome_category.as_deref(),
                 Some("success" | "violation")
@@ -466,11 +500,15 @@ fn trial_from_output(
     Trial {
         observation_id,
         arm: arm.to_owned(),
+        parent_expected_manifest_exit: parent_expected_exit,
+        child_expected_exit_matches_parent,
         measurement_scope: collector_scope(),
         wall_scope: WallScope::CompleteRequest,
         execution_mode: ExecutionMode::FreshProcessColdRequest,
         instrumentation: Instrumentation::CounterFree,
-        identity_mode: IdentityMode::Exact,
+        identity_mode: Metric::NotMeasured {
+            reason: "example observer does not report identity mode".to_owned(),
+        },
         collector_wall_ns,
         native_request_wall_ns,
         native_measurement_scope,
