@@ -1474,8 +1474,9 @@ struct MeasuredSystemMemoryProvider {
 
 impl JITMemoryProvider for MeasuredSystemMemoryProvider {
     fn allocate(&mut self, size: usize, align: u64, kind: JITMemoryKind) -> io::Result<*mut u8> {
+        let executable = matches!(kind, JITMemoryKind::Executable);
         let pointer = self.inner.allocate(size, align, kind)?;
-        if kind == JITMemoryKind::Executable {
+        if executable {
             self.executable_allocation_request_bytes.fetch_add(
                 u64::try_from(size).unwrap_or(u64::MAX),
                 AtomicOrdering::Relaxed,
