@@ -698,7 +698,7 @@ pub trait MemberSource<'a, Snapshot, Abi> {
         None
     }
     /// The same declaration and observation projections used by this source.
-    fn declarations(&'a self) -> &'a Self::Declarations;
+    fn declarations(&self) -> &Self::Declarations;
     /// The original execution owners, when preparation already retained them.
     fn execution_scope(&self) -> Option<(&'a ExecutionBounds, &'a StorageBudget)> {
         None
