@@ -63,6 +63,13 @@ pub fn capacity_profile() -> TransactionCapacityProfile {
     TRANSACTION_CAPACITY_PROFILE.with(Cell::get)
 }
 
+/// Whether capacity profiling is enabled on the current test thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn capacity_profile_enabled() -> bool {
+    TRANSACTION_CAPACITY_PROFILE_ENABLED.with(Cell::get)
+}
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn adjust_live_residual_mark_capacity(old_bytes: usize, new_bytes: usize) {
@@ -504,7 +511,7 @@ impl<T> VecJournal<T> {
         &mut self,
         values: &mut [T],
         range: Range<usize>,
-        mut compare: F,
+        compare: F,
     ) -> Result<(), JournalError>
     where
         F: FnMut(&T, &T) -> std::cmp::Ordering,
@@ -760,7 +767,17 @@ impl<T> VecJournal<T> {
         order[sort_range.clone()].sort_unstable_by(|left, right| {
             compare(&values[*left], &values[*right]).then_with(|| left.cmp(right))
         });
-        self.permute_then_remove(values, sort_range, &order, remove_range)
+        #[cfg(feature = "test-support")]
+        let order_capacity_bytes = vector_capacity_bytes(&order);
+        #[cfg(not(feature = "test-support"))]
+        let order_capacity_bytes = 0;
+        self.permute_then_remove_with_scratch(
+            values,
+            sort_range,
+            &order,
+            remove_range,
+            order_capacity_bytes,
+        )
     }
 
     /// Apply an already-computed new-position-to-old-position permutation to
@@ -775,6 +792,19 @@ impl<T> VecJournal<T> {
         order: &[usize],
         remove_range: Range<usize>,
     ) -> Result<(), JournalError> {
+        self.permute_then_remove_with_scratch(values, sort_range, order, remove_range, 0)
+    }
+
+    fn permute_then_remove_with_scratch(
+        &mut self,
+        values: &mut Vec<T>,
+        sort_range: Range<usize>,
+        order: &[usize],
+        remove_range: Range<usize>,
+        external_scratch_bytes: usize,
+    ) -> Result<(), JournalError> {
+        #[cfg(not(feature = "test-support"))]
+        let _ = external_scratch_bytes;
         if sort_range.start > sort_range.end
             || sort_range.end > values.len()
             || order.len() != values.len()
@@ -796,6 +826,7 @@ impl<T> VecJournal<T> {
         self.update_capacity_profile();
         #[cfg(feature = "test-support")]
         record_scratch_vectors(&[
+            external_scratch_bytes,
             vector_capacity_bytes(&inverse),
             vector_capacity_bytes(&swaps),
             vector_capacity_bytes(&removed),
