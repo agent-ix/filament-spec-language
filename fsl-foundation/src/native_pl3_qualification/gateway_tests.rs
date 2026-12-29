@@ -282,7 +282,6 @@ fn registered_family_results_round_trip_every_public_field() {
         ),
         Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
     ));
-
     const WRONG_CAUSE: &[FamilyResultDefinition] = &[FamilyResultDefinition {
         category: FamilyResultCategory::Refused,
         code: "unknown_required_feature",
@@ -303,6 +302,16 @@ fn registered_family_results_round_trip_every_public_field() {
             &Ok(make_eval(FamilyResult::Refused(Box::new(ReferenceUnresolved)))),
             &wrong_cause_owners,
             &mut writer,
+        ),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
+    let wrong_cause_document = filament_canonical::read(&bytes, 8192).unwrap();
+    assert!(matches!(
+        result_wire::read_result(
+            wrong_cause_document.root(),
+            &wrong_cause_owners,
+            &bounds,
+            &storage,
         ),
         Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
     ));
@@ -437,7 +446,7 @@ fn registered_family_results_round_trip_every_public_field() {
     assert_eq!(prefix.len(), replacement.len());
     let start = prefixed_wire
         .windows(prefix.len())
-        .position(|window| window == prefix)
+        .rposition(|window| window == prefix)
         .expect("the encoded prefix is present");
     prefixed_wire[start..start + prefix.len()].copy_from_slice(replacement);
     let document = filament_canonical::read(&prefixed_wire, 8192).unwrap();
