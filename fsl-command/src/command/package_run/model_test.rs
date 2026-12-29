@@ -395,7 +395,7 @@ fn guided_result(suite: &GuidedModelSuite) -> wire::model_based_test_result::Gui
     };
 
     let (status, cause) = match suite.stopped.as_ref() {
-        None => match suite.coverage.closure {
+        None => match &suite.coverage.closure {
             BoundedCoverageClosure::ClosedWithinBound => (GuidedSuiteStatus::Bounded, None),
             BoundedCoverageClosure::Undetermined(refusal) => (
                 GuidedSuiteStatus::Incomplete,
@@ -414,7 +414,7 @@ fn guided_result(suite: &GuidedModelSuite) -> wire::model_based_test_result::Gui
         },
         Some(GuidedSuiteStop::Denominator) => (
             GuidedSuiteStatus::Incomplete,
-            Some(match suite.coverage.closure {
+            Some(match &suite.coverage.closure {
                 BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ContextLimit(_)) => {
                     GuidedSuiteCause::ClosureContextLimit
                 }
