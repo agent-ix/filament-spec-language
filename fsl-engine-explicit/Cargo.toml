@@ -32,11 +32,13 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 smallvec = "1.16.0"
+allocation-counter = { version = "0.8.1", optional = true }
 thiserror = "2.0.20"
 
 [features]
 default = []
 engine-probe = ["fsl-eval/engine-probe"]
+handoff-allocation = ["engine-probe", "dep:allocation-counter"]
 test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 
 [dev-dependencies]

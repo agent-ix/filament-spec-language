@@ -3,7 +3,7 @@
 //! the safe wrapper that upholds the contract of the `exec` module.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
@@ -11,8 +11,8 @@ use filament_eval::{
     UntranslatableConstruct,
 };
 use filament_exact::{
-    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, Outcome, Refusal,
-    SemanticStop, Stop, Value,
+    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, ObjectReference,
+    Outcome, Refusal, SemanticStop, Stop, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -23,7 +23,11 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareSteps, PreparedCall, PreparedEntries,
 };
-use fsl_eval::value::{admit_arguments, ClauseEvaluation};
+use fsl_eval::value::{
+    admit_arguments, ClauseEvaluation, ClauseRead, ComparisonReport, InvocationBinding,
+    InvocationIdentity, NativeClauseReport, ObservationIdentity, RuntimeValuePath, StopReport,
+    ValuePathStep, ValuePathSubject,
+};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -38,6 +42,959 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 use fsl_plan::analysis::analysis;
 use fsl_plan::coverage;
+
+struct JitClauseObserver<'p> {
+    package: &'p CheckedPackage,
+    observation: ObservationIdentity,
+    claim_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    call_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
+    local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    built_collection_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    receiver: ObjectReference,
+    context_invocation: Option<InvocationIdentity>,
+    context_receiver_without_invocation: bool,
+    active_binders:
+        std::collections::BTreeMap<usize, (RuntimeValuePath, filament_exact::StorageLease)>,
+    call_stack: Vec<ExpressionLocation>,
+    report: NativeClauseReport,
+    source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
+    stored_collection_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
+    sequence_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
+    sequence_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
+    computed_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
+    computed_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
+}
+
+struct ClauseLocations {
+    claim: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    calls: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
+    local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
+    navigated_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    built_collection_sources: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+}
+
+impl ClauseLocations {
+    fn entry_count(&self) -> usize {
+        self.claim
+            .len()
+            .saturating_add(self.calls.len())
+            .saturating_add(self.receiver_operands.len())
+            .saturating_add(self.local_sources.len())
+            .saturating_add(self.local_slots.len())
+            .saturating_add(self.call_sources.len())
+            .saturating_add(self.navigated_sources.len())
+            .saturating_add(self.built_collection_sources.len())
+    }
+
+    fn shallow_bytes(&self) -> usize {
+        use std::mem::size_of;
+
+        self.claim
+            .len()
+            .saturating_mul(size_of::<ExpressionLocation>())
+            .saturating_add(
+                self.calls
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.receiver_operands
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.local_slots
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, usize)>()),
+            )
+            .saturating_add(
+                self.local_sources
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, ExpressionLocation)>()),
+            )
+            .saturating_add(
+                self.call_sources
+                    .len()
+                    .saturating_mul(size_of::<(ExpressionLocation, ExpressionLocation)>()),
+            )
+            .saturating_add(
+                self.navigated_sources
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+            .saturating_add(
+                self.built_collection_sources
+                    .len()
+                    .saturating_mul(size_of::<ExpressionLocation>()),
+            )
+    }
+
+    fn new(
+        package: &CheckedPackage,
+        clause: &filament_checked::model::state_clause::CheckedStateClause,
+    ) -> Self {
+        let graph = package.checker_record().checked();
+        let mut calls = std::collections::BTreeSet::new();
+        let mut receiver_operands = std::collections::BTreeSet::new();
+        let mut local_nodes = Vec::new();
+        let mut bindings = std::collections::BTreeMap::new();
+        let mut call_sources = std::collections::BTreeMap::new();
+        let mut navigated_sources = std::collections::BTreeSet::new();
+        let mut built_collection_sources = std::collections::BTreeSet::new();
+        let mut pending = vec![clause.body().root()];
+        while let Some(node) = pending.pop() {
+            calls.insert(node.location().clone());
+            match node.kind() {
+                filament_checked::node::NodeKind::Local(slot) => {
+                    local_nodes.push((*slot, node.location().clone()));
+                    if *slot == 0 {
+                        receiver_operands.insert(node.location().clone());
+                    }
+                }
+                filament_checked::node::NodeKind::Let { slot, value, .. } => {
+                    bindings.insert(*slot, node.at(*value).location().clone());
+                }
+                filament_checked::node::NodeKind::Call {
+                    function,
+                    arguments,
+                } => {
+                    if let Some(function) = package.checked().functions().functions().get(*function)
+                    {
+                        if let filament_checked::node::NodeKind::Local(slot) =
+                            function.body().root().kind()
+                        {
+                            if let Some(argument) = arguments.get(*slot) {
+                                call_sources.insert(
+                                    node.location().clone(),
+                                    node.at(*argument).location().clone(),
+                                );
+                            }
+                        }
+                    }
+                }
+                filament_checked::node::NodeKind::Collection { .. } => {
+                    built_collection_sources.insert(node.location().clone());
+                }
+                filament_checked::node::NodeKind::Query { source, .. } => {
+                    let source_node = node.at(*source);
+                    let mut source_kind = source_node;
+                    loop {
+                        match source_kind.kind() {
+                            filament_checked::node::NodeKind::Navigate { .. } => {
+                                navigated_sources.insert(source_node.location().clone());
+                                break;
+                            }
+                            filament_checked::node::NodeKind::Value(operand)
+                            | filament_checked::node::NodeKind::Pre(operand)
+                            | filament_checked::node::NodeKind::Coerce(operand, _) => {
+                                source_kind = source_kind.at(*operand);
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pending.extend(node.children());
+        }
+        let local_sources = local_nodes
+            .iter()
+            .filter_map(|(slot, location)| {
+                bindings
+                    .get(slot)
+                    .cloned()
+                    .map(|source| (location.clone(), source))
+            })
+            .collect();
+        let local_slots = local_nodes
+            .into_iter()
+            .map(|(slot, location)| (location, slot))
+            .collect();
+        let mut claim = std::collections::BTreeSet::new();
+        let mut pending = vec![clause.body().root()];
+        while let Some(node) = pending.pop() {
+            claim.insert(node.location().clone());
+            let excluded_child = match node.kind() {
+                filament_checked::node::NodeKind::Query { body, .. } => Some(node.at(*body)),
+                filament_checked::node::NodeKind::Fold { step, .. } => Some(node.at(*step)),
+                _ => None,
+            };
+            let excluded_key = excluded_child.and_then(|child| graph.node_key(child));
+            pending.extend(node.children().into_iter().filter(|child| {
+                excluded_key.is_none_or(|key| graph.node_key(*child) != Some(key))
+            }));
+        }
+        Self {
+            claim: Arc::new(claim),
+            calls: Arc::new(calls),
+            receiver_operands: Arc::new(receiver_operands),
+            local_slots: Arc::new(local_slots),
+            local_sources: Arc::new(local_sources),
+            call_sources: Arc::new(call_sources),
+            navigated_sources: Arc::new(navigated_sources),
+            built_collection_sources: Arc::new(built_collection_sources),
+        }
+    }
+}
+
+impl JitClauseObserver<'_> {
+    fn for_clause<'p>(
+        package: &'p CheckedPackage,
+        locations: &ClauseLocations,
+        observation: ObservationIdentity,
+        receiver: ObjectReference,
+        context_invocation: Option<InvocationIdentity>,
+        context_receiver_without_invocation: bool,
+    ) -> JitClauseObserver<'p> {
+        JitClauseObserver {
+            package,
+            observation,
+            claim_locations: locations.claim.clone(),
+            call_locations: locations.calls.clone(),
+            receiver_operands: locations.receiver_operands.clone(),
+            local_slots: locations.local_slots.clone(),
+            local_sources: locations.local_sources.clone(),
+            call_sources: locations.call_sources.clone(),
+            navigated_sources: locations.navigated_sources.clone(),
+            built_collection_sources: locations.built_collection_sources.clone(),
+            receiver,
+            context_invocation,
+            context_receiver_without_invocation,
+            active_binders: std::collections::BTreeMap::new(),
+            call_stack: Vec::new(),
+            report: NativeClauseReport::default(),
+            source_paths: std::collections::BTreeMap::new(),
+            stored_collection_paths: std::collections::BTreeMap::new(),
+            sequence_origins: std::collections::BTreeMap::new(),
+            sequence_sources: std::collections::BTreeMap::new(),
+            computed_origins: std::collections::BTreeMap::new(),
+            computed_sources: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn visible_claim_event(&self, location: &ExpressionLocation) -> bool {
+        self.claim_locations.contains(location)
+    }
+
+    fn operand_is_receiver(&self, operand: &ExpressionLocation) -> bool {
+        let mut location = operand;
+        loop {
+            if self.receiver_operands.contains(location) {
+                return true;
+            }
+            let Some(source) = self.local_sources.get(location) else {
+                return false;
+            };
+            location = source;
+        }
+    }
+
+    fn copy_path(
+        storage: &mut Vec<filament_exact::StorageLease>,
+        path: &RuntimeValuePath,
+        exec: &EvalContext<'_>,
+    ) -> Result<RuntimeValuePath, filament_exact::Stop> {
+        let (copied, lease) = Self::copy_path_with_lease(path, exec)?;
+        storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        storage.push(lease);
+        Ok(copied)
+    }
+
+    fn copy_path_with_lease(
+        path: &RuntimeValuePath,
+        exec: &EvalContext<'_>,
+    ) -> Result<(RuntimeValuePath, filament_exact::StorageLease), filament_exact::Stop> {
+        let mut bytes = std::mem::size_of::<RuntimeValuePath>()
+            .saturating_add(
+                path.steps
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ValuePathStep>()),
+            )
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        for step in &path.steps {
+            bytes = bytes.saturating_add(match step {
+                ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
+                ValuePathStep::Reference(reference) => {
+                    std::mem::size_of::<filament_exact::ObjectReference>()
+                        .saturating_add(reference.object().as_str().len())
+                        .saturating_add(reference.object_type().owner_chain().iter().fold(
+                            0usize,
+                            |total, part| {
+                                total
+                                    .saturating_add(part.package().len())
+                                    .saturating_add(part.node().len())
+                            },
+                        ))
+                }
+                ValuePathStep::OptionValue | ValuePathStep::Index(_) => 0,
+                ValuePathStep::MapKey(_) => std::mem::size_of::<Value>(),
+            });
+        }
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        let copied = copy_runtime_path(path, exec)?;
+        Ok((copied, lease))
+    }
+
+    fn operand_path(
+        &mut self,
+        operand: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<Option<RuntimeValuePath>, filament_exact::Stop> {
+        let mut location = operand;
+        loop {
+            if let Some(path) = self.source_paths.get(location) {
+                return Self::copy_path(&mut self.report.storage, path, exec).map(Some);
+            }
+            if let Some(slot) = self.local_slots.get(location) {
+                if let Some(path) = self.active_binders.get(slot) {
+                    return Self::copy_path(&mut self.report.storage, &path.0, exec).map(Some);
+                }
+            }
+            let Some(source) = self.local_sources.get(location) else {
+                return Ok(None);
+            };
+            location = source;
+        }
+    }
+
+    fn source_origin<'a>(&'a self, location: &'a ExpressionLocation) -> &'a ExpressionLocation {
+        let mut origin = location;
+        while let Some(source) = self
+            .local_sources
+            .get(origin)
+            .or_else(|| self.call_sources.get(origin))
+        {
+            origin = source;
+        }
+        origin
+    }
+
+    fn occurrence(
+        &self,
+        location: &ExpressionLocation,
+    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        fsl_eval::value::expression_locus(self.package, location)
+    }
+    fn runtime_source_occurrence(
+        &self,
+        location: &ExpressionLocation,
+    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        let graph = self.package.checked();
+        let at = graph.occurrences().at(location);
+        let occurrence = at
+            .iter()
+            .find(|(key, _)| {
+                graph
+                    .semantic_graph()
+                    .node(key)
+                    .and_then(|node| node.application())
+                    .is_some()
+            })
+            .or_else(|| at.first())?;
+        Some(filament_semantic_value::provenance::OccurrenceKey::new(
+            occurrence.0.clone(),
+            occurrence.1.clone(),
+        ))
+    }
+
+    fn copy(value: &Value, exec: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
+        value.checked_copy(exec.bounds(), exec.builder())
+    }
+
+    fn reserve_event<T>(
+        events: &mut Vec<T>,
+        storage: &mut Vec<filament_exact::StorageLease>,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<T>()
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        events.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: events
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<T>()),
+            })
+        })?;
+        storage.push(lease);
+        Ok(())
+    }
+
+    fn reserve_path_mapping(
+        &mut self,
+        location: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if !self.source_paths.contains_key(location) {
+            let bytes = std::mem::size_of::<(ExpressionLocation, RuntimeValuePath)>()
+                .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+            let bytes = u64::try_from(bytes).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+            let lease = exec.builder().reserve(bytes)?;
+            self.report.storage.try_reserve(1).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: self
+                        .report
+                        .storage
+                        .len()
+                        .saturating_add(1)
+                        .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+                })
+            })?;
+            self.report.storage.push(lease);
+        }
+        Ok(())
+    }
+}
+
+fn copy_runtime_path(
+    path: &RuntimeValuePath,
+    exec: &EvalContext<'_>,
+) -> Result<RuntimeValuePath, filament_exact::Stop> {
+    let mut steps = Vec::new();
+    steps.try_reserve_exact(path.steps.len()).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: path
+                .steps
+                .len()
+                .saturating_mul(std::mem::size_of::<ValuePathStep>()),
+        })
+    })?;
+    for step in &path.steps {
+        steps.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(key) => {
+                ValuePathStep::MapKey(key.checked_copy(exec.bounds(), exec.builder())?)
+            }
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    Ok(RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps,
+    })
+}
+
+impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
+    fn iteration_element(
+        &mut self,
+        source: &ExpressionLocation,
+        binder: usize,
+        position: Option<usize>,
+        element: Option<&Value>,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if !self.call_stack.is_empty() {
+            return Ok(());
+        }
+        let (Some(position), Some(element)) = (position, element) else {
+            self.active_binders.remove(&binder);
+            return Ok(());
+        };
+        if self.navigated_sources.contains(source) {
+            if let Value::Reference(reference) = element {
+                let path = RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Object(reference.clone()),
+                    steps: Vec::new(),
+                };
+                let (owned, lease) = Self::copy_path_with_lease(&path, exec)?;
+                self.active_binders.insert(binder, (owned, lease));
+            } else {
+                self.active_binders.remove(&binder);
+            }
+            return Ok(());
+        }
+        let source_origin = self.source_origin(source);
+        let mut indexed_source = source_origin;
+        let mut index = position;
+        while let Some(indices) = self.computed_origins.get(indexed_source) {
+            let Some(mapped) = indices.get(index).copied() else {
+                self.active_binders.remove(&binder);
+                return Ok(());
+            };
+            index = mapped;
+            let Some(parent) = self.computed_sources.get(indexed_source) else {
+                self.active_binders.remove(&binder);
+                return Ok(());
+            };
+            indexed_source = self.source_origin(parent);
+        }
+        let base = self
+            .stored_collection_paths
+            .get(source)
+            .or_else(|| self.source_paths.get(source))
+            .or_else(|| self.stored_collection_paths.get(indexed_source))
+            .or_else(|| self.source_paths.get(indexed_source));
+        let mut path = match base {
+            Some(path) => copy_runtime_path(path, exec)?,
+            None => {
+                if !self.sequence_origins.contains_key(source)
+                    && !self.sequence_origins.contains_key(source_origin)
+                    && !self.built_collection_sources.contains(source)
+                    && !self.built_collection_sources.contains(source_origin)
+                {
+                    self.active_binders.remove(&binder);
+                    return Ok(());
+                }
+                let Some(occurrence) = self
+                    .occurrence(indexed_source)
+                    .or_else(|| self.occurrence(source_origin))
+                    .or_else(|| self.occurrence(source))
+                else {
+                    self.active_binders.remove(&binder);
+                    return Ok(());
+                };
+                RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Built(occurrence),
+                    steps: Vec::new(),
+                }
+            }
+        };
+        if matches!(&path.subject, ValuePathSubject::Built(_)) {
+            let index = u64::try_from(index).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+            path.steps.push(ValuePathStep::Index(index));
+            if let Value::Reference(reference) = element {
+                path.steps.push(ValuePathStep::Reference(reference.clone()));
+            }
+        } else if let Value::Reference(reference) = element {
+            path.steps.push(ValuePathStep::Reference(reference.clone()));
+        }
+        let (owned, lease) = Self::copy_path_with_lease(&path, exec)?;
+        self.active_binders.insert(binder, (owned, lease));
+        Ok(())
+    }
+
+    fn sequence_origins(
+        &mut self,
+        location: &ExpressionLocation,
+        element: &ExpressionLocation,
+        indices: &[usize],
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<(ExpressionLocation, Vec<usize>)>()
+            .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()))
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        let mut saved = Vec::new();
+        saved.try_reserve_exact(indices.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: indices.len().saturating_mul(std::mem::size_of::<usize>()),
+            })
+        })?;
+        saved.extend_from_slice(indices);
+        self.report.storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .report
+                    .storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        self.report.storage.push(lease);
+        self.sequence_origins.insert(location.clone(), saved);
+        self.sequence_sources
+            .insert(location.clone(), element.clone());
+        Ok(())
+    }
+
+    fn computed_origins(
+        &mut self,
+        location: &ExpressionLocation,
+        source: &ExpressionLocation,
+        indices: &[usize],
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<(ExpressionLocation, Vec<usize>)>()
+            .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()))
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        let mut saved = Vec::new();
+        saved.try_reserve_exact(indices.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: indices.len().saturating_mul(std::mem::size_of::<usize>()),
+            })
+        })?;
+        saved.extend_from_slice(indices);
+        self.report.storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .report
+                    .storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        self.report.storage.push(lease);
+        self.computed_origins.insert(location.clone(), saved);
+        self.computed_sources
+            .insert(location.clone(), source.clone());
+        Ok(())
+    }
+
+    fn call_enter(
+        &mut self,
+        location: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if self.call_locations.contains(location) {
+            Self::reserve_event(&mut self.call_stack, &mut self.report.storage, exec)?;
+            self.call_stack.push(location.clone());
+        }
+        Ok(())
+    }
+
+    fn call_exit(&mut self, location: &ExpressionLocation) -> Result<(), filament_exact::Stop> {
+        if self.call_stack.last() == Some(location) {
+            self.call_stack.pop();
+        }
+        Ok(())
+    }
+
+    fn decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if self.visible_claim_event(location) {
+            Self::reserve_event(&mut self.report.decisions, &mut self.report.storage, exec)?;
+            self.report.decisions.push((location.clone(), value));
+        }
+        Ok(())
+    }
+
+    fn field_read(
+        &mut self,
+        location: &ExpressionLocation,
+        operand: &ExpressionLocation,
+        _record: &Value,
+        field: &filament_checked::node::RecordField,
+        _value: &Value,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let path = if self.call_stack.is_empty() {
+            self.operand_path(operand, exec)?.map(|mut path| {
+                path.steps
+                    .push(ValuePathStep::Field(field.name().to_owned()));
+                path
+            })
+        } else {
+            None
+        };
+        let read_path = path
+            .as_ref()
+            .map(|path| Self::copy_path(&mut self.report.storage, path, exec))
+            .transpose()?;
+        Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
+        self.report.reads.push(ClauseRead {
+            location: location.clone(),
+            path: read_path,
+        });
+        if let Some(path) = &path {
+            self.reserve_path_mapping(location, exec)?;
+            let source_copy = Self::copy_path(&mut self.report.storage, path, exec)?;
+            self.source_paths.insert(location.clone(), source_copy);
+        }
+        Ok(())
+    }
+
+    fn attribute_read(
+        &mut self,
+        location: &ExpressionLocation,
+        operand: &ExpressionLocation,
+        receiver: &filament_exact::ObjectReference,
+        field: &filament_semantic_value::declaration::FieldRef,
+        value: &Value,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let operand_path = if self.call_stack.is_empty() {
+            self.operand_path(operand, exec)?
+        } else {
+            None
+        };
+        let invocation_receiver = operand_path.as_ref().is_some_and(|path| {
+            path.steps.is_empty()
+                && matches!(
+                    &path.subject,
+                    ValuePathSubject::Invocation {
+                        binding: InvocationBinding::Receiver,
+                        ..
+                    }
+                )
+        });
+        let path = if self.call_stack.is_empty() {
+            match operand_path {
+                Some(mut path) => {
+                    if invocation_receiver {
+                        path.steps.push(ValuePathStep::Field(field.name.to_owned()));
+                    } else {
+                        let direct_object = path.steps.is_empty()
+                            && matches!(
+                                &path.subject,
+                                ValuePathSubject::Object(object) if object == receiver
+                            );
+                        let already_referenced = matches!(
+                            path.steps.last(),
+                            Some(ValuePathStep::Reference(object)) if object == receiver
+                        );
+                        if !direct_object && !already_referenced {
+                            path.steps.push(ValuePathStep::Reference(receiver.clone()));
+                        }
+                        path.steps
+                            .push(ValuePathStep::Member(field.name.to_owned()));
+                    }
+                    Some(path)
+                }
+                None if self.context_invocation.is_some()
+                    && receiver == &self.receiver
+                    && self.operand_is_receiver(operand) =>
+                {
+                    Some(RuntimeValuePath {
+                        observation: self.observation.clone(),
+                        subject: ValuePathSubject::Invocation {
+                            invocation: self.context_invocation.clone().expect("checked above"),
+                            binding: InvocationBinding::Receiver,
+                        },
+                        steps: vec![ValuePathStep::Field(field.name.to_owned())],
+                    })
+                }
+                None if self.context_receiver_without_invocation
+                    && receiver == &self.receiver
+                    && self.operand_is_receiver(operand) =>
+                {
+                    None
+                }
+                None => Some(RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Object(receiver.clone()),
+                    steps: vec![ValuePathStep::Member(field.name.to_owned())],
+                }),
+            }
+        } else {
+            None
+        };
+        let read_path = path
+            .as_ref()
+            .map(|path| Self::copy_path(&mut self.report.storage, path, exec))
+            .transpose()?;
+        Self::reserve_event(&mut self.report.reads, &mut self.report.storage, exec)?;
+        self.report.reads.push(ClauseRead {
+            location: location.clone(),
+            path: read_path,
+        });
+        if let Some(path) = &path {
+            self.reserve_path_mapping(location, exec)?;
+            let source_copy = Self::copy_path(&mut self.report.storage, &path, exec)?;
+            self.source_paths.insert(location.clone(), source_copy);
+        }
+        if matches!(value, Value::Collection(_)) {
+            let Some(path) = path else {
+                return Ok(());
+            };
+            let context_field = match (&path.subject, path.steps.as_slice()) {
+                (
+                    ValuePathSubject::Invocation {
+                        binding: InvocationBinding::Receiver,
+                        ..
+                    },
+                    [ValuePathStep::Field(name)],
+                ) => name == &field.name,
+                _ => false,
+            };
+            let stored = if context_field {
+                path
+            } else {
+                RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Object(receiver.clone()),
+                    steps: vec![ValuePathStep::Member(field.name.clone())],
+                }
+            };
+            let stored_copy = Self::copy_path(&mut self.report.storage, &stored, exec)?;
+            self.stored_collection_paths
+                .insert(location.clone(), stored_copy);
+        }
+        Ok(())
+    }
+
+    fn comparison(
+        &mut self,
+        location: &ExpressionLocation,
+        left: &Value,
+        right: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if !self.visible_claim_event(location) {
+            return Ok(());
+        }
+        let Some(comparison) = self.occurrence(location) else {
+            return Ok(());
+        };
+        Self::reserve_event(&mut self.report.comparisons, &mut self.report.storage, exec)?;
+        self.report.comparisons.push((
+            location.clone(),
+            ComparisonReport {
+                comparison,
+                operands: [Self::copy(left, exec)?, Self::copy(right, exec)?],
+                result,
+            },
+        ));
+        Ok(())
+    }
+
+    fn quantifier_stop(
+        &mut self,
+        location: &ExpressionLocation,
+        source_location: Option<&ExpressionLocation>,
+        index: usize,
+        element: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        if !self.visible_claim_event(location) {
+            return Ok(());
+        }
+        let Some(source) = source_location else {
+            return Ok(());
+        };
+        let Some(quantifier) = self.occurrence(location) else {
+            return Ok(());
+        };
+        let source_origin = self.source_origin(source);
+        let mut indexed_source = source_origin;
+        let mut original_index = index;
+        let mut computed = false;
+        while let Some(indices) = self.computed_origins.get(indexed_source) {
+            let Some(mapped) = indices.get(original_index).copied() else {
+                break;
+            };
+            original_index = mapped;
+            let Some(parent) = self.computed_sources.get(indexed_source) else {
+                break;
+            };
+            indexed_source = self.source_origin(parent);
+            computed = true;
+        }
+        let source_occurrence = if computed {
+            self.runtime_source_occurrence(indexed_source)
+        } else if self.built_collection_sources.contains(indexed_source) {
+            self.occurrence(indexed_source)
+                .or_else(|| self.runtime_source_occurrence(indexed_source))
+        } else if self.call_sources.contains_key(source) {
+            // A transparent call's result keeps the built source occurrence
+            // behind its argument. The argument can itself be a let-local,
+            // so follow aliases before falling back to the call occurrence.
+            self.runtime_source_occurrence(indexed_source)
+                .or_else(|| self.occurrence(source))
+        } else if self.local_sources.contains_key(source) {
+            self.runtime_source_occurrence(source)
+        } else {
+            self.sequence_sources
+                .get(source_origin)
+                .and_then(|element| self.occurrence(element))
+                .or_else(|| self.occurrence(source))
+                .or_else(|| self.occurrence(source_origin))
+        };
+        let index = original_index;
+        let index = u64::try_from(index).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let source_path = self
+            .stored_collection_paths
+            .get(indexed_source)
+            .or_else(|| self.source_paths.get(indexed_source))
+            .or_else(|| self.stored_collection_paths.get(source))
+            .or_else(|| self.source_paths.get(source))
+            .or_else(|| self.stored_collection_paths.get(source_origin))
+            .or_else(|| self.source_paths.get(source_origin));
+        let mut value_path = match (source_path, source_occurrence) {
+            (Some(path), _) => Self::copy_path(&mut self.report.storage, path, exec)?,
+            (None, Some(source_occurrence)) => RuntimeValuePath {
+                observation: self.observation.clone(),
+                subject: ValuePathSubject::Built(source_occurrence),
+                steps: Vec::new(),
+            },
+            (None, None) => return Ok(()),
+        };
+        if matches!(value_path.subject, ValuePathSubject::Built(_)) {
+            value_path.steps.push(ValuePathStep::Index(index));
+        }
+        Self::reserve_event(&mut self.report.stops, &mut self.report.storage, exec)?;
+        self.report.stops.push((
+            location.clone(),
+            StopReport {
+                quantifier,
+                index,
+                element: Self::copy(element, exec)?,
+                value_path,
+            },
+        ));
+        let _ = result;
+        Ok(())
+    }
+}
 
 /// The just-in-time backend (ADR-029 EB-1): it translates the entries inside
 /// [`coverage`] and lists every other selected entry unsupported.
@@ -96,10 +1053,13 @@ struct Compiled {
 /// ```
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
+    generated_code_bytes: u64,
+    executable_allocation_request_bytes: u64,
     #[cfg(feature = "test-support")]
     call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
+    clause_locations: BTreeMap<QualifiedName, ClauseLocations>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
     // Keep executable memory before the operand pool in declaration order so
     // the machine is freed before embedded record addresses can be invalidated.
@@ -175,10 +1135,13 @@ fn refused_prepared<'p>(
 ) -> PreparedJit<'p> {
     PreparedJit {
         package,
+        generated_code_bytes: 0,
+        executable_allocation_request_bytes: 0,
         #[cfg(feature = "test-support")]
         call_checkpoint: None,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
+        clause_locations: BTreeMap::new(),
         pool: OperandPool::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
         _machine: None,
@@ -324,6 +1287,7 @@ impl Jit {
         }
         let mut compiled = BTreeMap::new();
         let mut compiled_clauses = BTreeMap::new();
+        let mut clause_locations = BTreeMap::new();
         for (name, index, entry) in translated {
             let (Some(function), Some(callable)) = (
                 graph.checked().functions().function_state(index),
@@ -355,7 +1319,7 @@ impl Jit {
                 return Err(fault("jit-clause-vanished"));
             };
             compiled_clauses.insert(
-                name,
+                name.clone(),
                 Compiled {
                     entry: machine.entry(entry.id, clause.parameters().len(), entry.signature),
                     parameters: clause
@@ -370,16 +1334,20 @@ impl Jit {
                     callee: None,
                 },
             );
+            clause_locations.insert(name, ClauseLocations::new(package, clause));
         }
         if let Some(cause) = cancel.cause() {
             return Err(PrepareFailure::Cancelled(cause));
         }
         Ok(PreparedJit {
             package,
+            generated_code_bytes: meter.code_bytes(),
+            executable_allocation_request_bytes: machine.executable_allocation_request_bytes(),
             #[cfg(feature = "test-support")]
             call_checkpoint: None,
             compiled,
             compiled_clauses,
+            clause_locations,
             pool,
             unsupported,
             _machine: Some(Mutex::new(machine)),
@@ -535,72 +1503,15 @@ impl PreparedEntries for PreparedJit<'_> {
         exec: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
-            selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
-        }) {
-            return unsupported_copy(reason, exec);
-        }
-        let Some(compiled) = self.compiled_clauses.get(clause) else {
-            return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
-        };
-        let graph = self.package.checker_record();
-        let checked_clause = graph
-            .checked()
-            .state_clause(&clause.render_double_colon())
-            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
-        if input.clause != *checked_clause.identity() {
-            return Err(InputRefusal::ObservationsMismatch.into());
-        }
-        let self_value = Value::Reference(input.self_object.clone());
-        let mut clause_arguments: Vec<&Value> =
-            Vec::with_capacity(checked_clause.parameters().len());
-        for (position, (name, _)) in checked_clause.parameters().iter().enumerate() {
-            let value = match (position, name.as_str()) {
-                (0, _) => &self_value,
-                (_, "result") => input
-                    .result
-                    .as_ref()
-                    .ok_or(InputRefusal::ObservationsMismatch)?,
-                _ => input
-                    .parameters
-                    .iter()
-                    .find(|(parameter, _)| parameter == name)
-                    .map(|(_, value)| value)
-                    .ok_or(InputRefusal::ObservationsMismatch)?,
-            };
-            clause_arguments.push(value);
-        }
-        // FR-107 clauses are evaluated against the observation selected for
-        // their anchor: `current` for invariants, `pre` for preconditions, and
-        // `post` for postconditions. Pre/post inputs intentionally leave
-        // `current` unset, so selecting only it made field-edge reaches fault
-        // before the kernel could inspect the admitted environment.
-        let selected_observation = match checked_clause.observation() {
-            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
-            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
-            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
-        }
-        .ok_or(InputRefusal::ObservationsMismatch)?;
-        let environment = Some(&selected_observation.environment);
-        self.run_entry(
-            compiled,
-            &clause_arguments,
-            environment,
-            (limits.session.held, limits.session.live_occurrences),
-            Some((checked_clause, input)),
-            true,
-            exec,
-        )
+        <Self as PreparedEntries>::evaluate_clause(self, clause, input, limits, exec, cancel)
+            .map(|clause| clause.evaluation)
     }
 
     fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        _limits: &CallLimits,
+        limits: &CallLimits,
         exec: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<ClauseEvaluation, CallFailure> {
@@ -616,9 +1527,13 @@ impl PreparedEntries for PreparedJit<'_> {
                 Err(stop) => CallFailure::Storage { parameter: 0, stop },
             });
         }
-        if !self.compiled_clauses.contains_key(clause) {
+        let Some(compiled) = self.compiled_clauses.get(clause) else {
             return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
-        }
+        };
+        let locations = self
+            .clause_locations
+            .get(clause)
+            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         let graph = self.package.checker_record().checked();
         let checked_clause = graph
             .state_clause(&clause.render_double_colon())
@@ -626,35 +1541,105 @@ impl PreparedEntries for PreparedJit<'_> {
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
-        let root = checked_clause.body().root();
-        let key = graph.node_key(root).ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-560",
-                "jit-clause-report-root-has-key",
-            ))
-        })?;
-        let ExpressionOwner::StateClause { clause: owner, .. } = &root.location().origin else {
-            return Err(CallFailure::Fault(InternalFault::new(
-                "FR-560",
-                "jit-clause-report-root-has-clause-owner",
-            )));
+        let self_value = Value::Reference(input.self_object.clone());
+        let mut owned_arguments = Vec::with_capacity(checked_clause.parameters().len());
+        for (position, (name, _)) in checked_clause.parameters().iter().enumerate() {
+            let value = match (position, name.as_str()) {
+                (0, _) => &self_value,
+                (_, "result") => input
+                    .result
+                    .as_ref()
+                    .ok_or(InputRefusal::ObservationsMismatch)?,
+                _ => input
+                    .parameters
+                    .iter()
+                    .find(|(parameter, _)| parameter == name)
+                    .map(|(_, value)| value)
+                    .ok_or(InputRefusal::ObservationsMismatch)?,
+            };
+            owned_arguments.push(value);
+        }
+        let selected_observation = match checked_clause.observation() {
+            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
+            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
+            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
+        }
+        .ok_or(InputRefusal::ObservationsMismatch)?;
+        let observation = ObservationIdentity {
+            authority: selected_observation.identity.authority.clone(),
+            identity: selected_observation.identity.identity.clone(),
         };
-        let _location_storage = exec
-            .bounds()
-            .poll()
-            .and_then(|()| exec.builder().reserve(filament_exact::length_amount(owner.len())))
-            .map_err(|stop| match stop {
-                Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-                stop => CallFailure::Storage { parameter: 0, stop },
-            })?;
-        // The generated body produces the scalar outcome without the native clause trail.
-        Err(CallFailure::Unsupported(UnsupportedEntry {
-            backend: ExecutionBackendChoice::Jit,
-            cause: UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::Operation(key.clone()),
-                location: filament_eval::UntranslatableLocation::Expression(root.location().clone()),
-            },
-        }))
+        let pre = input.pre.as_ref().map(|document| ObservationIdentity {
+            authority: document.identity.authority.clone(),
+            identity: document.identity.identity.clone(),
+        });
+        let receiver_subject =
+            match input.self_kind {
+                fsl_semantics::model::observation::SelfKind::Object => {
+                    Some(ValuePathSubject::Object(input.self_object.clone()))
+                }
+                fsl_semantics::model::observation::SelfKind::Context => input
+                    .invocation
+                    .as_ref()
+                    .map(|invocation| ValuePathSubject::Invocation {
+                        invocation: InvocationIdentity::Observation(ObservationIdentity {
+                            authority: invocation.authority.clone(),
+                            identity: invocation.identity.clone(),
+                        }),
+                        binding: InvocationBinding::Receiver,
+                    }),
+            };
+        let receiver_path = receiver_subject.map(|subject| RuntimeValuePath {
+            observation: observation.clone(),
+            subject,
+            steps: Vec::new(),
+        });
+        let context_invocation =
+            if input.self_kind == fsl_semantics::model::observation::SelfKind::Context {
+                input.invocation.as_ref().map(|invocation| {
+                    InvocationIdentity::Observation(ObservationIdentity {
+                        authority: invocation.authority.clone(),
+                        identity: invocation.identity.clone(),
+                    })
+                })
+            } else {
+                None
+            };
+        let arguments: Vec<&Value> = owned_arguments;
+        let mut observer = JitClauseObserver::for_clause(
+            &self.package,
+            locations,
+            observation.clone(),
+            input.self_object.clone(),
+            context_invocation,
+            input.self_kind == fsl_semantics::model::observation::SelfKind::Context
+                && input.invocation.is_none(),
+        );
+        let evaluation = self.run_entry(
+            compiled,
+            &arguments,
+            Some(&selected_observation.environment),
+            (limits.session.held, limits.session.live_occurrences),
+            Some((checked_clause, input)),
+            true,
+            Some(&mut observer),
+            exec,
+        )?;
+        let completed = matches!(
+            &evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(_))
+        );
+        let stopped_call = (!completed)
+            .then(|| observer.call_stack.last().cloned())
+            .flatten();
+        observer.report.stopped_call = stopped_call;
+        Ok(ClauseEvaluation::from_native(
+            evaluation,
+            observation,
+            pre,
+            receiver_path,
+            observer.report,
+        ))
     }
 
     #[implements("FR-279-AC-6", "FR-294-AC-3")]
@@ -692,6 +1677,49 @@ impl PreparedEntries for PreparedJit<'_> {
 }
 
 impl<'p> PreparedJit<'p> {
+    /// Generated code bytes admitted by the preparation limits.
+    #[implements("FR-294-AC-6")]
+    #[must_use]
+    pub const fn generated_code_bytes(&self) -> u64 {
+        self.generated_code_bytes
+    }
+
+    /// Bytes the system JIT provider requested for executable segments.
+    #[must_use]
+    pub const fn executable_allocation_request_bytes(&self) -> u64 {
+        self.executable_allocation_request_bytes
+    }
+
+    /// Number of immutable operand records retained with this prepared value.
+    pub fn retained_operand_records(&self) -> usize {
+        self.pool.record_count()
+    }
+
+    /// Shallow sizes of retained operand records, excluding dynamic payloads
+    /// and allocator metadata.
+    pub const fn retained_operand_shallow_bytes(&self) -> u64 {
+        self.pool.shallow_record_bytes()
+    }
+
+    /// Number of retained clause location and alias entries.
+    pub fn retained_clause_metadata_entries(&self) -> usize {
+        self.clause_locations
+            .values()
+            .fold(0usize, |total, locations| {
+                total.saturating_add(locations.entry_count())
+            })
+    }
+
+    /// Shallow byte sizes of retained clause-location entries, excluding
+    /// allocator nodes, shared location-path allocations, and owner strings.
+    pub fn retained_clause_metadata_shallow_bytes(&self) -> u64 {
+        self.clause_locations
+            .values()
+            .fold(0u64, |total, locations| {
+                total.saturating_add(u64::try_from(locations.shallow_bytes()).unwrap_or(u64::MAX))
+            })
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]
@@ -821,6 +1849,7 @@ impl<'p> PreparedJit<'p> {
             (live, limits.session.live_occurrences),
             None,
             false,
+            None,
             exec,
         )
     }
@@ -828,45 +1857,48 @@ impl<'p> PreparedJit<'p> {
     /// Run the translated `compiled` over `arguments` with the root frame
     /// recorded on the execution's frame stack, and release that frame when
     /// the run ends.
-    fn run_entry(
-        &self,
+    fn run_entry<'call, 'e>(
+        &'call self,
         compiled: &Compiled,
         arguments: &[&Value],
-        environment: Option<&ObjectEnvironment>,
+        environment: Option<&'call ObjectEnvironment>,
         (live, live_limit): (u64, u64),
         population_preflight: Option<(
             &filament_checked::model::state_clause::CheckedStateClause,
             &AdmittedObservations,
         )>,
         admit_root_after_binding: bool,
-        exec: &mut EvalContext<'_>,
-    ) -> Result<Evaluation, CallFailure> {
+        observer: Option<&'call mut dyn fsl_plan::ExecutorObserver>,
+        exec: &'call mut EvalContext<'e>,
+    ) -> Result<Evaluation, CallFailure>
+    where
+        'p: 'call,
+        'e: 'call,
+    {
         let base = exec.frame_height();
         exec.push_frame(FrameRecord {
             callee: compiled.callee.clone(),
             site: None,
         });
-        let frame = EntryFrame::new(
+        let mut frame = EntryFrame::new_observed(
             &mut *exec,
             self.package.checker_record(),
             environment,
             live,
             live_limit,
+            observer,
         );
+        frame.set_root_frame_base(base);
         #[cfg(feature = "test-support")]
         let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
-        let evaluation = drive(
+        drive(
             compiled,
             arguments,
             frame,
             population_preflight,
             admit_root_after_binding,
             live_limit,
-        );
-        while exec.frame_height() > base {
-            exec.pop_frame();
-        }
-        evaluation
+        )
     }
 }
 

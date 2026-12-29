@@ -4842,6 +4842,11 @@ where
         self.reconstructions.clear();
         self.reconstructions.shrink_to_fit();
         let mut states = Vec::with_capacity(nodes.len().saturating_mul(instances.len()));
+        // A proved safety clause carries one automaton key for every model
+        // state. Construct it on first use, then share its backing octets
+        // across the closure rows for this translation.
+        let mut carried_keys =
+            vec![None::<fsl_eval::automaton::AutomatonStateKey>; instances.len()];
         for node in nodes {
             let canonical_states = canonical.next();
             // Exact spill reads a canonical model key from disk. Share that
@@ -4858,7 +4863,15 @@ where
             };
             for (instance_index, instance) in instances.iter().enumerate() {
                 let automaton_state = match &instance.translation {
-                    Translation::Safety(translation) => translation.key(SafetyState::Carried)?,
+                    Translation::Safety(translation) => {
+                        if let Some(key) = &carried_keys[instance_index] {
+                            key.clone()
+                        } else {
+                            let key = translation.key(SafetyState::Carried)?;
+                            carried_keys[instance_index] = Some(key.clone());
+                            key
+                        }
+                    }
                     Translation::Monitored(translation) => {
                         let state = node
                             .monitor
@@ -5293,7 +5306,28 @@ where
                 }
             } else {
                 let stats = self.stats();
-                let certificate = self.certificate(instances)?;
+                #[cfg(feature = "engine-probe")]
+                let probe = self.probe;
+                let certificate = {
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = probe {
+                        #[cfg(feature = "handoff-allocation")]
+                        let (certificate, peak) = {
+                            let (certificate, peak) =
+                                super::probe::measure_handoff(|| self.certificate(instances));
+                            (certificate, Some(peak))
+                        };
+                        #[cfg(not(feature = "handoff-allocation"))]
+                        let (certificate, peak) = (self.certificate(instances), None);
+                        let certificate = certificate?;
+                        probe.safety_certificate_handoff(peak, certificate.states.capacity());
+                        certificate
+                    } else {
+                        self.certificate(instances)?
+                    }
+                    #[cfg(not(feature = "engine-probe"))]
+                    self.certificate(instances)?
+                };
                 ModelCheckOutcome::Holds {
                     certificate: ProofCertificate::Closure(certificate),
                     stats,

@@ -111,6 +111,7 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
     assert!(jitted_call(&prepared, &package, "id", &[int(1)]).is_ok());
 }
 
+#[trace("FR-294-AC-6")]
 #[test]
 fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
     let package = package_of(SOURCE);
@@ -121,6 +122,10 @@ fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
         },
         PrepareLimits {
             code_bytes: 0,
+            ..PrepareLimits::default()
+        },
+        PrepareLimits {
+            code_bytes: 1,
             ..PrepareLimits::default()
         },
     ] {

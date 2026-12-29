@@ -7,6 +7,8 @@ mod admit;
 mod emit;
 mod integer_sum;
 mod named_sum;
+/// Optional GPU verification of bounded native postcondition batches.
+pub mod native_candidate;
 /// Compiled CPU and CUDA providers for checked sampled walks.
 pub mod walk;
 
@@ -14,6 +16,7 @@ pub use integer_sum::{IntegerSumError, IntegerSumKernel, PreparedIntegerSumKerne
 pub use named_sum::{
     NamedSumKernel, NamedSumLimits, NamedSumReport, NamedSumStatus, PreparedNamedSum,
 };
+pub use native_candidate::{NativeCandidateGpuVerifier, NativeCandidateGpuVerifierError};
 
 use std::ffi::CString;
 

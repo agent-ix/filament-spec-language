@@ -588,6 +588,7 @@ pub struct Executor<'a, 'e> {
     /// The most value occurrences live at once.
     pub peak_live_occurrences: u64,
     iterations: Vec<Option<Iteration>>,
+    iteration_sources: Vec<Option<ExpressionLocation>>,
     /// The loss records produced by completed kernel operations.
     losses: Vec<LocatedLoss>,
 }
@@ -602,6 +603,11 @@ struct SequenceState {
     next: Integer,
     high: Integer,
     results: Vec<Value>,
+    origins: Vec<usize>,
+    origin_storage: Vec<StorageLease>,
+    element_location: Option<ExpressionLocation>,
+    next_index: usize,
+    last_index: Option<usize>,
 }
 
 fn continuation_capacity() -> Stop {
@@ -646,6 +652,7 @@ impl<'a, 'e> Executor<'a, 'e> {
             live_occurrence_limit,
             peak_live_occurrences: initial_live_occurrences,
             iterations: Vec::new(),
+            iteration_sources: Vec::new(),
             losses: Vec::new(),
         }
     }
@@ -653,6 +660,14 @@ impl<'a, 'e> Executor<'a, 'e> {
     /// The execution context.
     pub fn exec(&self) -> &EvalContext<'e> {
         self.exec
+    }
+
+    /// Pop execution frames until `base` remains. A backend uses this after
+    /// its root entry finishes, including on early returns.
+    pub fn pop_frames_to(&mut self, base: usize) {
+        while self.exec.frame_height() > base {
+            self.exec.pop_frame();
+        }
     }
 
     /// Attach a per-call observer to this executor.
@@ -1330,16 +1345,52 @@ impl Executor<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub fn run_and(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_and(&mut self, a: i64, b: i64, _location: &ExpressionLocation) -> Result<i64, Halt> {
         self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
     }
 
-    pub fn run_or(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_or(&mut self, a: i64, b: i64, _location: &ExpressionLocation) -> Result<i64, Halt> {
         self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
     }
 
-    pub fn run_implies(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_implies(
+        &mut self,
+        a: i64,
+        b: i64,
+        _location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
         self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
+    }
+
+    pub fn observe_decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+    ) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .decision(location, value, self.exec)
+                .map_err(Halt::Stop)?;
+        }
+        Ok(())
+    }
+
+    /// Notify the per-call observer that an expression call was entered.
+    pub fn observe_call_enter(&mut self, location: &ExpressionLocation) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .call_enter(location, self.exec)
+                .map_err(Halt::Stop)?;
+        }
+        Ok(())
+    }
+
+    /// Notify the per-call observer that an expression call returned.
+    pub fn observe_call_exit(&mut self, location: &ExpressionLocation) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.call_exit(location).map_err(Halt::Stop)?;
+        }
+        Ok(())
     }
 
     fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
@@ -1485,6 +1536,11 @@ impl Executor<'_, '_> {
             next: low,
             high,
             results: Vec::new(),
+            origins: Vec::new(),
+            origin_storage: Vec::new(),
+            element_location: None,
+            next_index: 0,
+            last_index: None,
         });
         Ok(index)
     }
@@ -1514,6 +1570,12 @@ impl Executor<'_, '_> {
         let current = state
             .next
             .checked_copy(self.exec.bounds(), self.exec.builder())?;
+        let current_index = state.next_index;
+        state.next_index = state
+            .next_index
+            .checked_add(1)
+            .ok_or_else(continuation_capacity)?;
+        state.last_index = Some(current_index);
         state.next = completed(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&state.next, &Integer::one()),
             None,
@@ -1525,7 +1587,7 @@ impl Executor<'_, '_> {
 
     pub fn run_sequence_push(
         &mut self,
-        data: &SequencePushData,
+        data: &SequencePushData<'_>,
         operands: [Repr; 2],
         handle: i64,
         value_word: i64,
@@ -1542,6 +1604,29 @@ impl Executor<'_, '_> {
         )?
         .into_owned(self.exec)?;
         self.sequences[index].results.push(value);
+        if self.observer.is_some() {
+            let source_index = self.sequences[index]
+                .last_index
+                .ok_or(Halt::Fault("executor-sequence-push-follows-advance"))?;
+            let bytes = u64::try_from(
+                std::mem::size_of::<usize>().saturating_add(std::mem::size_of::<StorageLease>()),
+            )
+            .map_err(|_| continuation_capacity())?;
+            let lease = self.exec.builder().reserve(bytes).map_err(Halt::Stop)?;
+            self.sequences[index]
+                .origins
+                .try_reserve(1)
+                .map_err(|_| continuation_allocation(std::mem::size_of::<usize>()))?;
+            self.sequences[index]
+                .origin_storage
+                .try_reserve(1)
+                .map_err(|_| continuation_allocation(std::mem::size_of::<StorageLease>()))?;
+            self.sequences[index].origins.push(source_index);
+            self.sequences[index].origin_storage.push(lease);
+            self.sequences[index]
+                .element_location
+                .get_or_insert_with(|| data.source.clone());
+        }
         Ok(handle)
     }
 
@@ -1549,12 +1634,21 @@ impl Executor<'_, '_> {
         &mut self,
         target: &CollectionType,
         handle: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
             .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = self.sequences.swap_remove(index);
+        if let (Some(observer), Some(element)) = (
+            self.observer.as_deref_mut(),
+            state.element_location.as_ref(),
+        ) {
+            observer
+                .sequence_origins(location, element, &state.origins, self.exec)
+                .map_err(Halt::Stop)?;
+        }
         let formed = completed(form(
             target,
             state.results,
@@ -1749,6 +1843,7 @@ impl Executor<'_, '_> {
             observer
                 .field_read(
                     location,
+                    &data.operand,
                     &Value::Composite(read.composite.clone()),
                     &data.field,
                     &read.value,
@@ -1858,7 +1953,14 @@ impl Executor<'_, '_> {
         )?;
         if let Some(observer) = self.observer.as_deref_mut() {
             observer
-                .attribute_read(location, reference, data.field, &value, self.exec)
+                .attribute_read(
+                    location,
+                    &data.operand,
+                    reference,
+                    data.field,
+                    &value,
+                    self.exec,
+                )
                 .map_err(Halt::Stop)?;
         }
         match value {
@@ -2303,6 +2405,7 @@ impl Executor<'_, '_> {
         let index = i64::try_from(self.iterations.len())
             .map_err(|_| Halt::Fault("executor-iteration-handle-overflow"))?;
         self.iterations.push(Some(state));
+        self.iteration_sources.push(data.source.clone());
         Ok(index)
     }
 
@@ -2311,34 +2414,53 @@ impl Executor<'_, '_> {
         data: &IterationNextData,
         handle: i64,
     ) -> Result<i64, Halt> {
-        let Self {
-            iterations,
-            values,
-            exec,
-            ..
-        } = self;
-        let index = iteration_index(iterations, handle)?;
-        let state = iterations[index]
-            .as_mut()
-            .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
-        match state.next(exec).map_err(iteration_halt)? {
-            Flow::Exhausted => Ok(-1),
+        let flow = {
+            let index = iteration_index(&mut self.iterations, handle)?;
+            let state = self.iterations[index]
+                .as_mut()
+                .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+            state.next(self.exec).map_err(iteration_halt)?
+        };
+        match flow {
+            Flow::Exhausted => {
+                if data.query_binder {
+                    if let Some(observer) = self.observer.as_deref_mut() {
+                        observer
+                            .iteration_element(&data.source, data.binder, None, None, self.exec)
+                            .map_err(Halt::Stop)?;
+                    }
+                }
+                Ok(-1)
+            }
             Flow::Unavailable { position } => Err(Halt::FamilyIncomplete(Box::new(
                 UnavailableObservation::new(position),
             ))),
-            Flow::Visit { element, .. } => {
+            Flow::Visit { element, position } => {
+                if data.query_binder {
+                    if let Some(observer) = self.observer.as_deref_mut() {
+                        observer
+                            .iteration_element(
+                                &data.source,
+                                data.binder,
+                                Some(position),
+                                Some(&element),
+                                self.exec,
+                            )
+                            .map_err(Halt::Stop)?;
+                    }
+                }
                 if data.element_boolean {
                     match element {
                         Value::Boolean(value) => Ok(i64::from(value)),
                         _ => Err(Halt::Fault("executor-iteration-boolean-element")),
                     }
                 } else if data.element_integer {
-                    match element {
-                        Value::Integer(_) => store(values, exec, &element),
+                    match &element {
+                        Value::Integer(_) => store(&mut self.values, self.exec, &element),
                         _ => Err(Halt::Fault("executor-iteration-integer-element")),
                     }
                 } else {
-                    store(values, exec, &element)
+                    store(&mut self.values, self.exec, &element)
                 }
             }
         }
@@ -2387,6 +2509,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
+            iteration_sources,
             values,
             exec,
             losses,
@@ -2454,10 +2577,20 @@ impl Executor<'_, '_> {
                     .get(position)
                     .ok_or(Halt::Fault("executor-iteration-stop-element-is-present"))?;
                 observer
-                    .quantifier_stop(location, position, element, *found, exec)
+                    .quantifier_stop(
+                        location,
+                        iteration_sources.get(index).and_then(Option::as_ref),
+                        position,
+                        element,
+                        *found,
+                        exec,
+                    )
                     .map_err(Halt::Stop)?;
             }
             iterations[index].take();
+            if let Some(source) = iteration_sources.get_mut(index) {
+                *source = None;
+            }
         }
         if let Some(loss) = decimal_loss {
             losses.push(LocatedLoss {
@@ -2472,19 +2605,125 @@ impl Executor<'_, '_> {
         &mut self,
         data: &IterationFinishData<'_>,
         handle: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
+            iteration_sources,
             values,
             exec,
+            observer,
             ..
         } = self;
         let index = iteration_index(iterations, handle)?;
         let state = iterations[index]
             .take()
             .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+        let source_location = iteration_sources
+            .get(index)
+            .and_then(Option::as_ref)
+            .cloned();
+        if let Some(source) = iteration_sources.get_mut(index) {
+            *source = None;
+        }
         let spec = Spec::new(data.shape, data.value_type);
-        let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+        let keep_origins = observer.is_some()
+            && matches!(
+                data.shape,
+                IterationShape::Query(Visit::Filter | Visit::Map)
+            );
+        let finished = state
+            .finish(&spec, keep_origins, exec)
+            .map_err(iteration_halt)?;
+        if let (Some(observer), Some(source_location), Some((indices, produced))) = (
+            observer.as_deref_mut(),
+            source_location,
+            finished.produced.as_ref(),
+        ) {
+            let Value::Collection(collection) = &finished.value else {
+                return Err(Halt::Fault("executor-computed-origin-result-is-collection"));
+            };
+            let temporary_bytes = u64::try_from(
+                produced
+                    .len()
+                    .saturating_add(collection.elements().len())
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .map_err(|_| continuation_capacity())?;
+            let _temporary_storage = exec
+                .builder()
+                .reserve(temporary_bytes)
+                .map_err(Halt::Stop)?;
+            let mut order = Vec::new();
+            order.try_reserve_exact(produced.len()).map_err(|_| {
+                continuation_allocation(produced.len().saturating_mul(std::mem::size_of::<usize>()))
+            })?;
+            order.extend(0..produced.len());
+            if matches!(
+                collection.collection_type().kind(),
+                CollectionKind::Set | CollectionKind::Bag
+            ) {
+                for index in 1..order.len() {
+                    let mut cursor = index;
+                    while cursor > 0 {
+                        let ordering = filament_exact::compare_keys(
+                            &produced[order[cursor - 1]],
+                            &produced[order[cursor]],
+                            exec.bounds(),
+                            exec.builder(),
+                        )
+                        .map_err(Halt::Stop)?
+                        .unwrap_or(std::cmp::Ordering::Equal);
+                        if ordering != std::cmp::Ordering::Greater {
+                            break;
+                        }
+                        order.swap(cursor - 1, cursor);
+                        cursor -= 1;
+                    }
+                }
+            }
+            let mut formed_origins = Vec::new();
+            formed_origins
+                .try_reserve_exact(collection.elements().len())
+                .map_err(|_| {
+                    continuation_allocation(
+                        collection
+                            .elements()
+                            .len()
+                            .saturating_mul(std::mem::size_of::<usize>()),
+                    )
+                })?;
+            let mut candidate_cursor = 0usize;
+            for element in collection.elements() {
+                let mut found = None;
+                for (offset, candidate) in order[candidate_cursor..].iter().enumerate() {
+                    if filament_exact::compare_keys(
+                        &produced[*candidate],
+                        element,
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(Halt::Stop)?
+                        == Some(std::cmp::Ordering::Equal)
+                    {
+                        found = Some((candidate_cursor + offset, *candidate));
+                        break;
+                    }
+                }
+                let Some((next_cursor, produced_index)) = found else {
+                    return Err(Halt::Fault("executor-computed-origin-element-found"));
+                };
+                candidate_cursor = next_cursor.saturating_add(1);
+                let source_index = indices
+                    .get(produced_index)
+                    .copied()
+                    .ok_or(Halt::Fault("executor-computed-origin-index-aligned"))?;
+                formed_origins.push(source_index);
+            }
+            observer
+                .computed_origins(location, &source_location, &formed_origins, exec)
+                .map_err(Halt::Stop)?;
+        }
         if data.result_boolean {
             match finished.value {
                 Value::Boolean(value) => Ok(i64::from(value)),

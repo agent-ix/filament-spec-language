@@ -1,0 +1,7 @@
+dtmc
+module Link
+  attempts : [0..2] init 0;
+  delivered : bool init false;
+  [send] !delivered & attempts < 2 -> 17/20:(attempts'=attempts+1) & (delivered'=true) + 3/20:(attempts'=attempts+1) & (delivered'=false);
+endmodule
+label "delivered" = delivered;

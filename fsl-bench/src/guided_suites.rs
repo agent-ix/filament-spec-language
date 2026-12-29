@@ -11,6 +11,7 @@ use std::time::Instant;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     run_guided_model_suite_with_timings, BoundedCoverageLimits, GuidedSuiteRequest, ModelSystem,
+    SeededProposalLimits, SeededProposalStats,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -294,6 +295,8 @@ pub struct NativeMeasure {
     pub output_seconds: f64,
     /// Peak resident set size measured by the current process after the run.
     pub peak_rss_kib: Option<u64>,
+    /// Optional CPU proposal diagnostics, separate from native settlement.
+    pub proposal_stats: SeededProposalStats,
 }
 
 /// One baseline path's prefix, elapsed time and reached-95% disposition.
@@ -318,7 +321,6 @@ pub struct CompetitorMeasure {
 }
 
 /// Run one native guided suite and serialize its admitted paths for accounting.
-#[implements("FR-1074-AC-4")]
 pub fn run_native(
     system: &ModelSystem<'_>,
     sampler: &DefinitionRef,
@@ -326,6 +328,34 @@ pub fn run_native(
     candidates: usize,
     window: usize,
     artifact_dir: &Path,
+) -> Result<NativeMeasure, String> {
+    run_native_with_proposals(
+        system,
+        sampler,
+        seed,
+        candidates,
+        window,
+        artifact_dir,
+        None,
+        None,
+    )
+}
+
+/// Run one native guided suite with optional, scratch-only CPU proposals.
+///
+/// Native draws, replay, effects, scoring, and the emitted suite remain the
+/// authority in both arms. `artifact_label` gives paired measurements distinct
+/// durable artifact paths without changing their contents.
+#[implements("FR-1074-AC-4")]
+pub fn run_native_with_proposals(
+    system: &ModelSystem<'_>,
+    sampler: &DefinitionRef,
+    seed: u64,
+    candidates: usize,
+    window: usize,
+    artifact_dir: &Path,
+    artifact_label: Option<&str>,
+    proposals: Option<SeededProposalLimits>,
 ) -> Result<NativeMeasure, String> {
     let bounds = route::bounds(AMPLE);
     let mut context = route::root(&bounds);
@@ -351,7 +381,7 @@ pub fn run_native(
                     .ok_or_else(|| "suite step bound overflow".to_owned())?,
                 max_report_bytes: 16 << 20,
             },
-            proposals: None,
+            proposals,
         },
         &mut context,
     )
@@ -464,8 +494,11 @@ pub fn run_native(
     })?;
     let artifact =
         serde_json::to_vec(&artifact).map_err(|error| format!("serialize artifact: {error}"))?;
-    let artifact_path =
-        artifact_dir.join(format!("mutex3-reset-{seed}-{candidates}x{window}.json"));
+    let artifact_name = match artifact_label {
+        Some(label) => format!("mutex3-reset-{label}-{seed}-{candidates}x{window}.json"),
+        None => format!("mutex3-reset-{seed}-{candidates}x{window}.json"),
+    };
+    let artifact_path = artifact_dir.join(artifact_name);
     fs::write(&artifact_path, &artifact)
         .map_err(|error| format!("write suite artifact {}: {error}", artifact_path.display()))?;
     let artifact_bytes = artifact.len();
@@ -495,6 +528,7 @@ pub fn run_native(
         effects_seconds: timings.effects.as_secs_f64(),
         output_seconds,
         peak_rss_kib: crate::rss::peak_rss_kib(),
+        proposal_stats: suite.proposal_stats,
     })
 }
 
@@ -593,61 +627,15 @@ pub fn graphwalker_steps_to_95(
             &output.stdout,
             artifact_path,
         )?;
-        let reader = BufReader::new(output.stdout.as_slice());
-        let mut path_steps = 0;
-        let mut previous_edge: Option<usize> = None;
-        for line in reader.lines() {
-            if path_steps >= walk_horizon {
-                break;
-            }
-            let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
-            let record: Value = serde_json::from_str(&line)
-                .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
-            let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(index_text) = id.strip_prefix('e') else {
-                continue;
-            };
-            let index = index_text.parse::<usize>().map_err(|error| {
-                format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
-            })?;
-            let edge = graph.edges.get(index).ok_or_else(|| {
-                format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
-            })?;
-            let expected_source = if path_steps == 0 {
-                MutexState::initial()
-            } else {
-                let previous_id = previous_edge.ok_or_else(|| {
-                    format!("GraphWalker path {path_index} lost its previous edge")
-                })?;
-                graph
-                    .edges
-                    .get(previous_id)
-                    .ok_or_else(|| {
-                        format!("GraphWalker path {path_index} previous edge disappeared")
-                    })?
-                    .target
-                    .to_owned()
-            };
-            if edge.source != expected_source {
-                return Err(format!(
-                    "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
-                    edge.source
-                ));
-            }
-            previous_edge = Some(index);
-            path_steps += 1;
+        let path_edges =
+            parse_graphwalker_path(output.stdout.as_slice(), graph, path_index, walk_horizon)?;
+        let path_steps = path_edges.len();
+        for index in path_edges {
             steps += 1;
             visited.insert(index);
             if threshold_steps.is_none() && visited.len() >= threshold {
                 threshold_steps = Some(steps);
             }
-        }
-        if path_steps == 0 {
-            return Err(format!(
-                "GraphWalker path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
-            ));
         }
         path_lengths.push(path_steps.to_string());
     }
@@ -665,6 +653,61 @@ pub fn graphwalker_steps_to_95(
             .to_string_lossy()
             .into_owned(),
     })
+}
+
+fn parse_graphwalker_path(
+    bytes: &[u8],
+    graph: &MutexGraph,
+    path_index: usize,
+    walk_horizon: usize,
+) -> Result<Vec<usize>, String> {
+    let reader = BufReader::new(bytes);
+    let mut edges = Vec::<usize>::with_capacity(walk_horizon);
+    for line in reader.lines() {
+        let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
+        let record: Value = serde_json::from_str(&line)
+            .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
+        let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(index_text) = id.strip_prefix('e') else {
+            continue;
+        };
+        if edges.len() >= walk_horizon {
+            return Err(format!(
+                "GraphWalker path {path_index} exceeded the requested {walk_horizon}-transition horizon"
+            ));
+        }
+        let index = index_text.parse::<usize>().map_err(|error| {
+            format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
+        })?;
+        let edge = graph.edges.get(index).ok_or_else(|| {
+            format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
+        })?;
+        let expected_source = if let Some(previous_id) = edges.last() {
+            graph
+                .edges
+                .get(*previous_id)
+                .ok_or_else(|| format!("GraphWalker path {path_index} previous edge disappeared"))?
+                .target
+        } else {
+            MutexState::initial()
+        };
+        if edge.source != expected_source {
+            return Err(format!(
+                "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
+                edge.source
+            ));
+        }
+        edges.push(index);
+    }
+    if edges.len() != walk_horizon {
+        return Err(format!(
+            "GraphWalker path {path_index} emitted {} transitions, expected {walk_horizon}",
+            edges.len()
+        ));
+    }
+    Ok(edges)
 }
 
 fn create_artifact_parent(path: &Path) -> Result<(), String> {
@@ -918,8 +961,8 @@ fn operation_number(operation: &str) -> u8 {
 #[cfg(test)]
 mod qsl_5090_tests {
     use super::{
-        graphwalker_model, mutex_graph, require_quint_initial_state, restarted_seed,
-        retain_tool_path, validate_restart_seed_grid,
+        graphwalker_model, mutex_graph, parse_graphwalker_path, require_quint_initial_state,
+        restarted_seed, retain_tool_path, validate_restart_seed_grid, MutexState,
     };
     use ix_trace_rs::trace;
     use std::fs::File;
@@ -970,6 +1013,36 @@ mod qsl_5090_tests {
         let model = graphwalker_model(&graph, 17);
 
         assert_eq!(model["models"][0]["generator"], "random(length(35))");
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn graphwalker_path_parser_rejects_short_and_long_paths() {
+        let graph = mutex_graph();
+        let first = graph
+            .edges
+            .iter()
+            .position(|edge| edge.source == MutexState::initial())
+            .expect("the initial state has an outgoing edge");
+        let second = graph
+            .edges
+            .iter()
+            .position(|edge| edge.source == graph.edges[first].target)
+            .expect("the first target has an outgoing edge");
+        let short_path = format!("{{\"currentElementId\":\"e{first}\"}}\n");
+        let exact = parse_graphwalker_path(short_path.as_bytes(), &graph, 0, 1)
+            .expect("one transition meets a one-transition limit");
+        assert_eq!(exact, [first]);
+        let short = parse_graphwalker_path(short_path.as_bytes(), &graph, 0, 2)
+            .expect_err("a short GraphWalker path cannot stand in for the requested horizon");
+        assert!(short.contains("emitted 1 transitions, expected 2"));
+
+        let long_path = format!(
+            "{{\"currentElementId\":\"e{first}\"}}\n{{\"currentElementId\":\"e{second}\"}}\n"
+        );
+        let long = parse_graphwalker_path(long_path.as_bytes(), &graph, 0, 1)
+            .expect_err("extra GraphWalker transitions must not be silently truncated");
+        assert!(long.contains("exceeded the requested 1-transition horizon"));
     }
 
     #[test]

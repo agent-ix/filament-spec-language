@@ -33,6 +33,8 @@ test-support = ["fsl-plan/test-support"]
 
 [dev-dependencies]
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-engine = { workspace = true, features = ["test-support"] }
 fsl-gpu = { path = "../fsl-gpu" }
 fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 fsl-jit = { path = ".", features = ["test-support"] }

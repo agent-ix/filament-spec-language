@@ -3,5 +3,6 @@
 
 mod integer_sum;
 mod lowering;
+mod native_candidate;
 mod signed;
 mod walk;

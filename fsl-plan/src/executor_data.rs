@@ -94,7 +94,9 @@ pub struct NamedAllInstancesData<'p> {
 }
 
 /// Element representation for sequence construction.
-pub struct SequencePushData {
+pub struct SequencePushData<'p> {
+    /// The checked expression that produces each element.
+    pub source: &'p ExpressionLocation,
     /// The element is a Boolean.
     pub boolean: bool,
     /// The element is an integer.
@@ -135,6 +137,8 @@ pub struct UnionPayloadData<'p> {
 pub struct FieldData<'p> {
     /// The checked record field.
     pub field: RecordField,
+    /// The checked expression that supplies the record.
+    pub operand: ExpressionLocation,
     /// Whether the field is optional.
     pub optional: bool,
     /// The checked field value type.
@@ -155,6 +159,8 @@ pub struct OptionSomeData<'p> {
 pub struct AttributeData<'p> {
     /// The checked field identity.
     pub field: &'p FieldRef,
+    /// The checked expression that supplies the receiver.
+    pub operand: ExpressionLocation,
     /// Whether the field read produces an optional value.
     pub optional: bool,
     /// The checked result type.
@@ -285,6 +291,8 @@ pub struct IterationStartData<'p> {
     pub shape: Shape,
     /// The checked element type.
     pub value_type: &'p ValueType,
+    /// The expression that produced the iterated collection.
+    pub source: Option<ExpressionLocation>,
     /// Whether the operation is a reduction.
     pub reduce: bool,
     /// Whether an identity is present.
@@ -301,6 +309,12 @@ pub struct IterationNextData {
     pub element_boolean: bool,
     /// The element is an integer.
     pub element_integer: bool,
+    /// Source expression of the checked query or fold.
+    pub source: ExpressionLocation,
+    /// Checked local slot bound to this iteration's element.
+    pub binder: usize,
+    /// Query binders have FR-265 path provenance; fold binders do not.
+    pub query_binder: bool,
 }
 
 /// Data for an iteration accumulator.

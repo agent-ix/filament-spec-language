@@ -80,8 +80,8 @@ sha2 = "0.10.9"
 smallvec = "1.16.0"
 toml = "0.8.23"
 # ADR-043: temporal lowering adapters and their trace evaluator.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "a05e74aa6e798524332e6ff3ea5512ad019f4acc", features = ["infinite-trace"] }
-tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "9531e2701894d07d9710e0f5bf4230128c82061c", features = ["infinite-trace"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9e73795cf1b4b48c26a1b12078285ce504f750e1", default-features = false, features = ["alloc", "serde"] }
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
@@ -89,8 +89,11 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 [features]
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support", "fsl-engine-explicit/test-support", "fsl-engine-zone/test-support", "fsl-engine-probabilistic/test-support", "fsl-engine-statistical/test-support", "fsl-engine-protocol/test-support"]
 engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
+handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
 [dev-dependencies]
 fsl-jit = { path = "../fsl-jit" }
+fsl-gpu-plan = { path = "../fsl-gpu-plan" }
+fsl-bench = { path = "../fsl-bench" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }

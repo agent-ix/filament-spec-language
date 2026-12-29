@@ -1,0 +1,8 @@
+mdp
+module Link
+  attempts : [0..2] init 0;
+  delivered : bool init false;
+  [send_a] !delivered & attempts < 2 -> 9/10:(attempts'=attempts+1) & (delivered'=true) + 1/10:(attempts'=attempts+1) & (delivered'=false);
+  [send_b] !delivered & attempts < 2 -> 4/5:(attempts'=attempts+1) & (delivered'=true) + 1/5:(attempts'=attempts+1) & (delivered'=false);
+endmodule
+label "delivered" = delivered;

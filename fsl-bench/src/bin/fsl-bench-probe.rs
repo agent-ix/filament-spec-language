@@ -15,6 +15,8 @@
 //! fsl-bench-probe model-widening <normalize|assemble> <types> # one-shot scaling sample
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
+//! fsl-bench-probe mc-named-probe <safety|liveness> <objects> <values> # exact named axis plus engine counters
+//! fsl-bench-probe mc-named-probe-suite # five QSL-5067 named ring measurements
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe census <initial-prepared-probe|source-and-controls> # inventory only
@@ -27,6 +29,7 @@
 //! fsl-bench-probe example-phases <system> <case> <examples-root>
 //! fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>
 //! fsl-bench-probe mc-identity-probe <axis> <objects> <values> [--json]
+//! fsl-bench-probe case-heap <system> <case> <examples-root> # request-thread net heap growth
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -58,7 +61,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-named-probe-suite | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
@@ -830,6 +833,94 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
     }
 }
 
+/// `mc-heap <safety|liveness> <objects> <values>` (requires `heap-probe`):
+/// measure only the model-check operation, excluding construction of its
+/// world. The allocator peak covers the whole check; it does not isolate a
+/// handoff.
+#[cfg(feature = "heap-probe")]
+#[string_edge]
+fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
+    let world = match axis {
+        "safety" => mc::ring_safety(objects, values, parser),
+        "liveness" => mc::ring_liveness(objects, values, parser),
+        _ => {
+            eprintln!("unknown allocation probe axis: {axis}");
+            return ExitCode::from(2);
+        }
+    };
+    let world = match world {
+        Ok(world) => world,
+        Err(error) => {
+            eprintln!("allocation probe world refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut result = None;
+    // Keep the engine probe unattached here: allocation-counter's nested
+    // `measure` aggregation adds child peaks to the outer measurement.
+    // Handoff measurements run only on the separate opt-in probe route.
+    let allocation = allocation_counter::measure(|| {
+        result = Some(match axis {
+            "safety" => mc::run_safety(&world, false),
+            "liveness" => mc::run_liveness(&world),
+            _ => unreachable!("axis was validated before measuring"),
+        });
+    });
+    match result.expect("the measured operation always stores its result") {
+        Ok((work, _atoms)) => {
+            println!(
+                "mc_heap axis={axis} objects={objects} values={values} states={} edges={} whole_check_peak_live_heap_bytes={} whole_check_allocated_bytes_total={}",
+                work.states, work.edges, allocation.bytes_max, allocation.bytes_total
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("allocation probe check refused: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `case-heap <system> <case> <examples-root>` (requires `heap-probe`):
+/// measure request-thread allocations after resolving the manifest. The
+/// counter excludes pre-existing live allocations and allocations on workers.
+/// Monitor cases read records inline and discard events, so they exclude the
+/// installed CLI's input worker, event rendering, and process-shell overhead.
+#[cfg(feature = "heap-probe")]
+#[string_edge]
+fn probe_case_heap(system: &str, case: &str, examples_root: &std::path::Path) -> ExitCode {
+    let resolved = match fsl_bench::external_examples::resolve(examples_root, system, case) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("case heap probe could not resolve {system}/{case}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut result = None;
+    let allocation = allocation_counter::measure(|| {
+        result = Some(fsl_bench::external_examples::run_resolved(
+            &resolved, system, case,
+        ));
+    });
+    match result.expect("the measured case always stores its result") {
+        Ok(elapsed) => {
+            println!(
+                "case_heap system={system} case={case} expected_exit={} wall_ms={:.3} request_thread_peak_net_live_growth_bytes={} request_thread_allocated_bytes_total={}",
+                resolved.expected_exit,
+                elapsed.as_secs_f64() * 1e3,
+                allocation.bytes_max,
+                allocation.bytes_total
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("case heap probe failed for {system}/{case}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(feature = "engine-probe")]
 #[string_edge]
 fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
@@ -848,7 +939,7 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
                 .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
             println!(
-                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} liveness_automaton_key_occurrences={} liveness_distinct_automaton_keys={} liveness_automaton_keys_shared_between_bindings={} liveness_distinct_model_graph_keys={} liveness_model_graph_keys_shared_between_bindings={} liveness_automaton_cache_cumulative_capacity_slots={} liveness_automaton_cache_key_bytes={} liveness_state_id_distinct={} liveness_state_id_reused_occurrences={} liveness_memoized_state_ids={} liveness_product_ref_capacity_slots={} liveness_component_build_peak_net_live_bytes={} liveness_certificate_assembly_peak_net_live_bytes={} liveness_component_handoff_retained_vec_capacity_slots={} safety_certificate_handoff_peak_net_live_bytes={} safety_certificate_handoff_retained_vec_capacity_slots={} refinement_certificate_transfer_peak_net_live_bytes={} refinement_certificate_transfer_node_capacity_slots={} refinement_certificate_transfer_output_vec_capacity_slots={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
                 per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.safety_atom_evaluations,
                 counts.liveness_atom_evaluations,
@@ -856,6 +947,25 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
                 per_model_key.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.product_states,
                 counts.distinct_model_keys,
+                counts.liveness_automaton_key_occurrences,
+                counts.liveness_distinct_automaton_keys,
+                counts.liveness_automaton_keys_shared_between_bindings,
+                counts.liveness_distinct_model_graph_keys,
+                counts.liveness_model_graph_keys_shared_between_bindings,
+                counts.liveness_automaton_cache_cumulative_capacity_slots,
+                counts.liveness_automaton_cache_key_bytes,
+                counts.liveness_state_id_distinct,
+                counts.liveness_state_id_reused_occurrences,
+                counts.liveness_memoized_state_ids,
+                counts.liveness_product_ref_capacity_slots,
+                counts.liveness_component_build_peak_net_live_bytes,
+                counts.liveness_certificate_assembly_peak_net_live_bytes,
+                counts.liveness_component_handoff_retained_vec_capacity_slots,
+                counts.safety_certificate_handoff_peak_net_live_bytes,
+                counts.safety_certificate_handoff_retained_vec_capacity_slots,
+                counts.refinement_certificate_transfer_peak_net_live_bytes,
+                counts.refinement_certificate_transfer_node_capacity_slots,
+                counts.refinement_certificate_transfer_output_vec_capacity_slots,
                 counts.fingerprint_key_inputs,
                 counts.stored_state_bytes,
                 counts.stored_identity_bytes,
@@ -868,6 +978,43 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             ExitCode::FAILURE
         }
     }
+}
+
+#[cfg(feature = "handoff-allocation")]
+#[string_edge]
+fn probe_named_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
+    match mc::run_named_probe(axis, objects, values, parser) {
+        Ok((work, atom_evaluations, snapshot)) => {
+            println!(
+                "mc_named_probe axis={axis} objects={objects} values={values} work_states={} work_edges={} atom_evaluations={atom_evaluations} snapshot={snapshot:?}",
+                work.states, work.edges
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(feature = "handoff-allocation")]
+fn probe_named_mc_suite(parser: &ParserContext) -> ExitCode {
+    println!(
+        "mc_named_probe_suite cases={}",
+        mc::QSL_5067_NAMED_PROBE_SUITE.len()
+    );
+    for case in mc::QSL_5067_NAMED_PROBE_SUITE {
+        let result = probe_named_mc(case.axis, case.objects, case.values, parser);
+        if result != ExitCode::SUCCESS {
+            eprintln!(
+                "mc_named_probe_suite failed axis={} objects={} values={}",
+                case.axis, case.objects, case.values
+            );
+            return result;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// `mc-marginal <axis> <small sizes...> -- <large sizes...>`: the small run
@@ -1134,6 +1281,21 @@ fn main() -> ExitCode {
             }
             _ => usage(),
         },
+        Some("case-heap") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+            (Some(system), Some(case), Some(root)) => {
+                #[cfg(feature = "heap-probe")]
+                {
+                    probe_case_heap(system, case, std::path::Path::new(root))
+                }
+                #[cfg(not(feature = "heap-probe"))]
+                {
+                    let _ = (system, case, root);
+                    eprintln!("enable the `heap-probe` feature for request-thread heap measurements");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
+        },
         Some("parse") => {
             probe_parse(&parser);
             ExitCode::SUCCESS
@@ -1219,6 +1381,17 @@ fn main() -> ExitCode {
                 }
             },
             None => usage(),
+        },
+        #[cfg(feature = "heap-probe")]
+        Some("mc-heap") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+                probe_mc_heap(axis, objects, values, parser.context())
+            }
+            _ => usage(),
         },
         Some("mc-identity-probe") => match (
             arguments.get(1).map(String::as_str),
@@ -1311,6 +1484,36 @@ fn main() -> ExitCode {
             }
             _ => usage(),
         },
+        Some("mc-named-probe") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+                #[cfg(feature = "handoff-allocation")]
+                {
+                    probe_named_mc(axis, objects, values, parser.context())
+                }
+                #[cfg(not(feature = "handoff-allocation"))]
+                {
+                    let _ = (axis, objects, values);
+                    eprintln!("enable the `handoff-allocation` feature for named engine probes");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
+        },
+        Some("mc-named-probe-suite") if arguments.len() == 1 => {
+            #[cfg(feature = "handoff-allocation")]
+            {
+                probe_named_mc_suite(parser.context())
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
+            {
+                eprintln!("enable the `handoff-allocation` feature for named engine probes");
+                ExitCode::from(2)
+            }
+        }
         Some("mc-marginal") => match arguments.get(1) {
             Some(axis) => probe_marginal(axis, &arguments[2..], parser.context()),
             None => usage(),

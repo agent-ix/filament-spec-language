@@ -169,6 +169,9 @@ pub enum Terminator {
     Branch {
         /// The selector.
         on: SlotId,
+        /// The checked location whose selected arm is reported as a clause
+        /// decision, when this branch is an `if` or connective.
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
         /// The edge when the selector holds.
         then: Edge,
         /// The edge otherwise.
@@ -264,6 +267,7 @@ fn transfer_terminator(end: &Terminator, live: &mut BTreeSet<SlotId>) {
             on,
             then,
             otherwise,
+            ..
         } => {
             live.insert(*on);
             live.extend(then.args.iter().chain(&otherwise.args).copied());
@@ -333,6 +337,7 @@ mod tests {
                     }],
                     end: Terminator::Branch {
                         on: comparison,
+                        decision: None,
                         then: Edge {
                             to: BlockId(0),
                             args: vec![],

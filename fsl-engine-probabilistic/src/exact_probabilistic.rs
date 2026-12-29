@@ -280,6 +280,7 @@ pub use fair::{
     FairUnboundedResult, SchedulerChoice,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
+pub use finite_horizon::decide_bounded_event_observing_sparse_work;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;

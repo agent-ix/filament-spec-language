@@ -7,13 +7,15 @@ use std::process::ExitCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_bench::guided_suites::{
     graphwalker_model, graphwalker_steps_to_95, mutex_graph, mutex_world, quint_steps_to_95,
-    run_native, validate_restart_seed_grid,
+    run_native, run_native_with_proposals, validate_restart_seed_grid,
 };
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
-    sample_model, shrink_model_trace, ModelFinding, ModelSystem, ModelTrace,
+    sample_model, shrink_model_trace, ModelFinding, ModelSystem, ModelTrace, SeededProposalLimits,
 };
 use ix_trace_rs::implements;
+use serde_json::json;
+use std::num::NonZeroUsize;
 use tempfile::tempdir;
 
 const SEEDS: [u64; 30] = [
@@ -345,6 +347,10 @@ fn measure() -> Result<(), String> {
         return Ok(());
     }
 
+    if std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
+        return measure_nfr150_cpu_arms(&system, &sampler, &artifact_dir, qsl1907_edges);
+    }
+
     let mut main_ratios = Vec::with_capacity(SEEDS.len());
     let mut main_qsl_seconds = Vec::with_capacity(SEEDS.len());
     let mut main_graphwalker_seconds = Vec::with_capacity(SEEDS.len());
@@ -481,6 +487,240 @@ fn measure() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn measure_nfr150_cpu_arms(
+    system: &ModelSystem<'_>,
+    sampler: &DefinitionRef,
+    artifact_dir: &Path,
+    reachable_edges: usize,
+) -> Result<(), String> {
+    const PAIR_SEEDS: [u64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const CANDIDATES: usize = 129;
+    const WINDOW: usize = 8;
+    let available = std::thread::available_parallelism()
+        .map_err(|error| format!("read host parallelism for NFR-150: {error}"))?;
+    if available.get() < 2 {
+        return Err(format!(
+            "NFR-150 multicore CPU arm requires at least two admitted workers, host reports {}",
+            available.get()
+        ));
+    }
+    let workers = available.min(NonZeroUsize::new(4).expect("four is nonzero"));
+    let proposals = SeededProposalLimits {
+        workers,
+        window_cases: NonZeroUsize::new(WINDOW).expect("window is nonzero"),
+        scratch_bytes: 256 * 1024 * 1024,
+        return_bytes: 16 * 1024 * 1024,
+        candidate_visits: 40_000_000,
+    };
+
+    println!(
+        "nfr150_cpu_meta,model=qsl-5090-mutex3-reset-v1,candidates={CANDIDATES},window={WINDOW},walk_horizon={WALK_HORIZON},coverage_horizon={COVERAGE_HORIZON},paired_observations={},serial=guided-native-no-proposals,multicore=guided-native-validated-cpu-proposals,proposal_workers={},host_parallelism={},warmup_seed=0,artifact_parity=byte-for-byte",
+        PAIR_SEEDS.len(),
+        workers.get(),
+        available.get(),
+    );
+
+    let warm_serial = run_native_with_proposals(
+        system,
+        sampler,
+        0,
+        CANDIDATES,
+        WINDOW,
+        artifact_dir,
+        Some("nfr150-serial-warmup"),
+        None,
+    )?;
+    let warm_multicore = run_native_with_proposals(
+        system,
+        sampler,
+        0,
+        CANDIDATES,
+        WINDOW,
+        artifact_dir,
+        Some("nfr150-multicore-warmup"),
+        Some(proposals),
+    )?;
+    let warm_parity = artifacts_equal(artifact_dir, &warm_serial, &warm_multicore)?;
+    if !warm_parity {
+        return Err("NFR-150 warmup CPU arms emitted different suite artifacts".to_owned());
+    }
+
+    println!("seed,serial_seconds,multicore_seconds,multicore_over_serial,serial_bytes,multicore_bytes,artifact_equal,multicore_validated_windows,multicore_matching_cases,multicore_mismatched_cases,serial_artifact,multicore_artifact");
+    let mut serial_times = Vec::with_capacity(PAIR_SEEDS.len());
+    let mut multicore_times = Vec::with_capacity(PAIR_SEEDS.len());
+    let mut observations = Vec::with_capacity(PAIR_SEEDS.len());
+    let mut all_multicore_admitted = true;
+    for (index, seed) in PAIR_SEEDS.into_iter().enumerate() {
+        let (serial, multicore) = if index % 2 == 0 {
+            (
+                run_native_with_proposals(
+                    system,
+                    sampler,
+                    seed,
+                    CANDIDATES,
+                    WINDOW,
+                    artifact_dir,
+                    Some("nfr150-serial"),
+                    None,
+                )?,
+                run_native_with_proposals(
+                    system,
+                    sampler,
+                    seed,
+                    CANDIDATES,
+                    WINDOW,
+                    artifact_dir,
+                    Some("nfr150-multicore"),
+                    Some(proposals),
+                )?,
+            )
+        } else {
+            let multicore = run_native_with_proposals(
+                system,
+                sampler,
+                seed,
+                CANDIDATES,
+                WINDOW,
+                artifact_dir,
+                Some("nfr150-multicore"),
+                Some(proposals),
+            )?;
+            let serial = run_native_with_proposals(
+                system,
+                sampler,
+                seed,
+                CANDIDATES,
+                WINDOW,
+                artifact_dir,
+                Some("nfr150-serial"),
+                None,
+            )?;
+            (serial, multicore)
+        };
+        if serial.reachable_edges != reachable_edges || multicore.reachable_edges != reachable_edges
+        {
+            return Err(format!(
+                "NFR-150 seed {seed} denominator differs from frozen graph"
+            ));
+        }
+        let artifact_equal = artifacts_equal(artifact_dir, &serial, &multicore)?;
+        if !artifact_equal {
+            return Err(format!(
+                "NFR-150 serial and multicore artifacts differ for seed {seed}"
+            ));
+        }
+        let ratio = multicore.elapsed_seconds / serial.elapsed_seconds;
+        all_multicore_admitted &= multicore.proposal_stats.validated_windows > 0
+            && multicore.proposal_stats.matching_cases == CANDIDATES as u64
+            && multicore.proposal_stats.mismatched_cases == 0;
+        serial_times.push(serial.elapsed_seconds);
+        multicore_times.push(multicore.elapsed_seconds);
+        println!(
+            "{seed},{:.6},{:.6},{ratio:.6},{},{},{artifact_equal},{},{},{},{},{}",
+            serial.elapsed_seconds,
+            multicore.elapsed_seconds,
+            serial.artifact_bytes,
+            multicore.artifact_bytes,
+            multicore.proposal_stats.validated_windows,
+            multicore.proposal_stats.matching_cases,
+            multicore.proposal_stats.mismatched_cases,
+            serial.artifact_path,
+            multicore.artifact_path,
+        );
+        observations.push(json!({
+            "seed": seed,
+            "serial_seconds": serial.elapsed_seconds,
+            "multicore_seconds": multicore.elapsed_seconds,
+            "multicore_over_serial": ratio,
+            "serial_artifact": serial.artifact_path,
+            "multicore_artifact": multicore.artifact_path,
+            "serial_artifact_sha256": sha256_file(&artifact_dir.join(&serial.artifact_path))?,
+            "multicore_artifact_sha256": sha256_file(&artifact_dir.join(&multicore.artifact_path))?,
+            "artifact_equal": artifact_equal,
+            "serial_bytes": serial.artifact_bytes,
+            "multicore_bytes": multicore.artifact_bytes,
+            "multicore_proposal_stats": {
+                "validated_windows": multicore.proposal_stats.validated_windows,
+                "matching_cases": multicore.proposal_stats.matching_cases,
+                "mismatched_cases": multicore.proposal_stats.mismatched_cases,
+                "discarded_windows": multicore.proposal_stats.discarded_windows,
+            },
+        }));
+    }
+
+    let serial_median = median(&mut serial_times);
+    let multicore_median = median(&mut multicore_times);
+    let ratio = multicore_median / serial_median;
+    let manifest_path = artifact_dir.join("nfr150-cpu-arms.json");
+    let manifest = serde_json::to_vec_pretty(&json!({
+        "model": "qsl-5090-mutex3-reset-v1",
+        "fsl_revision": std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_else(|| "unavailable".to_owned()),
+        "candidates": CANDIDATES,
+        "window": WINDOW,
+        "walk_horizon": WALK_HORIZON,
+        "coverage_horizon": COVERAGE_HORIZON,
+        "reachable_edges": reachable_edges,
+        "paired_observations": PAIR_SEEDS.len(),
+        "serial_arm": "guided native suite, no proposals",
+        "multicore_arm": "guided native suite with validated CPU proposals",
+        "host_parallelism": available.get(),
+        "proposal_workers_requested": workers.get(),
+        "proposal_scratch_bytes": proposals.scratch_bytes,
+        "proposal_return_bytes": proposals.return_bytes,
+        "proposal_candidate_visits": proposals.candidate_visits,
+        "warmup_seed": 0,
+        "warmup_artifacts_equal": warm_parity,
+        "serial_warm_median_seconds": serial_median,
+        "multicore_warm_median_seconds": multicore_median,
+        "multicore_over_serial_median": ratio,
+        "all_multicore_proposals_admitted": all_multicore_admitted,
+        "target_two_thirds_of_serial_median_met":
+            ratio <= 2.0 / 3.0 && all_multicore_admitted,
+        "observations": observations,
+    }))
+    .map_err(|error| format!("serialize NFR-150 CPU manifest: {error}"))?;
+    std::fs::write(&manifest_path, manifest).map_err(|error| {
+        format!(
+            "write NFR-150 CPU manifest {}: {error}",
+            manifest_path.display()
+        )
+    })?;
+    println!(
+        "nfr150_cpu_summary,paired_observations={},serial_warm_median_seconds={serial_median:.6},multicore_warm_median_seconds={multicore_median:.6},multicore_over_serial_median={ratio:.6},all_multicore_proposals_admitted={all_multicore_admitted},target_le_0.666667={},artifact_equal=all,manifest={}",
+        PAIR_SEEDS.len(),
+        ratio <= 2.0 / 3.0 && all_multicore_admitted,
+        manifest_path.display(),
+    );
+    Ok(())
+}
+
+fn artifacts_equal(
+    artifact_dir: &Path,
+    first: &fsl_bench::guided_suites::NativeMeasure,
+    second: &fsl_bench::guided_suites::NativeMeasure,
+) -> Result<bool, String> {
+    let first_bytes = std::fs::read(artifact_dir.join(&first.artifact_path)).map_err(|error| {
+        format!(
+            "read first NFR-150 artifact {}: {error}",
+            first.artifact_path
+        )
+    })?;
+    let second_bytes =
+        std::fs::read(artifact_dir.join(&second.artifact_path)).map_err(|error| {
+            format!(
+                "read second NFR-150 artifact {}: {error}",
+                second.artifact_path
+            )
+        })?;
+    Ok(first_bytes == second_bytes)
 }
 
 fn measure_mutation_shrink(

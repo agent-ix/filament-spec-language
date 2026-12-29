@@ -2,13 +2,13 @@
 //! CPU-owned live expansion records for the compiled finite-model provider.
 
 use super::native_ir::{
-    NativeCandidateRange, NativeCandidateWrite, NativeInvariantOutcome, NativeModelIr,
-    NativeObjectIdentity, NativeObjectLayout, NativeParentOrdinal, NativeParentRange,
-    NativeRowOrdinal, NativeStateLayout, NativeValueDomain,
+    NativeCandidatePhaseObserver, NativeCandidateRange, NativeCandidateWrite,
+    NativeInvariantOutcome, NativeModelIr, NativeObjectIdentity, NativeObjectLayout,
+    NativeParentOrdinal, NativeParentRange, NativeRowOrdinal, NativeStateLayout, NativeValueDomain,
 };
 use super::{
     contracts, encode, frames, handler_anchor, integer_arithmetic, ModelFinding, ModelSimState,
-    ModelSystem, NativeSuccessorKernel, PackedModelState, BROKEN,
+    ModelSystem, NativeSuccessorKernel, BROKEN,
 };
 use crate::context::EvalContext;
 use crate::simulation::{Expansion, ExpansionFailure};
@@ -402,6 +402,44 @@ impl<'a> NativeExpansionRangeSession<'a> {
         invariant_output_bytes: u64,
         invariant_scratch_bytes: u64,
     ) -> Result<NativeExpansionSessionStart<'ctx>, NativeExpansionRangeStop> {
+        self.start_next_parent_inner(
+            system,
+            ctx,
+            invariant_output_bytes,
+            invariant_scratch_bytes,
+            None,
+        )
+    }
+
+    /// Start the next bounded parent session with a one-row pre/postcondition
+    /// observer. The same provider cursor owns enumeration and retains its
+    /// position across bounded pages; the observer cannot re-enumerate or
+    /// alter candidate disposition, writes, settlement, or replay.
+    pub fn start_next_parent_with_observer<'ctx>(
+        &mut self,
+        system: &'ctx ModelSystem<'_>,
+        ctx: &'ctx mut EvalContext<'_>,
+        observer: &'ctx mut dyn NativeCandidatePhaseObserver,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+    ) -> Result<NativeExpansionSessionStart<'ctx>, NativeExpansionRangeStop> {
+        self.start_next_parent_inner(
+            system,
+            ctx,
+            invariant_output_bytes,
+            invariant_scratch_bytes,
+            Some(observer),
+        )
+    }
+
+    fn start_next_parent_inner<'ctx>(
+        &mut self,
+        system: &'ctx ModelSystem<'_>,
+        ctx: &'ctx mut EvalContext<'_>,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+        observer: Option<&'ctx mut dyn NativeCandidatePhaseObserver>,
+    ) -> Result<NativeExpansionSessionStart<'ctx>, NativeExpansionRangeStop> {
         if self.active_parent.is_some() {
             return Err(range_stop(
                 self.active_parent.unwrap_or(NativeParentOrdinal(0)),
@@ -446,19 +484,29 @@ impl<'a> NativeExpansionRangeSession<'a> {
                 });
             }
         };
-        let cursor = system
-            .native_expansion_cursor(parent.ordinal, self.global_base, &preflight, ctx)
-            .ok_or_else(|| {
-                range_stop(
-                    parent.ordinal,
-                    self.global_base.0,
-                    NativeExpansionError::Provider(NativeExpansionProviderStop {
-                        ordinal: NativeExpansionOrdinal(0),
-                        failure: NativeKernelProviderFailure::Backend,
-                    }),
-                )
-            })?
-            .map_err(|error| range_stop(parent.ordinal, self.global_base.0, error))?;
+        let cursor = match observer {
+            Some(observer) => system.native_expansion_cursor_with_observer(
+                parent.ordinal,
+                self.global_base,
+                &preflight,
+                ctx,
+                observer,
+            ),
+            None => {
+                system.native_expansion_cursor(parent.ordinal, self.global_base, &preflight, ctx)
+            }
+        }
+        .ok_or_else(|| {
+            range_stop(
+                parent.ordinal,
+                self.global_base.0,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::Backend,
+                }),
+            )
+        })?
+        .map_err(|error| range_stop(parent.ordinal, self.global_base.0, error))?;
         self.active_parent = Some(parent.ordinal);
         let Some(session) = NativeExpansionSession::new(cursor, preflight) else {
             return Err(range_stop(

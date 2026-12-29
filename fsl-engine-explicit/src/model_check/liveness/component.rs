@@ -24,9 +24,26 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
 };
 use ix_trace_rs::implements;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 /// One binding's product states written as the checker writes them.
 type Refs = Vec<ProductStateRef>;
+
+struct ProductRefs {
+    states: Refs,
+    #[cfg(feature = "engine-probe")]
+    memo: ProductRefMemoMetrics,
+}
+
+#[cfg(feature = "engine-probe")]
+struct ProductRefMemoMetrics {
+    cache_capacity_slots: usize,
+    cache_key_bytes: usize,
+    distinct_state_ids: usize,
+    reused_state_id_occurrences: usize,
+    memoized_state_ids: usize,
+}
 
 /// The instances of a certified run, or the cancellation that stopped their
 /// translation, which stops the run as one in the search does.
@@ -39,6 +56,194 @@ fn certified_instances(
             Ok(Err(source))
         }
         Err(refusal) => Err(ModelCheckRefusal::Item(refusal)),
+    }
+}
+
+fn assemble_component_certificate(
+    refs: Vec<Refs>,
+    components: Vec<Component>,
+) -> ComponentCertificate {
+    let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
+    states.sort();
+    states.dedup();
+    ComponentCertificate {
+        closure: ClosureCertificate { states },
+        components,
+    }
+}
+
+fn emitted_automaton_keys(certificate: &ComponentCertificate) -> BTreeSet<Vec<u8>> {
+    certificate
+        .closure
+        .states
+        .iter()
+        .map(|state| state.automaton_state.as_bytes().to_vec())
+        .collect()
+}
+
+#[cfg(test)]
+mod emitted_key_tests {
+    use super::emitted_automaton_keys;
+    use fsl_eval::automaton::AutomatonStateKey;
+    use fsl_eval::simulation::StateKey;
+    use fsl_replay_base::proof_result::proof_certificate::{
+        ClosureCertificate, ComponentCertificate, ProductStateRef,
+    };
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn all_unique_emitted_product_refs_report_every_canonical_key() {
+        let certificate = ComponentCertificate {
+            closure: ClosureCertificate {
+                states: ["alpha", "beta", "gamma"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, automaton)| ProductStateRef {
+                        model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
+                        automaton_state: AutomatonStateKey::imported(automaton.as_bytes().to_vec()),
+                    })
+                    .collect(),
+            },
+            components: Vec::new(),
+        };
+
+        assert_eq!(
+            emitted_automaton_keys(&certificate),
+            BTreeSet::from([b"alpha".to_vec(), b"beta".to_vec(), b"gamma".to_vec()])
+        );
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    #[test]
+    fn component_handoff_measurement_excludes_post_handoff_key_diagnostics() {
+        use super::assemble_component_certificate;
+        use crate::model_check::probe::measure_handoff;
+
+        let refs = (0_usize..128)
+            .map(|index| ProductStateRef {
+                model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
+                automaton_state: AutomatonStateKey::imported(vec![index as u8; 4096]),
+            })
+            .collect();
+        let (certificate, handoff_peak) =
+            measure_handoff(|| assemble_component_certificate(vec![refs], Vec::new()));
+        let (diagnostic_keys, diagnostic_peak) =
+            measure_handoff(|| emitted_automaton_keys(&certificate));
+
+        assert_eq!(diagnostic_keys.len(), 128);
+        assert!(diagnostic_peak > handoff_peak);
+    }
+}
+
+fn reusable_state_id_summary<StateId: Copy + Eq + Hash>(
+    state_id_occurrences: HashMap<StateId, usize>,
+) -> (HashSet<StateId>, usize, usize) {
+    let distinct_state_ids = state_id_occurrences.len();
+    let mut reused_state_ids = HashSet::new();
+    let mut reused_state_id_occurrences = 0usize;
+    for (state_id, count) in state_id_occurrences {
+        if count > 1 {
+            reused_state_ids.insert(state_id);
+            reused_state_id_occurrences = reused_state_id_occurrences.saturating_add(count - 1);
+        }
+    }
+    (
+        reused_state_ids,
+        distinct_state_ids,
+        reused_state_id_occurrences,
+    )
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::reusable_state_id_summary;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn unique_state_ids_are_not_retained_as_key_memo_entries() {
+        let (reused, distinct, repeated_occurrences) =
+            reusable_state_id_summary(HashMap::from([(1, 1), (2, 1), (3, 1)]));
+        assert_eq!(reused, HashSet::new());
+        assert_eq!(distinct, 3);
+        assert_eq!(repeated_occurrences, 0);
+    }
+
+    #[test]
+    fn repeated_state_ids_are_the_only_key_memo_entries() {
+        let (reused, distinct, repeated_occurrences) =
+            reusable_state_id_summary(HashMap::from([(1, 1), (2, 3), (3, 2)]));
+        assert_eq!(reused, HashSet::from([2, 3]));
+        assert_eq!(distinct, 3);
+        assert_eq!(repeated_occurrences, 3);
+    }
+}
+
+#[cfg(feature = "engine-probe")]
+fn component_certificate_vec_capacity_slots(certificate: &ComponentCertificate) -> usize {
+    let mut capacity_slots = certificate.closure.states.capacity();
+    let mut pending = vec![&certificate.components];
+    while let Some(components) = pending.pop() {
+        capacity_slots = capacity_slots.saturating_add(components.capacity());
+        for component in components {
+            capacity_slots = capacity_slots.saturating_add(component.states.capacity());
+            match &component.witness {
+                ComponentWitness::UnfairVisibility { constraints, sub }
+                | ComponentWitness::UnfairStrong { constraints, sub } => {
+                    capacity_slots = capacity_slots.saturating_add(constraints.capacity());
+                    pending.push(sub);
+                }
+                ComponentWitness::Trivial
+                | ComponentWitness::MissingAcceptance { .. }
+                | ComponentWitness::UnfairWeak { .. } => {}
+            }
+        }
+    }
+    capacity_slots
+}
+
+#[cfg(all(test, feature = "engine-probe"))]
+mod capacity_tests {
+    use super::{component_certificate_vec_capacity_slots, Component, ComponentWitness};
+    use fsl_replay_base::proof_result::proof_certificate::{
+        ClosureCertificate, ComponentCertificate,
+    };
+
+    #[test]
+    fn component_certificate_handoff_capacity_count_includes_nested_states_and_witness_vectors() {
+        let child_states = Vec::with_capacity(3);
+        let child_states_capacity = child_states.capacity();
+        let child = Component {
+            states: child_states,
+            witness: ComponentWitness::Trivial,
+        };
+        let sub = vec![child];
+        let sub_capacity = sub.capacity();
+        let constraints = Vec::with_capacity(4);
+        let constraints_capacity = constraints.capacity();
+        let root_states = Vec::with_capacity(2);
+        let root_states_capacity = root_states.capacity();
+        let root = Component {
+            states: root_states,
+            witness: ComponentWitness::UnfairStrong { constraints, sub },
+        };
+        let components = vec![root];
+        let components_capacity = components.capacity();
+        let states = Vec::with_capacity(5);
+        let states_capacity = states.capacity();
+        let certificate = ComponentCertificate {
+            closure: ClosureCertificate { states },
+            components,
+        };
+
+        assert_eq!(
+            component_certificate_vec_capacity_slots(&certificate),
+            child_states_capacity
+                + sub_capacity
+                + constraints_capacity
+                + root_states_capacity
+                + components_capacity
+                + states_capacity
+        );
     }
 }
 
@@ -59,8 +264,101 @@ impl<S: LiveSubject> Run<'_, S> {
         if instances.len() != explored.len() {
             return Err(fault("every-binding-is-an-instance"));
         }
+        let build = || self.component_certificate_parts(explored, &instances, ctx);
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.request.probe {
+            #[cfg(feature = "handoff-allocation")]
+            let (parts, build_peak) = {
+                let (parts, peak) = super::super::probe::measure_handoff(build);
+                (parts, Some(peak))
+            };
+            #[cfg(not(feature = "handoff-allocation"))]
+            let (parts, build_peak) = (build(), None);
+            let (binding_refs, components) = match parts? {
+                Ok(parts) => parts,
+                Err(source) => return Ok(Err(source)),
+            };
+
+            // Probe maps and copied canonical keys are diagnostic work. Build
+            // them after measuring production graph and component work.
+            for product_refs in &binding_refs {
+                let model_keys: BTreeSet<Vec<u8>> = product_refs
+                    .states
+                    .iter()
+                    .map(|state| state.model_state.as_bytes().to_vec())
+                    .collect();
+                let automaton_keys: BTreeSet<Vec<u8>> = product_refs
+                    .states
+                    .iter()
+                    .map(|state| state.automaton_state.as_bytes().to_vec())
+                    .collect();
+                probe.liveness_model_keys(&model_keys);
+                probe.liveness_binding_automaton_keys(&automaton_keys);
+                probe.liveness_automaton_memo(
+                    product_refs.states.len(),
+                    product_refs.memo.cache_capacity_slots,
+                    product_refs.memo.cache_key_bytes,
+                    product_refs.states.capacity(),
+                    product_refs.memo.distinct_state_ids,
+                    product_refs.memo.reused_state_id_occurrences,
+                    product_refs.memo.memoized_state_ids,
+                );
+            }
+
+            #[cfg(feature = "handoff-allocation")]
+            let (certificate, assembly_peak) = {
+                let (certificate, peak) = super::super::probe::measure_handoff(|| {
+                    assemble_component_certificate(
+                        binding_refs
+                            .into_iter()
+                            .map(|product_refs| product_refs.states)
+                            .collect(),
+                        components,
+                    )
+                });
+                (certificate, Some(peak))
+            };
+            #[cfg(not(feature = "handoff-allocation"))]
+            let (certificate, assembly_peak) = (
+                assemble_component_certificate(
+                    binding_refs
+                        .into_iter()
+                        .map(|product_refs| product_refs.states)
+                        .collect(),
+                    components,
+                ),
+                None,
+            );
+
+            let emitted_keys = emitted_automaton_keys(&certificate);
+            probe.liveness_emitted_automaton_keys(&emitted_keys);
+            probe.liveness_component_handoff(
+                build_peak,
+                assembly_peak,
+                component_certificate_vec_capacity_slots(&certificate),
+            );
+            return Ok(Ok(certificate));
+        }
+        match build()? {
+            Ok((binding_refs, components)) => Ok(Ok(assemble_component_certificate(
+                binding_refs
+                    .into_iter()
+                    .map(|product_refs| product_refs.states)
+                    .collect(),
+                components,
+            ))),
+            Err(source) => Ok(Err(source)),
+        }
+    }
+
+    fn component_certificate_parts(
+        &self,
+        explored: &[Explored<'_, S>],
+        instances: &[Instance],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Result<(Vec<ProductRefs>, Vec<Component>), CancelCause>, ModelCheckRefusal> {
         let mut refs = Vec::with_capacity(explored.len());
-        for (run, instance) in explored.iter().zip(&instances) {
+        for (run, instance) in explored.iter().zip(instances) {
             refs.push(self.product_refs(run, instance)?);
         }
         let universe = self.universe(explored)?;
@@ -93,15 +391,9 @@ impl<S: LiveSubject> Run<'_, S> {
                     return Err(fault("the-fairness-graph-is-built-from-retained-states"))
                 }
             };
-            components.extend(listed(&graph, &analyses, refs)?);
+            components.extend(listed(&graph, &analyses, &refs.states)?);
         }
-        let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
-        states.sort();
-        states.dedup();
-        Ok(Ok(ComponentCertificate {
-            closure: ClosureCertificate { states },
-            components,
-        }))
+        Ok(Ok((refs, components)))
     }
 
     /// The product states of `run`, indexed as its graph's vertices.
@@ -110,30 +402,76 @@ impl<S: LiveSubject> Run<'_, S> {
         &self,
         run: &Explored<'_, S>,
         instance: &Instance,
-    ) -> Result<Refs, ModelCheckRefusal> {
+    ) -> Result<ProductRefs, ModelCheckRefusal> {
         let Translation::Liveness(translation) = &instance.translation else {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
         };
         let keys = translation.keys();
-        run.graph
+        let mut state_id_occurrences = HashMap::<fsl_eval::automaton::StateId, usize>::new();
+        for state in run.graph.states() {
+            if let Property::After(at) = &state.reconstruction.property {
+                let count = state_id_occurrences.entry(*at).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
+        let (reused_state_ids, distinct_state_ids, reused_state_id_occurrences) =
+            reusable_state_id_summary(state_id_occurrences);
+        let memoized_state_ids = reused_state_ids.len();
+        let mut automaton_keys = HashMap::<
+            fsl_eval::automaton::StateId,
+            fsl_eval::automaton::AutomatonStateKey,
+        >::with_capacity(memoized_state_ids);
+        let refs = run
+            .graph
             .states()
             .iter()
             .map(|state| {
                 let Property::After(at) = &state.reconstruction.property else {
                     return Err(fault("a-proved-product-state-has-a-letter"));
                 };
-                let structural = {
-                    let automaton = run.product.automaton.borrow();
-                    automaton
-                        .buchi_state(*at, keys.max_key_bytes())
-                        .map_err(ModelCheckRefusal::Translation)?
+                let automaton_key = if !reused_state_ids.contains(at) {
+                    let structural = {
+                        let automaton = run.product.automaton.borrow();
+                        automaton
+                            .buchi_state(*at, keys.max_key_bytes())
+                            .map_err(ModelCheckRefusal::Translation)?
+                    };
+                    keys.key(&structural)?
+                } else if let Some(key) = automaton_keys.get(at) {
+                    key.clone()
+                } else {
+                    let structural = {
+                        let automaton = run.product.automaton.borrow();
+                        automaton
+                            .buchi_state(*at, keys.max_key_bytes())
+                            .map_err(ModelCheckRefusal::Translation)?
+                    };
+                    let key = keys.key(&structural)?;
+                    automaton_keys.insert(*at, key.clone());
+                    key
                 };
                 Ok(ProductStateRef {
                     model_state: state.reconstruction.model_key.clone(),
-                    automaton_state: keys.key(&structural)?,
+                    automaton_state: automaton_key,
                 })
             })
-            .collect()
+            .collect::<Result<Refs, _>>()?;
+        #[cfg(feature = "engine-probe")]
+        let memo = ProductRefMemoMetrics {
+            cache_capacity_slots: automaton_keys.capacity(),
+            cache_key_bytes: automaton_keys
+                .values()
+                .map(|key| key.as_bytes().len())
+                .sum(),
+            distinct_state_ids,
+            reused_state_id_occurrences,
+            memoized_state_ids,
+        };
+        Ok(ProductRefs {
+            states: refs,
+            #[cfg(feature = "engine-probe")]
+            memo,
+        })
     }
 
     /// The transitions of every binding's graph, ascending by canonical

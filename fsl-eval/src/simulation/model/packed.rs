@@ -215,7 +215,9 @@ pub enum PackedValueCode {
     /// Optional values reserve a tag followed by the full payload code.
     Option {
         /// Finite code for the optional payload.
-        payload: Box<PackedValueCode>,
+        /// `triomphe::Arc` permits this projection to report allocation
+        /// failure instead of aborting in an infallible `Box::new`.
+        payload: SharedArc<PackedValueCode>,
     },
 }
 
@@ -528,6 +530,7 @@ impl PackedLayout {
 
     /// Return the authoritative field offsets and finite codes for this
     /// layout, preserving the packer's object, variant, and field order.
+    #[implements("FR-101-AC-21")]
     pub fn view(&self) -> Result<PackedLayoutView, super::native_ir::NativePackedLayoutViewError> {
         match self.view_metered(&mut || Ok::<(), std::convert::Infallible>(())) {
             Ok(view) => Ok(view),
@@ -544,6 +547,7 @@ impl PackedLayout {
         }
     }
 
+    #[implements("FR-101-AC-21")]
     pub(crate) fn view_metered<E>(
         &self,
         meter: &mut impl FnMut() -> Result<(), E>,
@@ -568,7 +572,7 @@ impl PackedLayout {
                         meter().map_err(PackedLayoutProjectionError::Meter)?;
                         let bit_width = field.bit_len().expect("validated packed field");
                         fields.push(PackedFieldView {
-                            identity: field.key.clone(),
+                            identity: fallible_declaration_key(&field.key)?,
                             bit_offset: field_offset,
                             bit_width,
                             optional: field.optional,
@@ -577,7 +581,7 @@ impl PackedLayout {
                         field_offset += bit_width;
                     }
                     variants.push(PackedVariantView {
-                        identity: variant.identity.clone(),
+                        identity: fallible_declaration_key(&variant.identity)?,
                         fields,
                     });
                 }
@@ -590,8 +594,8 @@ impl PackedLayout {
                     })
                 })?;
                 objects.push(PackedObjectView {
-                    population: population.key.clone(),
-                    key: object.key.clone(),
+                    population: fallible_declaration_key(&population.key)?,
+                    key: fallible_string(&object.key)?,
                     presence_bit_offset,
                     type_tag_bit_offset,
                     type_tag_width: object.type_bits,
@@ -617,6 +621,7 @@ impl PackedLayout {
 
     /// Project the exact packer layout into the shared native v1 descriptor.
     /// The projection reads this layout's metadata and does not re-pack state.
+    #[implements("FR-101-AC-21")]
     pub fn native_view(
         &self,
         checked_layout: &super::native_ir::NativeStateLayout,
@@ -1133,6 +1138,24 @@ fn fallible_vec<T>(capacity: usize) -> Result<Vec<T>, Stop> {
     Ok(values)
 }
 
+fn fallible_string(value: &str) -> Result<String, Stop> {
+    let mut copied = String::new();
+    copied.try_reserve_exact(value.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: value.len(),
+        })
+    })?;
+    copied.push_str(value);
+    Ok(copied)
+}
+
+fn fallible_declaration_key(key: &DeclarationKey) -> Result<DeclarationKey, Stop> {
+    Ok(DeclarationKey {
+        package: fallible_string(&key.package)?,
+        node: fallible_string(&key.node)?,
+    })
+}
+
 /// The result of one kernel operation, with its stop as the error.
 fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
@@ -1144,7 +1167,7 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
 fn unsupported_native_field<E>(
     value: &PackedValueType,
     field: &DeclarationKey,
-) -> PackedLayoutProjectionError<E> {
+) -> Result<PackedLayoutProjectionError<E>, Stop> {
     use super::native_ir::NativeIrUnsupported;
     let kind = match value {
         PackedValueType::Collection {
@@ -1155,10 +1178,10 @@ fn unsupported_native_field<E>(
         PackedValueType::Map { .. } => NativeIrUnsupported::Map,
         _ => NativeIrUnsupported::ValueShape,
     };
-    PackedLayoutProjectionError::Unsupported {
-        field: field.clone(),
+    Ok(PackedLayoutProjectionError::Unsupported {
+        field: fallible_declaration_key(field)?,
         kind,
-    }
+    })
 }
 
 impl PackedValueType {
@@ -1271,12 +1294,16 @@ impl PackedValueType {
             }
             Self::Option { payload, .. } => {
                 meter().map_err(PackedLayoutProjectionError::Meter)?;
-                Ok(PackedValueCode::Option {
-                    payload: Box::new(payload.view_code_metered(field, meter)?),
-                })
+                let payload = payload.view_code_metered(field, meter)?;
+                let payload = SharedArc::try_new(payload).map_err(|_| {
+                    PackedLayoutProjectionError::Model(Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<PackedValueCode>(),
+                    }))
+                })?;
+                Ok(PackedValueCode::Option { payload })
             }
             Self::Collection { .. } | Self::Map { .. } => {
-                Err(unsupported_native_field(self, field))
+                Err(unsupported_native_field(self, field)?)
             }
         }
     }
@@ -1363,7 +1390,7 @@ impl PackedValueType {
                 }
             }
             Self::Collection { .. } | Self::Map { .. } => {
-                return Err(unsupported_native_field(self, field));
+                return Err(unsupported_native_field(self, field)?);
             }
         })
     }

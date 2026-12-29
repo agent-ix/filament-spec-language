@@ -2248,9 +2248,9 @@ impl DocumentGraphs {
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
             Err(crate::provider::NotAdmitted::EmitterCancelled(cause)) => {
-                Err(AnalyzeRefusal::Emission(GraphUnavailable::EmitRefused(Box::new(
-                    fsl_package::EmitRefusal::Cancelled { cause },
-                ))))
+                Err(AnalyzeRefusal::Emission(GraphUnavailable::EmitRefused(
+                    Box::new(fsl_package::EmitRefusal::Cancelled { cause }),
+                )))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
@@ -6366,6 +6366,7 @@ pub struct AnalyzeRouteObservation<'a> {
 pub type AnalyzeRouteObserver<'a> = &'a mut dyn FnMut(AnalyzeRouteObservation<'_>);
 
 /// An observed boundary of the ordinary Analyze path.
+#[implements("FR-203-AC-42")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AnalyzePhase {
     /// Read and decode the request and its direct inputs.
@@ -6374,6 +6375,14 @@ pub enum AnalyzePhase {
     Preparation,
     /// Execute one native item adapter.
     Evaluation,
+    /// Construct and prepare an EN-5 probabilistic product.
+    ExactProductConstruction,
+    /// Repeated sparse transition-row times probability-vector work.
+    SparseRepeatedMatrix,
+    /// Solve the prepared EN-5 probabilistic product exactly.
+    ExactRationalSolve,
+    /// Produce the EN-5 probabilistic certificate or witness evidence.
+    ExactEvidence,
     /// Settle an item or assemble and validate the outcome.
     Settlement,
     /// Independently check a certificate or replay a returned witness.
@@ -6381,6 +6390,7 @@ pub enum AnalyzePhase {
 }
 
 /// Elapsed wall time inside one owner boundary.
+#[implements("FR-203-AC-42")]
 #[derive(Clone, Copy, Debug)]
 pub struct AnalyzePhaseObservation {
     /// Observed boundary.
@@ -6396,6 +6406,7 @@ pub type AnalyzePhaseObserver<'a> = &'a dyn Fn(AnalyzePhaseObservation);
 pub struct AnalyzePhaseInterval<'a> {
     phase: AnalyzePhase,
     start: std::time::Instant,
+    excluded: std::time::Duration,
     observer: AnalyzePhaseObserver<'a>,
 }
 
@@ -6408,8 +6419,19 @@ impl AnalyzePhase {
         observer.map(|observer| AnalyzePhaseInterval {
             phase: self,
             start: std::time::Instant::now(),
+            excluded: std::time::Duration::ZERO,
             observer,
         })
+    }
+}
+
+impl AnalyzePhaseInterval<'_> {
+    /// Exclude a separately observed subphase from this interval's elapsed
+    /// time. The excluded duration must come from a direct clock around that
+    /// subphase; this keeps phase observations disjoint.
+    #[implements("FR-203-AC-42")]
+    pub fn exclude(&mut self, elapsed: std::time::Duration) {
+        self.excluded = self.excluded.saturating_add(elapsed);
     }
 }
 
@@ -6417,7 +6439,7 @@ impl Drop for AnalyzePhaseInterval<'_> {
     fn drop(&mut self) {
         (self.observer)(AnalyzePhaseObservation {
             phase: self.phase,
-            elapsed: self.start.elapsed(),
+            elapsed: self.start.elapsed().saturating_sub(self.excluded),
         });
     }
 }
