@@ -506,7 +506,7 @@ struct SampleEvidence {
     completed: Option<bool>,
     result: Rendered,
     stop: Option<Box<StopRecord>>,
-    receiver: String,
+    receiver: Option<String>,
     ordered_reads: Vec<String>,
     object_reads: Vec<ObservedRead>,
     output_bytes: Vec<u8>,
@@ -558,7 +558,6 @@ fn measure(
                 site,
                 &Cancel::new(),
             );
-            assert_ne!(report.verified, Some(false));
             (report.native, report.verified, report.projected)
         } else {
             (
@@ -570,15 +569,24 @@ fn measure(
             )
         }
     });
-    let evaluated = evaluated.expect("the admitted clause evaluates");
     let evaluation = evaluation_start.elapsed();
 
     let output_start = Instant::now();
-    let completed = evaluated.completed_boolean();
-    let receiver = format!("{:?}", evaluated.receiver_path());
-    let ordered_reads = ordered_reads(&evaluated);
+    let completed = evaluated
+        .as_ref()
+        .ok()
+        .and_then(ClauseEvaluation::completed_boolean);
+    let receiver = evaluated
+        .as_ref()
+        .ok()
+        .map(|result| format!("{:?}", result.receiver_path()));
+    let ordered_reads = evaluated
+        .as_ref()
+        .ok()
+        .map(ordered_reads)
+        .unwrap_or_default();
     let object_reads = log.reads();
-    let rendered = rendered(Ok(evaluated.evaluation));
+    let rendered = rendered(evaluated.map(|result| result.evaluation));
     let view = observations.current.as_ref().expect("a current snapshot");
     assert_eq!(view.identity, snapshot.document);
     let population = PopulationKey::decode(fixture::ident("counters"));
@@ -586,13 +594,17 @@ fn measure(
         .environment
         .population_node(&population)
         .expect("the population identity was admitted");
+    let identity = |key| {
+        fsl_foundation::node_wire::node_key_to_json(key, fixture_bounds(), fixture_storage())
+            .expect("the fixture's admitted structural identity encodes")
+    };
     let output = json!({
-        "clause": format!("{:?}", observations.clause),
+        "clause": identity(&observations.clause),
         "view": {
             "authority": view.identity.authority,
             "identity": view.identity.identity,
             "population": fixture::ident("counters"),
-            "declaration": declaration.as_str(),
+            "declaration": identity(declaration),
             "complete": view.environment.population_complete(&population),
             "objects": observations.usage.objects,
             "document_bytes": observations.usage.document_bytes,
@@ -629,6 +641,47 @@ fn measure(
     )
 }
 
+fn write_measurement(report: &serde_json::Value) {
+    let bytes = fsl_foundation::canonical_json::encode_value(report)
+        .expect("the population measurement encodes");
+    if let Some(path) = std::env::var_os("FSL_POPULATION_MEASUREMENT_OUT") {
+        std::fs::write(path, bytes).expect("write the population measurement artifact");
+    } else if report["format"] == "fsl-population-native-observer-failure/1" {
+        eprintln!("{}", String::from_utf8(bytes).unwrap());
+    } else {
+        eprintln!(
+            "set FSL_POPULATION_MEASUREMENT_OUT to retain the paired timing and evidence rows"
+        );
+    }
+}
+
+fn require_sample(
+    context: serde_json::Value,
+    native: &(SampleTimes, SampleEvidence),
+    arm: &(SampleTimes, SampleEvidence),
+) {
+    let (reference_times, reference) = native;
+    let (times, actual) = arm;
+    let equal = actual == reference;
+    if equal && times.observer_verified != Some(false) {
+        return;
+    }
+    write_measurement(&json!({
+        "format": "fsl-population-native-observer-failure/1",
+        "context": context,
+        "same_typed_result_and_output_bytes": equal,
+        "reference": {
+            "measurement": reference_times.report(reference.output_bytes.len()),
+            "evidence_json": std::str::from_utf8(&reference.output_bytes).unwrap(),
+        },
+        "arm": {
+            "measurement": times.report(actual.output_bytes.len()),
+            "evidence_json": std::str::from_utf8(&actual.output_bytes).unwrap(),
+        },
+    }));
+    panic!("population observer control failed, see retained arm and reference evidence");
+}
+
 fn wall_distribution(mut walls: Vec<u128>) -> serde_json::Value {
     walls.sort_unstable();
     let lower_quartile = walls[walls.len() / 4];
@@ -657,9 +710,14 @@ fn named_object_sum_paired_measurement() {
 
     for rows in [16, 4096] {
         let snapshot = Snapshot::new(rows, None, true);
-        let (first_native, expected) = measure(&assessment, &clause, &snapshot, None, None);
-        let (first_observer, actual) = measure(&assessment, &clause, &snapshot, None, Some(site));
-        assert_eq!(actual, expected);
+        let first_native = measure(&assessment, &clause, &snapshot, None, None);
+        let first_observer = measure(&assessment, &clause, &snapshot, None, Some(site));
+        require_sample(
+            json!({"rows":rows,"arm":"first_observer"}),
+            &first_native,
+            &first_observer,
+        );
+        let expected = &first_native.1;
         assert_eq!(expected.completed, Some(rows == 4096));
         assert_eq!(
             expected
@@ -685,14 +743,20 @@ fn named_object_sum_paired_measurement() {
                 let mut native = None;
                 let mut observer = None;
                 for enabled in [pair % 2 == 1, pair % 2 == 0] {
-                    let (times, actual) = measure(
+                    let sample = measure(
                         &assessment,
                         &clause,
                         &snapshot,
                         live.as_mut(),
                         enabled.then_some(site),
                     );
-                    assert_eq!(actual, expected);
+                    let arm = if enabled { "observer" } else { "native" };
+                    require_sample(
+                        json!({"rows":rows,"reuse_admitted_view":reuse,"pair":pair,"arm":arm}),
+                        &first_native,
+                        &sample,
+                    );
+                    let (times, actual) = sample;
                     if enabled {
                         observer_walls.push(times.total.as_nanos());
                         observer = Some(times.report(actual.output_bytes.len()));
@@ -726,17 +790,23 @@ fn named_object_sum_paired_measurement() {
             "rows": rows,
             "snapshot_bytes": snapshot.documents[&snapshot.document].len(),
             "required_integer_fields": 1,
-            "first_native": first_native.report(expected.output_bytes.len()),
-            "first_native_with_observer": first_observer.report(expected.output_bytes.len()),
+            "first_native": first_native.0.report(expected.output_bytes.len()),
+            "first_native_with_observer": first_observer.0.report(expected.output_bytes.len()),
             "reuse_modes": reuse_modes,
-            "native_evidence_json": String::from_utf8(expected.output_bytes).unwrap(),
+            "native_evidence_json": std::str::from_utf8(&expected.output_bytes).unwrap(),
         }));
     }
 
     let over_bound = Snapshot::new(4097, None, true);
-    let (_, expected) = measure(&assessment, &clause, &over_bound, None, None);
-    let (observer, actual) = measure(&assessment, &clause, &over_bound, None, Some(site));
-    assert_eq!(actual, expected);
+    let boundary_native = measure(&assessment, &clause, &over_bound, None, None);
+    let boundary_observer = measure(&assessment, &clause, &over_bound, None, Some(site));
+    require_sample(
+        json!({"rows":4097,"arm":"boundary_observer"}),
+        &boundary_native,
+        &boundary_observer,
+    );
+    let expected = boundary_native.1;
+    let observer = boundary_observer.0;
     assert_eq!(expected.completed, None);
     assert!(expected.result.contains("CardinalityOutOfBound"));
     assert_eq!(observer.observer_verified, None);
@@ -760,15 +830,7 @@ fn named_object_sum_paired_measurement() {
         },
         "cases": cases,
     });
-    if let Some(path) = std::env::var_os("FSL_POPULATION_MEASUREMENT_OUT") {
-        let bytes = fsl_foundation::canonical_json::encode_value(&report)
-            .expect("the population measurement encodes");
-        std::fs::write(path, bytes).expect("write the population measurement artifact");
-    } else {
-        eprintln!(
-            "set FSL_POPULATION_MEASUREMENT_OUT to retain the paired timing and evidence rows"
-        );
-    }
+    write_measurement(&report);
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
