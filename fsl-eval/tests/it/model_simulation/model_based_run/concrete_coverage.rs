@@ -368,7 +368,7 @@ fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
 
 #[trace("FR-1074-AC-4")]
 #[test]
-fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
+fn guided_selected_winner_replays_beyond_same_closed_denominator() {
     use std::num::NonZeroUsize;
 
     let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
@@ -446,7 +446,7 @@ fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
         .iter()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(selected_edges.is_subset(&replayed.observed_edges));
+    assert_eq!(selected_edges, replayed.observed_edges);
     assert!(replayed.observed_edges.is_subset(&replayed.feasible_edges));
 }
 
@@ -485,7 +485,7 @@ fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
 
 #[trace("FR-1074-AC-4")]
 #[test]
-fn guided_replay_stop_precedes_candidate_score_refusal() {
+fn guided_eager_first_stop_precedes_winner_only_score_refusal() {
     use std::num::{NonZeroU64, NonZeroUsize};
 
     let mut fixture = scalar_counter(&["inc"], INC);
@@ -495,7 +495,7 @@ fn guided_replay_stop_precedes_candidate_score_refusal() {
     let request = |window_cases| GuidedSuiteRequest {
         sampler: &profile,
         seed: 31,
-        candidate_cases: 1,
+        candidate_cases: 2,
         window_cases,
         walk_horizon: 3,
         coverage: limits(),
@@ -503,7 +503,7 @@ fn guided_replay_stop_precedes_candidate_score_refusal() {
     };
     let baseline = run_guided_model_suite(
         &system,
-        request(NonZeroUsize::new(1).unwrap()),
+        request(NonZeroUsize::new(2).unwrap()),
         &mut route::root(&route::bounds()),
     )
     .unwrap();
@@ -520,7 +520,7 @@ fn guided_replay_stop_precedes_candidate_score_refusal() {
             cause: CancelCause::Requested,
         });
         let suite =
-            run_guided_model_suite(&system, request(NonZeroUsize::new(1).unwrap()), &mut ctx)
+            run_guided_model_suite(&system, request(NonZeroUsize::new(2).unwrap()), &mut ctx)
                 .unwrap();
         if let Some(GuidedSuiteStop::Replay { ordinal, cause }) = suite.stopped {
             if matches!(
@@ -537,6 +537,6 @@ fn guided_replay_stop_precedes_candidate_score_refusal() {
     assert_eq!(
         observed.map(|(_, ordinal)| ordinal),
         Some(0),
-        "the replay's typed stop must precede the score's inconsistent-case refusal"
+        "eager candidate 0 replay must precede score refusal; winner-only replay is checked separately under the same closure bound"
     );
 }
