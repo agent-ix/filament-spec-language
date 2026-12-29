@@ -126,6 +126,7 @@ struct OriginalTypes<'a> {
     quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
 }
 
+#[derive(Clone, Copy)]
 struct FixtureTypeLoan<'a> {
     package: &'a CheckedPackageV2,
     subject: &'a filament_contract_model::CheckedNodeId,
@@ -692,6 +693,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     wrong_lane.reads[0] =
         ReadSite::project(occurrence, Phase::Result, 1, condition, &result_domain);
     assert!(prepare_member(&wrong_lane, &bounds, &storage).is_err());
+    drop(nested_program);
     drop(nested_material);
     drop(nested);
     let swapped_bounds = Bounds::admit(
@@ -931,22 +933,22 @@ fn with_generated_goal(
     try_with_generated_goal(package, types, bounds, storage, check).unwrap();
 }
 
-fn try_with_generated_goal(
-    package: &CheckedPackageV2,
-    types: OriginalTypes<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &StorageBudget,
+fn try_with_generated_goal<'a>(
+    package: &'a CheckedPackageV2,
+    types: OriginalTypes<'a>,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) -> Result<(), DiagnosticCode> {
     try_with_function_goal(package, types, RuleKind::Function, bounds, storage, check)
 }
 
-fn try_with_function_goal(
-    package: &CheckedPackageV2,
-    types: OriginalTypes<'_>,
+fn try_with_function_goal<'a>(
+    package: &'a CheckedPackageV2,
+    types: OriginalTypes<'a>,
     rule: RuleKind,
-    bounds: &filament_exact::Bounds,
-    storage: &StorageBudget,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) -> Result<(), DiagnosticCode> {
     let function = package

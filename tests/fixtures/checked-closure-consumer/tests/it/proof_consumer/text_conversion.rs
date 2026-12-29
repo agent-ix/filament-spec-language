@@ -128,12 +128,12 @@ unit m : Length = rational(1, 1);
     }
 }
 
-fn with_conversion_goal(
-    package: &CheckedPackageV2,
-    types: OriginalTypes<'_>,
+fn with_conversion_goal<'a>(
+    package: &'a CheckedPackageV2,
+    types: OriginalTypes<'a>,
     name: &str,
-    bounds: &filament_exact::Bounds,
-    storage: &StorageBudget,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &ValueType),
 ) {
     let function = package

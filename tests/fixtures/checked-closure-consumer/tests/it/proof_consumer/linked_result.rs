@@ -65,7 +65,7 @@ fn linked_result_supplies_a_nested_checked_application() {
         occurrence,
         rule: RuleKind::Postcondition,
         selected,
-        types: &types,
+        types,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![ReadSite::project(
             occurrence,

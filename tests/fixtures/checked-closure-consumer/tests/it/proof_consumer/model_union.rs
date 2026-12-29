@@ -153,7 +153,7 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
             occurrence,
             rule: RuleKind::Function,
             selected: origin,
-            types: &types,
+            types,
             bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
             reads: vec![
                 input.project(domain.value_type()).unwrap(),
