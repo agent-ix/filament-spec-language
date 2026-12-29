@@ -201,24 +201,30 @@ fn the_pre_origin_reading_is_one_reading() {
     }
 }
 
-/// FR-044-AC-10: compare cold and warm FSL command runs for the native route and prepared TL route.
+/// FR-044-AC-10: compare first-request and steady-state FSL command cost for
+/// equal-output native and prepared routes. Each sample is an end-to-end
+/// request, including its normal formula preparation.
 #[test]
 #[ignore = "manual end-to-end performance evidence"]
 #[trace("FR-044-AC-10")]
 fn native_and_prepared_temporal_end_to_end_scaling() {
-    let body = "eventually[0,8] holds(c.level = 1)";
-    eprintln!("route,word,cold_ms,warm_median_ms");
+    let body = "always[0,8] holds(c.level = 1)";
+    eprintln!("route,word,first_request_ms,warm_request_median_ms");
     for length in [32, 128, 512] {
-        let values = (0..length)
-            .map(|index| if index % 11 == 0 { 1 } else { 0 })
-            .collect::<Vec<_>>();
+        let mut values = vec![1; length];
+        *values.last_mut().expect("each benchmark word is non-empty") = 0;
+        let mut expected_code = None;
         for lowering in [false, true] {
-            let mut elapsed = Vec::with_capacity(5);
-            for _ in 0..5 {
+            let mut elapsed = Vec::with_capacity(6);
+            for _ in 0..6 {
                 let start = Instant::now();
                 let (code, output) = run(body, &values, lowering);
                 elapsed.push(start.elapsed());
-                assert_eq!(code, 0, "length={length} lowering={lowering}: {output}");
+                match expected_code {
+                    Some(expected) => assert_eq!(code, expected, "length={length}: {output}"),
+                    None if !lowering => expected_code = Some(code),
+                    None => panic!("native route must run before prepared route"),
+                }
                 if lowering {
                     assert_eq!(
                         output["tl_lowering"]["cross_evaluation"]["agree"], true,
@@ -226,7 +232,9 @@ fn native_and_prepared_temporal_end_to_end_scaling() {
                     );
                 }
             }
-            elapsed.sort_unstable();
+            let first_request = elapsed[0];
+            let mut warm = elapsed.into_iter().skip(1).collect::<Vec<_>>();
+            warm.sort_unstable();
             eprintln!(
                 "{}, {}, {}, {}",
                 if lowering {
@@ -235,8 +243,8 @@ fn native_and_prepared_temporal_end_to_end_scaling() {
                     "native-fsl"
                 },
                 length,
-                elapsed[0].as_millis(),
-                elapsed[elapsed.len() / 2].as_millis(),
+                first_request.as_millis(),
+                warm[warm.len() / 2].as_millis(),
             );
         }
     }

@@ -1448,6 +1448,8 @@ mod tests {
 /// prepared discrete execution API.
 struct CrossEvaluationHost<'a> {
     values: &'a [Vec<bool>],
+    remaining_work: u64,
+    storage: std::rc::Rc<std::cell::Cell<u64>>,
 }
 
 const CROSS_EVALUATION_MAX_WORK: u64 = 1_000_000;
@@ -1463,8 +1465,12 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
 
     fn charge_work(
         &mut self,
-        _units: u64,
+        units: u64,
     ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        self.remaining_work = self
+            .remaining_work
+            .checked_sub(units)
+            .ok_or(tl_mltl::discrete::HostStop::Storage(()))?;
         Ok(())
     }
 
@@ -1473,7 +1479,23 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
         bytes: u64,
     ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
     {
-        Ok(tl_mltl::discrete::StorageReservation::new(bytes, |_| {}))
+        let available = self.storage.get();
+        if bytes > available {
+            return Err(tl_mltl::discrete::HostStop::Storage(()));
+        }
+        self.storage.set(available - bytes);
+        let storage = std::rc::Rc::clone(&self.storage);
+        Ok(tl_mltl::discrete::StorageReservation::new(
+            bytes,
+            move |released| {
+                storage.set(
+                    storage
+                        .get()
+                        .saturating_add(released)
+                        .min(CROSS_EVALUATION_MAX_BYTES),
+                );
+            },
+        ))
     }
 
     fn position_available(
@@ -1611,18 +1633,30 @@ fn shared_verdicts(
         ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
         PreparationLimits, PreparedPlan,
     };
-    let mut owned_values = values
-        .iter()
-        .map(|row| {
-            (0..atoms)
-                .map(|atom| {
-                    u32::try_from(atom)
-                        .ok()
-                        .is_some_and(|atom| row.contains(&PropositionId(atom)))
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let staged_cells = values
+        .len()
+        .checked_mul(atoms)
+        .ok_or(TlLoweringError::TraceTooLong)?;
+    if u64::try_from(staged_cells).map_err(|_| TlLoweringError::TraceTooLong)?
+        > CROSS_EVALUATION_MAX_BYTES
+    {
+        return Err(TlLoweringError::TraceTooLong);
+    }
+    let mut owned_values = Vec::new();
+    owned_values
+        .try_reserve(values.len())
+        .map_err(|_| TlLoweringError::TraceTooLong)?;
+    for row in values {
+        let mut owned_row = Vec::new();
+        owned_row
+            .try_reserve(atoms)
+            .map_err(|_| TlLoweringError::TraceTooLong)?;
+        for atom in 0..atoms {
+            let proposition = u32::try_from(atom).map_err(|_| TlLoweringError::TooManyAtoms)?;
+            owned_row.push(row.contains(&PropositionId(proposition)));
+        }
+        owned_values.push(owned_row);
+    }
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
         let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
         let loop_len = owned_values
@@ -1661,6 +1695,8 @@ fn shared_verdicts(
     }
     let mut host = CrossEvaluationHost {
         values: &owned_values,
+        remaining_work: CROSS_EVALUATION_MAX_WORK,
+        storage: std::rc::Rc::new(std::cell::Cell::new(CROSS_EVALUATION_MAX_BYTES)),
     };
     // The values live through preparation and all execution below.
     let graph_nodes = match formula {
