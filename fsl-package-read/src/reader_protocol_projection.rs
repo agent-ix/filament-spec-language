@@ -26,6 +26,7 @@ use preparation::list_room::list_room;
 use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
+use preparation::protocol_rows::OriginRows;
 pub(crate) mod native_index;
 pub(crate) use native_index::{room as native_input_room, LookupPreparation};
 mod callable;
@@ -1070,6 +1071,30 @@ impl ReaderProtocolSlots {
             .find(|((_, name), _)| name == origin)
             .map(|(_, slot)| slot)
     }
+
+    #[cfg(test)]
+    pub(crate) fn assert_same_protocol_slots(&self, other: &Self) {
+        assert_eq!(self.slots.len(), other.slots.len());
+        for (((root, origin), slot), ((other_root, other_origin), other_slot))
+            in self.slots.iter().zip(&other.slots)
+        {
+            assert!(root == other_root && origin == other_origin);
+            let (ReaderSlot::Projected(slot), ReaderSlot::Projected(other)) = (slot, other_slot) else {
+                panic!("every slot of the checked scale fixture must project");
+            };
+            assert_eq!(slot.root, other.root);
+            assert_eq!(slot.frame_slots, other.frame_slots);
+            assert_eq!(slot.nodes.len(), other.nodes.len());
+            for (node, other) in slot.nodes.iter().zip(&other.nodes) {
+                assert!(node.term == other.term && node.key == other.key);
+                assert_eq!(node.children, other.children);
+                assert_eq!(node.owner, other.owner);
+                assert!(node.occurrence == other.occurrence);
+                assert!(node.selected_region == other.selected_region);
+                assert!(node.location == other.location);
+            }
+        }
+    }
 }
 
 /// FR-390's typed unsupported view: the catalog pair
@@ -1387,6 +1412,54 @@ pub(crate) fn project_package(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
+    project_package_inner(
+        admitted,
+        emission,
+        package,
+        requests,
+        identities,
+        dependencies,
+        bounds,
+        storage,
+        OriginRows::new,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn project_package_legacy(
+    admitted: &CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    package: &str,
+    requests: Vec<SlotRequest>,
+    identities: filament_contract_model::SelectedExactIdentities,
+    dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ReaderProtocolSlots, PackageRefusal> {
+    project_package_inner(
+        admitted,
+        emission,
+        package,
+        requests,
+        identities,
+        dependencies,
+        bounds,
+        storage,
+        OriginRows::new_legacy,
+    )
+}
+
+fn project_package_inner<'a>(
+    admitted: &'a CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    package: &str,
+    requests: Vec<SlotRequest>,
+    identities: filament_contract_model::SelectedExactIdentities,
+    dependencies: &[(&CheckedPackageV2, &std::sync::Arc<fsl_package_base::Emission>)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    make_rows: impl FnOnce(&'a CheckedPackageV2) -> OriginRows<'a>,
+) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
     let mut index = source_index(admitted, emission, identities, bounds, storage)?;
     for &(admitted, emission) in dependencies {
@@ -1418,7 +1491,7 @@ pub(crate) fn project_package(
         let dependency = source_index(admitted, emission, identities, bounds, storage)?;
         index.dependencies.push(dependency);
     }
-    project_index(&index, admitted, package, requests)
+    project_index(&index, package, requests, make_rows(admitted))
 }
 
 fn source_index<'wire>(
@@ -1479,11 +1552,10 @@ fn package_key_refusal(original: BuildError) -> PackageRefusal {
 #[implements("FR-226-AC-13")]
 fn project_index(
     index: &WireIndex<'_>,
-    admitted: &CheckedPackageV2,
     package: &str,
     requests: Vec<SlotRequest>,
+    mut rows: OriginRows<'_>,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    let rows = OriginRows::new(admitted);
     let mut slots = BTreeMap::new();
     let mut refusal: Option<UnsupportedView> = None;
     for request in requests {
@@ -2314,7 +2386,6 @@ impl<'wire> WireIndex<'wire> {
     }
 }
 
-use preparation::protocol_rows::OriginRows;
 const ROWS_POINTER: &str = "/checked_term_data/protocol_locations";
 
 /// Why the walk of a bytes-route slot produced no visits.
@@ -2845,7 +2916,7 @@ impl<'wire> BareWalker<'wire> {
             let request =
                 self.request_with(root, origin.unwrap_or_default(), binders, 0, caller)?;
             let mut projection = self.slot_with(&request, caller)?;
-            let rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
+            let mut rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
             let refusal = rows.pair_using(
                 &mut projection,
                 &request.origin,
@@ -3267,7 +3338,7 @@ impl<'wire> BareWalker<'wire> {
             level_offset: 0,
         };
         let mut projection = self.slot(&request)?;
-        let rows = OriginRows::new(self.index.admitted);
+        let mut rows = OriginRows::new(self.index.admitted);
         match rows.pair(&mut projection, &request.origin, package, &self.index) {
             Ok(None) => Ok(projection),
             Ok(Some(view)) => Err(WalkFailure::Unsupported(view)),

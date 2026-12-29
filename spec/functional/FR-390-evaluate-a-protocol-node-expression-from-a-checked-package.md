@@ -621,6 +621,22 @@ of a read that is not an application (a literal, a `Local` or other reference, a
 assumption A1, FSpec FR-322-AC-310 to AC-312). A location SHALL NOT
 be taken from the source package, from a source region, or defaulted.
 
+Within one read owner and exact type-declaration origin, the reader reuses
+validated parent links. It retains the previous path and uses a bounded index
+keyed by parent and child ordinal for nonadjacent repeats. The reader processes
+every original wire ordinal in order, applying the same admission checks and
+charges to shared and newly allocated links. Each origin retains a separate
+root. Reuse preserves the authored location and occurrence, row pairing, first
+refusal and cancellation. The index fits within the original live admission,
+including both allocations while its storage grows.
+
+The matched deep protocol-slot fixture measures the full package read and
+projection at 1,000, 2,000 and 4,000 chained additions. Both runs use the same
+admitted package and limits and produce equal locations and occurrences. The
+comparison records distinct prefixes, allocated links, peak bytes, decode time
+and total time. Shared link counts follow the distinct prefixes, and the full
+reader's peak is lower than when each row builds its own chain.
+
 View creation SHALL pair every slot of every protocol node of the package, and
 for each application and slot the row count SHALL equal the visit count of the
 slot's walk; the reader neither truncates nor pads. If a visit has no row at its
