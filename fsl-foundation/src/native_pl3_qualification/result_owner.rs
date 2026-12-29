@@ -434,7 +434,9 @@ impl<L: NativeResultLeafAuthorities>
         let json = canonical_text(value, scope)?;
         let wire: crate::expression_location_wire::ExpressionLocationWire = serde_json::from_str(&json)
             .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-        scope.retain_bytes(wire.retained_bytes())?;
+        let retained_bytes = usize::try_from(wire.retained_bytes())
+            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+        scope.retain_bytes(retained_bytes)?;
         Ok(wire.read())
     }
 }
