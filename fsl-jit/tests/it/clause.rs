@@ -1595,6 +1595,99 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     }
 }
 
+#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[test]
+fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_projection() {
+    for (name, domain, expected_index) in [
+        (
+            "AllBelow",
+            "forall(n in filter(m in ints(sequence[0, 1, 2, 3]): m > 0): n < 2)",
+            2,
+        ),
+        (
+            "SomeAtLeast",
+            "exists(n in map(m in ints(sequence[0, 1, 2]): m + 1): n >= 3)",
+            2,
+        ),
+    ] {
+        let functions =
+            "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n";
+        let package = orders_package_with_population_bound_and_functions(
+            domain,
+            &["Pump", "Tank"],
+            2,
+            functions,
+        )
+        .0;
+        let observations = navigation_observations(&package);
+        let clause_name = crate::common::name("TankLevel");
+        let selection = EntrySelection::clause(clause_name.clone());
+        let prepared = Jit
+            .prepare(
+                &package,
+                std::slice::from_ref(&selection),
+                &PrepareLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the JIT prepares the witness clause");
+        assert!(prepared.unsupported().is_empty(), "{name}: {:?}", prepared.unsupported());
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&clause_name, &observations, ctx)
+        })
+        .expect("the interpreter evaluates the witness clause");
+        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(
+                &clause_name,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("the JIT returns the witness report");
+        let scalar = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate(
+                &clause_name,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("ordinary evaluate projects from the same prepared JIT entry");
+        assert_eq!(scalar.location, actual.evaluation.location, "{name} projection location");
+        assert_eq!(scalar.losses, actual.evaluation.losses, "{name} projection losses");
+        match (&scalar.outcome, &actual.evaluation.outcome) {
+            (
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(left))),
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(right))),
+            ) => assert_eq!(left, right, "{name} projection value"),
+            pair => panic!("{name} projection outcomes differ: {pair:?}"),
+        }
+        let root = package
+            .checked()
+            .state_clause("TankLevel")
+            .expect("the witness clause is checked")
+            .body()
+            .root();
+        let location = root.location();
+        let actual_stop = actual.stop(location).unwrap_or_else(|| panic!("{name} JIT reports its witness"));
+        let expected_stop = expected
+            .stop(location)
+            .unwrap_or_else(|| panic!("{name} interpreter reports its witness"));
+        assert_eq!(actual_stop.quantifier, expected_stop.quantifier, "{name} quantifier occurrence");
+        assert_eq!(actual_stop.index, expected_stop.index, "{name} source index");
+        assert_eq!(actual_stop.index, expected_index, "{name} expected source index");
+        assert!(crate::common::same_value(&actual_stop.element, &expected_stop.element));
+        assert!(same_runtime_path(&actual_stop.value_path, &expected_stop.value_path));
+    }
+}
+
 #[trace("FR-560-AC-7")]
 #[test]
 fn jit_clause_stop_inside_called_function_preserves_call_site() {

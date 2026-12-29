@@ -28,6 +28,18 @@ pub trait ExecutorObserver {
         Ok(())
     }
 
+    /// Original positions retained by a checked map or filter result.
+    #[implements("FR-560-AC-7")]
+    fn computed_origins(
+        &mut self,
+        _location: &ExpressionLocation,
+        _source: &ExpressionLocation,
+        _indices: &[usize],
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        Ok(())
+    }
+
     /// A checked call entered from the current expression.
     fn call_enter(
         &mut self,

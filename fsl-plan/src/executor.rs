@@ -2585,23 +2585,40 @@ impl Executor<'_, '_> {
         &mut self,
         data: &IterationFinishData<'_>,
         handle: i64,
+        location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
             iteration_sources,
             values,
             exec,
+            observer,
             ..
         } = self;
         let index = iteration_index(iterations, handle)?;
         let state = iterations[index]
             .take()
             .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+        let source_location = iteration_sources
+            .get(index)
+            .and_then(Option::as_ref)
+            .cloned();
         if let Some(source) = iteration_sources.get_mut(index) {
             *source = None;
         }
         let spec = Spec::new(data.shape, data.value_type);
-        let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+        let keep_origins = observer.is_some()
+            && matches!(data.shape, Shape::Query(Visit::Filter | Visit::Map));
+        let finished = state
+            .finish(&spec, keep_origins, exec)
+            .map_err(iteration_halt)?;
+        if let (Some(observer), Some(source_location), Some((indices, _))) =
+            (observer.as_deref_mut(), source_location, finished.produced.as_ref())
+        {
+            observer
+                .computed_origins(location, &source_location, indices, exec)
+                .map_err(Halt::Stop)?;
+        }
         if data.result_boolean {
             match finished.value {
                 Value::Boolean(value) => Ok(i64::from(value)),

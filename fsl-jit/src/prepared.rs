@@ -57,6 +57,8 @@ struct JitClauseObserver<'p> {
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
     sequence_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
     sequence_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
+    computed_origins: std::collections::BTreeMap<ExpressionLocation, Vec<usize>>,
+    computed_sources: std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>,
 }
 
 struct ClauseLocations {
@@ -147,6 +149,8 @@ impl JitClauseObserver<'_> {
             source_paths: std::collections::BTreeMap::new(),
             sequence_origins: std::collections::BTreeMap::new(),
             sequence_sources: std::collections::BTreeMap::new(),
+            computed_origins: std::collections::BTreeMap::new(),
+            computed_sources: std::collections::BTreeMap::new(),
         }
     }
 
@@ -410,6 +414,46 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         Ok(())
     }
 
+    fn computed_origins(
+        &mut self,
+        location: &ExpressionLocation,
+        source: &ExpressionLocation,
+        indices: &[usize],
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let bytes = std::mem::size_of::<(ExpressionLocation, Vec<usize>)>()
+            .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()))
+            .saturating_add(std::mem::size_of::<filament_exact::StorageLease>());
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = exec.builder().reserve(bytes)?;
+        let mut saved = Vec::new();
+        saved.try_reserve_exact(indices.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: indices.len().saturating_mul(std::mem::size_of::<usize>()),
+            })
+        })?;
+        saved.extend_from_slice(indices);
+        self.report.storage.try_reserve(1).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .report
+                    .storage
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<filament_exact::StorageLease>()),
+            })
+        })?;
+        self.report.storage.push(lease);
+        self.computed_origins.insert(location.clone(), saved);
+        self.computed_sources
+            .insert(location.clone(), source.clone());
+        Ok(())
+    }
+
     fn call_enter(
         &mut self,
         location: &ExpressionLocation,
@@ -584,7 +628,23 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             return Ok(());
         };
         let source_origin = self.source_origin(source);
-        let source_occurrence = if self.local_sources.contains_key(source) {
+        let mut indexed_source = source_origin;
+        let mut original_index = index;
+        let mut computed = false;
+        while let Some(indices) = self.computed_origins.get(indexed_source) {
+            let Some(mapped) = indices.get(original_index).copied() else {
+                break;
+            };
+            original_index = mapped;
+            let Some(parent) = self.computed_sources.get(indexed_source) else {
+                break;
+            };
+            indexed_source = self.source_origin(parent);
+            computed = true;
+        }
+        let source_occurrence = if computed {
+            self.runtime_source_occurrence(indexed_source)
+        } else if self.local_sources.contains_key(source) {
             self.runtime_source_occurrence(source)
         } else {
             self.sequence_sources
@@ -593,12 +653,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 .or_else(|| self.occurrence(source))
                 .or_else(|| self.occurrence(source_origin))
         };
-        let index = self
-            .sequence_origins
-            .get(source_origin)
-            .and_then(|indices| indices.get(index))
-            .copied()
-            .unwrap_or(index);
+        let index = original_index;
         let index = u64::try_from(index).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Unrepresentable,

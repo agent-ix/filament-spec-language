@@ -1029,7 +1029,7 @@ typed_shim!(
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::IterationFinishData<'static>>,
      a,
-     _| state.run_iteration_finish(&record.data, a)
+     _| state.run_iteration_finish(&record.data, a, &record.meta.location)
 );
 
 /// The declared kernel shim of a module.
