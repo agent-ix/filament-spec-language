@@ -46,7 +46,7 @@ fn qsl_5064_prepared_entry_reuse_measurement() {
 
     let mut source = String::from(
         "type Total = Integer;\
-         function bounded_entry using v(n: Int[0, 100]): Int[0, 100] pure { n + 1 }\
+         function bounded_entry using v(n: Int[0, 100]): Int[0, 100] pure { n }\
          function even using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then true else odd(n - 1) }\
          function odd using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then false else even(n - 1) }\
          function input_values using v(n: Int[0, 4]): Sequence<Total> pure { sequence[n] }\
