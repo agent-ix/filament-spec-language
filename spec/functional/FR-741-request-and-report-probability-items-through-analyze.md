@@ -93,7 +93,8 @@ contract, this requirement is.
 The native-analyze/1 per-item string `options.exact_probability_route`
 selects execution. The independent string `options.exact_probability_evidence`
 opts in to producing a certificate. The string `options.exact_probability_check`
-supplies a canonical compact JSON certificate for an independent check. Each
+supplies a canonical expanded or compact JSON certificate for an independent
+check. Each
 explicit selector requires
 `backend: "en-5"` and `probabilistic.evidence: "exact"`. The latter
 continues to select the evidence class. With neither selector present,
@@ -117,17 +118,18 @@ literal strings in the table are valid. Omission denotes an absent member.
 | --- | --- | --- | --- |
 | Omitted | Product, computed | Product, expanded | Unsupported |
 | `product/v1` | Product, computed | Product, expanded | Unsupported |
-| `stationary-survival/v1` | Stationary, computed | Unsupported | Stationary, compact |
+| `stationary-survival/v1` | Stationary, computed | Stationary, expanded | Stationary, compact |
 
 An incompatible pair SHALL settle `unsupported` at the selected form before
-construction. Only the last cell permits FSpec FR-412's
+construction. Only the last cell writes FSpec FR-412's
 `filament.probability-objective/stationary-survival/v1` objective profile.
 On the stationary route the evidence and check selectors each default to
 omission. Evidence writing does not check, and a check of supplied evidence
 does not write the certificate. The check selector requires stationary
 execution. The checker re-admits the stationary source independently and
 verifies the supplied recurrence and complete initial product key under the
-certificate bounds. Omission produces a computed result without independent
+certificate bounds; expanded evidence uses the expanded-product checker.
+Omission produces a computed result without independent
 checking or evidence. Neither selector authorizes changing the other. If the
 required route cannot supply the selected form, settle `unsupported` without
 an alternative proof, numeric entry or product retry. Earlier stops and
@@ -271,7 +273,7 @@ bindings, each with its own test row or entry.
 | FR-741-AC-17 | At horizon zero unequal unused distributions do not affect the healthy root. At one, an enabled continuation beyond a failed endpoint is irrelevant. At two, that same continuation precludes closure. For the admitted longer source a reached failed state has one unit stutter and the monitor rejects. | Test |
 | FR-741-AC-18 | An unknown guard at horizon two refuses before construction. Cancellation, value refusal and search-limit stops do not publish a computed verdict. | Test |
 | FR-741-AC-19 | The isolated two-action arithmetic control computes the reduced components of (9999999/10000000)^n at 0, 1, 10 and 1000. Its result is experimental and gives no public route or certification credit. | Test |
-| FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. Only the two stationary selectors admit the compact FR-412 objective. Incompatible requests refuse before construction. Omission of the evidence selector yields a computed result without an independent check or evidence. | Test |
+| FR-741-AC-20 | Exercise all nine selector pairs on source and checked-package exact items. The explicit stationary selectors write the compact FR-412 objective, while the expanded selector writes the existing expanded certificate. Incompatible requests refuse before construction. On the stationary route, omission of both evidence and check yields a computed result without an independent check or evidence. | Test |
 | FR-741-AC-21 | For each of the three selectors, null or a number refuses the whole request at the request stage with `invalid-request`, exit 20, naming the member. No sibling runs, even with an earlier item-level defect. With string values, an unknown version, omitted backend or statistical evidence yields item-local invalid-value and the full member path, route first on a double selector error. Preserve FR-967 precedence and an unaffected sibling for item-level defects. | Test |
 
 ## Dependencies

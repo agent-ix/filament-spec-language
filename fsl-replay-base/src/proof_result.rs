@@ -353,7 +353,7 @@ pub enum StationarySettlement {
     /// The checked probability meets the authored bound.
     Proved {
         /// The checked exact value.
-        basis: Box<ProofBasis>,
+        basis: std::sync::Arc<ProofBasis>,
         /// The effective certification of this proof.
         certification: Certification,
     },
@@ -2560,7 +2560,7 @@ fn settle_stationary_certification(
                 )
             };
             Settlement::Proved {
-                basis: Box::new(ProofBasis::ExactValue {
+                basis: std::sync::Arc::new(ProofBasis::ExactValue {
                     value: copy()?,
                     entries: vec![ExactEntry {
                         initial: 0,
@@ -2576,7 +2576,7 @@ fn settle_stationary_certification(
         }
         Some(StationaryEvidenceCheck::Accepted) => Settlement::Refuted,
         Some(StationaryEvidenceCheck::Incomplete) => Settlement::Incomplete,
-        Some(StationaryEvidenceCheck::Rejected { at, .. }) => {
+        Some(StationaryEvidenceCheck::Rejected { rule, at }) => {
             let (rule, at) = match at {
                 StationaryEvidenceLocus::Member { member } => (
                     CertificateRule::Malformed,
@@ -2592,8 +2592,15 @@ fn settle_stationary_certification(
                     let Ok(key) = URL_SAFE_NO_PAD.decode(product_key) else {
                         return Ok(TerminalValue::Failed);
                     };
+                    let rule = match *rule {
+                        "inequality-fails" => CertificateRule::InequalityFails,
+                        "threshold-missed" => CertificateRule::ThresholdMissed,
+                        "rank-missing" => CertificateRule::RankMissing,
+                        "rank-broken" => CertificateRule::RankBroken,
+                        _ => CertificateRule::Malformed,
+                    };
                     (
-                        CertificateRule::InequalityFails,
+                        rule,
                         CertificateLocus::ProbabilityProductState(
                             ProbabilityProductKey::from_canonical_bytes(key),
                         ),
@@ -2612,6 +2619,38 @@ fn settle_stationary_certification(
 }
 
 impl<A> TerminalStorage<A> {
+    /// Share the typed result of a completed stationary check. The caller
+    /// must authenticate its original owner before accepting the observation.
+    #[implements("FSpec-FR-520-AC-26")]
+    pub fn stationary_acceptance_observation(&self) -> Option<TerminalRecord> {
+        let TerminalValue::CheckedStationary {
+            computed,
+            settlement,
+        } = self.value.native_value()
+        else {
+            return None;
+        };
+        let settlement = match settlement {
+            StationarySettlement::Proved {
+                basis,
+                certification: Certification::Certified,
+            } => StationarySettlement::Proved {
+                basis: basis.clone(),
+                certification: Certification::Certified,
+            },
+            StationarySettlement::Refuted => StationarySettlement::Refuted,
+            _ => return None,
+        };
+        Some(TerminalStorage::with_backend(
+            self.request_index,
+            self.backend.clone()?,
+            TerminalValue::CheckedStationary {
+                computed: computed.clone(),
+                settlement,
+            },
+        ))
+    }
+
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
     #[implements("FR-940-AC-61")]

@@ -3579,10 +3579,8 @@ fn run<'item>(
     phases: Option<super::AnalyzePhaseObserver<'item>>,
 ) -> EngineReport {
     let route = selection.route;
-    if (route == en5::ExactRoute::Product
-        && (selection.evidence == en5::ExactEvidence::Stationary || selection.check.is_some()))
-        || (route == en5::ExactRoute::StationarySurvival
-            && selection.evidence == en5::ExactEvidence::Expanded)
+    if route == en5::ExactRoute::Product
+        && (selection.evidence == en5::ExactEvidence::Stationary || selection.check.is_some())
     {
         return stationary::unsupported(request.claim);
     }

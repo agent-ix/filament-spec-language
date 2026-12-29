@@ -197,6 +197,7 @@ struct OriginalAnalyzeCompletion {
     )>,
     observation_records: Vec<fsl_replay_base::proof_result::TerminalRecord>,
     recording_settlements: Vec<fsl_analyze::analyze::RecordingSettlement>,
+    stationary_acceptances: Vec<ObservedTerminalRecord>,
     records: Vec<TerminalRecord>,
     origins: Vec<Option<ProviderOrigin>>,
     category: Category,
@@ -431,6 +432,10 @@ impl<'a> AnalyzeCompute<'a> {
             .requests()
             .iter()
             .any(|request| request.get("recording").is_some());
+        let has_stationary_check = self.selection.requests().iter().any(|request| {
+            request["options"]["exact_probability_route"] == "stationary-survival/v1"
+                && request["options"]["exact_probability_check"].is_string()
+        });
         let bounds = read_bounds(self.value, self.cancel);
         let ctx = read_ctx(&bounds);
         let prepared_document = if has_recording {
@@ -450,6 +455,18 @@ impl<'a> AnalyzeCompute<'a> {
                         self.sources.clone(),
                     ))
                 })?,
+            )
+        } else if has_stationary_check {
+            Some(
+                crate::command::output::PreparedAnalyzeDocument::prepare_stationary(&ctx).map_err(
+                    |error| {
+                        Box::new(RunError::new(
+                            fsl_replay::Operation::Analyze,
+                            RunCause::NativeStop(error),
+                            self.sources.clone(),
+                        ))
+                    },
+                )?,
             )
         } else {
             None
@@ -557,6 +574,11 @@ impl<'a> AnalyzeCompute<'a> {
             observation_storage,
             observation_records,
             recording_settlements: settled.recording_settlements,
+            stationary_acceptances: settled
+                .records
+                .iter()
+                .filter_map(TerminalRecord::stationary_acceptance_observation)
+                .collect(),
             records: settled.records,
             origins,
             category: settled.category,
@@ -1430,6 +1452,38 @@ impl<'a> AnalyzeReadContext<'a> {
         Ok(())
     }
 
+    /// Only the original completion can re-admit its checked stationary
+    /// proof. Match the complete item before sharing the native observation.
+    #[implements("FR-621-AC-34", "FSpec-FR-520-AC-26")]
+    fn read_bound_stationary(
+        &self,
+        position: usize,
+        index: u64,
+        candidate: &Value,
+    ) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
+        let owner = self
+            .session
+            .completion
+            .get()
+            .ok_or(AnalyzeReadError::Context("/items/stationary-owner"))?;
+        let document = owner
+            .document
+            .as_ref()
+            .ok_or(AnalyzeReadError::Context("/items/stationary-owner"))?;
+        let original = document.value()["items"]
+            .get(position)
+            .ok_or(AnalyzeReadError::Context("/items/stationary-owner"))?;
+        if original != candidate {
+            return Err(AnalyzeReadError::Context("/items/stationary-owner"));
+        }
+        owner
+            .stationary_acceptances
+            .iter()
+            .find(|record| u64::try_from(record.request_index().get()).ok() == Some(index))
+            .and_then(ObservedTerminalRecord::stationary_acceptance_observation)
+            .ok_or(AnalyzeReadError::Context("/items/stationary-owner"))
+    }
+
     /// Read a bounded, context-bound persisted result through native readers.
     ///
     /// # Errors
@@ -1626,6 +1680,30 @@ impl<'a> AnalyzeReadContext<'a> {
             let party = provider.party();
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
+            }
+            if origin == fsl_route::ProviderOrigin::Linked
+                && party == fsl_route::ProviderParty::FirstParty
+                && provider.id().as_str() == "en-5"
+                && expected["kind"] == "probabilistic-satisfaction"
+                && read.request["options"]["exact_probability_route"] == "stationary-survival/v1"
+                && read.request["options"]["exact_probability_check"].is_string()
+                && (read.record["certification"] == "certified"
+                    || (read.record["result"] == "refuted"
+                        && read.record.get("computed").is_some()))
+            {
+                let record = self.read_bound_stationary(position, read.request_index, item)?;
+                if self.inputs.required(&self.selection, read.request_index)
+                    && record.value().proof_view().is_none()
+                {
+                    gaps.push(ExpectedGap {
+                        request_index: read.request_index,
+                        reason: "not-proved",
+                        result: "refuted".to_owned(),
+                    });
+                }
+                records.push(record);
+                origins.push(Some(origin));
+                continue;
             }
             let computed = read.record["result"] == "computed";
             if (!computed && read.axes.is_some()) || read.notes.is_some() {

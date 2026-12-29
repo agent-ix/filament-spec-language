@@ -41,6 +41,23 @@ impl OriginalAnalyzeDocument {
     }
 }
 impl PreparedAnalyzeDocument {
+    #[ix_trace_rs::implements("FR-621-AC-34")]
+    pub(in crate::command) fn prepare_stationary(
+        exec: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let bytes =
+            std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>();
+        let lease = exec
+            .builder()
+            .reserve(filament_exact::length_amount(bytes))?;
+        Ok(Self {
+            document: std::rc::Rc::new(OriginalAnalyzeDocument {
+                value: Value::Null,
+                _lease: lease,
+            }),
+        })
+    }
+
     pub(in crate::command) fn prepare(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
         exec: &fsl_eval::context::EvalContext<'_>,

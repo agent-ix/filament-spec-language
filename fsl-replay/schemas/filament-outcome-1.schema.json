@@ -398,7 +398,7 @@
         "checked": {
           "oneOf": [
             {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["accepted", "incomplete"]}}, "additionalProperties": false},
-            {"type": "object", "required": ["status", "rule", "at"], "properties": {"status": {"const": "rejected"}, "rule": {"enum": ["malformed", "inequality-fails"]}, "at": {"oneOf": [
+            {"type": "object", "required": ["status", "rule", "at"], "properties": {"status": {"const": "rejected"}, "rule": {"enum": ["malformed", "inequality-fails", "threshold-missed", "rank-missing", "rank-broken"]}, "at": {"oneOf": [
               {"type": "object", "required": ["member"], "properties": {"member": {"type": "string"}}, "additionalProperties": false},
               {"type": "object", "required": ["product_key"], "properties": {"product_key": {"type": "string"}}, "additionalProperties": false}
             ]}}, "additionalProperties": false}

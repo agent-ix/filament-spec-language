@@ -891,17 +891,18 @@ fn exact_probability_stationary_evidence_switches_are_independent() {
     let (case, path) = no_fault_probability_case(10);
     let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     request["request"]["items"][0]["backend"] = json!("en-5");
-    let options = |write: bool, check: Option<&str>| {
+    let compact = Some("stationary-survival/v1");
+    let options = |write: Option<&str>, check: Option<&str>| {
         let mut options = json!({"exact_probability_route": "stationary-survival/v1"});
-        if write {
-            options["exact_probability_evidence"] = json!("stationary-survival/v1");
+        if let Some(write) = write {
+            options["exact_probability_evidence"] = json!(write);
         }
         if let Some(check) = check {
             options["exact_probability_check"] = json!(check);
         }
         options
     };
-    request["request"]["items"][0]["options"] = options(true, None);
+    request["request"]["items"][0]["options"] = options(compact, None);
     let run = run_stationary_case(&case.json("write-only.json", &request));
     let item = &run.value.as_value()["items"][0];
     let written = &item["probability_evidence"]["written"];
@@ -945,7 +946,7 @@ fn exact_probability_stationary_evidence_switches_are_independent() {
             Some("rejected"),
         ),
     ] {
-        request["request"]["items"][0]["options"] = options(false, supplied);
+        request["request"]["items"][0]["options"] = options(None, supplied);
         request["request"]["require_certified"] = json!(required);
         let run = run_stationary_case(&case.json("selected-check.json", &request));
         let item = &run.value.as_value()["items"][0];
@@ -982,29 +983,158 @@ fn exact_probability_stationary_evidence_switches_are_independent() {
     assert_ne!(source, changed);
     case.write("workflow.fsl", changed.as_bytes());
     request["request"]["require_certified"] = json!(false);
-    request["request"]["items"][0]["options"] = options(true, None);
-    let run = run_stationary_case(&case.json("write-refutation.json", &request));
-    let item = &run.value.as_value()["items"][0];
-    let refutation = &item["probability_evidence"]["written"];
+    for (format, profile) in [
+        (
+            compact,
+            "filament.probability-objective/stationary-survival/v1",
+        ),
+        (
+            Some("expanded"),
+            "filament.probability-objective/reachability/v1",
+        ),
+    ] {
+        request["request"]["require_certified"] = json!(false);
+        request["request"]["items"][0]["options"] = options(format, None);
+        let run = run_stationary_case(&case.json("write-refutation.json", &request));
+        let item = &run.value.as_value()["items"][0];
+        assert_eq!(item["record"]["result"], "computed", "{item}");
+        assert!(
+            item["probability_evidence"].get("checked").is_none(),
+            "{item}"
+        );
+        let refutation = &item["probability_evidence"]["written"];
+        assert_eq!(refutation["objective"]["profile"], profile, "{item}");
+        let supplied =
+            String::from_utf8(fsl_foundation::canonical_json::encode(refutation).unwrap()).unwrap();
+        request["request"]["require_certified"] = json!(true);
+        request["request"]["items"][0]["options"] = options(None, Some(&supplied));
+        let run = run_stationary_case(&case.json("check-refutation.json", &request));
+        let item = &run.value.as_value()["items"][0];
+        assert_eq!(
+            item["request"]["kind"], "probabilistic-satisfaction",
+            "{item}"
+        );
+        assert_eq!(item["record"]["result"], "refuted", "{item}");
+        assert_eq!(item["record"]["computed"]["verdict"], "refuted", "{item}");
+        assert_eq!(
+            item["probability_evidence"]["checked"]["status"], "accepted",
+            "{item}"
+        );
+        assert!(
+            item["probability_evidence"].get("written").is_none(),
+            "{item}"
+        );
+        assert!(item.get("counterexample").is_none(), "{item}");
+        assert!(item["record"].get("certification").is_none(), "{item}");
+        fsl_replay::read_outcome_document(&run.value.to_bytes().unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[trace(
+    "FR-621-AC-34",
+    "FR-621-AC-36",
+    "FSpec-FR-412-AC-50",
+    "FSpec-FR-520-AC-26"
+)]
+fn exact_probability_stationary_expanded_acceptance_stays_bound_to_original_session() {
+    use fsl_command::command::{self, AnalyzeReadError, AnalyzeReadLimits, CommandLimits};
+
+    let (case, path) = no_fault_probability_case(10);
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    request["request"]["items"][0]["backend"] = json!("en-5");
+    request["request"]["items"][0]["options"] = json!({
+        "exact_probability_route": "stationary-survival/v1",
+        "exact_probability_evidence": "expanded",
+    });
+    let result = run_stationary_case(&case.json("write-expanded.json", &request));
+    let item = &result.value.as_value()["items"][0];
+    let document = &item["probability_evidence"]["written"];
+    assert_eq!(item["record"]["result"], "computed", "{item}");
+    assert!(
+        item["probability_evidence"].get("checked").is_none(),
+        "{item}"
+    );
+    assert_eq!(
+        document["objective"]["profile"], "filament.probability-objective/reachability/v1",
+        "{item}"
+    );
+    assert!(
+        document["values"]
+            .as_array()
+            .is_some_and(|rows| rows.len() > 1),
+        "{item}"
+    );
     let supplied =
-        String::from_utf8(fsl_foundation::canonical_json::encode(refutation).unwrap()).unwrap();
+        String::from_utf8(fsl_foundation::canonical_json::encode(document).unwrap()).unwrap();
     request["request"]["require_certified"] = json!(true);
-    request["request"]["items"][0]["options"] = options(false, Some(&supplied));
-    let run = run_stationary_case(&case.json("check-refutation.json", &request));
-    let item = &run.value.as_value()["items"][0];
-    assert_eq!(
-        item["request"]["kind"], "probabilistic-satisfaction",
-        "{item}"
-    );
-    assert_eq!(item["record"]["result"], "refuted", "{item}");
-    assert_eq!(item["record"]["computed"]["verdict"], "refuted", "{item}");
-    assert_eq!(
-        item["probability_evidence"]["checked"]["status"], "accepted",
-        "{item}"
-    );
-    assert!(item.get("counterexample").is_none(), "{item}");
-    assert!(item["record"].get("certification").is_none(), "{item}");
-    fsl_replay::read_outcome_document(&run.value.to_bytes().unwrap()).unwrap();
+    request["request"]["items"][0]["options"] = json!({
+        "exact_probability_route": "stationary-survival/v1",
+        "exact_probability_check": supplied,
+    });
+    let path = case.json("check-expanded.json", &request);
+    let limits = AnalyzeReadLimits {
+        bytes: 8_388_608,
+        items: 1,
+        replay_cases: 0,
+    };
+    let bytes = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, compute) = execution.into_parts();
+            let (result, facts) = compute.execute_with_facts().unwrap();
+            let item = &result.value.as_value()["items"][0];
+            assert_eq!(item["record"]["result"], "proved", "{item}");
+            assert_eq!(
+                item["probability_evidence"]["checked"]["status"], "accepted",
+                "{item}"
+            );
+            assert!(
+                item["probability_evidence"].get("written").is_none(),
+                "{item}"
+            );
+            let certification = Some(fsl_replay::Certification::Certified);
+            assert_eq!(facts.records[0].value().certification(), certification);
+            let bytes = reader.encode(&result, limits).unwrap();
+            let read = reader.read(&bytes, limits).unwrap();
+            assert_eq!(
+                read.facts().records[0].value().certification(),
+                certification
+            );
+            let mut forged: Value = serde_json::from_slice(&bytes).unwrap();
+            forged["outcome"]["items"][0]["probability_evidence"]["checked"]["status"] =
+                json!("incomplete");
+            assert!(matches!(
+                reader.read(&serde_json::to_vec(&forged).unwrap(), limits),
+                Err(AnalyzeReadError::Context("/items/stationary-owner"))
+            ));
+            bytes
+        },
+    )
+    .unwrap();
+    command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _compute) = execution.into_parts();
+            assert!(matches!(
+                reader.read(&bytes, limits),
+                Err(AnalyzeReadError::Context("/items/stationary-owner"))
+            ));
+        },
+    )
+    .unwrap();
 }
 
 #[test]
