@@ -1633,14 +1633,6 @@ fn native_literal<E>(
 /// Derive one fully finite scalar domain from checked type identity and the
 /// fixed subject universe. An unbounded integer or unresolved reference is a
 /// bound refusal; every other unsupported shape is an unsupported value.
-pub(crate) fn native_value_domain<E>(
-    value_type: &ValueType,
-    layout: &NativeStateLayout,
-    integer_bound: &mut impl FnMut(&Integer) -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
-) -> Result<NativeValueDomain, NativeDomainFailure<E>> {
-    native_value_domain_metered(value_type, layout, integer_bound, &mut || Ok(()))
-}
-
 pub(crate) fn native_value_domain_metered<E, M>(
     value_type: &ValueType,
     layout: &NativeStateLayout,
