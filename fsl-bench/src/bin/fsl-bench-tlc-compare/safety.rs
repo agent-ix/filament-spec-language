@@ -282,6 +282,12 @@ struct RouteProbe {
     packed_parents: std::sync::atomic::AtomicU64,
     packed_edges: std::sync::atomic::AtomicU64,
     packed_observations: std::sync::atomic::AtomicU64,
+    actions: std::sync::atomic::AtomicU64,
+    attempted: std::sync::atomic::AtomicU64,
+    serializations: std::sync::atomic::AtomicU64,
+    unpacks: std::sync::atomic::AtomicU64,
+    prepared_serializations: std::sync::atomic::AtomicU64,
+    prepared_unpacks: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -322,6 +328,30 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
 
     fn scalar_observed(&self) {
         self.packed_observations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_ready(&self, actions: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.actions.store(actions.into(), Relaxed);
+        self.prepared_serializations
+            .store(self.serializations.load(Relaxed), Relaxed);
+        self.prepared_unpacks
+            .store(self.unpacks.load(Relaxed), Relaxed);
+    }
+
+    fn scalar_attempts(&self, positions: u32) {
+        self.attempted
+            .fetch_add(positions.into(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn transition_serialized(&self) {
+        self.serializations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn row_unpacked(&self) {
+        self.unpacks
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -431,8 +461,17 @@ fn qsl_inner(
         }
     }
     let checking = Instant::now();
-    let outcome = check_model(request, &mut context)
-        .map_err(|error| format!("QSL safety check: {error:?}"))?;
+    #[cfg(feature = "heap-probe")]
+    let (outcome, heap) = {
+        let mut outcome = None;
+        let heap = allocation_counter::measure(|| {
+            outcome = Some(check_model(request, &mut context));
+        });
+        (outcome.expect("measured check ran"), heap)
+    };
+    #[cfg(not(feature = "heap-probe"))]
+    let outcome = check_model(request, &mut context);
+    let outcome = outcome.map_err(|error| format!("QSL safety check: {error:?}"))?;
     let elapsed = started.elapsed().as_secs_f64();
     let check_elapsed = checking.elapsed();
     let prep = probe.preparation.lock().unwrap();
@@ -442,6 +481,12 @@ fn qsl_inner(
     let packed_parents = probe.packed_parents.load(Relaxed);
     let packed_edges = probe.packed_edges.load(Relaxed);
     let packed_observations = probe.packed_observations.load(Relaxed);
+    let actions = probe.actions.load(Relaxed);
+    let attempted = probe.attempted.load(Relaxed);
+    let serializations = probe.serializations.load(Relaxed);
+    let unpacks = probe.unpacks.load(Relaxed);
+    let after_prepare_serializations = serializations - probe.prepared_serializations.load(Relaxed);
+    let after_prepare_unpacks = unpacks - probe.prepared_unpacks.load(Relaxed);
     let packed_complete = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
         if reductions.is_empty() && packed_parents != 0 && parents == 0);
     let complete = packed_complete || matches!(outcome, ModelCheckOutcome::Holds { .. });
@@ -458,12 +503,15 @@ fn qsl_inner(
         && (prep.routes.is_empty()
             || packed_observations == 0
             || parents != 0
+            || after_prepare_serializations != 0
             || (complete
                 && (packed_parents != stats.product_states
+                    || after_prepare_unpacks != 0
+                    || actions.checked_mul(packed_parents) != Some(attempted)
                     || packed_observations != stats.product_states
                     || packed_edges != stats.product_edges)))
     {
-        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, generic parents={parents}, stats={stats:?}"));
+        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, generic parents={parents}, attempts={attempted}, serializations after preparation={after_prepare_serializations}, unpacks after preparation={after_prepare_unpacks}, stats={stats:?}"));
     }
     let mut record = json!({
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
@@ -485,6 +533,20 @@ fn qsl_inner(
         "packed_invariant_reads": packed_observations,
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
+    record["work"] = json!({
+        "prepared_actions": actions, "attempted_operations": attempted,
+        "transition_serializations": serializations, "row_unpacks": unpacks,
+        "after_prepare_transition_serializations": after_prepare_serializations,
+        "after_prepare_row_unpacks_including_witness": after_prepare_unpacks,
+    });
+    #[cfg(feature = "heap-probe")]
+    {
+        record["check_thread_heap"] = json!({
+            "allocations": heap.count_total, "allocated_bytes": heap.bytes_total,
+            "peak_live_bytes": heap.bytes_max,
+            "scope": "check_model caller thread including preparation and result construction"
+        });
+    }
     if complete {
         if stats.product_states != family.expected_states(size) {
             return Err(format!(

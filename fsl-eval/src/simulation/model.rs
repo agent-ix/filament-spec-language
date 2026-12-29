@@ -4406,10 +4406,13 @@ impl<'a> ModelSystem<'a> {
             ctx.builder(),
         );
         let layout = match layout {
-            Ok(Some(layout)) => match triomphe::Arc::try_new(layout) {
-                Ok(layout) => Some(layout),
-                Err(_) => return Ok(None),
-            },
+            Ok(Some(mut layout)) => {
+                layout.probe = self.input().row_probe();
+                match triomphe::Arc::try_new(layout) {
+                    Ok(layout) => Some(layout),
+                    Err(_) => return Ok(None),
+                }
+            }
             Ok(None) => None,
             Err(stop @ Stop::Cancelled { .. }) => {
                 return Err(ExpansionFailure::from_stop(stop));
@@ -5355,6 +5358,9 @@ impl<'a> ModelSystem<'a> {
         if let Some(key) = keys.entries.get(transition) {
             let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
             if actual > u128::from(self.identity_limits().input_bytes) {
+                if let Some(probe) = self.input().native_probe() {
+                    probe.transition_serialized();
+                }
                 return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
                     .map(|_| key.clone());
             }
@@ -5362,6 +5368,9 @@ impl<'a> ModelSystem<'a> {
         }
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
+        if let Some(probe) = self.input().native_probe() {
+            probe.transition_serialized();
+        }
         let bytes: std::sync::Arc<[u8]> =
             crate::simulation::key::canonical_bytes(transition, self.identity_limits())?.into();
         let units = length_amount(bytes.len())

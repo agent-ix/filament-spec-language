@@ -21,8 +21,11 @@ pub struct NativeScalarAction {
 pub trait NativeScalarPlan: Send + Sync {
     /// Initial packed state validated at admission.
     fn root(&self) -> u64;
+    /// Number of prepared, distinct canonical labels.
+    fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool);
+    /// Return the number of guard positions actually reached.
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32;
     /// Evaluate once on discovery. None indicates a provider failure.
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
@@ -40,13 +43,19 @@ impl NativeScalarPlan for Observed<'_> {
         self.inner.root()
     }
 
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) {
+    fn action_count(&self) -> u32 {
+        self.inner.action_count()
+    }
+
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
         let mut successors = 0;
-        self.inner.expand(parent, &mut |index, row| {
+        let positions = self.inner.expand(parent, &mut |index, row| {
             successors += 1;
             emit(index, row)
         });
         self.probe.scalar_expanded(successors);
+        self.probe.scalar_attempts(positions);
+        positions
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -70,6 +79,9 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Option<Box<dyn NativeScalarPlan + '_>> {
         let kernel = self.native_successors.get()?;
+        if !self.input().permits_untimed_native_invariant() {
+            return None;
+        }
         let clause = self
             .clauses
             .invariants
@@ -83,7 +95,10 @@ impl ModelSystem<'_> {
             .ok()??;
         let inner = kernel.scalar_plan(self, word, invariant, ctx)?;
         match self.input().native_probe() {
-            Some(probe) => Some(Box::new(Observed { inner, probe })),
+            Some(probe) => {
+                probe.scalar_ready(inner.action_count());
+                Some(Box::new(Observed { inner, probe }))
+            }
             None => Some(inner),
         }
     }

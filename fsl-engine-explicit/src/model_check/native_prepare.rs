@@ -90,7 +90,10 @@ fn eligible(request: &ModelCheckRequest<'_>) -> bool {
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
         && request.temporal_clock_selections.is_empty()
-        && (matches!(request.item, ModelCheckItem::Invariant { .. })
+        // This only chooses the checked compiler. Direct packed discovery
+        // additionally requires ModelSystem::native_scalar_plan to succeed.
+        && ((matches!(request.item, ModelCheckItem::Invariant { .. })
+            && request.subject.simulation.input.permits_untimed_native_invariant())
             || matches!(
                 &request.item,
                 ModelCheckItem::Clause { clause, .. }

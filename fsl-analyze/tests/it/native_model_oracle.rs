@@ -2751,7 +2751,44 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
         system.shared_transition_key(&label.transition).unwrap()
     );
     assert_eq!(plan.holds(row), Some(false));
-    plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing"));
+    assert_eq!(plan.action_count(), 1);
+    assert_eq!(
+        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing")),
+        1
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() {
+    for post in ["true", "self.v = 1 or self.v = 2"] {
+        let mut source = fsl_bench::mc::ring(1, 4, false, "");
+        source
+            .profiles
+            .push_str("profile val = \"filament.value.complete/v1\";\n");
+        source.body = format!("post Step using v on M::Cell::step {{ {post} }}\ninvariant Safe using v on M::Cell at current {{ self.v != 3 }}\n");
+        let world =
+            fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+                .unwrap();
+        let root = TestRoot::new();
+        let mut ctx = root.exec();
+        let mut simulation = world.simulation();
+        simulation.input = simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+        let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+        assert!(system
+            .prepare_native_successors(&ctx, &mut PreparationMeter)
+            .unwrap());
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        assert!(
+            system
+                .native_scalar_plan(initial, "Safe", &mut ctx)
+                .is_none(),
+            "{post}"
+        );
+    }
 }
 
 #[test]

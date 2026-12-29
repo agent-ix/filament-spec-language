@@ -110,6 +110,9 @@ pub(super) fn bytes(
     walk: &Walk<'_, '_, '_>,
     transition: &ModelTransition,
 ) -> Result<Vec<u8>, ExpansionFailure> {
+    if let Some(probe) = walk.system.input().native_probe() {
+        probe.transition_serialized();
+    }
     if walk.diagnostic_value_constructor.is_none() {
         return filament_canonical::to_vec(transition, super::text_limits())
             .map_err(|_| super::stop(super::BROKEN));

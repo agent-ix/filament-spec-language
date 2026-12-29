@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
+//! One live object, one variant, required bounded integers and a fixed frame.
+//! Every operation is parameterless and resultless, with no precondition and
+//! one fully determined write per modified field. Checked equalities on the
+//! predecessor are guards. Labels are unique, so a post-key tie is impossible.
+//! No contract here can become undefined between discovery and FIFO dequeue.
 
 use super::provider::{bind_clause_locals, PreparedNativeModel};
 use fsl_eval::context::EvalContext;
@@ -61,16 +66,21 @@ impl NativeScalarPlan for Plan<'_> {
         self.root
     }
 
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) {
+    fn action_count(&self) -> u32 {
+        self.actions.len() as u32
+    }
+
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
         for (index, action) in self.actions.iter().enumerate() {
             if parent & action.guard.mask != action.guard.value {
                 continue;
             }
             let successor = (parent & !action.write.mask) | action.write.value;
             if !emit(index as u32, successor) {
-                break;
+                return index as u32 + 1;
             }
         }
+        self.action_count()
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -210,6 +220,47 @@ fn lower(action: &mut Action, clause: &NativeClause, fields: &[NativeFieldLayout
     Some(())
 }
 
+// Only total reads of the current receiver and total Boolean/integer
+// comparisons. In particular an option unwrap, narrowing, history read or
+// additional local must never be treated as a false predicate.
+fn pure_predicate(clause: &NativeClause) -> bool {
+    let receiver = |slot| {
+        clause
+            .parameters
+            .iter()
+            .any(|p| p.slot == slot && p.name.as_deref() == Some("self"))
+    };
+    clause.nodes.iter().all(|node| match node.expression {
+        Expr::Local(slot) => receiver(slot),
+        Expr::Field {
+            object,
+            observation: NativeObservation::Current,
+            ..
+        } => object.is_none_or(|index| {
+            matches!(clause.nodes.get(index).map(|n| &n.expression),
+                Some(Expr::Local(slot)) if receiver(*slot))
+        }),
+        Expr::Coerce { value, .. } => {
+            let source = clause.nodes.get(value).and_then(|n| interval(&n.domain));
+            matches!((source, interval(&node.domain)),
+                (Some((lo,hi)),Some((a,b))) if a <= lo && hi <= b)
+        }
+        Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
+        | Expr::IntegerIdentity(_)
+        | Expr::And(..)
+        | Expr::Or(..)
+        | Expr::Not(_)
+        | Expr::Implies(..)
+        | Expr::Equal(..)
+        | Expr::NotEqual(..)
+        | Expr::Greater(..)
+        | Expr::GreaterEqual(..)
+        | Expr::Less(..)
+        | Expr::LessEqual(..) => true,
+        _ => false,
+    })
+}
+
 #[implements("FR-1070-AC-1")]
 pub(super) fn prepare<'a>(
     model: &'a PreparedNativeModel,
@@ -231,7 +282,7 @@ pub(super) fn prepare<'a>(
         .enumerate()
         .filter(|(_, c)| c.name == invariant);
     let (property_index, property) = matches.next()?;
-    if matches.next().is_some() {
+    if matches.next().is_some() || !ir.invariants.iter().all(pure_predicate) {
         return None;
     }
     let effective = variant.effective.as_ref()?;

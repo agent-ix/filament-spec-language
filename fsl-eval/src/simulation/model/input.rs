@@ -405,6 +405,14 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     fn scalar_expanded(&self, _successors: u64) {}
     /// One compiled pure state predicate evaluated.
     fn scalar_observed(&self) {}
+    /// A checked scalar plan is ready, after label and key validation.
+    fn scalar_ready(&self, _actions: u32) {}
+    /// Actual action positions tested, including disabled guards.
+    fn scalar_attempts(&self, _positions: u32) {}
+    /// Entered a transition identity encoder (cache hits excluded).
+    fn transition_serialized(&self) {}
+    /// Entered the packed model row decoder.
+    fn row_unpacked(&self) {}
 }
 
 impl<'a> ModelCheckInput<'a> {
@@ -418,6 +426,20 @@ impl<'a> ModelCheckInput<'a> {
     /// Diagnostics supplied by this request's caller.
     pub fn native_probe(&self) -> Option<&dyn NativeExecutionProbe> {
         self.native_probe.as_deref()
+    }
+
+    pub(super) fn row_probe(&self) -> Option<std::sync::Weak<dyn NativeExecutionProbe>> {
+        self.native_probe.as_ref().map(std::sync::Arc::downgrade)
+    }
+
+    /// The ordinary invariant provider has no timed or terminal interpreter.
+    /// An empty request clock selection alone does not establish this.
+    #[must_use]
+    pub fn permits_untimed_native_invariant(&self) -> bool {
+        self.timed_models.is_empty()
+            && self.time_sources.is_empty()
+            && self.clock_size_places().next().is_none()
+            && matches!(&self.terminals, Ok(entries) if entries.is_empty())
     }
 
     /// Inject the compiler used to prepare this admitted model's native

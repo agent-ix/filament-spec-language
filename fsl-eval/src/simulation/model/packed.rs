@@ -29,6 +29,7 @@ use super::{ModelSimState, ModelStateProvenance};
 pub struct PackedLayout {
     schema: SharedArc<PackedSchema>,
     rows: ModelRowArena,
+    pub(super) probe: Option<std::sync::Weak<dyn super::NativeExecutionProbe>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -803,7 +804,11 @@ impl PackedLayout {
                 requested_bytes: ModelRowArena::one_row_storage_bytes(0),
             })
         })?;
-        Ok(Some(Self { schema, rows }))
+        Ok(Some(Self {
+            schema,
+            rows,
+            probe: None,
+        }))
     }
 
     /// Derive the same authoritative layout while charging each checked
@@ -998,6 +1003,9 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<ModelState>, Stop> {
+        if let Some(probe) = self.probe.as_ref().and_then(std::sync::Weak::upgrade) {
+            probe.row_unpacked();
+        }
         let Some(mut reader) = BitReader::new(bytes, self.schema.bit_len) else {
             return Ok(None);
         };
