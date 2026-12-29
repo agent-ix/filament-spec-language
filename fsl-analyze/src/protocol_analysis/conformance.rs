@@ -2141,7 +2141,8 @@ fn global_recording_item_in<'a>(
     assessed_root: Option<&'a fsl_replay::protocol_analysis::AssessedRootDraft>,
     value_limits: filament_exact::ValueLimits,
 ) -> crate::analyze::AnalyzeItem<'a> {
-    crate::analyze::AnalyzeItem::new_with_output_admission(
+    let has_recording = recording.is_some();
+    let item = crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         filament_checked::model::capability::Capability::GlobalConformance,
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
@@ -2180,7 +2181,12 @@ fn global_recording_item_in<'a>(
                 )),
             })
         },
-    )
+    );
+    if has_recording {
+        item
+    } else {
+        item.report_only()
+    }
 }
 
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
@@ -2223,6 +2229,7 @@ pub(crate) fn recording_subject_refusal<'a>(
             super::SubjectRefusal::Memory(_) => wrong_over_subject(),
         },
     )
+    .report_only()
 }
 
 /// Decline a global request before analysis when a static role has no
@@ -2242,6 +2249,7 @@ pub(crate) fn missing_role_item(
             Ok(missing_role_report(index, &role))
         },
     )
+    .report_only()
 }
 
 fn missing_role_report(

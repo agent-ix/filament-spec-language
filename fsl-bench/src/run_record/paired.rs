@@ -3,6 +3,7 @@
 
 use super::{
     IdentityMode, Instrumentation, Metric, PairedObservation, PairedSummary, RunOutcome, RunRecord,
+    WallScope,
 };
 use std::collections::BTreeSet;
 
@@ -42,6 +43,13 @@ pub enum SummaryError {
         /// Record field that prevents comparison.
         field: &'static str,
     },
+    /// Completed observations report contradictory verdicts for the same workload and seed.
+    DivergentVerdict {
+        /// First completed observation in round order.
+        first_observation: String,
+        /// Completed observation with the contradictory verdict.
+        contradictory_observation: String,
+    },
     /// Too few rounds completed with attested parity.
     InsufficientCompletePairs {
         /// Total number of raw rounds supplied.
@@ -63,6 +71,7 @@ pub enum SummaryError {
 /// Statistics use complete, attested pairs with matching outcomes and no
 /// recorded fallback. Every raw difference and id is retained. Censored
 /// negatives count individual runs with an incomplete verdict or a fallback.
+/// Contradictory completed verdicts invalidate the entire session.
 pub fn summarize_pairs(raw: &[RawPair<'_>]) -> Result<PairedSummary, SummaryError> {
     let Some(first) = raw.first() else {
         return Err(insufficient(0, 0));
@@ -74,6 +83,7 @@ pub fn summarize_pairs(raw: &[RawPair<'_>]) -> Result<PairedSummary, SummaryErro
     let mut baseline_times = Vec::new();
     let mut candidate_times = Vec::new();
     let mut censored_negatives = 0;
+    let mut first_completed: Option<&RunRecord> = None;
     for pair in raw {
         let RawPair {
             baseline,
@@ -87,6 +97,15 @@ pub fn summarize_pairs(raw: &[RawPair<'_>]) -> Result<PairedSummary, SummaryErro
                 ));
             }
             check_record(record, first.baseline)?;
+            if verdict_completed(&record.outcome) {
+                let prior = first_completed.get_or_insert(record);
+                if prior.outcome != record.outcome {
+                    return Err(SummaryError::DivergentVerdict {
+                        first_observation: prior.observation_id.clone(),
+                        contradictory_observation: record.observation_id.clone(),
+                    });
+                }
+            }
         }
         for (record, cohort) in [(baseline, first.baseline), (candidate, first.candidate)] {
             if record.build != cohort.build {
@@ -170,6 +189,10 @@ fn check_record(record: &RunRecord, representative: &RunRecord) -> Result<(), Su
     };
     let checks = [
         (record.is_current_schema(), "schema"),
+        (
+            record.wall_scope == WallScope::CompleteRequest,
+            "wall_scope",
+        ),
         (record.identity_mode == IdentityMode::Exact, "identity_mode"),
         (
             record.instrumentation == Instrumentation::CounterFree,
@@ -185,6 +208,10 @@ fn check_record(record: &RunRecord, representative: &RunRecord) -> Result<(), Su
             "operating_system",
         ),
         (record.host.cpu == representative.host.cpu, "cpu"),
+        (
+            record.build.harness_revision == representative.build.harness_revision,
+            "harness_revision",
+        ),
         (
             record.build.toolchain == representative.build.toolchain,
             "toolchain",
@@ -207,8 +234,12 @@ fn check_record(record: &RunRecord, representative: &RunRecord) -> Result<(), Su
     Ok(())
 }
 
+fn verdict_completed(outcome: &RunOutcome) -> bool {
+    matches!(outcome, RunOutcome::Success | RunOutcome::Violation)
+}
+
 fn censored(record: &RunRecord) -> bool {
-    !matches!(record.outcome, RunOutcome::Success | RunOutcome::Violation)
+    !verdict_completed(&record.outcome)
         || matches!(record.routes.fallbacks, Metric::Observed { value } if value != 0)
 }
 
@@ -316,6 +347,7 @@ mod tests {
                 stored_state_bytes: not_measured("fixture"),
                 evidence_bytes: not_measured("fixture"),
             },
+            wall_scope: WallScope::CompleteRequest,
             request_wall_ns: wall,
             critical_path_ns: Metric::Observed { value: 1 },
             phases: Vec::new(),
@@ -350,8 +382,10 @@ mod tests {
             &[120, 100, 140, 110, 130, 990],
             &[100, 85, 110, 90, 105, 2000],
         );
-        records[1].0.outcome = RunOutcome::Violation;
-        records[1].1.outcome = RunOutcome::Violation;
+        for (baseline, candidate) in &mut records[..5] {
+            baseline.outcome = RunOutcome::Violation;
+            candidate.outcome = RunOutcome::Violation;
+        }
         records[5].0.outcome = RunOutcome::Error {
             code: "timeout".to_owned(),
         };
@@ -445,6 +479,54 @@ mod tests {
             Err(SummaryError::IncompatibleObservation {
                 observation: "a-5".to_owned(),
                 field: "corpus_row",
+            })
+        );
+    }
+
+    #[test]
+    fn prepared_probes_and_changed_harness_are_incompatible() {
+        let mut records = rounds(&[100; 6], &[90; 6]);
+        records[5].1.wall_scope = WallScope::PreparedProbe;
+        assert_eq!(
+            summarize_pairs(&borrowed(&records)),
+            Err(SummaryError::IncompatibleObservation {
+                observation: "b-5".to_owned(),
+                field: "wall_scope",
+            })
+        );
+        records[5].1.wall_scope = WallScope::CompleteRequest;
+        for (_, candidate) in &mut records {
+            candidate.build.harness_revision = "different-harness".to_owned();
+        }
+        assert_eq!(
+            summarize_pairs(&borrowed(&records)),
+            Err(SummaryError::IncompatibleObservation {
+                observation: "b-0".to_owned(),
+                field: "harness_revision",
+            })
+        );
+    }
+
+    #[test]
+    fn contradictory_verdicts_invalidate_sessions_even_without_attested_parity() {
+        let mut records = rounds(&[100; 6], &[90; 6]);
+        records[5].1.outcome = RunOutcome::Violation;
+        let mut raw = borrowed(&records);
+        raw[5].parity = ExactParity::Unestablished;
+        assert_eq!(
+            summarize_pairs(&raw),
+            Err(SummaryError::DivergentVerdict {
+                first_observation: "a-0".to_owned(),
+                contradictory_observation: "b-5".to_owned(),
+            })
+        );
+
+        records[5].0.outcome = RunOutcome::Violation;
+        assert_eq!(
+            summarize_pairs(&borrowed(&records)),
+            Err(SummaryError::DivergentVerdict {
+                first_observation: "a-0".to_owned(),
+                contradictory_observation: "a-5".to_owned(),
             })
         );
     }

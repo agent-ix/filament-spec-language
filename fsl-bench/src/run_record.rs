@@ -69,6 +69,16 @@ pub enum ExecutionMode {
     ReusedProcessWarmRequest,
 }
 
+/// The work enclosed by the recorded wall interval.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WallScope {
+    /// The complete request, including preparation and settlement.
+    CompleteRequest,
+    /// An isolated probe with fixture preparation outside the measured interval.
+    PreparedProbe,
+}
+
 /// A corpus family that can be used to group an explicit census denominator.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -394,7 +404,9 @@ pub struct RunRecord {
     pub executed_backend: Metric<String>,
     /// Engine counters from the route that actually executed.
     pub work: WorkCounters,
-    /// Overall call wall time, including all work in the defined scope.
+    /// Work enclosed by the wall interval.
+    pub wall_scope: WallScope,
+    /// Elapsed wall time for `wall_scope`.
     pub request_wall_ns: u128,
     /// Critical-path duration, excluding only explicitly overlapping waits.
     pub critical_path_ns: Metric<u128>,
@@ -409,8 +421,8 @@ pub struct RunRecord {
 impl RunRecord {
     /// The public schema marker every producer writes.
     pub const SCHEMA: &'static str = "fsl-bench/run-record";
-    /// The schema revision that records availability for attempts and admissions.
-    pub const VERSION: u16 = 2;
+    /// The schema revision that requires an explicit wall scope.
+    pub const VERSION: u16 = 3;
 
     /// Whether this record uses this implementation's schema version.
     pub fn is_current_schema(&self) -> bool {

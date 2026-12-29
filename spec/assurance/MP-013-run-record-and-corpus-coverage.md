@@ -5,14 +5,14 @@ type: MeasurementPlan
 status: active
 owner: peter
 metric: fsl.bench.run_record
-definition_version: fsl.bench.run_record-v2
+definition_version: fsl.bench.run_record-v3
 stage: baseline
 ground_truth_kind: mechanical
 objective:
   direction: lower
 subject_identity:
   name: FSL run-record observations with an initial isolated prepared-probe inventory
-  version: fsl-bench run-record/v2
+  version: fsl-bench run-record/v3
 statistical_design:
   population: >-
     The initial prepared-probe slice has exactly seven deterministic synthetic
@@ -137,7 +137,7 @@ a complete logical-charge or stored-state receipt.
 
 ## Record contract
 
-One `fsl-bench/run-record` value at version 2 represents one process observation. It
+One `fsl-bench/run-record` value at version 3 represents one process observation. It
 identifies the corpus row and semantic family, source and harness revisions,
 toolchain, host and CPU, worker count, load before and after, competing clients,
 seed, selected and executed backend, exact or fingerprint identity mode, and
@@ -148,7 +148,15 @@ selected providers. It does not expose attempted or admitted counts. Executed
 and fallback counts stay explicitly unmeasured until a provider receipt is
 exposed after execution.
 
-The record separates request wall time from critical-path wall time and named
+The required `wall_scope` is `complete_request` or `prepared_probe`.
+The existing `request_wall_ns` field records elapsed time within that scope.
+Only `complete_request` observations can enter a paired request summary.
+Both arms use the same harness revision. Contradictory completed verdicts
+for the same workload and seed invalidate the session, including
+contradictions between rounds. A round without established exact parity
+remains visible but contributes no timing statistics.
+
+The record separates scoped wall time from critical-path wall time and named
 phase durations: intake, preparation, enumeration, evaluation, identity/order,
 merge, property, parent retention, transfer, settlement, serialization, and
 independent checking. It separately records route attempts, admitted routes,

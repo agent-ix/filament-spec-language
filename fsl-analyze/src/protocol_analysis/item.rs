@@ -300,6 +300,7 @@ fn unread_trace_item<'a>(index: RequestIndex, failure: TraceReadError) -> Analyz
             })
         },
     )
+    .report_only()
 }
 
 /// Construct the analyzer item and retain document/output responsibilities
