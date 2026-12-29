@@ -285,8 +285,9 @@ fn replay_receipts(diagnostic: &Diagnostic) -> Metric<Vec<ReplayReceipt>> {
         })
         .collect::<Vec<_>>();
     if receipts.is_empty() {
-        Metric::NotApplicable {
-            reason: "no item returned an explicit replay receipt with reproduced=true".to_owned(),
+        Metric::Unavailable {
+            reason: "required native replay receipt with reproduced=true was not returned"
+                .to_owned(),
         }
     } else {
         Metric::Observed { value: receipts }
@@ -484,6 +485,7 @@ fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .arg("-C")
         .arg(root)
         .args(args)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .output()
         .map_err(|error| format!("run local examples Git query: {error}"))?;
     if !output.status.success() {
@@ -522,16 +524,16 @@ mod tests {
 
     #[test]
     fn replay_receipt_requires_reproduced_and_keeps_witness_independently() {
-        let diagnostic = diagnostic(
+        let non_reproduced = diagnostic(
             r#"{"items":[{"request_index":0,"counterexample":{"prefix":[]},"replay":{"reproduced":false}}]}"#,
         );
         assert!(matches!(
-            super::returned_witnesses(&diagnostic),
+            super::returned_witnesses(&non_reproduced),
             Metric::Observed { value } if value.len() == 1
         ));
         assert!(matches!(
-            super::replay_receipts(&diagnostic),
-            Metric::NotApplicable { .. }
+            super::replay_receipts(&non_reproduced),
+            Metric::Unavailable { .. }
         ));
         let reproduced = diagnostic(
             r#"{"items":[{"request_index":0,"counterexample":{"prefix":[]},"replay":{"reproduced":true}}]}"#,
@@ -575,6 +577,7 @@ mod tests {
                 .arg("-C")
                 .arg(root)
                 .args(args)
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
                 .output()
                 .expect("local Git command");
             assert!(output.status.success(), "Git command succeeds: {args:?}");
@@ -627,6 +630,16 @@ mod tests {
                 reason: "unit control".to_owned(),
             },
             native_invocations: Metric::Observed { value: Vec::new() },
+            route_receipts: Metric::NotMeasured {
+                reason: "unit control".to_owned(),
+            },
+            shared_runner_counts: Metric::NotMeasured {
+                reason: "unit control".to_owned(),
+            },
+            request_route_totals: Metric::Unavailable {
+                reason: "unit control".to_owned(),
+            },
+            unavailable_phases: Vec::new(),
         }
     }
 }
