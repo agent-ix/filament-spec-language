@@ -2142,11 +2142,11 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
     for (name, body) in [
         (
             "GuardedAll",
-            "flag(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+            "check_level(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         ),
         (
             "GuardedAllAbsent",
-            "flag(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+            "check_level(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         ),
         (
             "MatchesParent",
@@ -2154,7 +2154,7 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
         ),
     ] {
         let functions = if name.starts_with("GuardedAll") {
-            "function flag using v(value: Int[0, 1000]): Boolean pure { value > 0 }\n"
+            "function check_level using v(n: Int[0, 1000]): Boolean pure { n > 0 }\n"
         } else {
             ""
         };
