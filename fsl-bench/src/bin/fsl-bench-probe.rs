@@ -17,6 +17,10 @@
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-named-probe <safety|liveness> <objects> <values> # exact named axis plus engine counters
 //! fsl-bench-probe mc-named-probe-suite # five QSL-5067 named ring measurements
+//! fsl-bench-probe mc-named-probe-artifacts <output-directory> # handoff metrics plus exact proof bytes
+//! fsl-bench-probe example-handoff-probe <system> <case> <examples-root> # native outcome and engine handoff snapshot
+//! fsl-bench-probe example-handoff-suite <examples-root> # pinned proof/refutation/fairness/refinement/monitor rows
+//! fsl-bench-probe qsl-5067-handoff-suite <examples-root> <proof-output-directory> # full candidate probe campaign
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe census <initial-prepared-probe|source-and-controls> # inventory only
@@ -68,6 +72,12 @@ fn usage() -> ExitCode {
     );
     eprintln!(
         "       fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>"
+    );
+    eprintln!("       fsl-bench-probe mc-named-probe-artifacts <output-directory>");
+    eprintln!("       fsl-bench-probe example-handoff-probe <system> <case> <examples-root>");
+    eprintln!("       fsl-bench-probe example-handoff-suite <examples-root>");
+    eprintln!(
+        "       fsl-bench-probe qsl-5067-handoff-suite <examples-root> <proof-output-directory>"
     );
     ExitCode::from(2)
 }
@@ -1017,6 +1027,54 @@ fn probe_named_mc_suite(parser: &ParserContext) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[cfg(feature = "handoff-allocation")]
+fn probe_named_mc_artifacts(output_directory: &str, parser: &ParserContext) -> ExitCode {
+    let output_directory = std::path::Path::new(output_directory);
+    if let Err(error) = std::fs::create_dir_all(output_directory) {
+        eprintln!(
+            "create proof artifact directory {}: {error}",
+            output_directory.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    for case in mc::QSL_5067_NAMED_PROBE_SUITE {
+        let result = match mc::run_named_probe_with_certificate_bytes(
+            case.axis,
+            case.objects,
+            case.values,
+            parser,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!(
+                    "named proof artifact run failed axis={} objects={} values={}: {error}",
+                    case.axis, case.objects, case.values
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        let name = format!("{}-{}-{}.certificate", case.axis, case.objects, case.values);
+        let path = output_directory.join(name);
+        if let Err(error) = std::fs::write(&path, &result.certificate_bytes) {
+            eprintln!("write exact proof artifact {}: {error}", path.display());
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "mc_named_probe_artifact axis={} objects={} values={} work_states={} work_edges={} atom_evaluations={} certificate_bytes={} certificate_sha256={} snapshot={:?}",
+            case.axis,
+            case.objects,
+            case.values,
+            result.work.states,
+            result.work.edges,
+            result.atom_evaluations,
+            result.certificate_bytes.len(),
+            result.certificate_sha256,
+            result.snapshot,
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 /// `mc-marginal <axis> <small sizes...> -- <large sizes...>`: the small run
 /// then the large one in one process, so the peak is monotone, and the
 /// bytes the large run added per state it added.
@@ -1290,7 +1348,9 @@ fn main() -> ExitCode {
                 #[cfg(not(feature = "heap-probe"))]
                 {
                     let _ = (system, case, root);
-                    eprintln!("enable the `heap-probe` feature for request-thread heap measurements");
+                    eprintln!(
+                        "enable the `heap-probe` feature for request-thread heap measurements"
+                    );
                     ExitCode::from(2)
                 }
             }
@@ -1511,6 +1571,113 @@ fn main() -> ExitCode {
             #[cfg(not(feature = "handoff-allocation"))]
             {
                 eprintln!("enable the `handoff-allocation` feature for named engine probes");
+                ExitCode::from(2)
+            }
+        }
+        Some("mc-named-probe-artifacts") if arguments.len() == 2 => {
+            #[cfg(feature = "handoff-allocation")]
+            {
+                probe_named_mc_artifacts(&arguments[1], parser.context())
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
+            {
+                eprintln!("enable the `handoff-allocation` feature for named engine probes");
+                ExitCode::from(2)
+            }
+        }
+        Some("example-handoff-probe") if arguments.len() == 4 => {
+            #[cfg(feature = "handoff-allocation")]
+            {
+                match fsl_bench::external_examples::observe_with_handoff_probe(
+                    std::path::Path::new(&arguments[3]),
+                    &arguments[1],
+                    &arguments[2],
+                ) {
+                    Ok(observation) => {
+                        let mut output = std::io::stdout().lock();
+                        if let Err(error) = serde_json::to_writer(&mut output, &observation) {
+                            eprintln!("write example handoff probe: {error}");
+                            ExitCode::FAILURE
+                        } else if let Err(error) = output.write_all(b"\n") {
+                            eprintln!("write example handoff probe newline: {error}");
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
+            {
+                eprintln!("enable the `handoff-allocation` feature for handoff probes");
+                ExitCode::from(2)
+            }
+        }
+        Some("example-handoff-suite") if arguments.len() == 2 => {
+            #[cfg(feature = "handoff-allocation")]
+            {
+                match fsl_bench::external_examples::observe_qsl_5067_handoff_suite(
+                    std::path::Path::new(&arguments[1]),
+                ) {
+                    Ok(observations) => {
+                        let mut output = std::io::stdout().lock();
+                        if let Err(error) = serde_json::to_writer(&mut output, &observations) {
+                            eprintln!("write QSL-5067 handoff suite: {error}");
+                            ExitCode::FAILURE
+                        } else if let Err(error) = output.write_all(b"\n") {
+                            eprintln!("write QSL-5067 handoff suite newline: {error}");
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
+            {
+                eprintln!("enable the `handoff-allocation` feature for handoff probes");
+                ExitCode::from(2)
+            }
+        }
+        Some("qsl-5067-handoff-suite") if arguments.len() == 3 => {
+            #[cfg(feature = "handoff-allocation")]
+            {
+                let ring_result = probe_named_mc_artifacts(&arguments[2], parser.context());
+                if ring_result != ExitCode::SUCCESS {
+                    return ring_result;
+                }
+                match fsl_bench::external_examples::observe_qsl_5067_handoff_suite(
+                    std::path::Path::new(&arguments[1]),
+                ) {
+                    Ok(observations) => {
+                        let mut output = std::io::stdout().lock();
+                        if let Err(error) = serde_json::to_writer(&mut output, &observations) {
+                            eprintln!("write QSL-5067 handoff suite: {error}");
+                            ExitCode::FAILURE
+                        } else if let Err(error) = output.write_all(b"\n") {
+                            eprintln!("write QSL-5067 handoff suite newline: {error}");
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
+            {
+                eprintln!("enable the `handoff-allocation` feature for handoff probes");
                 ExitCode::from(2)
             }
         }

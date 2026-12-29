@@ -554,6 +554,20 @@ pub fn run_named_probe(
     ),
     AxisError,
 > {
+    let result = run_named_probe_with_certificate_bytes(axis, objects, values, parser)?;
+    Ok((result.work, result.atom_evaluations, result.snapshot))
+}
+
+/// Run the named safety or liveness workload through the original engine path
+/// and retain its exact existing certificate bytes alongside handoff metrics.
+#[cfg(feature = "handoff-allocation")]
+#[ix_trace_rs::string_edge]
+pub fn run_named_probe_with_certificate_bytes(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<NamedProbeResult, AxisError> {
     let world = match axis {
         "safety" => ring_safety(objects, values, parser)?,
         "liveness" => ring_liveness(objects, values, parser)?,
@@ -561,7 +575,29 @@ pub fn run_named_probe(
     };
     let (outcome, atoms, snapshot) = run_named_probe_world(&world, axis)?;
     let (work, _) = model_work(&outcome, atoms)?;
-    Ok((work, atoms, snapshot))
+    let fsl_replay::ModelCheckOutcome::Holds { certificate, .. } = &outcome else {
+        return Err(fail("named proof artifact outcome", &outcome));
+    };
+    let certificate_bytes = match certificate {
+        fsl_replay::ProofCertificate::Closure(certificate) => {
+            serde_json::to_vec(certificate).map_err(|error| fail("closure proof bytes", error))?
+        }
+        fsl_replay::ProofCertificate::Component(certificate) => certificate.canonical_bytes(),
+    };
+    let certificate_sha256 = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(&certificate_bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    Ok(NamedProbeResult {
+        work,
+        atom_evaluations: atoms,
+        snapshot,
+        certificate_bytes,
+        certificate_sha256,
+    })
 }
 
 /// One requested QSL-5067 named handoff measurement.
@@ -571,6 +607,24 @@ pub struct NamedProbeCase {
     pub axis: &'static str,
     pub objects: usize,
     pub values: usize,
+}
+
+/// One named model-check result with the exact proof bytes retained for an
+/// A/B handoff campaign. Closure certificates use their existing JSON
+/// representation; component certificates use their canonical encoding.
+#[cfg(feature = "handoff-allocation")]
+#[derive(Debug)]
+pub struct NamedProbeResult {
+    /// Ordinary work counts for the selected workload.
+    pub work: Work,
+    /// Atom evaluations observed by the existing execution path.
+    pub atom_evaluations: u64,
+    /// Existing engine-owned per-run probe snapshot.
+    pub snapshot: fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    /// Exact bytes of the proof certificate returned by the engine.
+    pub certificate_bytes: Vec<u8>,
+    /// SHA-256 of those exact certificate bytes.
+    pub certificate_sha256: String,
 }
 
 /// The named ring cases required for the current QSL-5067 handoff sample.
@@ -1395,7 +1449,7 @@ mod tests {
 
     #[cfg(feature = "handoff-allocation")]
     #[test]
-    #[trace("NFR-141-AC-31", "FR-126-AC-18")]
+    #[trace("NFR-141-AC-31", "FR-126-AC-18", "FR-149-AC-1", "FR-338-AC-4")]
     fn named_probe_matches_safety_and_liveness_axis_requests() {
         use fsl_replay::ProofCertificate;
 
@@ -1456,6 +1510,16 @@ mod tests {
         assert_eq!(
             certificate_bytes(actual).expect("the probed safety certificate serializes"),
             certificate_bytes(expected).expect("the ordinary safety certificate serializes")
+        );
+        let captured_safety = run_named_probe_with_certificate_bytes("safety", 2, 2, &parser)
+            .expect("the exact safety certificate bytes are captured");
+        assert_eq!(
+            captured_safety.certificate_bytes,
+            certificate_bytes(actual).expect("the existing safety certificate bytes serialize")
+        );
+        assert_eq!(
+            captured_safety.snapshot, safety_probe,
+            "capturing proof bytes leaves the probed run's counters unchanged"
         );
         assert!(safety_probe.product_states > 0);
         assert!(safety_probe.model_expansions > 0);
@@ -1518,6 +1582,16 @@ mod tests {
         assert_eq!(
             certificate_bytes(actual).expect("the probed liveness certificate serializes"),
             certificate_bytes(expected).expect("the ordinary liveness certificate serializes")
+        );
+        let captured_liveness = run_named_probe_with_certificate_bytes("liveness", 2, 2, &parser)
+            .expect("the exact liveness certificate bytes are captured");
+        assert_eq!(
+            captured_liveness.certificate_bytes,
+            certificate_bytes(actual).expect("the existing liveness certificate bytes serialize")
+        );
+        assert_eq!(
+            captured_liveness.snapshot, liveness_probe,
+            "capturing proof bytes leaves the probed run's counters unchanged"
         );
         assert!(liveness_probe.product_states > 0);
         assert!(liveness_probe.raw_liveness_expansions > 0);

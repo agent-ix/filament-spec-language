@@ -3,6 +3,12 @@
 
 use ix_trace_rs::implements;
 
+#[cfg(feature = "handoff-allocation")]
+pub(crate) use fsl_engine_explicit::model_check::check_model_retaining_system_with_accounting_and_probe;
+#[cfg(feature = "handoff-allocation")]
+pub(crate) use fsl_engine_explicit::model_check::check_model_with_stutter_closure_with_accounting_and_probe;
+#[cfg(feature = "handoff-allocation")]
+pub(crate) use fsl_engine_explicit::model_check::check_refinement_with_accounting_and_probe;
 pub use fsl_engine_explicit::model_check::manifest;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use fsl_engine_explicit::model_check::scripted;
@@ -40,6 +46,8 @@ pub use fsl_engine_explicit::model_check::{
 pub use fsl_engine_explicit::model_check::{
     check_refinement_with_probe_counters, ModelCheckProbe, ModelCheckProbeSnapshot,
 };
+#[cfg(feature = "handoff-allocation")]
+pub(crate) mod handoff_probe;
 pub use fsl_replay_base::model_check::fingerprint::{
     FingerprintBits, FingerprintOptions, FingerprintSeed,
 };
@@ -47,6 +55,9 @@ pub(crate) use fsl_replay_base::model_check::refusal;
 #[cfg(feature = "test-support")]
 pub use fsl_replay_base::model_check::spill::inject_failure_once as inject_spill_failure_once;
 pub use fsl_replay_base::model_check::spill::SpillStorageError;
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub use handoff_probe::with_handoff_probe;
 
 /// Analyzer-side digital-clock instance combination and native run integration.
 pub mod digital;

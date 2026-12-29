@@ -361,6 +361,38 @@ impl World {
         )
         .expect("checked")
     }
+
+    #[cfg(feature = "handoff-allocation")]
+    fn run_in_with_probe(
+        &self,
+        package: &CheckedPackage,
+        item: ModelCheckItem<'_>,
+        probe: &fsl_analyze::model_check::ModelCheckProbe,
+    ) -> ModelCheckOutcome {
+        fsl_analyze::model_check::check_model_with_probe_counters(
+            ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: subject(
+                    package,
+                    &self.documents,
+                    self.initial.clone(),
+                    &self.extra.keys,
+                ),
+                item,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            probe,
+            &mut TestRoot::new().exec(),
+        )
+        .expect("probed monitored check")
+    }
 }
 
 impl Invariant {
@@ -436,6 +468,15 @@ impl Invariant {
 
     fn run(&self, world: &World) -> ModelCheckOutcome {
         world.run_in(&self.package, self.item())
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    fn run_with_probe(
+        &self,
+        world: &World,
+        probe: &fsl_analyze::model_check::ModelCheckProbe,
+    ) -> ModelCheckOutcome {
+        world.run_in_with_probe(&self.package, self.item(), probe)
     }
 
     /// The TP-3 key context of the instance bound to `object`.
@@ -1236,6 +1277,42 @@ fn a_past_clause_proof_carries_monitor_keys_the_core_accepts() {
     assert_temporal_check!(
         check(&request, &wrong),
         rejected(CertificateRule::SuccessorMissing, at)
+    );
+}
+
+#[cfg(feature = "handoff-allocation")]
+#[trace("FR-338-AC-29", "FR-149-AC-1", "FR-338-AC-4")]
+#[test]
+fn d5_monitored_certificate_handoff_keeps_bytes_and_rejects_a_missing_key() {
+    use sha2::{Digest, Sha256};
+
+    let world = world(CONTRACT, &[("c", 0)]);
+    let claim = world.invariant(
+        "always (not holds(c.value != 2) implies once[1,1] holds(c.value != 2))",
+        |v| Some(v != 2),
+    );
+    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
+    let outcome = claim.run_with_probe(&world, &probe);
+    let full = certificate(&outcome);
+    let bytes = serde_json::to_vec(&full).expect("monitor certificate serializes");
+    let request = claim.request(&world);
+    assert!(matches!(
+        check(&request, &full),
+        TemporalCertificateCheck::Accepted
+    ));
+    let mut missing = full.clone();
+    let removed = missing.states.pop().expect("a reached monitor state");
+    assert_temporal_check!(
+        check(&request, &missing),
+        rejected(CertificateRule::SuccessorMissing, removed)
+    );
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    println!(
+        "qsl5067_row=monitored_proof bytes={} sha256={} checker=accepted missing_key_mutation=rejected snapshot={:?}",
+        bytes.len(), digest, probe.snapshot()
     );
 }
 

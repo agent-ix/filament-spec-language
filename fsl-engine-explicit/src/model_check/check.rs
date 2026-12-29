@@ -1000,6 +1000,31 @@ pub fn check_model_retaining_system_with_accounting<'a>(
     )
 }
 
+/// Retain the original model runtime and accounting while recording handoff
+/// allocation data from the same engine invocation.
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub fn check_model_retaining_system_with_accounting_and_probe<'a>(
+    request: ModelCheckRequest<'a>,
+    stutter_closure: bool,
+    retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    probe: &super::probe::ModelCheckProbe,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        stutter_closure,
+        retained,
+        packing_workspace_bytes,
+        NativePreparationLimits::default(),
+        Some(probe),
+        Some(accounting),
+        ctx,
+    )
+}
+
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
 #[implements("FR-621-AC-37")]
 #[doc(hidden)]
@@ -1017,6 +1042,32 @@ pub fn check_model_with_stutter_closure_with_accounting(
         retained,
         packing_workspace_bytes,
         accounting,
+        ctx,
+    )
+    .map(|run| run.outcome)
+}
+
+/// Decide a model item while recording handoff allocation data without
+/// retaining the admitted model system for analyzer settlement.
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub fn check_model_with_stutter_closure_with_accounting_and_probe(
+    request: ModelCheckRequest<'_>,
+    stutter_closure: bool,
+    retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    probe: &super::probe::ModelCheckProbe,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        stutter_closure,
+        retained,
+        packing_workspace_bytes,
+        NativePreparationLimits::default(),
+        Some(probe),
+        Some(accounting),
         ctx,
     )
     .map(|run| run.outcome)

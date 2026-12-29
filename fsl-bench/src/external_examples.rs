@@ -115,6 +115,8 @@ pub struct Observation {
     /// Byte length of the encoded native outcome document, excluding this
     /// observation envelope and any CLI framing bytes.
     pub native_outcome_json_bytes: usize,
+    /// SHA-256 of the exact canonical native outcome bytes.
+    pub native_outcome_sha256: String,
     /// Exact UTF-8 JSON text encoded for the native result or typed refusal.
     /// The enclosing observation JSON stores this as a string so its length
     /// and original serialized bytes remain independently inspectable.
@@ -360,12 +362,224 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
 /// caller to retain alongside the measurement.
 pub fn observe(root: &Path, system: &str, id: &str) -> Result<Observation, String> {
     let case = resolve(root, system, id)?;
-    observe_resolved(&case, system, id)
+    observe_resolved(&case, system, id, None)
 }
 
-fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Observation, String> {
+/// Exact native request output and the existing EN-1/refinement handoff probe.
+#[cfg(feature = "handoff-allocation")]
+#[derive(Debug, Serialize)]
+pub struct HandoffProbeObservation {
+    /// Canonical native result bytes and exit classification.
+    pub observation: Observation,
+    /// Engine-owned handoff counters for a native model or refinement check.
+    /// Streaming monitor requests have no checker certificate handoff.
+    pub probe: Option<HandoffProbeCounters>,
+    /// Canonical ordered monitor events, when the row is a live stream.
+    pub monitor_events: Option<Vec<String>>,
+}
+
+/// Retained capacity and graph-overlap fields from the engine-owned probe.
+#[cfg(feature = "handoff-allocation")]
+#[derive(Debug, Serialize)]
+pub struct HandoffProbeCounters {
+    /// Distinct canonical model keys observed during the run.
+    pub distinct_model_keys: u64,
+    /// Candidate edges emitted by model expansions.
+    pub generated_successors: u64,
+    /// Engine-retained state and metadata bytes.
+    pub stored_state_bytes: u64,
+    /// Engine-retained identity buffer bytes.
+    pub stored_identity_bytes: u64,
+    /// Distinct model keys shared across liveness binding graphs.
+    pub liveness_model_graph_keys_shared_between_bindings: u64,
+    /// Distinct automaton keys shared across liveness bindings.
+    pub liveness_automaton_keys_shared_between_bindings: u64,
+    /// Peak net live bytes during liveness component construction.
+    pub liveness_component_build_peak_net_live_bytes: u64,
+    /// Peak net live bytes during liveness certificate assembly.
+    pub liveness_certificate_assembly_peak_net_live_bytes: u64,
+    /// Retained capacity slots in liveness component handoffs.
+    pub liveness_component_handoff_retained_vec_capacity_slots: u64,
+    /// Peak net live bytes during safety certificate handoff.
+    pub safety_certificate_handoff_peak_net_live_bytes: u64,
+    /// Retained capacity slots during safety certificate handoff.
+    pub safety_certificate_handoff_retained_vec_capacity_slots: u64,
+    /// Peak net live bytes during refinement certificate transfer.
+    pub refinement_certificate_transfer_peak_net_live_bytes: u64,
+    /// Retained output capacity slots during refinement transfer.
+    pub refinement_certificate_transfer_output_vec_capacity_slots: u64,
+}
+
+/// Observe a pinned external analyze request through the normal command path
+/// with the feature-gated handoff counters attached to its existing checks.
+#[cfg(feature = "handoff-allocation")]
+pub fn observe_with_handoff_probe(
+    root: &Path,
+    system: &str,
+    id: &str,
+) -> Result<HandoffProbeObservation, String> {
+    let case = resolve(root, system, id)?;
+    if matches!(case.command, CommandKind::Monitor) {
+        let (observation, monitor_events) = observe_monitor(&case, system, id)?;
+        return Ok(HandoffProbeObservation {
+            observation,
+            probe: None,
+            monitor_events: Some(monitor_events),
+        });
+    }
+    let probe = std::sync::Arc::new(fsl_analyze::model_check::ModelCheckProbe::default());
+    let observation = observe_resolved(&case, system, id, Some(std::sync::Arc::clone(&probe)))?;
+    let snapshot = probe.snapshot();
+    Ok(HandoffProbeObservation {
+        observation,
+        probe: Some(HandoffProbeCounters {
+            distinct_model_keys: snapshot.distinct_model_keys,
+            generated_successors: snapshot.generated_successors,
+            stored_state_bytes: snapshot.stored_state_bytes,
+            stored_identity_bytes: snapshot.stored_identity_bytes,
+            liveness_model_graph_keys_shared_between_bindings: snapshot
+                .liveness_model_graph_keys_shared_between_bindings,
+            liveness_automaton_keys_shared_between_bindings: snapshot
+                .liveness_automaton_keys_shared_between_bindings,
+            liveness_component_build_peak_net_live_bytes: snapshot
+                .liveness_component_build_peak_net_live_bytes,
+            liveness_certificate_assembly_peak_net_live_bytes: snapshot
+                .liveness_certificate_assembly_peak_net_live_bytes,
+            liveness_component_handoff_retained_vec_capacity_slots: snapshot
+                .liveness_component_handoff_retained_vec_capacity_slots,
+            safety_certificate_handoff_peak_net_live_bytes: snapshot
+                .safety_certificate_handoff_peak_net_live_bytes,
+            safety_certificate_handoff_retained_vec_capacity_slots: snapshot
+                .safety_certificate_handoff_retained_vec_capacity_slots,
+            refinement_certificate_transfer_peak_net_live_bytes: snapshot
+                .refinement_certificate_transfer_peak_net_live_bytes,
+            refinement_certificate_transfer_output_vec_capacity_slots: snapshot
+                .refinement_certificate_transfer_output_vec_capacity_slots,
+        }),
+        monitor_events: None,
+    })
+}
+
+#[cfg(feature = "handoff-allocation")]
+fn observe_monitor(
+    case: &ResolvedCase,
+    system: &str,
+    id: &str,
+) -> Result<(Observation, Vec<String>), String> {
+    use std::io::BufRead;
+
+    let input = case
+        .input
+        .as_ref()
+        .ok_or_else(|| format!("{system}/{id} monitor case has no input records"))?;
+    let file = std::fs::File::open(input)
+        .map_err(|error| format!("{system}/{id} open {}: {error}", input.display()))?;
+    let records = std::io::BufReader::new(file).split(b'\n');
+    let caller = fsl_command::command::CommandLimits::monitor(
+        fsl_command::command::MonitorPreparationLimits {
+            work: u64::MAX,
+            storage: 268_435_456,
+        },
+    );
+    let options = fsl_analyze::provider::ProviderOptions::default();
+    let mut negotiate = Supported;
+    let mut monitor_events = Vec::new();
+    let mut sink = |event: &fsl_command::command::MonitorEvent| {
+        monitor_events.push(
+            event
+                .to_bytes()
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
+        );
+    };
     let start = Instant::now();
-    let result = invoke(case).ok_or_else(|| {
+    let summary = fsl_command::command::monitor(
+        &case.request,
+        records,
+        &mut sink,
+        fsl_command::command::MonitorProviders {
+            negotiate: &mut negotiate,
+            providers: Vec::new(),
+            options: &options,
+        },
+        fsl_command::command::RunLimits::default(),
+        &caller,
+        &Cancel::new(),
+    )
+    .map_err(|error| format!("{system}/{id} monitor request failed: {error}"))?;
+    let monitor_events = monitor_events.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let request_wall_ns = start.elapsed().as_nanos();
+    let returned_exit = i32::from(summary.exit_code);
+    let bytes = summary
+        .to_bytes()
+        .map_err(|error| format!("encode {system}/{id} monitor summary: {error}"))?;
+    let native_outcome_sha256 = sha256_bytes(&bytes);
+    let native_outcome_json = String::from_utf8(bytes)
+    .map_err(|error| format!("{system}/{id} monitor summary is not UTF-8: {error}"))?;
+    let value = summary.as_value();
+    Ok((Observation {
+        case: format!("{system}/{id}"),
+        command: case.command.as_str().to_owned(),
+        measurement_scope: "native_monitor_request_through_canonical_summary".to_owned(),
+        request_wall_ns,
+        returned_exit,
+        expected_manifest_exit: case.expected_exit,
+        native_outcome_json_bytes: native_outcome_json.len(),
+        native_outcome_sha256,
+        native_outcome_json,
+        request_error: None,
+        typed_outcome_category: native_result_category(value),
+        matches_manifest: returned_exit == case.expected_exit,
+    }, monitor_events))
+}
+
+/// The published external analyze cases used for D-5 proof and refusal
+/// output, fairness, multi-instance and refinement coverage.
+#[cfg(feature = "handoff-allocation")]
+pub const QSL_5067_HANDOFF_CASES: [(&str, &str); 11] = [
+    ("lock", "analyze-served-strong-each"),
+    ("lock", "analyze-served-weak-each"),
+    ("rover", "state-graph-queries-run"),
+    ("rover", "state-graph-queries-run-unique-path"),
+    ("shop", "staged-client-charges-once"),
+    ("shop", "refinement-charge-twice"),
+    ("rover", "monitor-finite"),
+    ("rover", "monitor-event-position"),
+    ("rover", "safe-stop-monitor-late"),
+    ("rover", "monitor-event-position-late"),
+    ("rover", "monitor-watermark-backwards"),
+];
+
+/// Run every published analyze case that exercises the existing instrumented
+/// model-check or refinement path.
+#[cfg(feature = "handoff-allocation")]
+pub fn observe_qsl_5067_handoff_suite(
+    root: &Path,
+) -> Result<Vec<HandoffProbeObservation>, String> {
+    QSL_5067_HANDOFF_CASES
+        .into_iter()
+        .map(|(system, id)| observe_with_handoff_probe(root, system, id))
+        .collect()
+}
+
+fn observe_resolved(
+    case: &ResolvedCase,
+    system: &str,
+    id: &str,
+    #[cfg(feature = "handoff-allocation")] probe: Option<
+        std::sync::Arc<fsl_analyze::model_check::ModelCheckProbe>,
+    >,
+    #[cfg(not(feature = "handoff-allocation"))] _probe: Option<()>,
+) -> Result<Observation, String> {
+    let start = Instant::now();
+    let result = invoke(
+        case,
+        #[cfg(feature = "handoff-allocation")]
+        probe,
+        #[cfg(not(feature = "handoff-allocation"))]
+        None,
+    )
+    .ok_or_else(|| {
         format!("{system}/{id}: observation currently supports analyze and run requests")
     })?;
     let (returned_exit, encoded, request_wall_ns) = match &result {
@@ -401,6 +615,7 @@ fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Obser
     drop(result);
     let native_outcome_json = String::from_utf8(encoded)
         .map_err(|error| format!("encode {system}/{id} outcome as UTF-8 JSON: {error}"))?;
+    let native_outcome_sha256 = sha256_bytes(native_outcome_json.as_bytes());
     Ok(Observation {
         case: format!("{system}/{id}"),
         command: case.command.as_str().to_owned(),
@@ -409,11 +624,20 @@ fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Obser
         returned_exit,
         expected_manifest_exit: case.expected_exit,
         native_outcome_json_bytes: native_outcome_json.len(),
+        native_outcome_sha256,
         native_outcome_json,
         request_error,
         typed_outcome_category,
         matches_manifest: returned_exit == case.expected_exit,
     })
+}
+
+fn sha256_bytes(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn native_result_category(value: &serde_json::Value) -> Option<String> {
@@ -431,9 +655,25 @@ fn native_result_category(value: &serde_json::Value) -> Option<String> {
 
 fn invoke(
     case: &ResolvedCase,
+    #[cfg(feature = "handoff-allocation")] probe: Option<
+        std::sync::Arc<fsl_analyze::model_check::ModelCheckProbe>,
+    >,
+    #[cfg(not(feature = "handoff-allocation"))] _probe: Option<()>,
 ) -> Option<Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>> {
     Some(match case.command {
         CommandKind::Analyze => {
+            #[cfg(feature = "handoff-allocation")]
+            if let Some(probe) = probe {
+                fsl_command::command::analyze_with_handoff_probe(
+                    &case.request,
+                    &mut Supported,
+                    &Cancel::new(),
+                    probe,
+                )
+            } else {
+                fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
+            }
+            #[cfg(not(feature = "handoff-allocation"))]
             fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
         CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(

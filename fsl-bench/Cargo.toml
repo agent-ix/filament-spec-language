@@ -66,7 +66,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 [features]
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
-handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
+handoff-allocation = ["engine-probe", "fsl-command/handoff-allocation", "fsl-engine-explicit/handoff-allocation"]
 heap-probe = ["dep:allocation-counter"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 packed-row-memory = ["dep:allocation-counter"]
@@ -84,6 +84,7 @@ fsl-cst = { path = "../fsl-cst", features = ["test-support"] }
 # one feature `cargo bench` needs.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 regex = "1.13.1"
+sha2 = "0.10.9"
 
 [[bench]]
 name = "parser"

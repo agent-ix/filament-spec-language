@@ -323,6 +323,29 @@ pub fn check_refinement_with_probe_counters(
     settle_refinement_stop(result, ctx)
 }
 
+/// Decide a refinement while recording accounting and handoff allocation data
+/// from the same engine invocation.
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub fn check_refinement_with_accounting_and_probe(
+    request: RefinementCheckRequest<'_>,
+    packing_workspace_bytes: Option<u64>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    probe: &super::probe::ModelCheckProbe,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let result = check_with_probe(
+        request,
+        abstract_classes,
+        packing_workspace_bytes,
+        Some(accounting),
+        Some(probe),
+        ctx,
+    );
+    settle_refinement_stop(result, ctx)
+}
+
 /// A stop is never a refusal: a refusal that carries a route stop settles as
 /// the safety half's stopped outcome; every other refusal stays one.
 fn settle_refinement_stop(

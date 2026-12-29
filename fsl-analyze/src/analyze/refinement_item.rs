@@ -239,23 +239,42 @@ fn run(
             Ok(proof_bounds) => proof_bounds,
             Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
         };
-        let checked = check_refinement_with_accounting(
-            RefinementCheckRequest {
-                fingerprint: search.fingerprint,
-                spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
-                refinement,
-                concrete: ModelSubject {
-                    simulation: concrete.clone(),
-                    proof_bounds,
-                },
-                abstract_package: package,
-                abstract_initial: abstract_initial.clone(),
-                concrete_protocol_binding: concrete_protocol_binding.clone(),
-                abstract_protocol_binding: form.abstract_protocol_binding.clone(),
-                max_depth: form.max_depth,
-                limits: form.limits,
-                retained: Some(&retained),
+        let request = RefinementCheckRequest {
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
+            refinement,
+            concrete: ModelSubject {
+                simulation: concrete.clone(),
+                proof_bounds,
             },
+            abstract_package: package,
+            abstract_initial: abstract_initial.clone(),
+            concrete_protocol_binding: concrete_protocol_binding.clone(),
+            abstract_protocol_binding: form.abstract_protocol_binding.clone(),
+            max_depth: form.max_depth,
+            limits: form.limits,
+            retained: Some(&retained),
+        };
+        #[cfg(feature = "handoff-allocation")]
+        let checked = if let Some(probe) = crate::model_check::handoff_probe::current() {
+            crate::model_check::check_refinement_with_accounting_and_probe(
+                request,
+                limits.engines.packing_workspace_bytes(),
+                &mut accounting,
+                &probe,
+                &mut exec,
+            )
+        } else {
+            check_refinement_with_accounting(
+                request,
+                limits.engines.packing_workspace_bytes(),
+                &mut accounting,
+                &mut exec,
+            )
+        };
+        #[cfg(not(feature = "handoff-allocation"))]
+        let checked = check_refinement_with_accounting(
+            request,
             limits.engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,

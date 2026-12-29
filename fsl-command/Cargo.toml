@@ -12,6 +12,7 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 default = ["filament-extraction"]
 filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
 gpu-temporal-probe = []
+handoff-allocation = ["fsl-analyze/handoff-allocation"]
 test-support = [
     "fsl-export/test-support",
     "fsl-package/test-support",

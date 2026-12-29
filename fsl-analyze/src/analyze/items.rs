@@ -328,7 +328,33 @@ fn settle_model_item_inner(
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
+    #[cfg(feature = "handoff-allocation")]
+    let handoff_probe = crate::model_check::handoff_probe::current();
     let checked = if claim_context.is_some() {
+        #[cfg(feature = "handoff-allocation")]
+        if let Some(probe) = handoff_probe.as_deref() {
+            check_model_retaining_system_with_accounting_and_probe(
+                request,
+                stutter_closure,
+                &retained,
+                engines.packing_workspace_bytes(),
+                &mut accounting,
+                probe,
+                &mut exec,
+            )
+            .map(|run| (run.outcome, run.system))
+        } else {
+            check_model_retaining_system_with_accounting(
+                request,
+                stutter_closure,
+                &retained,
+                engines.packing_workspace_bytes(),
+                &mut accounting,
+                &mut exec,
+            )
+            .map(|run| (run.outcome, run.system))
+        }
+        #[cfg(not(feature = "handoff-allocation"))]
         check_model_retaining_system_with_accounting(
             request,
             stutter_closure,
@@ -339,6 +365,30 @@ fn settle_model_item_inner(
         )
         .map(|run| (run.outcome, run.system))
     } else {
+        #[cfg(feature = "handoff-allocation")]
+        if let Some(probe) = handoff_probe.as_deref() {
+            check_model_with_stutter_closure_with_accounting_and_probe(
+                request,
+                stutter_closure,
+                &retained,
+                engines.packing_workspace_bytes(),
+                &mut accounting,
+                probe,
+                &mut exec,
+            )
+            .map(|outcome| (outcome, None))
+        } else {
+            check_model_with_stutter_closure_with_accounting(
+                request,
+                stutter_closure,
+                &retained,
+                engines.packing_workspace_bytes(),
+                &mut accounting,
+                &mut exec,
+            )
+            .map(|outcome| (outcome, None))
+        }
+        #[cfg(not(feature = "handoff-allocation"))]
         check_model_with_stutter_closure_with_accounting(
             request,
             stutter_closure,

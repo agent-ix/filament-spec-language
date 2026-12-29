@@ -67,6 +67,12 @@ pub use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
     check_protocol_finalizing_with_accounting, check_protocol_with_accounting,
 };
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub use check::{
+    check_model_retaining_system_with_accounting_and_probe,
+    check_model_with_stutter_closure_with_accounting_and_probe,
+};
 #[cfg(feature = "test-support")]
 pub use check::{
     check_protocol_finalizing_published, check_protocol_with_cycle_reads,
@@ -112,6 +118,9 @@ pub use reduce::{
 pub use refine::check_refinement_with_accounting;
 #[cfg(feature = "engine-probe")]
 pub use refine::check_refinement_with_probe_counters;
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub use refine::check_refinement_with_accounting_and_probe;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;

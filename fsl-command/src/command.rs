@@ -50,6 +50,9 @@ pub use analyze::{
     AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError, AnalyzeReadContext, AnalyzeReadError,
     AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze, PreparedProtocolReplay,
 };
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub use analyze::analyze_with_handoff_probe;
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_analyze::analyze::{
     AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver, AnalyzeRouteObservation,

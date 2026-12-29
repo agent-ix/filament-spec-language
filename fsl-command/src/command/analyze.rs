@@ -1935,6 +1935,23 @@ pub fn analyze_with_providers_and_limits(
     )?
 }
 
+/// Run the existing analyze path with the feature-gated engine handoff probe.
+///
+/// This does not change request decoding, item admission, settlement, or the
+/// result wire. It scopes the existing engine probe around the same command
+/// execution so native EN-1 and refinement checks can record their handoff
+/// counters.
+#[cfg(feature = "handoff-allocation")]
+#[doc(hidden)]
+pub fn analyze_with_handoff_probe(
+    path: &Path,
+    negotiate: &mut dyn Negotiate,
+    cancel: &Cancel,
+    probe: std::sync::Arc<fsl_analyze::model_check::ModelCheckProbe>,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    fsl_analyze::model_check::with_handoff_probe(probe, || analyze(path, negotiate, cancel))
+}
+
 fn settle_unadmitted_analyze(
     bytes: &[u8],
     cause: RunCause,

@@ -208,29 +208,50 @@ impl Bounded {
     }
 
     fn run_under(&self, limits: ModelCheckLimits, max_depth: Option<usize>) -> ModelCheckOutcome {
-        let fixture = &self.fixture;
         check_model(
-            ModelCheckRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                workers: 1,
-                temporal_clock_selections: &fixture.temporal_clock_selections,
-                subject: subject(
-                    &fixture.package,
-                    &fixture.documents,
-                    fixture.initial.clone(),
-                    &fixture.keys,
-                ),
-                item: self.item(),
-                max_depth,
-                limits,
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-                reductions: Default::default(),
-            },
+            self.model_request(limits, max_depth),
             &mut crate::route::TestRoot::new().exec(),
         )
         .expect("checked")
+    }
+
+    fn model_request(
+        &self,
+        limits: ModelCheckLimits,
+        max_depth: Option<usize>,
+    ) -> ModelCheckRequest<'_> {
+        let fixture = &self.fixture;
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &fixture.temporal_clock_selections,
+            subject: subject(
+                &fixture.package,
+                &fixture.documents,
+                fixture.initial.clone(),
+                &fixture.keys,
+            ),
+            item: self.item(),
+            max_depth,
+            limits,
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        }
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    fn run_with_probe(
+        &self,
+        probe: &fsl_analyze::model_check::ModelCheckProbe,
+    ) -> ModelCheckOutcome {
+        fsl_analyze::model_check::check_model_with_probe_counters(
+            self.model_request(ModelCheckLimits::default(), None),
+            probe,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("probed bounded check")
     }
 
     fn translation(&self) -> BoundedTranslation {
@@ -476,6 +497,53 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
+}
+
+#[cfg(feature = "handoff-allocation")]
+#[trace("FR-338-AC-6", "FR-149-AC-1", "FR-338-AC-4")]
+#[test]
+fn d5_bounded_proof_handoff_retains_the_checked_certificate_bytes() {
+    use sha2::{Digest, Sha256};
+
+    let clause = bounded("eventually[0,1] holds(c.value >= 1)", is_at_least_one);
+    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
+    let outcome = clause.run_with_probe(&probe);
+    let certificate = certificate(&outcome);
+    let bytes = serde_json::to_vec(&certificate).expect("bounded certificate serializes");
+    let request = clause.request();
+    assert_temporal_check!(
+        check(&request, &certificate),
+        TemporalCertificateCheck::Accepted
+    );
+
+    let mut missing = certificate.clone();
+    let reached = missing.states.pop().expect("one reached bounded state");
+    assert_temporal_check!(
+        check(&request, &missing),
+        rejected(CertificateRule::SuccessorMissing, reached)
+    );
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    println!(
+        "qsl5067_row=bounded_proof bytes={} sha256={} checker=accepted missing_state_mutation=rejected snapshot={:?}",
+        bytes.len(), digest, probe.snapshot()
+    );
+}
+
+#[cfg(feature = "handoff-allocation")]
+#[trace("FR-338-AC-6", "FR-149-AC-1", "FR-338-AC-4")]
+#[test]
+fn d5_bounded_miss_has_no_certificate_handoff() {
+    let clause = bounded("eventually[0,1] holds(c.value >= 2)", |v| Some(v >= 2));
+    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
+    let outcome = clause.run_with_probe(&probe);
+    assert!(matches!(outcome, ModelCheckOutcome::Violated { .. }));
+    println!(
+        "qsl5067_row=bounded_miss verdict=refuted certificate_bytes=0 certificate_handoff=not_applicable snapshot={:?}",
+        probe.snapshot()
+    );
 }
 
 #[trace("FR-1051-AC-43", "FR-338-AC-6")]
