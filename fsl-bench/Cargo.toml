@@ -15,7 +15,6 @@ description = "The committed performance benchmarks (parser, checker, CST identi
 # Every model-intake call goes through `src/model.rs` so an intake change is one
 # edit there.
 [dependencies]
-allocation-counter = { version = "0.8.1", optional = true }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-forms = { path = "../fsl-forms" }
