@@ -2257,11 +2257,11 @@ fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
         )
         .expect("the report clause prepares");
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
         package.evaluate_clause(&clause, &observations, ctx)
     })
     .expect("the interpreter returns its clause report");
-    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+    let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
         prepared.evaluate_clause(
             &clause,
             &observations,
