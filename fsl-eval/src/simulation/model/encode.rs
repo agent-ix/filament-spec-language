@@ -799,6 +799,13 @@ fn value_enc_with_decimal_mode(
 /// names; options and collections, which may hold any of these, element by
 /// element.
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
+    if let (Value::Integer(left), Value::Integer(right)) = (left, right)
+    {
+        if left.magnitude_bits() <= 64 && right.magnitude_bits() <= 64 {
+            return left == right;
+        }
+    }
+
     values_equal_in(left, right, None)
         .expect("ordinary equality has no route admission to refuse it")
 }
@@ -1418,6 +1425,66 @@ mod tests {
             .canonical_text(Limits::new(1024))
             .expect("an integer encodes");
         assert_eq!(text, r#"{"type":"integer","value":"-12"}"#);
+    }
+
+    #[trace("FR-338-AC-32")]
+    #[test]
+    fn narrow_integer_equality_matches_typed_canonical_projection() {
+        let wide = 1_i128 << 64;
+        let cases = [
+            (
+                Value::Integer(Integer::from(0_i64)),
+                Value::Integer(Integer::from(0_i64)),
+                true,
+            ),
+            (
+                Value::Integer(Integer::from(-12_i64)),
+                Value::Integer(Integer::from(-12_i64)),
+                true,
+            ),
+            (
+                Value::Integer(Integer::from(-12_i64)),
+                Value::Integer(Integer::from(12_i64)),
+                false,
+            ),
+            (
+                Value::Integer(Integer::from(u64::MAX)),
+                Value::Integer(Integer::from(u64::MAX)),
+                true,
+            ),
+            (
+                Value::Integer(Integer::from(u64::MAX)),
+                Value::Integer(Integer::from(u64::MAX - 1)),
+                false,
+            ),
+            (
+                Value::Integer(Integer::from(wide)),
+                Value::Integer(Integer::from(wide)),
+                true,
+            ),
+            (
+                Value::Integer(Integer::from(wide)),
+                Value::Integer(Integer::from(wide + 1)),
+                false,
+            ),
+            (
+                Value::Integer(Integer::from(1_i64)),
+                Value::Boolean(true),
+                false,
+            ),
+        ];
+
+        for (left, right, expected) in cases {
+            let projected_left = untyped_value_enc(&left);
+            let projected_right = untyped_value_enc(&right);
+            let projected_equal = !matches!(
+                (&projected_left, &projected_right),
+                (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
+            ) && projected_left == projected_right;
+
+            assert_eq!(values_equal(&left, &right), projected_equal);
+            assert_eq!(projected_equal, expected);
+        }
     }
 
     /// FR-181-AC-19: UUID and Timestamp use their distinct typed forms.
