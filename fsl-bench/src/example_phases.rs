@@ -83,8 +83,14 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
     let resolved = external_examples::resolve(root, system, id)?;
     let case = format!("{system}/{id}");
     let command = match resolved.command {
+        CommandKind::Compile => {
+            return Err(format!("{case}: phase observations do not cover compile requests"));
+        }
         CommandKind::Analyze => "analyze",
         CommandKind::Run => "run",
+        CommandKind::Monitor => {
+            return Err(format!("{case}: phase observations do not cover monitor requests"));
+        }
     };
 
     let mut phases = RefCell::new(Vec::new());
@@ -166,6 +172,9 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             &mut command::RunRequest::new(&resolved.request, &mut Supported),
             &observe_phase,
         ),
+        CommandKind::Compile | CommandKind::Monitor => {
+            return Err(format!("{case}: phase observations require analyze or run"));
+        }
     };
 
     let (encoded, serialization_ns) = match &result {

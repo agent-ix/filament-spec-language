@@ -50,10 +50,11 @@ use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use super::capture_vector::{safety_lanes_enc, CapturedLane};
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
-use crate::Enc;
+use crate::{Canonicalizer, Enc};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The discriminator of a key's octet encoding (not a digest domain).
@@ -77,7 +78,7 @@ const INVARIANT: &str = "invariant";
 /// unadmitted, and a checker admits it against its own context before it
 /// is used for membership.
 #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct AutomatonStateKey(pub(super) Vec<u8>);
+pub struct AutomatonStateKey(pub(super) Arc<[u8]>);
 
 impl std::fmt::Debug for AutomatonStateKey {
     /// The key's octets as text: a key is canonical UTF-8 JSON.
@@ -92,7 +93,7 @@ impl std::fmt::Debug for AutomatonStateKey {
 impl AutomatonStateKey {
     /// The octets of a key as a certificate carried them, not yet admitted.
     pub fn imported(octets: Vec<u8>) -> Self {
-        Self(octets)
+        Self(Arc::from(octets))
     }
 
     /// The key's canonical UTF-8 octets.
@@ -129,7 +130,9 @@ pub fn canonical_key_value(
     value: &Enc,
     max_bytes: u64,
 ) -> Result<AutomatonStateKey, filament_canonical::Error> {
-    filament_canonical::to_vec(value, Limits::new(max_bytes)).map(AutomatonStateKey)
+    Canonicalizer::default()
+        .to_vec(value, Limits::new(max_bytes))
+        .map(|octets| AutomatonStateKey(Arc::from(octets)))
 }
 
 /// The root of a [`StateContext`].
@@ -587,7 +590,7 @@ pub struct SafetyTranslation {
     /// The context, and its canonical octets, which an admitted key's
     /// context must equal.
     context: Enc,
-    context_octets: Vec<u8>,
+    context_octets: Arc<[u8]>,
     max_bytes: u64,
 }
 
@@ -733,9 +736,13 @@ impl SafetyTranslation {
     ) -> Result<Self, KeyRefusal> {
         let max_bytes = identity.input_bytes;
         let (context, context_octets) = context.encoded(max_bytes)?;
+        let context_octets: Arc<[u8]> = context_octets.into();
         Ok(Self {
             item,
-            context,
+            // State-key writes reuse the immutable context. `canonical_state_key`
+            // clones this value into each envelope; sharing keeps that clone a
+            // reference-count bump instead of copying the full context tree.
+            context: Enc::shared_admitted(context, Arc::clone(&context_octets)),
             context_octets,
             max_bytes,
         })
@@ -924,7 +931,7 @@ pub fn admit_envelope<T>(
         return Err(KeyRefusal::ForeignContext);
     }
     let state = read(state)?;
-    Ok((AutomatonStateKey(octets.to_vec()), state))
+    Ok((AutomatonStateKey(Arc::from(octets)), state))
 }
 
 fn is_tp4_with_property_form(
@@ -1393,6 +1400,29 @@ mod tests {
         assert_eq!(
             KeyRefusal::read_error(filament_canonical::read(b"?", 12).unwrap_err(), 12),
             KeyRefusal::Malformed
+        );
+    }
+
+    #[test]
+    fn oversized_identity_leaf_refuses_before_large_materialization() {
+        use filament_exact::{NodeKey, PathSegment};
+
+        let (bounds, storage) = crate::timed::test_context();
+        let path = (0..512)
+            .map(|_| PathSegment::Text("n".repeat(4096)))
+            .collect();
+        let node = NodeKey::construct("p".to_owned(), path, 0, &bounds, &storage)
+            .expect("the node key is valid");
+        let value = Enc::Node(node);
+        let canonicalizer = Canonicalizer::default();
+        let measured = allocation_counter::measure(|| {
+            assert!(canonicalizer.written(&value, Limits::new(16)).is_none());
+        });
+
+        assert!(
+            measured.bytes_max < 256 * 1024,
+            "oversized identity materialized before refusing: {} bytes",
+            measured.bytes_max
         );
     }
 }

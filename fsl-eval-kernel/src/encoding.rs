@@ -611,7 +611,7 @@ enum CompareStep<'a> {
     /// equal.
     Settled(Ordering),
     /// Compare the bytes two shared values hold.
-    Bytes(&'a Option<Vec<u8>>, &'a Option<Vec<u8>>),
+    Bytes(&'a Option<Arc<[u8]>>, &'a Option<Arc<[u8]>>),
 }
 
 /// Work admission used when comparing retained encoding trees.
@@ -811,7 +811,7 @@ enum DebugStep<'a> {
     Value(&'a Enc),
     Text(&'static str),
     Name(&'a str),
-    Bytes(&'a Option<Vec<u8>>),
+    Bytes(&'a Option<Arc<[u8]>>),
 }
 
 impl fmt::Debug for Enc {
@@ -843,7 +843,11 @@ impl fmt::Debug for Enc {
                 Self::Null => out.write_str("Null")?,
                 Self::Bool(flag) => write!(out, "Bool({flag:?})")?,
                 Self::Str(text) => write!(out, "Str({text:?})")?,
-                Self::Node(key) => write!(out, "Node({})", fsl_foundation::identity_text::node_for_message(key))?,
+                Self::Node(key) => write!(
+                    out,
+                    "Node({})",
+                    fsl_foundation::identity_text::node_for_message(key)
+                )?,
                 Self::Effective(id) => write!(
                     out,
                     "Effective({})",
@@ -1779,7 +1783,11 @@ impl Canonicalizer {
         let bytes = match known {
             Some(bytes) => bytes,
             None => {
-                let bytes: Arc<[u8]> = filament_canonical::to_vec(leaf, Limits::new(u64::MAX))
+                // The leaf alone must fit within the caller's output bound;
+                // otherwise writing it into `out` cannot succeed. Keep the
+                // bound here so an oversized identity is refused before its
+                // complete byte representation is materialized.
+                let bytes: Arc<[u8]> = filament_canonical::to_vec(leaf, Limits::new(out.bound))
                     .ok()?
                     .into();
                 memo.write()
@@ -1797,21 +1805,35 @@ impl Canonicalizer {
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SharedEnc {
     value: Enc,
-    bytes: Option<Vec<u8>>,
+    bytes: Option<Arc<[u8]>>,
 }
 
 impl Enc {
     /// Construct a shared value with caller-supplied bytes for test fixtures.
     #[cfg(feature = "test-support")]
     pub fn shared_with_bytes(value: Enc, bytes: Option<Vec<u8>>) -> Self {
-        Self::Shared(Arc::new(SharedEnc { value, bytes }))
+        Self::Shared(Arc::new(SharedEnc {
+            value,
+            bytes: bytes.map(Arc::from),
+        }))
+    }
+
+    /// A value with canonical bytes already produced under its caller's
+    /// admission limit. The canonicalizer can reuse these bytes when this
+    /// value is embedded in a larger key.
+    pub(crate) fn shared_admitted(value: Enc, bytes: Arc<[u8]>) -> Self {
+        Self::Shared(Arc::new(SharedEnc {
+            value,
+            bytes: Some(bytes),
+        }))
     }
 
     /// `value` as an [`Enc::Shared`], its bytes written once now.
     pub fn shared(value: Enc) -> Self {
         let bytes = Canonicalizer::default()
             .to_vec(&value, Limits::new(u64::MAX))
-            .ok();
+            .ok()
+            .map(Arc::from);
         Self::Shared(Arc::new(SharedEnc { value, bytes }))
     }
 
@@ -1834,5 +1856,41 @@ impl Enc {
     pub fn canonical_text(&self, limits: Limits) -> Result<String, Error> {
         let bytes = filament_canonical::to_vec(self, limits)?;
         String::from_utf8(bytes).map_err(|_| Error::Serialize("canonical text is UTF-8".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizer_reuses_pre_admitted_shared_bytes() {
+        let value = Enc::Declaration(filament_checked::key::DeclarationKey {
+            package: "p".to_owned(),
+            node: "n".repeat(2 * 1024 * 1024),
+        });
+        let cached: Arc<[u8]> = filament_canonical::to_vec(&value, Limits::new(u64::MAX))
+            .expect("the admitted context encodes")
+            .into();
+        let expected = cached.to_vec();
+        let max_bytes = u64::try_from(cached.len()).expect("encoded context length fits u64");
+        let shared = Enc::shared_admitted(value, cached);
+        let mut result = None;
+
+        let measured = allocation_counter::measure(|| {
+            result = Some(Canonicalizer::default().to_vec(&shared, Limits::new(max_bytes)));
+        });
+
+        assert_eq!(
+            result
+                .expect("the measured write stores its result")
+                .unwrap(),
+            expected
+        );
+        assert!(
+            measured.bytes_total < max_bytes + 256 * 1024,
+            "shared bytes were materialized again: {} bytes for {max_bytes} cached bytes",
+            measured.bytes_total
+        );
     }
 }

@@ -36,6 +36,10 @@ pub use fsl_engine_explicit::model_check::{
     choose_protocol_ample_for_test, every_protocol_step_is_visible_for_test, keyed_initial_states,
     read_closed_undefined, ClosedRead, ProtocolFinalizer,
 };
+#[cfg(feature = "handoff-allocation")]
+pub use fsl_engine_explicit::model_check::{
+    check_refinement_with_probe_counters, ModelCheckProbe, ModelCheckProbeSnapshot,
+};
 pub use fsl_replay_base::model_check::fingerprint::{
     FingerprintBits, FingerprintOptions, FingerprintSeed,
 };

@@ -3,7 +3,7 @@
 
 use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
 use ix_trace_rs::implements;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -23,6 +23,24 @@ pub struct ModelCheckProbe {
     fingerprint_key_inputs: AtomicU64,
     stored_state_bytes: AtomicU64,
     stored_identity_bytes: AtomicU64,
+    liveness_automaton_key_occurrences: AtomicU64,
+    liveness_automaton_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
+    liveness_emitted_automaton_keys: Mutex<BTreeSet<Vec<u8>>>,
+    liveness_model_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
+    liveness_automaton_cache_slots: AtomicU64,
+    liveness_automaton_cache_key_bytes: AtomicU64,
+    liveness_state_id_distinct: AtomicU64,
+    liveness_state_id_reused_occurrences: AtomicU64,
+    liveness_memoized_state_ids: AtomicU64,
+    liveness_product_ref_capacity_slots: AtomicU64,
+    liveness_component_build_peak_net_live_bytes: AtomicU64,
+    liveness_certificate_assembly_peak_net_live_bytes: AtomicU64,
+    liveness_component_handoff_retained_vec_capacity_slots: AtomicU64,
+    safety_certificate_handoff_peak_net_live_bytes: AtomicU64,
+    safety_certificate_handoff_retained_vec_capacity_slots: AtomicU64,
+    refinement_certificate_transfer_peak_net_live_bytes: AtomicU64,
+    refinement_certificate_transfer_node_capacity_slots: AtomicU64,
+    refinement_certificate_transfer_output_vec_capacity_slots: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
@@ -64,11 +82,72 @@ pub struct ModelCheckProbeSnapshot {
     pub stored_state_bytes: u64,
     /// Bytes charged for the exact or fingerprint identity buffers retained by EN-1.
     pub stored_identity_bytes: u64,
+    /// Product-state occurrences that carry an automaton key into a liveness certificate.
+    pub liveness_automaton_key_occurrences: u64,
+    /// Distinct complete canonical automaton keys across all liveness bindings.
+    pub liveness_distinct_automaton_keys: u64,
+    /// Complete canonical keys repeated across bindings. FR-338 context makes
+    /// different bindings' keys distinct; this is not model-graph overlap.
+    pub liveness_automaton_keys_shared_between_bindings: u64,
+    /// Distinct model-state keys found in liveness product graphs.
+    pub liveness_distinct_model_graph_keys: u64,
+    /// Distinct model-state keys found in more than one liveness binding graph.
+    pub liveness_model_graph_keys_shared_between_bindings: u64,
+    /// Sum of per-binding StateId-to-key memo capacities. Tables are built
+    /// sequentially and dropped before the next binding.
+    pub liveness_automaton_cache_cumulative_capacity_slots: u64,
+    /// Sum of canonical key bytes in those sequential per-binding memo tables.
+    pub liveness_automaton_cache_key_bytes: u64,
+    /// Distinct automaton StateIds in the liveness product graphs.
+    pub liveness_state_id_distinct: u64,
+    /// StateId occurrences beyond the first occurrence, which can reuse a key.
+    pub liveness_state_id_reused_occurrences: u64,
+    /// StateIds whose key is retained because the product graph reuses them.
+    pub liveness_memoized_state_ids: u64,
+    /// Capacity slots of the ProductStateRef vectors handed to certificate assembly.
+    pub liveness_product_ref_capacity_slots: u64,
+    /// Peak positive net live growth during production graph, product-reference
+    /// and component construction, measured relative to that phase's entry.
+    /// This is not absolute or continuous live heap. Populated only with the
+    /// `handoff-allocation` feature.
+    pub liveness_component_build_peak_net_live_bytes: u64,
+    /// Peak positive net live growth during final certificate assembly,
+    /// measured relative to its separate phase entry. This is not absolute or
+    /// continuous live heap. Populated only with `handoff-allocation`.
+    pub liveness_certificate_assembly_peak_net_live_bytes: u64,
+    /// Cumulative retained Vec capacities across component handoffs: closure
+    /// states, the outer components vector, every component's states vector,
+    /// every nested sub-components vector and states vector, and witness
+    /// constraint-index vectors.
+    pub liveness_component_handoff_retained_vec_capacity_slots: u64,
+    /// Maximum per-handoff allocation-counter `bytes_max` for safety closure
+    /// certificate construction. Populated only with `handoff-allocation`.
+    pub safety_certificate_handoff_peak_net_live_bytes: u64,
+    /// Retained closure-state vector capacity at the safety certificate handoff.
+    pub safety_certificate_handoff_retained_vec_capacity_slots: u64,
+    /// Maximum per-handoff allocation-counter `bytes_max` for refinement
+    /// certificate assembly. This is peak positive net live growth above each
+    /// measurement entry, not the absolute live heap or process peak.
+    /// Populated only with the `handoff-allocation` feature.
+    pub refinement_certificate_transfer_peak_net_live_bytes: u64,
+    /// Cumulative `Run.nodes` Vec capacity retained at refinement transfer.
+    pub refinement_certificate_transfer_node_capacity_slots: u64,
+    /// Cumulative output Vec capacities across refinement transfers: positions,
+    /// initial positions, successors outer vector and each successor edge vector.
+    pub refinement_certificate_transfer_output_vec_capacity_slots: u64,
 }
 
 impl ModelCheckProbe {
     /// Snapshot the counters accumulated by the run using this probe.
     pub fn snapshot(&self) -> ModelCheckProbeSnapshot {
+        let automaton_bindings = self
+            .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let model_bindings = self
+            .liveness_model_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         ModelCheckProbeSnapshot {
             raw_state_encodes: self.identity_work[0].load(Ordering::Relaxed),
             budgeted_state_encodes: self.identity_work[1].load(Ordering::Relaxed),
@@ -96,6 +175,67 @@ impl ModelCheckProbe {
             fingerprint_key_inputs: self.fingerprint_key_inputs.load(Ordering::Relaxed),
             stored_state_bytes: self.stored_state_bytes.load(Ordering::Relaxed),
             stored_identity_bytes: self.stored_identity_bytes.load(Ordering::Relaxed),
+            liveness_automaton_key_occurrences: self
+                .liveness_automaton_key_occurrences
+                .load(Ordering::Relaxed),
+            liveness_distinct_automaton_keys: u64::try_from(
+                self.liveness_emitted_automaton_keys
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .len(),
+            )
+            .unwrap_or(u64::MAX),
+            liveness_automaton_keys_shared_between_bindings: u64::try_from(
+                automaton_bindings
+                    .values()
+                    .filter(|count| **count > 1)
+                    .count(),
+            )
+            .unwrap_or(u64::MAX),
+            liveness_distinct_model_graph_keys: u64::try_from(model_bindings.len())
+                .unwrap_or(u64::MAX),
+            liveness_model_graph_keys_shared_between_bindings: u64::try_from(
+                model_bindings.values().filter(|count| **count > 1).count(),
+            )
+            .unwrap_or(u64::MAX),
+            liveness_automaton_cache_cumulative_capacity_slots: self
+                .liveness_automaton_cache_slots
+                .load(Ordering::Relaxed),
+            liveness_automaton_cache_key_bytes: self
+                .liveness_automaton_cache_key_bytes
+                .load(Ordering::Relaxed),
+            liveness_state_id_distinct: self.liveness_state_id_distinct.load(Ordering::Relaxed),
+            liveness_state_id_reused_occurrences: self
+                .liveness_state_id_reused_occurrences
+                .load(Ordering::Relaxed),
+            liveness_memoized_state_ids: self.liveness_memoized_state_ids.load(Ordering::Relaxed),
+            liveness_product_ref_capacity_slots: self
+                .liveness_product_ref_capacity_slots
+                .load(Ordering::Relaxed),
+            liveness_component_build_peak_net_live_bytes: self
+                .liveness_component_build_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            liveness_certificate_assembly_peak_net_live_bytes: self
+                .liveness_certificate_assembly_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            liveness_component_handoff_retained_vec_capacity_slots: self
+                .liveness_component_handoff_retained_vec_capacity_slots
+                .load(Ordering::Relaxed),
+            safety_certificate_handoff_peak_net_live_bytes: self
+                .safety_certificate_handoff_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            safety_certificate_handoff_retained_vec_capacity_slots: self
+                .safety_certificate_handoff_retained_vec_capacity_slots
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_peak_net_live_bytes: self
+                .refinement_certificate_transfer_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_node_capacity_slots: self
+                .refinement_certificate_transfer_node_capacity_slots
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_output_vec_capacity_slots: self
+                .refinement_certificate_transfer_output_vec_capacity_slots
+                .load(Ordering::Relaxed),
         }
     }
 
@@ -143,6 +283,140 @@ impl ModelCheckProbe {
             .unwrap_or_else(|poison| poison.into_inner())
             .insert(key.to_vec());
     }
+
+    pub(super) fn liveness_automaton_memo(
+        &self,
+        occurrences: usize,
+        cache_slots: usize,
+        cache_key_bytes: usize,
+        product_ref_slots: usize,
+        distinct_state_ids: usize,
+        reused_state_id_occurrences: usize,
+        memoized_state_ids: usize,
+    ) {
+        saturating_add(
+            &self.liveness_automaton_key_occurrences,
+            u64::try_from(occurrences).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_automaton_cache_slots,
+            u64::try_from(cache_slots).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_automaton_cache_key_bytes,
+            u64::try_from(cache_key_bytes).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_state_id_distinct,
+            u64::try_from(distinct_state_ids).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_state_id_reused_occurrences,
+            u64::try_from(reused_state_id_occurrences).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_memoized_state_ids,
+            u64::try_from(memoized_state_ids).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.liveness_product_ref_capacity_slots,
+            u64::try_from(product_ref_slots).unwrap_or(u64::MAX),
+        );
+    }
+
+    pub(super) fn liveness_binding_automaton_keys(&self, keys: &BTreeSet<Vec<u8>>) {
+        let mut bindings = self
+            .liveness_automaton_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for key in keys {
+            let count = bindings.entry(key.clone()).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub(super) fn liveness_emitted_automaton_keys(&self, keys: &BTreeSet<Vec<u8>>) {
+        self.liveness_emitted_automaton_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .extend(keys.iter().cloned());
+    }
+
+    pub(super) fn liveness_model_keys(&self, keys: &BTreeSet<Vec<u8>>) {
+        let mut bindings = self
+            .liveness_model_key_bindings
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for key in keys {
+            let count = bindings.entry(key.clone()).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub(super) fn liveness_component_handoff(
+        &self,
+        component_build_peak_net_live_bytes: Option<u64>,
+        certificate_assembly_peak_net_live_bytes: Option<u64>,
+        retained_capacity_slots: usize,
+    ) {
+        if let Some(peak_net_live_bytes) = component_build_peak_net_live_bytes {
+            self.liveness_component_build_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        if let Some(peak_net_live_bytes) = certificate_assembly_peak_net_live_bytes {
+            self.liveness_certificate_assembly_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        saturating_add(
+            &self.liveness_component_handoff_retained_vec_capacity_slots,
+            u64::try_from(retained_capacity_slots).unwrap_or(u64::MAX),
+        );
+    }
+
+    pub(super) fn safety_certificate_handoff(
+        &self,
+        peak_net_live_bytes: Option<u64>,
+        retained_capacity_slots: usize,
+    ) {
+        if let Some(peak_net_live_bytes) = peak_net_live_bytes {
+            self.safety_certificate_handoff_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        saturating_add(
+            &self.safety_certificate_handoff_retained_vec_capacity_slots,
+            u64::try_from(retained_capacity_slots).unwrap_or(u64::MAX),
+        );
+    }
+
+    pub(super) fn refinement_certificate_transfer(
+        &self,
+        peak_net_live_bytes: Option<u64>,
+        node_capacity_slots: usize,
+        output_vec_capacity_slots: usize,
+    ) {
+        if let Some(peak_net_live_bytes) = peak_net_live_bytes {
+            self.refinement_certificate_transfer_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        saturating_add(
+            &self.refinement_certificate_transfer_node_capacity_slots,
+            u64::try_from(node_capacity_slots).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.refinement_certificate_transfer_output_vec_capacity_slots,
+            u64::try_from(output_vec_capacity_slots).unwrap_or(u64::MAX),
+        );
+    }
+}
+
+#[cfg(feature = "handoff-allocation")]
+pub(super) fn measure_handoff<T>(assemble: impl FnOnce() -> T) -> (T, u64) {
+    let mut result = None;
+    let allocation = allocation_counter::measure(|| {
+        result = Some(assemble());
+    });
+    let value = result.expect("the measured handoff assembly stores its result");
+    (value, allocation.bytes_max)
 }
 
 fn saturating_increment(counter: &AtomicU64) {
@@ -155,21 +429,81 @@ fn saturating_add(counter: &AtomicU64, amount: u64) {
     });
 }
 
-impl ModelWorkObserver for ModelCheckProbe {
-    fn record(&self, event: ModelWorkEvent, count: u64) {
-        saturating_add(&self.identity_work[event as usize], count);
-        if matches!(event, ModelWorkEvent::GeneratedSuccessor) {
-            let width = usize::try_from(count)
-                .unwrap_or(SUCCESSOR_WIDTH_OVERFLOW)
-                .min(SUCCESSOR_WIDTH_OVERFLOW);
-            saturating_increment(&self.successor_widths[width]);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ModelCheckProbe, ModelWorkEvent, ModelWorkObserver, SUCCESSOR_WIDTH_OVERFLOW};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn certificate_handoff_counters_keep_phase_local_allocation_and_capacity_values() {
+        let probe = ModelCheckProbe::default();
+        probe.liveness_component_handoff(Some(31), Some(17), 7);
+        probe.liveness_component_handoff(Some(11), Some(29), 3);
+        probe.liveness_component_handoff(None, None, 5);
+        probe.liveness_automaton_memo(12, 4, 100, 16, 6, 7, 3);
+        probe.safety_certificate_handoff(Some(37), 19);
+        probe.safety_certificate_handoff(None, 2);
+        probe.refinement_certificate_transfer(Some(47), 4, 13);
+
+        let snapshot = probe.snapshot();
+        assert_eq!(snapshot.liveness_component_build_peak_net_live_bytes, 31);
+        assert_eq!(
+            snapshot.liveness_certificate_assembly_peak_net_live_bytes,
+            29
+        );
+        assert_eq!(
+            snapshot.liveness_component_handoff_retained_vec_capacity_slots,
+            15
+        );
+        assert_eq!(snapshot.liveness_automaton_key_occurrences, 12);
+        assert_eq!(snapshot.liveness_distinct_automaton_keys, 0);
+        assert_eq!(snapshot.liveness_state_id_distinct, 6);
+        assert_eq!(snapshot.liveness_state_id_reused_occurrences, 7);
+        assert_eq!(snapshot.liveness_memoized_state_ids, 3);
+        assert_eq!(
+            snapshot.liveness_automaton_cache_cumulative_capacity_slots,
+            4
+        );
+        assert_eq!(snapshot.liveness_automaton_cache_key_bytes, 100);
+        assert_eq!(snapshot.liveness_product_ref_capacity_slots, 16);
+        assert_eq!(snapshot.safety_certificate_handoff_peak_net_live_bytes, 37);
+        assert_eq!(
+            snapshot.safety_certificate_handoff_retained_vec_capacity_slots,
+            21
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_peak_net_live_bytes,
+            47
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_node_capacity_slots,
+            4
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_output_vec_capacity_slots,
+            13
+        );
+    }
+
+    #[test]
+    fn emitted_automaton_key_count_includes_keys_without_memo_entries() {
+        let probe = ModelCheckProbe::default();
+        probe.liveness_automaton_memo(3, 0, 0, 3, 3, 0, 0);
+        let emitted = BTreeSet::from([b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+        probe.liveness_emitted_automaton_keys(&emitted);
+
+        assert_eq!(probe.snapshot().liveness_distinct_automaton_keys, 3);
+        assert_eq!(probe.snapshot().liveness_memoized_state_ids, 0);
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    #[test]
+    fn certificate_handoff_measurement_returns_the_assembled_value_and_phase_capacity() {
+        let (value, peak_net_live_bytes) = super::measure_handoff(|| Vec::<u64>::with_capacity(8));
+
+        assert_eq!(value.capacity(), 8);
+        assert!(peak_net_live_bytes >= 8 * std::mem::size_of::<u64>() as u64);
+    }
 
     #[test]
     fn successor_width_bins_include_empty_and_overflowing_expansions() {
@@ -187,5 +521,17 @@ mod tests {
             snapshot.successor_widths.iter().sum::<u64>(),
             snapshot.model_expansions
         );
+    }
+}
+
+impl ModelWorkObserver for ModelCheckProbe {
+    fn record(&self, event: ModelWorkEvent, count: u64) {
+        saturating_add(&self.identity_work[event as usize], count);
+        if matches!(event, ModelWorkEvent::GeneratedSuccessor) {
+            let width = usize::try_from(count)
+                .unwrap_or(SUCCESSOR_WIDTH_OVERFLOW)
+                .min(SUCCESSOR_WIDTH_OVERFLOW);
+            saturating_increment(&self.successor_widths[width]);
+        }
     }
 }
