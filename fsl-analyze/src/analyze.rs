@@ -6121,17 +6121,12 @@ impl AnalyzeRecord {
         }
     }
 
-    /// The exact probability producer's concrete native finding, whether or
-    /// not independent replay was requested and completed.
-    pub fn probabilistic_witness(&self) -> Option<&fsl_replay::ProbabilisticCounterexample> {
+    /// The exact probability producer's concrete native finding when
+    /// independent replay was not requested or did not complete.
+    pub fn native_probabilistic_witness(&self) -> Option<&fsl_replay::ProbabilisticCounterexample> {
         self.unchecked_probabilistic_counterexample
             .as_ref()
             .map(|spelled| spelled.found.as_ref())
-            .or_else(|| {
-                self.probabilistic_counterexample
-                    .as_ref()
-                    .map(|spelled| spelled.found.as_ref())
-            })
     }
 
     /// Whether this item actually completed the independent probability
