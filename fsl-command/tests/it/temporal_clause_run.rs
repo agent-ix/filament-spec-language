@@ -75,6 +75,42 @@ fn run(path: &Path) -> (u8, Value) {
 }
 
 #[test]
+#[trace("FR-312-AC-7")]
+fn temporal_lasso_run_phases_preserve_canonical_outcome_bytes() {
+    use command::{AnalyzePhase, AnalyzePhaseObservation, RunRequest};
+
+    let directory = tempfile::tempdir().unwrap();
+    setup(directory.path());
+    let request = base_request(json!({"lasso":{"prefix":[], "loop":["s0", "s1", "s2"]}}));
+    let path = write_request(directory.path(), "observed.json", &request);
+    let ordinary = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
+        .expect("ordinary lasso execution");
+    let phases = std::cell::RefCell::new(Vec::new());
+    let observed = command::run_observing_phases(
+        &mut RunRequest::new(&path, &mut crate::negotiation::Fr290),
+        &|event: AnalyzePhaseObservation| phases.borrow_mut().push(event.phase),
+    )
+    .expect("observed lasso execution");
+
+    assert_eq!(ordinary.exit_code, 0);
+    assert_eq!(observed.exit_code, ordinary.exit_code);
+    assert_eq!(
+        observed.value.to_bytes().unwrap(),
+        ordinary.value.to_bytes().unwrap(),
+    );
+    assert_eq!(
+        phases.into_inner(),
+        [
+            AnalyzePhase::Intake,
+            AnalyzePhase::Preparation,
+            AnalyzePhase::Preparation,
+            AnalyzePhase::Evaluation,
+            AnalyzePhase::Settlement,
+        ]
+    );
+}
+
+#[test]
 #[trace("TC-1160", "FR-312-AC-7")]
 fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     let directory = tempfile::tempdir().unwrap();

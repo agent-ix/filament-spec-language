@@ -3582,7 +3582,21 @@ impl<'a> RunRequest<'a> {
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 #[implements("FR-287-AC-15")]
 pub fn run(request: &mut RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_caller_deadline(request, false)
+    run_with_caller_deadline(request, false, None)
+}
+
+/// Execute the ordinary Run route and passively observe supported phase boundaries.
+///
+/// The observer must leave execution controls unchanged. Only boundaries
+/// reached by the request and exposed by their owners emit observations.
+///
+/// # Errors
+/// Returns the same errors as [`run`].
+pub fn run_observing_phases(
+    request: &mut RunRequest<'_>,
+    phases: AnalyzePhaseObserver<'_>,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    run_with_caller_deadline(request, false, Some(phases))
 }
 
 /// A controlled clock for route checkpoint tests. The supplied clock belongs
@@ -3604,7 +3618,7 @@ pub fn run_with_test_clock(
         ),
         now,
     );
-    deadline.run(|deadline| run_with_deadline(request, &cancel, deadline, false))
+    deadline.run(|deadline| run_with_deadline(request, &cancel, deadline, false, None))
 }
 
 /// Whether a verification plan already settles a step as cancelled. Its
@@ -3647,12 +3661,15 @@ pub fn run_trusted_local(
     deadline: fsl_analyze::analyze::DeadlineSupply,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     match deadline {
-        fsl_analyze::analyze::DeadlineSupply::Unbounded => run_with_caller_deadline(request, true),
+        fsl_analyze::analyze::DeadlineSupply::Unbounded => {
+            run_with_caller_deadline(request, true, None)
+        }
         fsl_analyze::analyze::DeadlineSupply::Milliseconds(milliseconds) => {
             run_with_inherited_deadline(
                 request,
                 milliseconds.min(request.limits.deadline_ms(request.overrides.deadline_ms())),
                 false,
+                None,
             )
         }
     }
@@ -3661,6 +3678,7 @@ pub fn run_trusted_local(
 fn run_with_caller_deadline(
     request: &mut RunRequest<'_>,
     trusted_unbounded: bool,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let trusted_unbounded = trusted_unbounded
         && request.limits.deadline_ms.is_none()
@@ -3671,6 +3689,7 @@ fn run_with_caller_deadline(
         request,
         request.limits.deadline_ms(request.overrides.deadline_ms()),
         trusted_unbounded,
+        phases,
     )
 }
 
@@ -3678,6 +3697,7 @@ fn run_with_inherited_deadline(
     request: &mut RunRequest<'_>,
     milliseconds: u64,
     trusted_unbounded: bool,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     if let Some(deadline) = request.execution.and_then(|execution| execution.deadline) {
         let cancel = deadline.cancel();
@@ -3692,14 +3712,14 @@ fn run_with_inherited_deadline(
         }
         return deadline.run(|deadline| {
             deadline.shorten(Some(milliseconds));
-            run_with_deadline(request, cancel, deadline, trusted_unbounded)
+            run_with_deadline(request, cancel, deadline, trusted_unbounded, phases)
         });
     }
     let cancel = request.cancel.cloned().unwrap_or_default();
     analyze::deadline::with_route_deadline(
         &cancel,
         std::time::Duration::from_millis(milliseconds),
-        |deadline| run_with_deadline(request, &cancel, deadline, trusted_unbounded),
+        |deadline| run_with_deadline(request, &cancel, deadline, trusted_unbounded, phases),
     )
 }
 
@@ -3739,6 +3759,7 @@ fn run_with_deadline(
     cancel: &filament_exact::Cancel,
     deadline: &analyze::deadline::RouteDeadline<'_>,
     trusted_unbounded: bool,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let path = request.path;
     let limits = request.limits;
@@ -3843,6 +3864,7 @@ fn run_with_deadline(
                 trusted_unbounded,
                 stop_at,
                 stopped,
+                phases,
                 #[cfg(feature = "test-support")]
                 plan_fault,
             },
@@ -3869,6 +3891,7 @@ struct Settlement<'a> {
     trusted_unbounded: bool,
     stop_at: Option<filament_eval::StopAtStep>,
     stopped: Option<filament_exact::CancelCause>,
+    phases: Option<AnalyzePhaseObserver<'a>>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3894,6 +3917,7 @@ fn run_configured(
         trusted_unbounded,
         stop_at,
         stopped,
+        phases,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3906,6 +3930,7 @@ fn run_configured(
     // FR-865: the sources an items request admitted locate its refusal.
     let mut item_sources = crate::Sources::default();
     let maximum = limits.request_bytes;
+    let intake = AnalyzePhase::Intake.begin(phases);
     execution::with_input(
         execution,
         path,
@@ -3913,6 +3938,7 @@ fn run_configured(
         cancel,
         input,
         |directory, bytes, operation| {
+            drop(intake);
             let requested = if trusted_unbounded {
                 trusted_local_source(bytes)?
             } else {
@@ -3936,6 +3962,7 @@ fn run_configured(
                 stopped,
             };
             if let Some(backend) = compiled {
+                let preparation = AnalyzePhase::Preparation.begin(phases);
                 let prepared = prepare_run_bytes_with_sources(
                     directory,
                     bytes,
@@ -3946,9 +3973,10 @@ fn run_configured(
                     backend,
                     cancel,
                 )?;
+                drop(preparation);
                 item_sources = prepared.admitted_sources();
                 return publish_run_result(
-                    execute_prepared(prepared, &settle, execution, stop_at),
+                    execute_prepared(prepared, &settle, execution, stop_at, phases),
                     deadline,
                 );
             }
@@ -4035,6 +4063,7 @@ fn run_configured(
                     )? {
                         return publish_run_result(Ok(result), deadline);
                     }
+                    let preparation = AnalyzePhase::Preparation.begin(phases);
                     let prepared = prepare_run_bytes_with_sources(
                         directory,
                         bytes,
@@ -4045,10 +4074,11 @@ fn run_configured(
                         fsl_replay::ExecutionBackendChoice::Interpreter,
                         cancel,
                     )?;
+                    drop(preparation);
                     *operation = prepared.operation();
                     item_sources = prepared.admitted_sources();
                     publish_run_result(
-                        execute_prepared(prepared, &settle, execution, stop_at),
+                        execute_prepared(prepared, &settle, execution, stop_at, phases),
                         deadline,
                     )
                 }
@@ -8520,23 +8550,46 @@ fn execute_prepared_clause(
     cancel: &filament_exact::Cancel,
     probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
 ) -> Result<(RunResult, fsl_replay_clause::spine::clause::ClauseRunReport)> {
-    let PreparedClauseRun { request, sources, .. } = prepared;
+    execute_prepared_clause_with_phases(prepared, cancel, probe, None)
+}
+
+fn execute_prepared_clause_with_phases(
+    prepared: PreparedClauseRun,
+    cancel: &filament_exact::Cancel,
+    probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
+) -> Result<(RunResult, fsl_replay_clause::spine::clause::ClauseRunReport)> {
+    use fsl_replay_clause::spine::clause::{run_clause_observing_phases, ClauseRunPhase};
+
+    let PreparedClauseRun {
+        request, sources, ..
+    } = prepared;
     let accounting = request.accounting;
     let mut source_map = None;
     let run = fsl_replay::spine::ClauseRun {
         source_map: Some(&mut source_map),
         ..fsl_replay::spine::ClauseRun::from(*request)
     };
-    let (mut report, selection) = match probe {
-        Some(capture) => fsl_replay_clause::spine::clause::run_clause_with_finite_window_probe(
-            run, cancel, capture,
-        ),
-        None => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
+    let (mut report, selection) = match (probe, phases) {
+        (Some(capture), _) => {
+            fsl_replay_clause::spine::clause::run_clause_with_finite_window_probe(
+                run, cancel, capture,
+            )
+        }
+        (None, Some(observe)) => run_clause_observing_phases(run, cancel, &|phase, elapsed| {
+            let phase = match phase {
+                ClauseRunPhase::Preparation => AnalyzePhase::Preparation,
+                ClauseRunPhase::LassoEvaluation => AnalyzePhase::Evaluation,
+            };
+            observe(AnalyzePhaseObservation { phase, elapsed });
+        }),
+        (None, None) => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
     }
     .map_err(|error| RunCause::ClauseRequest {
         member: "clause".to_owned(),
         reason: error.to_string(),
     })?;
+    let _settlement = AnalyzePhase::Settlement.begin(phases);
     let mut result = output::render_clause_report(
         &mut report,
         &selection,
@@ -8555,6 +8608,7 @@ fn execute_prepared(
     settle: &settle::Settle<'_, '_>,
     execution: Option<RunExecution<'_>>,
     stop_at: Option<filament_eval::StopAtStep>,
+    phases: Option<AnalyzePhaseObserver<'_>>,
 ) -> Result<RunResult> {
     poll_cancel(settle.cancel)?;
     let execution_backend = execution.map(|selected| selected.backend);
@@ -8580,7 +8634,7 @@ fn execute_prepared(
             return transfer::execute(*prepared, settle);
         }
         PreparedRun::Clause(prepared) => {
-            return execute_prepared_clause(*prepared, settle.cancel, None)
+            return execute_prepared_clause_with_phases(*prepared, settle.cancel, None, phases)
                 .map(|(result, _)| result);
         }
     };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Opt-in phase diagnostics for manifest-backed Analyze requests.
+//! Opt-in phase diagnostics for manifest-backed Analyze and Run requests.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -27,31 +27,21 @@ pub struct Diagnostic {
     pub native_invocations: Metric<Vec<NativeInvocationReceipt>>,
 }
 
-/// Resolve and observe one example. The phase probe only invokes Analyze requests.
+/// Resolve and observe one example through its command's native path.
 ///
-/// Missing intervals stay absent. Evaluation covers native adapters, and
-/// does not account for provider internals or standalone simulation work.
+/// Missing intervals stay absent. Evaluation covers native Analyze adapters
+/// and snapshot-lasso Run clauses. Provider internals and standalone simulation
+/// work remain outside these intervals.
 ///
 /// # Errors
 /// Returns an error on manifest resolution or canonical output encoding failure.
 pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String> {
     let resolved = external_examples::resolve(root, system, id)?;
     let case = format!("{system}/{id}");
-    if matches!(resolved.command, CommandKind::Run) {
-        return Ok(Diagnostic {
-            case,
-            command: "run",
-            outcome: Metric::NotMeasured {
-                reason: "the phase diagnostic runs only Analyze requests".to_owned(),
-            },
-            phases: Metric::Unavailable {
-                reason: "the Run command exposes no phase observer".to_owned(),
-            },
-            native_invocations: Metric::NotApplicable {
-                reason: "native Analyze invocation receipts apply only to Analyze".to_owned(),
-            },
-        });
-    }
+    let command = match resolved.command {
+        CommandKind::Analyze => "analyze",
+        CommandKind::Run => "run",
+    };
 
     let mut phases = RefCell::new(Vec::new());
     let observe_phase = |event: AnalyzePhaseObservation| {
@@ -70,29 +60,35 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
     let mut invocations = Vec::new();
     let mut admitted = false;
     let start = Instant::now();
-    let result = command::with_analyze_execution_observing_phases(
-        &resolved.request,
-        RunLimits::default(),
-        &CommandLimits::analyze(),
-        &mut Supported,
-        Vec::new(),
-        &ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-        &observe_phase,
-        |execution| {
-            admitted = true;
-            execution.execute_observing_native_and_phases(
-                &mut |invocation| {
-                    invocations.push(NativeInvocationReceipt {
-                        request_index: crate::widen(invocation.request_index.get()),
-                        backend: invocation.backend.to_string(),
-                    });
-                },
-                &observe_phase,
-            )
-        },
-    )
-    .and_then(std::convert::identity);
+    let result = match resolved.command {
+        CommandKind::Analyze => command::with_analyze_execution_observing_phases(
+            &resolved.request,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut Supported,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &filament_exact::Cancel::new(),
+            &observe_phase,
+            |execution| {
+                admitted = true;
+                execution.execute_observing_native_and_phases(
+                    &mut |invocation| {
+                        invocations.push(NativeInvocationReceipt {
+                            request_index: crate::widen(invocation.request_index.get()),
+                            backend: invocation.backend.to_string(),
+                        });
+                    },
+                    &observe_phase,
+                )
+            },
+        )
+        .and_then(std::convert::identity),
+        CommandKind::Run => command::run_observing_phases(
+            &mut command::RunRequest::new(&resolved.request, &mut Supported),
+            &observe_phase,
+        ),
+    };
 
     let (encoded, serialization_ns) = match &result {
         Ok(outcome) => {
@@ -140,13 +136,14 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
     let returned_exit = i32::from(returned_exit);
     Ok(Diagnostic {
         case: case.clone(),
-        command: "analyze",
+        command,
         outcome: Metric::Observed {
             value: Observation {
                 case,
-                command: "analyze".to_owned(),
-                measurement_scope: "analyze_phase_diagnostic_through_canonical_serialization"
-                    .to_owned(),
+                command: command.to_owned(),
+                measurement_scope: format!(
+                    "{command}_phase_diagnostic_through_canonical_serialization"
+                ),
                 request_wall_ns,
                 returned_exit,
                 expected_manifest_exit: resolved.expected_exit,
@@ -160,7 +157,11 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
         phases: Metric::Observed {
             value: phases.into_inner(),
         },
-        native_invocations: if admitted {
+        native_invocations: if matches!(resolved.command, CommandKind::Run) {
+            Metric::NotApplicable {
+                reason: "native Analyze invocation receipts apply only to Analyze".to_owned(),
+            }
+        } else if admitted {
             Metric::Observed { value: invocations }
         } else {
             Metric::Unavailable {
