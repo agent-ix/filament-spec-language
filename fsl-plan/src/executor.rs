@@ -1632,7 +1632,7 @@ impl Executor<'_, '_> {
 
     pub fn run_sequence_push(
         &mut self,
-        data: &SequencePushData,
+        data: &SequencePushData<'_>,
         operands: [Repr; 2],
         handle: i64,
         value_word: i64,

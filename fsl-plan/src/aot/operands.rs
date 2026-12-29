@@ -189,12 +189,13 @@ pub(super) fn bind_at<'g, Child: 'g>(
             integer,
             ref source,
         } => {
-            let data = SequencePushData {
-                source: source.clone().read(),
-                boolean,
-                integer,
-            };
-            Ok(plain(move |state, repr, a, b| {
+            let source = source.clone().read();
+            Ok(Box::new(move |state, repr, a, b, _location| {
+                let data = SequencePushData {
+                    source: &source,
+                    boolean,
+                    integer,
+                };
                 state.run_sequence_push(&data, repr, a, b)
             }))
         }
@@ -301,7 +302,6 @@ fn iteration<'g, Child: 'g>(
     match *operation {
         Kind::IterationStart {
             ref source,
-            direct_integer_sum,
             reduce,
             has_identity,
             boolean,
@@ -311,7 +311,6 @@ fn iteration<'g, Child: 'g>(
                 shape,
                 value_type,
                 source: source.clone().map(ExpressionLocationWire::read),
-                direct_integer_sum,
                 reduce,
                 has_identity,
                 identity_boolean: boolean,
