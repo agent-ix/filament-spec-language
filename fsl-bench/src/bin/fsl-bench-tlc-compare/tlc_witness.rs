@@ -3,7 +3,7 @@
 //! Replay TLC's structured finite invariant trace with the byte-vector oracle.
 
 use super::{Case, Family};
-use crate::logical_successors;
+use crate::{action_count, logical_successors};
 use serde_json::{json, Value};
 
 pub(super) fn replay(
@@ -75,16 +75,37 @@ pub(super) fn replay(
     if prior.iter().any(|state| fails(case, state)) || !fails(case, last) {
         return Err("TLC prefix did not replay to its first invariant failure".into());
     }
-    if matches!(case, Case::TerminalStutter { .. })
-        && !logical_successors(family, size, last).is_empty()
-    {
-        return Err("byte-vector replay found a non-stutter action at the TLC terminal".into());
+    if matches!(case, Case::TerminalStutter { .. }) && !has_only_no_op(family, size, last) {
+        return Err(
+            "byte-vector replay expected exactly the explicit no-op at the TLC terminal".into(),
+        );
     }
     Ok(json!({
         "depth": labels.len(), "action_labels": labels, "byte_states": decoded,
         "independent_replay": "initial_state_exact_actions_and_first_false_reproduced",
         "raw_trace": trace,
     }))
+}
+
+fn has_only_no_op(family: Family, size: usize, state: &[u8]) -> bool {
+    matches!(
+        logical_successors(family, size, state).as_slice(),
+        [(label, successor)] if *label == action_count(family, size) && successor.as_slice() == state
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_no_op_alone_closes_both_terminal_kinds() {
+        let family = Family::TwoPhaseCommit;
+        assert!(has_only_no_op(family, 3, &[2, 2, 2, 2]));
+        assert!(has_only_no_op(family, 3, &[3, 3, 3, 3]));
+        assert!(!has_only_no_op(family, 3, &[2, 2, 1, 2]));
+        assert!(!has_only_no_op(family, 3, &[3, 3, 0, 3]));
+    }
 }
 
 fn decode_state(value: &Value, family: Family, size: usize) -> Result<Vec<u8>, &'static str> {

@@ -35,6 +35,8 @@ use std::{
 
 const WALL_SECONDS: u64 = 600;
 const CHILD_WALL_SECONDS: u64 = WALL_SECONDS + 5;
+const PARENT_WALL_SCOPE: &str =
+    "parent invocation through receipt of raw child output and requested trace bytes; excludes decoding and replay";
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -407,6 +409,7 @@ fn tlc(
         )
     };
     record["parent_arm_wall_s"] = json!(invocation.elapsed().as_secs_f64());
+    record["parent_arm_wall_scope"] = json!(PARENT_WALL_SCOPE);
     if output.status.success() {
         let measured = measure_tlc_output(output)?;
         record["status"] = json!("holds");
@@ -448,9 +451,11 @@ fn tlc(
             record["status"] = json!("violated");
             record["proof_strength"] = json!("tlc_concrete_trace");
             let trace = trace
-                .as_ref()
+                .as_deref()
                 .ok_or("TLC did not retain the structured witness")?;
-            let replayed = tlc_witness::replay(trace, family, size, case)?;
+            let trace = serde_json::from_slice(trace)
+                .map_err(|error| format!("decode TLC structured invariant witness: {error}"))?;
+            let replayed = tlc_witness::replay(&trace, family, size, case)?;
             if last
                 .and_then(|state_number| state_number.checked_sub(1))
                 .map(|d| d as u64)
@@ -571,6 +576,7 @@ fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
             "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
             "size": size, "case": case.label(), "workers": 1, "status": "stopped",
             "proof_strength": "none", "parent_arm_wall_s": elapsed,
+            "parent_arm_wall_scope": PARENT_WALL_SCOPE,
             "exit_code": output.status.code(),
             "stop": stop,
         }));
@@ -584,6 +590,7 @@ fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
     let mut record: Value = serde_json::from_slice(&output.stdout)
         .map_err(|err| format!("QSL safety child result: {err}"))?;
     record["parent_arm_wall_s"] = json!(elapsed);
+    record["parent_arm_wall_scope"] = json!(PARENT_WALL_SCOPE);
     Ok(record)
 }
 

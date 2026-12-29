@@ -109,7 +109,7 @@ pub(super) fn run_tlc_with_trace(
     config: &str,
     jar: &Path,
     tier: TlcTier,
-) -> Result<(Output, Option<serde_json::Value>), String> {
+) -> Result<(Output, Option<Vec<u8>>), String> {
     run_tlc_command(module_name, module_source, config, jar, tier, true)
 }
 
@@ -120,7 +120,7 @@ fn run_tlc_command(
     jar: &Path,
     tier: TlcTier,
     trace: bool,
-) -> Result<(Output, Option<serde_json::Value>), String> {
+) -> Result<(Output, Option<Vec<u8>>), String> {
     let mut name = module_name.bytes();
     if !name.next().is_some_and(|byte| byte.is_ascii_alphabetic())
         || !name.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
@@ -161,10 +161,7 @@ fn run_tlc_command(
     let witness = if trace && output.status.code() == Some(12) {
         let bytes = fs::read(directory.path().join(trace_name))
             .map_err(|error| format!("read TLC structured invariant witness: {error}"))?;
-        Some(
-            serde_json::from_slice(&bytes)
-                .map_err(|error| format!("decode TLC structured invariant witness: {error}"))?,
-        )
+        Some(bytes)
     } else {
         None
     };
