@@ -43,6 +43,7 @@ fn main() -> ExitCode {
 
 #[implements("FR-1074-AC-4")]
 fn measure() -> Result<(), String> {
+    let (nfr150_cpu_arms, artifact_override) = benchmark_options()?;
     let graph = mutex_graph();
     if graph.states.len() != 20 || graph.edges.len() != 67 {
         return Err(format!(
@@ -60,8 +61,8 @@ fn measure() -> Result<(), String> {
         .map_err(|error| format!("prepare FSL model: {error:?}"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|error| format!("sampler identity: {error:?}"))?;
-    let artifact_dir = std::env::var_os("QSL5090_ARTIFACT_DIR")
-        .map(PathBuf::from)
+    let artifact_dir = artifact_override
+        .or_else(|| std::env::var_os("QSL5090_ARTIFACT_DIR").map(PathBuf::from))
         .unwrap_or_else(|| {
             std::env::current_dir()
                 .unwrap_or_else(|_| PathBuf::from("."))
@@ -75,7 +76,10 @@ fn measure() -> Result<(), String> {
     })?;
     let temp = tempdir().map_err(|error| format!("create benchmark tempdir: {error}"))?;
     let graph_path = temp.path().join("Mutex.graphwalker.json");
-    let graph_json = graphwalker_model(&graph, 17);
+    let graph_json = graphwalker_model(&graph, 17)?;
+    let graphwalker_generator = graph_json["models"][0]["generator"]
+        .as_str()
+        .ok_or_else(|| "generated GraphWalker model has no generator string".to_owned())?;
     std::fs::write(
         &graph_path,
         serde_json::to_vec(&graph_json)
@@ -177,7 +181,7 @@ fn measure() -> Result<(), String> {
         )
     })?;
     println!(
-        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_root=QSL5090_ARTIFACT_DIR,manifest=manifest.json,fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator=random-length-17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=checked(base*path_count+zero_based_path_index)",
+        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_root=QSL5090_ARTIFACT_DIR,manifest=manifest.json,fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator={graphwalker_generator},graphwalker_configured_visits=35,graphwalker_verified_transitions=17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=checked(base*path_count+zero_based_path_index)",
         "qsl-5090-mutex3-reset-v1",
         graph.states.len(),
         graph.edges.len(),
@@ -347,7 +351,7 @@ fn measure() -> Result<(), String> {
         return Ok(());
     }
 
-    if std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
+    if nfr150_cpu_arms || std::env::var_os("QSL5090_NFR150_CPU_ARMS").is_some() {
         return measure_nfr150_cpu_arms(&system, &sampler, &artifact_dir, qsl1907_edges);
     }
 
@@ -489,6 +493,27 @@ fn measure() -> Result<(), String> {
     Ok(())
 }
 
+fn benchmark_options() -> Result<(bool, Option<PathBuf>), String> {
+    let mut nfr150_cpu_arms = false;
+    let mut artifact_dir = None;
+    let mut arguments = std::env::args_os().skip(1);
+    while let Some(argument) = arguments.next() {
+        match argument.to_str() {
+            Some("--nfr150-cpu-arms") => nfr150_cpu_arms = true,
+            Some("--artifact-dir") => {
+                let path = arguments
+                    .next()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "--artifact-dir requires a path".to_owned())?;
+                artifact_dir = Some(path);
+            }
+            Some(other) => return Err(format!("unknown benchmark argument {other:?}")),
+            None => return Err("benchmark arguments must be valid UTF-8".to_owned()),
+        }
+    }
+    Ok((nfr150_cpu_arms, artifact_dir))
+}
+
 fn measure_nfr150_cpu_arms(
     system: &ModelSystem<'_>,
     sampler: &DefinitionRef,
@@ -512,7 +537,11 @@ fn measure_nfr150_cpu_arms(
         window_cases: NonZeroUsize::new(WINDOW).expect("window is nonzero"),
         scratch_bytes: 256 * 1024 * 1024,
         return_bytes: 16 * 1024 * 1024,
-        candidate_visits: 40_000_000,
+        // ProposalCursor reserves `(walk_horizon + 1) * window *
+        // system.limits.max_candidates`; the model's canonical limit is
+        // 100,000,000, so the full 18 * 8 window reservation is 14.4B.
+        // The old 40M cap rejected every window before proposal generation.
+        candidate_visits: 14_400_000_000,
     };
 
     println!(
