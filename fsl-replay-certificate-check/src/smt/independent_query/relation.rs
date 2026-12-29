@@ -24,8 +24,8 @@ use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Stop, Value};
 
 use super::expression::{Reader, Sym, Views};
-use super::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
-use super::script::Term;
+use super::layout::{sort_of, value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
+use super::script::{Script, Sort, Term};
 use crate::certificate::exact_ops::{self, Route};
 use fsl_eval::simulation::model::{
     ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject,
@@ -35,32 +35,51 @@ use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 /// One application: a receiver, an operation of it and an argument vector.
 pub(super) struct Application<'s, 'a> {
     receiver: usize,
+    operation_index: usize,
     operation: &'s SymbolicOperation<'a>,
-    arguments: Vec<&'s Value>,
+    arguments: Vec<ApplicationArgument<'s>>,
     /// The route the application's clauses are read under.
     route: &'s dyn Route,
 }
 
-/// Refuse `parameter-domain` for the first parameter, in object, operation
-/// and parameter order, or declared result, that is not enumerated: it has no
-/// finite domain, or more values than FR-120 enumerates.
+/// A finite literal argument, or one translated symbolic parameter slot.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ApplicationArgument<'s> {
+    Value(&'s Value),
+    Symbol,
+}
+
+/// Whether a checked subject has a non-enumerated operation parameter.
+#[implements("FR-315-AC-69")]
+pub(super) fn has_symbolic_parameters(subject: &SymbolicSubject<'_>) -> bool {
+    subject.objects.iter().any(|object| {
+        object.operations.iter().any(|operation| {
+            operation
+                .domains
+                .iter()
+                .any(|domain| !is_enumerated(domain))
+        })
+    })
+}
+
+/// Refuse `parameter-domain` for the first non-enumerated parameter whose
+/// value type has no independent SMT translation, then preserve the existing
+/// finite-domain policy for declared results.
 ///
 /// # Errors
 ///
 /// [`Refusal::ParameterDomain`] naming the operation and the
 /// parameter, or `result`.
-#[implements("FR-315-AC-63")]
-pub(super) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRefusal> {
+#[implements("FR-315-AC-63", "FR-315-AC-69")]
+pub(super) fn check_domains(
+    subject: &SymbolicSubject<'_>,
+    route: &dyn Route,
+) -> Result<(), SmtEncodingRefusal> {
     for object in &subject.objects {
         for operation in &object.operations {
-            for ((name, _), domain) in operation.parameters.iter().zip(&operation.domains) {
-                if !is_enumerated(domain) {
-                    return Err(Refusal::ParameterDomain {
-                        operation: operation.name.clone(),
-                        parameter: name.clone(),
-                    }
-                    .into());
-                }
+            for ((name, value_type), domain) in operation.parameters.iter().zip(&operation.domains)
+            {
+                translated_parameter_sort(&operation.name, name, value_type, domain, route)?;
             }
             if let ResultValues::Declared(domain) = &operation.result {
                 if !is_enumerated(domain) {
@@ -76,6 +95,25 @@ pub(super) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEnco
     Ok(())
 }
 
+pub(super) fn translated_parameter_sort(
+    operation: &str,
+    parameter: &str,
+    value_type: &filament_exact::ValueType,
+    domain: &ParameterValues,
+    route: &dyn Route,
+) -> Result<Option<FieldSort>, SmtEncodingRefusal> {
+    if is_enumerated(domain) {
+        return Ok(None);
+    }
+    sort_of(value_type, route)?.map(Some).map_err(|_| {
+        Refusal::ParameterDomain {
+            operation: operation.to_owned(),
+            parameter: parameter.to_owned(),
+        }
+        .into()
+    })
+}
+
 /// Whether `domain` is enumerated: its values are listed, not unbounded or
 /// more than FR-120 enumerates. The one place a domain is decided.
 fn is_enumerated(domain: &ParameterValues) -> bool {
@@ -87,6 +125,7 @@ fn is_enumerated(domain: &ParameterValues) -> bool {
 
 /// The applications of one step: receivers times operations times argument
 /// vectors, summed over the operations. Saturates.
+#[implements("FR-315-AC-69")]
 pub(super) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
     let mut total: u64 = 0;
     for object in &subject.objects {
@@ -97,8 +136,7 @@ pub(super) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
                     ParameterValues::Values(values) => {
                         u64::try_from(values.len()).unwrap_or(u64::MAX)
                     }
-                    ParameterValues::TooMany(size) => u64::try_from(*size).unwrap_or(u64::MAX),
-                    ParameterValues::Unbounded => 0,
+                    ParameterValues::TooMany(_) | ParameterValues::Unbounded => 1,
                 };
                 count = count.saturating_mul(size);
             }
@@ -114,6 +152,7 @@ pub(super) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
 ///
 /// [`Refusal::TooLarge`] for `applications`, before any vector is
 /// built.
+#[implements("FR-315-AC-69")]
 pub(super) fn applications<'s, 'a>(
     subject: &'s SymbolicSubject<'a>,
     max_applications: u64,
@@ -136,10 +175,11 @@ pub(super) fn applications<'s, 'a>(
         route,
     )?;
     for (receiver, object) in subject.objects.iter().enumerate() {
-        for operation in &object.operations {
+        for (operation_index, operation) in object.operations.iter().enumerate() {
             for arguments in argument_vectors(operation, route)? {
                 applications.push(Application {
                     receiver,
+                    operation_index,
                     operation,
                     arguments,
                     route,
@@ -156,11 +196,16 @@ pub(super) fn applications<'s, 'a>(
 fn argument_vectors<'s>(
     operation: &'s SymbolicOperation<'_>,
     route: &dyn Route,
-) -> Result<Vec<Vec<&'s Value>>, Stop> {
-    let mut vectors: Vec<Vec<&'s Value>> = vec![Vec::new()];
+) -> Result<Vec<Vec<ApplicationArgument<'s>>>, Stop> {
+    let mut vectors: Vec<Vec<ApplicationArgument<'s>>> = vec![Vec::new()];
     for domain in &operation.domains {
-        let ParameterValues::Values(values) = domain else {
-            return Ok(Vec::new());
+        let values: Vec<ApplicationArgument<'s>> = match domain {
+            ParameterValues::Values(values) => {
+                values.iter().map(ApplicationArgument::Value).collect()
+            }
+            ParameterValues::TooMany(_) | ParameterValues::Unbounded => {
+                vec![ApplicationArgument::Symbol]
+            }
         };
         let mut extended = Vec::new();
         exact_ops::growth(
@@ -169,17 +214,124 @@ fn argument_vectors<'s>(
             route,
         )?;
         for prefix in &vectors {
-            for value in values {
+            for value in &values {
                 let mut vector = Vec::new();
-                exact_ops::growth(&mut vector, prefix.len() + 1, route)?;
+                exact_ops::growth(&mut vector, prefix.len().saturating_add(1), route)?;
                 vector.extend(prefix.iter().copied());
-                vector.push(value);
+                vector.push(*value);
                 extended.push(vector);
             }
         }
         vectors = extended;
     }
     Ok(vectors)
+}
+
+/// Simultaneously replace whole SMT symbols in a canonical formula.
+fn substitute_symbols(source: &str, substitutions: &[(String, String)]) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut token_start = 0;
+    for (index, character) in source.char_indices() {
+        if character.is_whitespace() || "()".contains(character) {
+            if token_start < index {
+                let token = &source[token_start..index];
+                output.push_str(
+                    substitutions
+                        .iter()
+                        .find_map(|(free, bound)| (free == token).then_some(bound.as_str()))
+                        .unwrap_or(token),
+                );
+            }
+            output.push(character);
+            token_start = index + character.len_utf8();
+        }
+    }
+    if token_start < source.len() {
+        let token = &source[token_start..];
+        output.push_str(
+            substitutions
+                .iter()
+                .find_map(|(free, bound)| (free == token).then_some(bound.as_str()))
+                .unwrap_or(token),
+        );
+    }
+    output
+}
+
+/// Declare the independently translated symbolic arguments for one copy.
+#[implements("FR-315-AC-69")]
+pub(super) fn declare_parameters(
+    subject: &SymbolicSubject<'_>,
+    copy: &StateCopy,
+    script: &mut Script,
+    route: &dyn Route,
+) -> Result<(), SmtEncodingRefusal> {
+    for (receiver, object) in subject.objects.iter().enumerate() {
+        for (operation_index, operation) in object.operations.iter().enumerate() {
+            for (parameter, ((_, value_type), domain)) in operation
+                .parameters
+                .iter()
+                .zip(&operation.domains)
+                .enumerate()
+            {
+                if is_enumerated(domain) {
+                    continue;
+                }
+                let Ok(sort) = sort_of(value_type, route)? else {
+                    continue;
+                };
+                let name = format!(
+                    "{}.a{receiver}.o{operation_index}.p{parameter}",
+                    copy.parameter_name()
+                );
+                script.declare(
+                    &name,
+                    match sort {
+                        FieldSort::Bool => Sort::Bool,
+                        FieldSort::Int(_) => Sort::Int,
+                    },
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Type-range assertions for the independently translated symbolic arguments.
+#[implements("FR-315-AC-69")]
+pub(super) fn parameter_ranges(
+    subject: &SymbolicSubject<'_>,
+    copy: &StateCopy,
+    route: &dyn Route,
+) -> Result<Vec<Term>, SmtEncodingRefusal> {
+    let mut ranges = Vec::new();
+    for (receiver, object) in subject.objects.iter().enumerate() {
+        for (operation_index, operation) in object.operations.iter().enumerate() {
+            for (parameter, ((_, value_type), domain)) in operation
+                .parameters
+                .iter()
+                .zip(&operation.domains)
+                .enumerate()
+            {
+                if is_enumerated(domain) {
+                    continue;
+                }
+                let Ok(sort) = sort_of(value_type, route)? else {
+                    continue;
+                };
+                if let FieldSort::Int(Some((lower, upper))) = sort {
+                    ranges.push(
+                        Term::constant(format!(
+                            "{}.a{receiver}.o{operation_index}.p{parameter}",
+                            copy.parameter_name()
+                        ))
+                        .within(&lower, &upper),
+                    );
+                }
+            }
+        }
+    }
+    Ok(ranges)
 }
 
 /// The step disjuncts between two copies.
@@ -309,6 +461,7 @@ impl CopyFacts {
         let mut precondition_failures = Vec::new();
         let mut postcondition_failures = Vec::new();
         let mut enabled = Vec::new();
+        let mut symbolic_exclusions = Vec::new();
         for application in applications {
             match Self::read_application(
                 subject,
@@ -322,12 +475,25 @@ impl CopyFacts {
                 Ok((pre, post, enable)) => {
                     precondition_failures.push(pre);
                     postcondition_failures.push(post);
-                    enabled.extend(enable);
+                    if terminal {
+                        for condition in enable {
+                            if application.has_symbolic_arguments() {
+                                match application.terminal_exclusion(condition, copy) {
+                                    Ok(exclusion) => symbolic_exclusions.push(exclusion),
+                                    Err(refusal) => keep(best, refusal),
+                                }
+                            } else {
+                                enabled.push(condition);
+                            }
+                        }
+                    }
                 }
                 Err(refusal) => keep(best, refusal),
             }
         }
-        let terminal = terminal.then(|| Term::any(enabled).not());
+        let terminal = terminal.then(|| {
+            Term::all(std::iter::once(Term::any(enabled).not()).chain(symbolic_exclusions))
+        });
         Self {
             precondition_failures,
             postcondition_failures,
@@ -349,7 +515,7 @@ impl CopyFacts {
         let mut earlier: Vec<Term> = Vec::new();
         let mut failures = Vec::new();
         for clause in &application.operation.preconditions {
-            let (value, defined) = application.read(subject, layout, clause, before, None)?;
+            let (value, defined) = application.read(subject, layout, copy, clause, before, None)?;
             failures.push(Term::all(
                 earlier.iter().cloned().chain([defined.clone().not()]),
             ));
@@ -369,7 +535,7 @@ impl CopyFacts {
         for result in &results {
             for clause in &application.operation.postconditions {
                 partial |= !application
-                    .read(subject, layout, clause, &probe, *result)?
+                    .read(subject, layout, copy, clause, &probe, *result)?
                     .1
                     .is_truth(true);
             }
@@ -392,7 +558,7 @@ impl CopyFacts {
                 let mut undefined = Vec::new();
                 for clause in &application.operation.postconditions {
                     let (value, defined) =
-                        application.read(subject, layout, clause, &views, *result)?;
+                        application.read(subject, layout, copy, clause, &views, *result)?;
                     holds_all.push(Term::all([defined.clone(), value.clone()]));
                     kept.push(defined.clone().implies(value));
                     undefined.push(defined.not());
@@ -452,9 +618,112 @@ impl<'s, 'a> Application<'s, 'a> {
         self.operation
     }
 
-    /// The argument values, one per declared parameter.
-    pub(crate) fn arguments(&self) -> &[&'s Value] {
-        &self.arguments
+    /// The clause symbols bound to this application's parameter arguments.
+    #[implements("FR-315-AC-69")]
+    pub(crate) fn argument_symbols(
+        &self,
+        subject: &SymbolicSubject<'_>,
+        copy: &StateCopy,
+    ) -> Result<Vec<Option<Sym>>, SmtEncodingRefusal> {
+        let mut arguments = Vec::new();
+        exact_ops::growth(&mut arguments, self.arguments.len(), self.route)?;
+        for (index, argument) in self.arguments.iter().enumerate() {
+            arguments.push(match argument {
+                ApplicationArgument::Value(value) => symbol_of(subject, value, self.route)?,
+                ApplicationArgument::Symbol => {
+                    let Some((_, value_type)) = self.operation.parameters.get(index) else {
+                        return Err(SmtEncodingRefusal::fault(
+                            "a symbolic argument has a parameter declaration",
+                        ));
+                    };
+                    let sort =
+                        sort_of(value_type, self.route)?.map_err(|_| Refusal::ParameterDomain {
+                            operation: self.operation.name.clone(),
+                            parameter: self.operation.parameters[index].0.clone(),
+                        })?;
+                    let symbol = format!(
+                        "{}.a{}.o{}.p{}",
+                        copy.parameter_name(),
+                        self.receiver,
+                        self.operation_index,
+                        index
+                    );
+                    Some(match sort {
+                        FieldSort::Bool => Sym::Bool(Term::constant(symbol)),
+                        FieldSort::Int(_) => Sym::Int(Term::constant(symbol)),
+                    })
+                }
+            });
+        }
+        Ok(arguments)
+    }
+
+    fn has_symbolic_arguments(&self) -> bool {
+        self.arguments
+            .iter()
+            .any(|argument| matches!(argument, ApplicationArgument::Symbol))
+    }
+
+    /// Exclude every admissible tuple for this application from terminality.
+    #[implements("FR-315-AC-70")]
+    fn terminal_exclusion(
+        &self,
+        enabled: Term,
+        copy: &StateCopy,
+    ) -> Result<Term, SmtEncodingRefusal> {
+        let symbolic = self
+            .arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(index, argument)| {
+                matches!(argument, ApplicationArgument::Symbol).then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let position = copy
+            .parameter_name()
+            .strip_prefix('s')
+            .unwrap_or(copy.parameter_name());
+        let mut declarations = Vec::new();
+        let mut ranges = Vec::new();
+        let mut substitutions = Vec::new();
+        for index in &symbolic {
+            let (parameter, value_type) =
+                self.operation.parameters.get(*index).ok_or_else(|| {
+                    SmtEncodingRefusal::fault("a symbolic argument has a parameter declaration")
+                })?;
+            let sort = sort_of(value_type, self.route)?.map_err(|_| Refusal::ParameterDomain {
+                operation: self.operation.name.clone(),
+                parameter: parameter.clone(),
+            })?;
+            let bound = format!(
+                "u{position}.{}.{}.{}",
+                self.receiver, self.operation_index, index
+            );
+            let printed_sort = match &sort {
+                FieldSort::Bool => "Bool",
+                FieldSort::Int(_) => "Int",
+            };
+            declarations.push(format!("({bound} {printed_sort})"));
+            if let FieldSort::Int(Some((lower, upper))) = sort {
+                ranges.push(Term::constant(&bound).within(&lower, &upper));
+            }
+            substitutions.push((
+                format!(
+                    "{}.a{}.o{}.p{}",
+                    copy.parameter_name(),
+                    self.receiver,
+                    self.operation_index,
+                    index
+                ),
+                bound,
+            ));
+        }
+        let guard = Term::all(ranges).text(self.route)?;
+        let body = substitute_symbols(&enabled.text(self.route)?, &substitutions);
+        let binders = declarations.join(" ");
+        Ok(Term::raw(format!(
+            "(forall ({binders}) (=> {guard} (not {body})))"
+        )))
     }
 
     /// The application's step disjunct between `from` and `to`, as one
@@ -482,12 +751,12 @@ impl<'s, 'a> Application<'s, 'a> {
     ) -> Result<Vec<Term>, SmtEncodingRefusal> {
         let mut conjuncts = Vec::new();
         for clause in &self.operation.preconditions {
-            let (value, defined) = self.read(subject, layout, clause, before, None)?;
+            let (value, defined) = self.read(subject, layout, from, clause, before, None)?;
             conjuncts.push(Term::all([defined, value]));
         }
         if matches!(self.operation.result, ResultValues::None) {
             for clause in &self.operation.postconditions {
-                let (value, defined) = self.read(subject, layout, clause, across, None)?;
+                let (value, defined) = self.read(subject, layout, from, clause, across, None)?;
                 conjuncts.push(Term::all([defined, value]));
             }
         } else {
@@ -495,7 +764,8 @@ impl<'s, 'a> Application<'s, 'a> {
             for result in &self.results() {
                 let mut clauses = Vec::new();
                 for clause in &self.operation.postconditions {
-                    let (value, defined) = self.read(subject, layout, clause, across, *result)?;
+                    let (value, defined) =
+                        self.read(subject, layout, from, clause, across, *result)?;
                     clauses.push(Term::all([defined, value]));
                 }
                 alternatives.push(Term::all(clauses));
@@ -589,17 +859,12 @@ impl<'s, 'a> Application<'s, 'a> {
         &self,
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
+        copy: &StateCopy,
         clause: &CheckedStateClause,
         views: &Views,
         result: Option<&Value>,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        // An argument of no SMT sort binds no symbol, and a read of it
-        // refuses.
-        let mut arguments: Vec<Option<Sym>> = Vec::new();
-        exact_ops::growth(&mut arguments, self.arguments.len(), self.route)?;
-        for value in &self.arguments {
-            arguments.push(symbol_of(subject, value, self.route)?);
-        }
+        let arguments = self.argument_symbols(subject, copy)?;
         let result = match result {
             Some(value) => symbol_of(subject, value, self.route)?,
             None => None,

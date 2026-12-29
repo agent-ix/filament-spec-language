@@ -1087,7 +1087,7 @@ mod tp4 {
                 .find(|assertion| {
                     assertion.starts_with(&format!("(and (= h{position} h{previous})"))
                 })
-                .expect("query has a history transition assertion");
+                .unwrap_or_else(|| panic!("query has a history transition assertion: {script}"));
             let equality = format!("flag-eq-{position}");
             let equivalent = format!("flag-not-{position}");
             let negative = format!("negative-{position}");
@@ -1148,11 +1148,10 @@ mod tp4 {
     }
 
     /// FR-315-AC-63/69: `widen(n: Int[0, 70000])` is represented symbolically
-    /// and the independent checker rebuilds a different query than one which
-    /// drops that operation.
-    #[ix_trace_rs::trace("TC-900", "FR-315-AC-63", "FR-315-AC-69")]
+    /// and independently reconstructed byte-for-byte from a checked model.
+    #[ix_trace_rs::trace("TC-900", "FR-315-AC-1", "FR-315-AC-63", "FR-315-AC-69")]
     #[test]
-    fn a_large_range_parameter_is_symbolic_in_the_producer_and_checker() {
+    fn a_large_range_parameter_is_symbolic_and_independently_checked() {
         let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
         let world = World::build(
             &["v"],
@@ -1164,10 +1163,74 @@ mod tp4 {
             },
         );
         let clause = world.temporal_clause.as_ref().expect("the clause checks");
-        let kind = SmtQueryKind::InductionStep { depth: 1 };
-        // A refutation of the queries of the same vault without `widen`: they are
-        // the queries a checker that dropped `widen` would rebuild, so such a
-        // checker would verify this certificate.
+        let request = temporal_request(&world);
+        let encode = |kind| {
+            encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                kind,
+                &request.smt_encoding,
+                &mut super::ctx(),
+            )
+            .expect("a translated large-range parameter is symbolic")
+        };
+        let base_query = encode(SmtQueryKind::InductionBase { depth: 1 });
+        let step_query = encode(SmtQueryKind::InductionStep { depth: 1 });
+        let step_text = String::from_utf8(step_query.clone()).expect("SMT-LIB is UTF-8");
+        assert!(
+            step_text.contains("(declare-const s0.a0.o1.p0 Int)"),
+            "{step_text}"
+        );
+        assert!(step_text.contains("(<= s0.a0.o1.p0 70000)"), "{step_text}");
+        assert!(
+            !step_text.contains("(declare-const s0.a0.o0.p0 Int)"),
+            "the finite Bit parameter stays enumerated: {step_text}"
+        );
+        let certificate = SmtProofCertificate::Inductive {
+            format: ProofFormat::Alethe,
+            base: RefutedQuery {
+                proof: tautology_refutation(&base_query, &[0, 1]),
+                query: base_query,
+            },
+            step: RefutedQuery {
+                proof: tautology_refutation(&step_query, &[1]),
+                query: step_query.clone(),
+            },
+        };
+        let checked = check_smt_proof(
+            &request,
+            &SmtProofBasis::Inductive { depth: 1 },
+            &certificate,
+            &CertificateCheckLimits::default(),
+            &mut super::ctx(),
+        );
+        assert!(
+            matches!(checked, Ok(fsl_replay::SmtProofCheck::Verified)),
+            "{checked:?}"
+        );
+
+        // A forged domain guard no longer matches the independently rebuilt
+        // query, even though the producer-supplied proof bytes are unchanged.
+        let mut forged = certificate.clone();
+        let SmtProofCertificate::Inductive { step, .. } = &mut forged else {
+            unreachable!();
+        };
+        let text = String::from_utf8(step.query.clone()).expect("SMT-LIB is UTF-8");
+        assert!(text.contains("70000"), "the type bound is present: {text}");
+        step.query = text.replace("70000", "69999").into_bytes();
+        assert!(matches!(
+            check_smt_proof(
+                &request,
+                &SmtProofBasis::Inductive { depth: 1 },
+                &forged,
+                &CertificateCheckLimits::default(),
+                &mut super::ctx(),
+            ),
+            Err(rejection) if rejection.rule == CertificateRule::QueryMismatch
+        ));
+
+        // A refutation of the same vault without `widen` is a second forged
+        // query; the checker must retain the operation from the checked model.
         let narrow = World::build(
             &["v"],
             false,
@@ -1203,45 +1266,81 @@ mod tp4 {
                 query: step_query,
             },
         };
-        let raised = fsl_replay::SmtEncodingLimits {
-            max_applications: 1 << 20,
-            ..fsl_replay::SmtEncodingLimits::default()
-        };
-        for limits in [fsl_replay::SmtEncodingLimits::default(), raised] {
-            let encoded = encode_smt_query(
-                &world.subject(),
-                SmtItem::Clause(clause),
-                kind,
-                &limits,
-                &mut super::ctx(),
-            )
-            .expect("a translated large-range parameter is symbolic");
-            let text = String::from_utf8(encoded).expect("SMT-LIB is UTF-8");
-            assert!(
-                text.starts_with("(set-logic LIA)\n")
-                    && text.lines().any(|line| {
-                        line.starts_with("(declare-const ") && line.contains(".p0 Int)")
-                    })
-                    && text.contains("70000"),
-                "{text}"
-            );
-            let request = fsl_replay::CertificateRequest {
-                smt_encoding: limits,
-                ..temporal_request(&world)
-            };
-            let certificate = narrow_certificate.clone();
-            let checked = check_smt_proof(
+        assert!(matches!(
+            check_smt_proof(
                 &request,
                 &SmtProofBasis::Inductive { depth: 1 },
-                &certificate,
+                &narrow_certificate,
                 &CertificateCheckLimits::default(),
                 &mut super::ctx(),
-            );
-            assert!(
-                matches!(&checked, Err(rejection) if rejection.rule == CertificateRule::QueryMismatch),
-                "the checker must refuse the query, not verify it: {checked:?}"
-            );
+            ),
+            Err(rejection) if rejection.rule == CertificateRule::QueryMismatch
+        ));
+    }
+
+    /// FR-315-AC-70: terminality excludes every typed symbolic argument tuple.
+    #[ix_trace_rs::trace("TC-900", "FR-315-AC-70")]
+    #[test]
+    fn wide_parameter_terminality_is_universal_and_independently_checked() {
+        let temporal = "temporal Bounded using ep over (v: V::Vault) clock \"model-steps\" on origin { always[0,1] holds(v.l = v.l) }";
+        fn encode<'a>(world: &'a World) -> (CertificateRequest<'a>, Vec<u8>) {
+            let clause = world.temporal_clause.as_ref().expect("the clause checks");
+            let request = temporal_request(world);
+            let query = encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                SmtQueryKind::Unrolling { depth: 1 },
+                &request.smt_encoding,
+                &mut super::ctx(),
+            )
+            .expect("wide parameter terminality encodes");
+            (request, query)
         }
+        let enabled = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                extra: "pre StepDisabled using v on V::Vault::step { false }\npre WidenAtLast using v on V::Vault::widen { n = 69999 }\n",
+                wide: true,
+                ..super::SECURE
+            },
+        );
+        let (request, query) = encode(&enabled);
+        let text = String::from_utf8(query.clone()).expect("SMT-LIB is UTF-8");
+        assert!(
+            text.contains("(forall ((u0.0.1.0 Int))"),
+            "terminality binds the operation parameter: {text}"
+        );
+        assert!(
+            text.contains("(not (= u0.0.1.0 69999))"),
+            "the in-range enabled argument makes the state nonterminal: {text}"
+        );
+        assert!(
+            text.contains("(and (= s0.a0.o1.p0 69999)") || text.contains("(= 69999 69999)"),
+            "the in-range argument is admitted as an enabled transition: {text}"
+        );
+
+        let terminal = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                extra: "pre StepDisabled using v on V::Vault::step { false }\npre WidenDisabled using v on V::Vault::widen { false }\n",
+                wide: true,
+                ..super::SECURE
+            },
+        );
+        let (request, query) = encode(&terminal);
+        let text = String::from_utf8(query.clone()).expect("SMT-LIB is UTF-8");
+        assert!(
+            text.contains("(forall ((u0.0.1.0 Int)) (=> (and (<= 0 u0.0.1.0) (<= u0.0.1.0 70000)) (not false)))"),
+            "a disabled operation is terminal for every argument: {text}"
+        );
+        assert!(
+            !text.contains("(= s0.a0.o1.p0 69999)"),
+            "the disabled wide operation has no enabled tuple: {text}"
+        );
     }
 
     /// FR-314-AC-1: checked base and step refutations rebuild through FR-315

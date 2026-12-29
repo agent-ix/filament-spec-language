@@ -23,6 +23,11 @@ impl StateCopy {
     pub(super) fn at(position: u64) -> Self {
         Self(format!("s{position}"))
     }
+
+    /// The declared name of this copy.
+    pub(super) fn parameter_name(&self) -> &str {
+        &self.0
+    }
 }
 
 /// The state an expression reads: a declared copy, or a candidate post-state
@@ -72,11 +77,14 @@ pub(super) enum FieldSort {
 /// The name of a value type that has no SMT sort.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{0} has no SMT sort")]
-struct NoSort(&'static str);
+pub(super) struct NoSort(&'static str);
 
 /// The sort `value_type` has, or the name of the type that has none; its
 /// range copied under `route`.
-fn sort_of(value_type: &ValueType, route: &dyn Route) -> Result<Result<FieldSort, NoSort>, Stop> {
+pub(super) fn sort_of(
+    value_type: &ValueType,
+    route: &dyn Route,
+) -> Result<Result<FieldSort, NoSort>, Stop> {
     Ok(match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),

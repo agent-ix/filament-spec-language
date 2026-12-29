@@ -1,9 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Literal controls for checker-owned SMT construction and normalization.
 
+use super::relation::translated_parameter_sort;
 use super::script::{Script, Term};
+use filament_exact::ValueType;
+use fsl_eval::simulation::model::ParameterValues;
+use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
 use ix_trace_rs::trace;
 use std::ops::Not;
+
+#[test]
+#[trace("FR-315-AC-63", "FR-315-AC-69")]
+fn checker_refuses_only_untranslated_symbolic_parameter_types() {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
+    let unsupported = translated_parameter_sort(
+        "widen",
+        "text",
+        &ValueType::String,
+        &ParameterValues::Unbounded,
+        &exec,
+    );
+    assert!(matches!(
+        unsupported,
+        Err(SmtEncodingRefusal::Refused(Refusal::ParameterDomain {
+            operation,
+            parameter
+        })) if operation == "widen" && parameter == "text"
+    ));
+    assert!(translated_parameter_sort(
+        "finite",
+        "text",
+        &ValueType::String,
+        &ParameterValues::Values(Vec::new()),
+        &exec,
+    )
+    .expect("finite domains keep the existing policy")
+    .is_none());
+}
 
 #[test]
 #[trace("FR-315-AC-57")]

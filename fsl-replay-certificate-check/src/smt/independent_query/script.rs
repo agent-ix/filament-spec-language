@@ -85,6 +85,11 @@ pub(super) enum Term {
     Int(Rc<Integer>),
     /// A declared constant, by its printed symbol.
     Const(String),
+    /// A canonical SMT term assembled by the independent query printer.
+    ///
+    /// This is reserved for quantified parameter guards, whose binder syntax
+    /// is outside the first-order term constructors below.
+    Raw(String),
     /// `(not t)`.
     Not(Box<Term>),
     /// `(and t ...)`, with at least two operands.
@@ -130,6 +135,11 @@ impl Term {
     /// The declared constant `symbol`.
     pub(super) fn constant(symbol: impl Into<String>) -> Self {
         Self::Const(symbol.into())
+    }
+
+    /// A canonical formula assembled by an independent checker rule.
+    pub(super) fn raw(formula: impl Into<String>) -> Self {
+        Self::Raw(formula.into())
     }
 
     /// Whether this term is the Boolean constant `value`.
@@ -290,6 +300,7 @@ impl Term {
                 }
                 Self::Int(value) => print_integer(value, out, route)?,
                 Self::Const(symbol) => out.push_str(symbol),
+                Self::Raw(formula) => out.push_str(formula),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
                     print_integer(factor, out, route)?;
@@ -335,7 +346,7 @@ impl Term {
             Self::Scale(..) => "*",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => "",
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::Raw(_) => "",
         }
     }
 
@@ -346,6 +357,7 @@ impl Term {
             Self::Cond(_) => "Cond",
             Self::Int(_) => "Int",
             Self::Const(_) => "Const",
+            Self::Raw(_) => "Raw",
             Self::Not(_) => "Not",
             Self::And(_) => "And",
             Self::Or(_) => "Or",
@@ -364,7 +376,9 @@ impl Term {
     /// The term's direct sub-terms, in order.
     pub(crate) fn operands(&self) -> impl Iterator<Item = &Self> {
         let (boxed, listed): ([Option<&Self>; 3], &[Self]) = match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => ([None; 3], &[]),
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::Raw(_) => {
+                ([None; 3], &[])
+            }
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -397,7 +411,7 @@ impl Term {
     /// in their places.
     pub(crate) fn take_operands(&mut self, out: &mut impl Extend<Self>) {
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => {}
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::Raw(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -424,6 +438,7 @@ impl Term {
             }
             (Self::Int(left), Self::Int(right)) => left == right,
             (Self::Const(left), Self::Const(right)) => left == right,
+            (Self::Raw(left), Self::Raw(right)) => left == right,
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
             | (Self::Modulo(_, left), Self::Modulo(_, right)) => left == right,
@@ -449,6 +464,7 @@ impl Term {
             Self::Cond(value) => Self::Cond(*value),
             Self::Int(value) => Self::Int(Rc::clone(value)),
             Self::Const(symbol) => Self::Const(symbol.clone()),
+            Self::Raw(formula) => Self::Raw(formula.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
             Self::Scale(factor, _) => Self::Scale(Rc::clone(factor), Self::boxed(next)),
@@ -474,7 +490,7 @@ impl Term {
     const fn is_leaf(&self) -> bool {
         matches!(
             self,
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_)
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::Raw(_)
         )
     }
 }
@@ -553,6 +569,7 @@ impl fmt::Debug for Term {
                 }
                 Term::Int(value) => DebugNode::tuple(name, [DebugField::Value(value)]),
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(symbol)]),
+                Term::Raw(formula) => DebugNode::tuple(name, [DebugField::Value(formula)]),
                 Term::Not(inner) | Term::Negate(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
                 }
@@ -678,7 +695,16 @@ impl Script {
 
     /// A script with the caller's byte limit and its `(set-logic QF_LIA)` command.
     pub(super) fn with_max_bytes(max_bytes: u64) -> Self {
-        let text = String::from("(set-logic QF_LIA)\n");
+        Self::with_logic(max_bytes, "QF_LIA")
+    }
+
+    /// A script with the caller's byte limit and linear integer logic.
+    pub(super) fn with_lia(max_bytes: u64) -> Self {
+        Self::with_logic(max_bytes, "LIA")
+    }
+
+    fn with_logic(max_bytes: u64, logic: &str) -> Self {
+        let text = format!("(set-logic {logic})\n");
         Self {
             exceeded: u64::try_from(text.len()).unwrap_or(u64::MAX) > max_bytes,
             text,

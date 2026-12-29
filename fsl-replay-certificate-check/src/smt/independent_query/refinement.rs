@@ -15,8 +15,9 @@
 //! negation, constant operands, nested junctions, implications, foldable
 //! arithmetic); arithmetic atoms keep their built orientation. The
 //! script is FR-315's normative order, which FR-314 compares byte for
-//! byte: `(set-logic QF_LIA)`; the `declare-const` commands of `s0`, then of
-//! `s1`; the range assertions of `s0`, then of `s1`; for `Initial` the
+//! byte: `(set-logic QF_LIA)`; the `declare-const` commands of `s0` (including
+//! translated symbolic arguments for a step), then of `s1`; the range
+//! assertions of `s0` (including parameter type ranges), then of `s1`; for `Initial` the
 //! concrete initial-state predicate on `s0`; the hypothesis list `H` on `s0`
 //! (the concrete model's invariant clauses in ascending name order, each over
 //! the objects whose type conforms to its context in reference-key order);
@@ -51,7 +52,8 @@ use fsl_package_base::CheckedPackage;
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
 use super::relation::{
-    applications, check_domains, read_bound, result_values, symbol_of, writes, Application,
+    applications, check_domains, declare_parameters, parameter_ranges, read_bound, result_values,
+    symbol_of, writes, Application,
 };
 use super::script::{Script, Term};
 use crate::certificate::exact_ops::{self, Route};
@@ -132,7 +134,8 @@ fn step_spelling(
     "FR-315-AC-53",
     "FR-315-AC-54",
     "FR-315-AC-55",
-    "FR-315-AC-56"
+    "FR-315-AC-56",
+    "FR-315-AC-69"
 )]
 pub(crate) fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
@@ -222,10 +225,18 @@ pub(crate) fn encode_refinement_query(
     let mut script = Script::new();
     for copy in &copies {
         concrete_layout.declare(copy, &mut script);
+        if row.is_some() && *copy == &first {
+            declare_parameters(&concrete, copy, &mut script, route)?;
+        }
     }
     for copy in &copies {
         for range in concrete_layout.ranges(copy) {
             script.assert(&range.normal(route)?, route)?;
+        }
+        if row.is_some() && *copy == &first {
+            for range in parameter_ranges(&concrete, copy, route)? {
+                script.assert(&range.normal(route)?, route)?;
+            }
         }
     }
     if row.is_none() {
@@ -242,7 +253,7 @@ pub(crate) fn encode_refinement_query(
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
             let spelling = step_spelling(refinement, position)?;
-            check_domains(&concrete)?;
+            check_domains(&concrete, route)?;
             let built = applications(&concrete, u64::MAX, route)?;
             let before = Views::of(StateRef::Copy(first.clone()));
             let across = Views {
@@ -587,10 +598,7 @@ impl Sides<'_, '_> {
             } => {
                 let (concrete, _) = self.concrete;
                 let mut bindings = vec![Some(Sym::Object(application.receiver()))];
-                exact_ops::growth(&mut bindings, application.arguments().len(), self.route)?;
-                for value in application.arguments() {
-                    bindings.push(symbol_of(concrete, value, self.route)?);
-                }
+                bindings.extend(application.argument_symbols(concrete, from)?);
                 let site = format!("step {spelling}");
                 let target = self.read_row(receiver, &site, from, bindings.clone())?;
                 let Sym::Object(receiver) = target.sym else {

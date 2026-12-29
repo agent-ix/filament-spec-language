@@ -106,7 +106,9 @@ impl Fold for Normalizing<'_> {
     ) -> Result<Entered<Rewrite, Term>, SmtEncodingRefusal> {
         let rewrite = match &mut term {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
-            Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
+            Term::Bool(_) | Term::Int(_) | Term::Const(_) | Term::Raw(_) => {
+                return Ok(Entered::Done(term));
+            }
             Term::Not(_) => Rewrite::Not,
             Term::And(_) => Rewrite::And,
             Term::Or(_) => Rewrite::Or,

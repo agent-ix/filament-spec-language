@@ -4,7 +4,9 @@
 //!
 //! The script is, in order: `(set-logic QF_LIA)`; the `declare-const`
 //! commands position by position (a copy's constants in ascending (object,
-//! field) order, then `m<i>`, then `h<i>`); the range assertions; for
+//! field) order, then `m<i>`, then `h<i>`, then translated symbolic operation
+//! parameters for positions with a successor); the range assertions for the
+//! state copy, typed operation parameters and monitor state; for
 //! `Unrolling` and `InductionBase` the initial-state predicate on copy 0, then
 //! `(not h0)` for a finite behaviour; one step assertion per step; the
 //! monitor implications; for `InductionStep` the pairwise distinctness and the
@@ -35,7 +37,8 @@ use super::expression::{Reader, Sym, Views};
 use super::layout::{StateCopy, StateLayout, StateRef};
 use super::monitor::MonitorTable;
 use super::relation::{
-    applications, check_domains, count_applications, Application, CopyFacts, StepRelation,
+    applications, check_domains, count_applications, declare_parameters, has_symbolic_parameters,
+    parameter_ranges, Application, CopyFacts, StepRelation,
 };
 use super::script::{Script, Sort, Term};
 use crate::certificate::automaton::shape::{
@@ -290,7 +293,9 @@ impl Disjuncts {
     "FR-315-AC-2",
     "FR-315-AC-5",
     "FR-315-AC-58",
-    "FR-315-AC-62"
+    "FR-315-AC-62",
+    "FR-315-AC-69",
+    "FR-315-AC-70"
 )]
 pub(crate) fn encode_smt_query(
     subject: &ModelSubject<'_>,
@@ -437,7 +442,7 @@ pub(crate) fn encode_smt_query(
     let symbolic = system.symbolic(route)?;
     let layout = StateLayout::of(&symbolic, route)?;
     // Row 12: parameter-domain.
-    check_domains(&symbolic)?;
+    check_domains(&symbolic, route)?;
     // Row 13: field-domain. The copy-0 reading expands what the query
     // expands, so it finds the refusal before the rows after it.
     let expands = !infinite || clause.is_none();
@@ -739,7 +744,11 @@ impl Query<'_, '_> {
     #[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-44")]
     fn script(&self) -> Result<Script, SmtEncodingRefusal> {
         let depth = super::admission::depth(self.kind);
-        let mut script = Script::with_max_bytes(self.limits.max_script_bytes);
+        let mut script = if has_symbolic_parameters(self.subject) {
+            Script::with_lia(self.limits.max_script_bytes)
+        } else {
+            Script::with_max_bytes(self.limits.max_script_bytes)
+        };
         for position in 0..=depth {
             let copy = StateCopy::at(position);
             self.layout.declare(&copy, &mut script);
@@ -751,11 +760,19 @@ impl Query<'_, '_> {
             if !self.infinite {
                 script.declare(&format!("h{position}"), Sort::Bool);
             }
+            if position < depth {
+                declare_parameters(self.subject, &copy, &mut script, self.route)?;
+            }
             self.check_size(&script)?;
         }
         for position in 0..=depth {
             for range in self.layout.ranges(&StateCopy::at(position)) {
                 script.assert(&range, self.route)?;
+            }
+            if position < depth {
+                for range in parameter_ranges(self.subject, &StateCopy::at(position), self.route)? {
+                    script.assert(&range, self.route)?;
+                }
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
