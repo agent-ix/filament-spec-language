@@ -3269,7 +3269,11 @@ fn require_closure_request(
     }
     let selected = read_engine_set(request.engine_set.clone())?;
     let resolved = request_provider_options(selected, options);
-    if !providers.is_empty() || resolved.engine_set != EngineSet::Linked {
+    if resolved.engine_set != EngineSet::Linked
+        || providers
+            .iter()
+            .any(|engine| engine.origin() == fsl_route::ProviderOrigin::Process)
+    {
         return Err(closure_unsupported(
             " outside the linked engine inventory".to_owned(),
         ));

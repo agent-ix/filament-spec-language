@@ -817,37 +817,52 @@ population orders: Order;
         "documents": [{"file": "start.json"}],
         "items": [{"claim": "I", "backend": "en-1"}],
     });
-    let analyze = |mode| {
-        let envelope = json!({
+    let analyze = |mode, input_limit: Option<usize>, cancel: &filament_exact::Cancel| {
+        let mut envelope = json!({
             "format": "native-analyze-closure/1",
             "request": request,
             "closure": {"mode": mode, "artifact": {"file": "closure.json"}, "checker": "ordinary"},
         });
+        if let Some(input_bytes) = input_limit {
+            envelope["closure"]["check_limits"] = json!({"input_bytes": input_bytes});
+        }
         let input = path.join("analyze.json");
         std::fs::write(&input, serde_json::to_vec(&envelope).unwrap()).unwrap();
-        command::analyze(
-            &input,
-            &mut crate::negotiation::Fr290,
-            &filament_exact::Cancel::new(),
-        )
+        command::analyze(&input, &mut crate::negotiation::Fr290, cancel)
     };
 
+    let live = filament_exact::Cancel::new();
     let artifact = path.join("closure.json");
-    let emitted = analyze("emit").unwrap();
+    let emitted = analyze("emit", None, &live).unwrap();
     assert_eq!(
         emitted.value.as_value()["items"][0]["certificate"]["checker"],
         "en-1-closure"
     );
     let bytes = std::fs::read(&artifact).unwrap();
-    assert!(analyze("emit").is_err());
+    let error = analyze("emit", None, &live)
+        .err()
+        .expect("the output already exists");
+    assert!(matches!(error.cause, command::RunCause::OutputExists { .. }));
     assert_eq!(std::fs::read(&artifact).unwrap(), bytes);
 
-    let checked = analyze("check").unwrap();
+    let checked = analyze("check", Some(bytes.len()), &live).unwrap();
     let item = &checked.value.as_value()["items"][0];
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(item["certificate"]["checker"], "en-1-closure", "{item}");
     assert!(item.get("exploration").is_none(), "{item}");
     fsl_replay::read_outcome_document(&checked.value.to_bytes().unwrap()).unwrap();
+
+    let error = analyze("check", Some(bytes.len() - 1), &live)
+        .err()
+        .expect("one byte below the sidecar refuses");
+    assert_eq!(error.cause.code(), fsl_foundation::Code::StageLimitExceeded);
+
+    let cancelled = filament_exact::Cancel::new();
+    cancelled.cancel(filament_exact::CancelCause::Requested);
+    let interrupted = analyze("check", None, &cancelled).unwrap();
+    let item = &interrupted.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "incomplete", "{item}");
+    assert_ne!(item["certificate"]["accepted"], true, "{item}");
 
     let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
     missing["states"] = json!([]);
@@ -856,7 +871,7 @@ population orders: Order;
         fsl_foundation::canonical_json::encode(&missing).unwrap(),
     )
     .unwrap();
-    let rejected = analyze("check").unwrap();
+    let rejected = analyze("check", None, &live).unwrap();
     let item = &rejected.value.as_value()["items"][0];
     assert_eq!(item["record"]["result"], "inconclusive", "{item}");
     assert_ne!(item["certificate"]["accepted"], true, "{item}");
@@ -867,7 +882,7 @@ population orders: Order;
         fsl_foundation::canonical_json::encode(&missing).unwrap(),
     )
     .unwrap();
-    assert!(analyze("check").is_err());
+    assert!(analyze("check", None, &live).is_err());
 }
 
 pub(crate) fn source(file: &str) -> Value {

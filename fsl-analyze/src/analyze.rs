@@ -484,6 +484,12 @@ impl Engine {
         &self.descriptor
     }
 
+    /// The registered transport, supplied by the host when the engine was linked
+    /// or admitted from a process.
+    pub fn origin(&self) -> ProviderOrigin {
+        self.descriptor.origin()
+    }
+
     /// The FR-331 manifest member of this registered engine, including its
     /// existing tool and advertised capability pairs.
     pub fn manifest_wire(&self) -> serde_json::Value {
