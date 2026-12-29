@@ -22,6 +22,8 @@
 //! fsl-bench-probe peak-rss prove
 //! fsl-bench-probe peak-rss <system> <case> <examples-root>
 //! fsl-bench-probe example-observation <system> <case> <examples-root>
+//! fsl-bench-probe example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>]
+//! fsl-bench-probe example-phases <system> <case> <examples-root>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -53,7 +55,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
     ExitCode::from(2)
 }
@@ -1010,6 +1012,108 @@ fn main() -> ExitCode {
                 _ => usage(),
             }
         }
+        Some("example-campaign") => {
+            let Some(root) = arguments.get(1) else {
+                return usage();
+            };
+            let mut expected_examples_revision = None;
+            let mut pair_count = 5;
+            let mut cases = Vec::new();
+            let mut refusal_root = None;
+            let mut index = 2;
+            while index < arguments.len() {
+                match arguments[index].as_str() {
+                    "--expected-examples-revision" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        expected_examples_revision = Some(value.clone());
+                        index += 2;
+                    }
+                    "--pairs" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        let Ok(value) = value.parse::<usize>() else {
+                            return usage();
+                        };
+                        pair_count = value;
+                        index += 2;
+                    }
+                    "--case" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        let Some((system, case)) = value.split_once('/') else {
+                            return usage();
+                        };
+                        if system.is_empty() || case.is_empty() || case.contains('/') {
+                            return usage();
+                        }
+                        cases.push((system.to_owned(), case.to_owned()));
+                        index += 2;
+                    }
+                    "--refusal-root" => {
+                        let Some(value) = arguments.get(index + 1) else {
+                            return usage();
+                        };
+                        refusal_root = Some(std::path::PathBuf::from(value));
+                        index += 2;
+                    }
+                    _ => return usage(),
+                }
+            }
+            let Some(expected_examples_revision) = expected_examples_revision else {
+                return usage();
+            };
+            match fsl_bench::external_examples::campaign::collect(
+                std::path::Path::new(root),
+                &expected_examples_revision,
+                &cases,
+                pair_count,
+                refusal_root.as_deref(),
+            ) {
+                Ok(campaign) => {
+                    let mut output = std::io::stdout().lock();
+                    if let Err(error) = serde_json::to_writer(&mut output, &campaign) {
+                        eprintln!("write example campaign: {error}");
+                        ExitCode::FAILURE
+                    } else if let Err(error) = output.write_all(b"\n") {
+                        eprintln!("write example campaign newline: {error}");
+                        ExitCode::FAILURE
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("example-phases") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+            (Some(system), Some(case), Some(root)) if arguments.len() == 4 => {
+                match fsl_bench::example_phases::observe(std::path::Path::new(root), system, case) {
+                    Ok(diagnostic) => {
+                        let mut output = std::io::stdout().lock();
+                        if let Err(error) = serde_json::to_writer(&mut output, &diagnostic) {
+                            eprintln!("write example phase diagnostic: {error}");
+                            ExitCode::FAILURE
+                        } else if let Err(error) = output.write_all(b"\n") {
+                            eprintln!("write example phase diagnostic newline: {error}");
+                            ExitCode::FAILURE
+                        } else {
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => usage(),
+        },
         Some("parse") => {
             probe_parse(&parser);
             ExitCode::SUCCESS

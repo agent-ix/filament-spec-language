@@ -7,9 +7,12 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::DispositionDiagnostic;
 use fsl_route::CandidateOutcome;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[path = "example_campaign.rs"]
+pub mod campaign;
 
 /// One manifest case selected for the performance campaign.
 #[derive(Clone, Copy, Debug)]
@@ -84,14 +87,15 @@ impl CommandKind {
 }
 
 /// One direct observation of the native request and its typed outcome.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observation {
     /// Example manifest identity, in `system/case` form.
     pub case: String,
     /// Command family selected by the example manifest.
-    pub command: &'static str,
+    pub command: String,
     /// Exact work enclosed by `request_wall_ns`.
-    pub measurement_scope: &'static str,
+    pub measurement_scope: String,
     /// Nanoseconds from entering the native request API through encoding its
     /// outcome document. Process startup, manifest resolution and this report
     /// envelope's serialization and output are outside this interval.
@@ -109,12 +113,15 @@ pub struct Observation {
     pub native_outcome_json: String,
     /// Typed command failure, when request execution returned one.
     pub request_error: Option<RequestError>,
+    /// Typed category of the returned outcome, when the command supplies one.
+    pub typed_outcome_category: Option<String>,
     /// Whether the observed exit matches the example manifest's expectation.
     pub matches_manifest: bool,
 }
 
 /// Typed command failure retained by an example observation.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RequestError {
     /// Stable category returned by the command's typed failure.
     pub category: String,
@@ -292,21 +299,45 @@ fn observe_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Obser
         category: error.category().as_str().to_owned(),
         typed_cause: format!("{:?}", error.cause),
     });
+    let typed_outcome_category = match &result {
+        Ok(outcome) => native_result_category(&encoded).or_else(|| {
+            outcome
+                .outcome
+                .as_ref()
+                .map(|document| document.category().as_str().to_owned())
+        }),
+        Err(error) => Some(error.category().as_str().to_owned()),
+    };
     drop(result);
     let native_outcome_json = String::from_utf8(encoded)
         .map_err(|error| format!("encode {system}/{id} outcome as UTF-8 JSON: {error}"))?;
     Ok(Observation {
         case: format!("{system}/{id}"),
-        command: case.command.as_str(),
-        measurement_scope: "native_request_intake_through_native_outcome_serialization",
+        command: case.command.as_str().to_owned(),
+        measurement_scope: "native_request_intake_through_native_outcome_serialization".to_owned(),
         request_wall_ns,
         returned_exit,
         expected_manifest_exit: case.expected_exit,
         native_outcome_json_bytes: native_outcome_json.len(),
         native_outcome_json,
         request_error,
+        typed_outcome_category,
         matches_manifest: returned_exit == case.expected_exit,
     })
+}
+
+fn native_result_category(encoded: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(encoded).ok()?;
+    value
+        .get("category")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            value
+                .get("disposition")
+                .and_then(|disposition| disposition.get("category"))
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(str::to_owned)
 }
 
 fn invoke(

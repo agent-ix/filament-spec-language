@@ -5,9 +5,164 @@ use super::{
     IdentityMode, Instrumentation, Metric, PairedObservation, PairedSummary, RunOutcome, RunRecord,
     WallScope,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const MIN_COMPLETE_PAIRS: usize = 5;
+
+/// One same-binary A/A repeatability pair. This descriptive input does not
+/// attest route identity or absence of backend fallback.
+#[derive(Clone, Debug)]
+pub struct RepeatabilityPairInput {
+    /// Stable identifier for the first arm.
+    pub arm_a_observation: String,
+    /// Stable identifier for the second arm.
+    pub arm_b_observation: String,
+    /// Collector wall from process spawn through captured output and exit.
+    pub arm_a_wall_ns: u128,
+    /// Collector wall from process spawn through captured output and exit.
+    pub arm_b_wall_ns: u128,
+    /// Both processes returned the manifest's expected exit and a result.
+    pub expected_outcome_completed: bool,
+    /// Canonical native outcome bytes were exactly equal.
+    pub canonical_outcomes_equal: bool,
+}
+
+/// One descriptive A/A pair and its raw time difference.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatabilityPair {
+    /// Stable identifier for the first arm.
+    pub arm_a_observation: String,
+    /// Stable identifier for the second arm.
+    pub arm_b_observation: String,
+    /// Arm B minus arm A wall time, in nanoseconds.
+    pub paired_difference_ns: i128,
+    /// Both processes returned the manifest's expected exit and a result.
+    pub expected_outcome_completed: bool,
+    /// Canonical native outcome bytes were exactly equal.
+    pub canonical_outcomes_equal: bool,
+    /// Whether this pair contributes to the descriptive statistics.
+    pub included_in_statistics: bool,
+}
+
+/// Descriptive same-binary A/A repeatability statistics, never a performance
+/// or route qualification.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatabilitySummary {
+    /// Label preventing this control from being read as a candidate comparison.
+    pub comparison_kind: String,
+    /// Every pair, including incomplete and byte-divergent negatives.
+    pub pairs: Vec<RepeatabilityPair>,
+    /// Total arm A wall including all negatives.
+    pub arm_a_total_wall_ns: u128,
+    /// Total arm B wall including all negatives.
+    pub arm_b_total_wall_ns: u128,
+    /// Number of complete pairs with canonical byte identity.
+    pub included_pair_count: usize,
+    /// Number of pairs excluded from descriptive statistics.
+    pub censored_pair_count: usize,
+    /// Descriptive timing statistics, present only with the minimum sample count.
+    pub statistics: Option<RepeatabilityStatistics>,
+    /// Why statistics are absent, when fewer than the minimum eligible pairs remain.
+    pub statistics_unavailable: Option<String>,
+    /// Route and fallback qualification is not established by an A/A observation.
+    pub route_qualification: Metric<String>,
+}
+
+/// Timing summaries for eligible byte-identical A/A pairs.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatabilityStatistics {
+    /// Median arm A wall time in nanoseconds.
+    pub arm_a_median_ns: u128,
+    /// Arm A interquartile range in nanoseconds.
+    pub arm_a_iqr_ns: u128,
+    /// Relative arm A median absolute deviation in parts per million.
+    pub arm_a_relative_mad_ppm: u32,
+    /// Median arm B wall time in nanoseconds.
+    pub arm_b_median_ns: u128,
+    /// Arm B interquartile range in nanoseconds.
+    pub arm_b_iqr_ns: u128,
+    /// Relative arm B median absolute deviation in parts per million.
+    pub arm_b_relative_mad_ppm: u32,
+    /// Largest relative MAD across the two same-binary arms, in parts per million.
+    pub repeatability_noise_ppm: u32,
+}
+
+/// Summarize A/A repeatability without making the stronger route attestation
+/// required by [`summarize_pairs`].
+pub fn summarize_repeatability(
+    raw: &[RepeatabilityPairInput],
+) -> Result<RepeatabilitySummary, SummaryError> {
+    let mut arm_a_total_wall_ns = 0_u128;
+    let mut arm_b_total_wall_ns = 0_u128;
+    let mut arm_a_times = Vec::new();
+    let mut arm_b_times = Vec::new();
+    let mut pairs = Vec::with_capacity(raw.len());
+    for pair in raw {
+        arm_a_total_wall_ns = arm_a_total_wall_ns
+            .checked_add(pair.arm_a_wall_ns)
+            .ok_or(SummaryError::Overflow)?;
+        arm_b_total_wall_ns = arm_b_total_wall_ns
+            .checked_add(pair.arm_b_wall_ns)
+            .ok_or(SummaryError::Overflow)?;
+        let paired_difference_ns = difference(pair.arm_a_wall_ns, pair.arm_b_wall_ns)?;
+        let included_in_statistics =
+            pair.expected_outcome_completed && pair.canonical_outcomes_equal;
+        if included_in_statistics {
+            arm_a_times.push(pair.arm_a_wall_ns);
+            arm_b_times.push(pair.arm_b_wall_ns);
+        }
+        pairs.push(RepeatabilityPair {
+            arm_a_observation: pair.arm_a_observation.clone(),
+            arm_b_observation: pair.arm_b_observation.clone(),
+            paired_difference_ns,
+            expected_outcome_completed: pair.expected_outcome_completed,
+            canonical_outcomes_equal: pair.canonical_outcomes_equal,
+            included_in_statistics,
+        });
+    }
+    let included_pair_count = arm_a_times.len();
+    let censored_pair_count = raw.len() - included_pair_count;
+    let statistics = if included_pair_count >= MIN_COMPLETE_PAIRS {
+        let arm_a = statistics(&mut arm_a_times)?;
+        let arm_b = statistics(&mut arm_b_times)?;
+        Some(RepeatabilityStatistics {
+            arm_a_median_ns: arm_a.median,
+            arm_a_iqr_ns: arm_a.iqr,
+            arm_a_relative_mad_ppm: arm_a.relative_mad_ppm,
+            arm_b_median_ns: arm_b.median,
+            arm_b_iqr_ns: arm_b.iqr,
+            arm_b_relative_mad_ppm: arm_b.relative_mad_ppm,
+            repeatability_noise_ppm: arm_a.relative_mad_ppm.max(arm_b.relative_mad_ppm),
+        })
+    } else {
+        None
+    };
+    let statistics_unavailable = statistics.is_none().then(|| {
+        format!(
+            "{} eligible pairs; {MIN_COMPLETE_PAIRS} required",
+            included_pair_count
+        )
+    });
+    Ok(RepeatabilitySummary {
+        comparison_kind: "same_binary_a_a_repeatability_only".to_owned(),
+        pairs,
+        arm_a_total_wall_ns,
+        arm_b_total_wall_ns,
+        included_pair_count,
+        censored_pair_count,
+        statistics,
+        statistics_unavailable,
+        route_qualification: Metric::Unavailable {
+            reason:
+                "A/A equality does not establish intended route identity or absence of fallback"
+                    .to_owned(),
+        },
+    })
+}
 
 /// An external comparison of the complete exact outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -374,6 +529,49 @@ mod tests {
                 parity: ExactParity::Attested,
             })
             .collect()
+    }
+
+    #[test]
+    fn aa_repeatability_uses_only_matching_complete_pairs_but_retains_negatives() {
+        let raw = [
+            (100, 105, true, true),
+            (110, 120, true, true),
+            (120, 120, true, true),
+            (130, 140, true, true),
+            (140, 160, true, true),
+            (90, 10, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(
+            |(round, (arm_a_wall_ns, arm_b_wall_ns, expected_outcome_completed, equal))| {
+                RepeatabilityPairInput {
+                    arm_a_observation: format!("a-{round}"),
+                    arm_b_observation: format!("b-{round}"),
+                    arm_a_wall_ns,
+                    arm_b_wall_ns,
+                    expected_outcome_completed,
+                    canonical_outcomes_equal: equal,
+                }
+            },
+        )
+        .collect::<Vec<_>>();
+
+        let summary = summarize_repeatability(&raw).unwrap();
+        assert_eq!(summary.included_pair_count, 5);
+        assert_eq!(summary.censored_pair_count, 1);
+        assert_eq!(summary.arm_a_total_wall_ns, 690);
+        assert_eq!(summary.arm_b_total_wall_ns, 555);
+        assert_eq!(summary.pairs[0].paired_difference_ns, 5);
+        assert!(!summary.pairs[5].included_in_statistics);
+        assert_eq!(summary.statistics.as_ref().unwrap().arm_a_median_ns, 120);
+        assert_eq!(summary.statistics.as_ref().unwrap().arm_a_iqr_ns, 40);
+        assert_eq!(summary.statistics.as_ref().unwrap().arm_b_median_ns, 120);
+        assert_eq!(summary.statistics.as_ref().unwrap().arm_b_iqr_ns, 20);
+        assert!(matches!(
+            summary.route_qualification,
+            Metric::Unavailable { .. }
+        ));
     }
 
     #[test]
