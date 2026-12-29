@@ -18,12 +18,14 @@
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe census <initial-prepared-probe|source-and-controls> # inventory only
+//! fsl-bench-probe census published-examples <examples-root> <full-examples-revision>
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! fsl-bench-probe peak-rss prove
 //! fsl-bench-probe peak-rss <system> <case> <examples-root>
 //! fsl-bench-probe example-observation <system> <case> <examples-root>
 //! fsl-bench-probe example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>]
 //! fsl-bench-probe example-phases <system> <case> <examples-root>
+//! fsl-bench-probe example-edit-replay <examples-root>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -57,6 +59,10 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
+    eprintln!(
+        "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
+    );
+    eprintln!("       fsl-bench-probe example-edit-replay <examples-root>");
     ExitCode::from(2)
 }
 
@@ -1091,6 +1097,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("example-edit-replay") if arguments.len() == 2 => {
+            let root = std::path::Path::new(&arguments[1]);
+            let edit = fsl_bench::example_edit_replay::lock_weak_each_to_strong_each();
+            match fsl_bench::example_edit_replay::observe(
+                root,
+                "lock",
+                "analyze-served-weak-each",
+                edit,
+            ) {
+                Ok(workflow) => write_census(&workflow),
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("example-phases") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
             (Some(system), Some(case), Some(root)) if arguments.len() == 4 => {
                 match fsl_bench::example_phases::observe(std::path::Path::new(root), system, case) {
@@ -1150,6 +1172,16 @@ fn main() -> ExitCode {
             _ => usage(),
         },
         Some("census") => match arguments.get(1).map(String::as_str) {
+            Some("published-examples") if arguments.len() == 4 => {
+                let root = std::path::Path::new(&arguments[2]);
+                match fsl_bench::example_inventory::collect(root, &arguments[3]) {
+                    Ok(inventory) => write_census(&inventory),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
             Some(name) if arguments.len() == 2 => probe_census(name),
             _ => usage(),
         },

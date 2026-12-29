@@ -11,7 +11,7 @@ pub struct SourceCorpus {
     denominator: &'static str,
     row_count: usize,
     rows: Vec<SourceCorpusRow>,
-    gaps: [CorpusGap; 6],
+    gaps: [CorpusGap; 4],
 }
 
 #[derive(Debug, Serialize)]
@@ -286,6 +286,16 @@ pub fn source_and_controls_census() -> SourceCorpus {
             .chain([external_examples::ROVER_TUTORIAL])
             .map(example),
     );
+    rows.push(row(
+        "workflow/lock/weak-to-strong-edit-and-replay",
+        CorpusFamily::CustomerSource,
+        "Run the original weak-fair lock claim through Analyze and retain its independently replayed counterexample. Retain the source edit and original diagnostic, then run the original request against the edited strong-fair rule and verify its expected verdict.",
+        Fixture::Benchmark {
+            source: "fsl-bench/src/example_edit_replay.rs",
+            criterion_id: None,
+            probe_args: &["example-edit-replay", "<examples-root>"],
+        },
+    ));
     rows.extend(wayne_families());
 
     SourceCorpus {
@@ -294,11 +304,9 @@ pub fn source_and_controls_census() -> SourceCorpus {
         rows,
         gaps: [
             gap("duplicate-heavy-frontier", "The finite inline diamond exercises merging. No scaled duplicate-heavy frontier fixture was located."),
-            gap("accepted-customer-source", "no accepted customer-source denominator with a pinned request, dependencies, and exact oracle was located"),
-            gap("edit-debug-replay", "The corpus locates independent replay controls and the lock Analyze request. No composed fixture was located that edits source, observes the diagnostic workflow and then replays it."),
             gap("guarded-action-encodings", "The timed skew control exercises data guards in one checked fixture. An inventory of guarded-action encoding variants remains open."),
-            gap("long-running-complete-requests", "Rover controller refinement is an available long example command. A representative pinned long-job population and paired exact verdict and evidence observations remain unmeasured."),
-            gap("paired-request-observations", "pin the example checkout and collect same-session wall and backend observations before computing coverage or speed"),
+            gap("long-running-complete-requests", "The bounded corpus includes the complete Rover refinement request and a separate prepared Service probe. Their distinct scopes carry no claim about a wider population."),
+            gap("comparative-route-observations", "Retain unavailable intended-route and parity evidence as censored negatives. Calibration and conformance results alone do not qualify a baseline/candidate pair."),
         ],
     }
 }
@@ -313,7 +321,7 @@ mod tests {
         let census = source_and_controls_census();
         let row_ids: BTreeSet<_> = census.rows.iter().map(|entry| &entry.row.id).collect();
         assert_eq!(census.denominator, "source-and-controls");
-        assert_eq!(census.row_count, 25);
+        assert_eq!(census.row_count, 26);
         assert_eq!(
             census
                 .rows

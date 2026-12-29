@@ -103,20 +103,23 @@ only against the named measured denominator. A route without runtime evidence
 or a comparison with missing archived parity input is a censored negative in
 the collection, with its specific reason retained.
 
-The separate source-and-controls inventory has 25 definitions from
+The separate source-and-controls inventory has 26 definitions from
 `fsl-bench/src/run_record/corpus.rs`, including ten independent graph
 families covering 31 catalogue variants, repository-owned controls, benchmark
-definitions, checkout-dependent example definitions, and two generated replay
-controls. The replay controls record source/package handling and the exact
-budget for 100,000 inputs. They establish present replay conformance, not the
-unavailable composed workflow. The ten draft families at archived revision
+definitions, checkout-dependent example definitions, two generated replay
+controls, and the internal lock edit/debug/replay workflow. The generated
+controls cover source/package handling and the exact budget for 100,000 inputs.
+The lock workflow retains the source edit, the original replayed
+counterexample, and the edited result. The ten draft families at archived revision
 `65366fa5fe` carry their exact native/reference parity obligations separately
 from current-source graph counts. This inventory records definitions and
 obligations; it does not claim draft parity or example execution.
 
-The controller-refinement case is one observed long public example. It is not
-a representative long-job population. The two generated replay controls are
-separate conformance definitions and do not fill that population gap.
+The measured long scope includes the controller-refinement request and a
+separate prepared Service sampling probe. Their timings retain the complete
+request and prepared boundaries, respectively, and the two observations have
+no shared population weight. The generated replay controls stay in the
+conformance inventory.
 
 ## Collection Procedure
 
