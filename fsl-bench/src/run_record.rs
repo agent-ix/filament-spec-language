@@ -282,7 +282,7 @@ impl WorkCounters {
             },
             duplicates: unavailable("the explicit probe does not expose a duplicate count"),
             width_histogram: if snapshot.model_expansions == 0 {
-                unavailable("the probe observed no completed raw expansion")
+                not_measured("the probe observed no completed raw expansion")
             } else {
                 Metric::Observed {
                     value: snapshot.successor_widths.to_vec(),
