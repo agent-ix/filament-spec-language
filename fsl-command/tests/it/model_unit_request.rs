@@ -815,7 +815,11 @@ population orders: Order;
         "program": {"source": source("program.fsl")},
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "documents": [{"file": "start.json"}],
-        "items": [{"claim": "I", "backend": "en-1"}],
+        "subject": {
+            "initial_states": [{"authority": "test", "identity": "start"}],
+            "universes": [{"authority": "test", "identity": "start"}],
+        },
+        "items": [{"claim": "I", "kind": "operation-contract", "backend": "en-1"}],
     });
     let analyze = |mode, input_limit: Option<usize>, cancel: &filament_exact::Cancel| {
         let mut envelope = json!({
