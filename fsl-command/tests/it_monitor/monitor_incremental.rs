@@ -7508,18 +7508,23 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .finite_window
         .as_ref()
         .expect("the closed finite window retains its support");
-    let support_has_tied_breach = match finite_window {
+    let support_positions = match finite_window {
         fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
-            window.support.iter().any(|support| support.position == 2)
+            window
+                .support
+                .iter()
+                .map(|support| support.position)
+                .collect::<Vec<_>>()
         }
         fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
             .evaluation
             .support_positions()
-            .any(|(position, _)| position == 2),
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>(),
     };
     assert!(
-        support_has_tied_breach,
-        "the first witness support includes the tied breach at canonical position 2: {finite_window:#?}"
+        support_positions == [3],
+        "the closed-window aggregate is supported at canonical final position 3: {support_positions:?}"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
