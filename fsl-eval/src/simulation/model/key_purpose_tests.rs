@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real Source/Bare key and restore component controls; no C1 entry activation.
 
-use super::native_ir::{NativeInitialStates, NativeModelIr, NativeStateLayout};
+use super::native_ir::{NativeInitialStates, NativeStateLayout};
 use super::{ModelKeyError, ModelSimState, ModelSystem, PackageModelInput};
 use super::{
     NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeCandidateCursor,
     NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
     NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
-    NativeKernelProviderFailure, NativeModelIr as PublicNativeModelIr, NativeParentFindings,
-    NativeParentOrdinal, NativeRowOrdinal, NativeSuccessorKernel,
+    NativeKernelProviderFailure, NativeParentFindings, NativeSuccessorKernel,
+};
+use crate::simulation::{
+    NativeCandidateWrite, NativeModelIr, NativeParentOrdinal, NativeRowOrdinal,
 };
 use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -301,7 +303,7 @@ fn source_and_strict_bare_cancel_before_key_work_keeps_the_observed_cause() {
 }
 
 struct RangeFixtureKernel {
-    ir: std::sync::Arc<PublicNativeModelIr>,
+    ir: std::sync::Arc<NativeModelIr>,
 }
 
 struct RangeFixtureCursor {
@@ -344,7 +346,7 @@ impl NativeCandidateCursor for RangeFixtureCursor {
         let output_bytes = (std::mem::size_of::<NativeExpansionCandidate>()
             + row.argument_ranks.capacity() * std::mem::size_of::<u128>()
             + row.post_state.as_ref().map_or(0, Vec::capacity)
-            + row.writes.capacity() * std::mem::size_of::<super::NativeCandidateWrite>())
+            + row.writes.capacity() * std::mem::size_of::<NativeCandidateWrite>())
             as u64;
         let scratch_bytes = output_bytes.saturating_add(row.predecessor.len() as u64);
         if output_bytes > allowance.output_bytes || scratch_bytes > allowance.scratch_bytes {
@@ -498,7 +500,7 @@ fn decimal_transition_keys_follow_typed_rank_order_and_match_shared_encoder() {
                 "step".to_owned(),
                 Some("receiver".to_owned()),
                 vec![argument.to_owned()],
-                filament_canonical::CanonicalLimits::new(1_000_000),
+                filament_canonical::Limits::new(1_000_000),
             )
             .expect("valid decimal transition")
         });
