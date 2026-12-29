@@ -668,16 +668,48 @@ fn parse_graphwalker_path(
 ) -> Result<Vec<usize>, String> {
     let reader = BufReader::new(bytes);
     let mut edges = Vec::<usize>::with_capacity(walk_horizon);
+    let mut expected_state = MutexState::initial();
+    let mut current_vertex_seen = false;
     for line in reader.lines() {
         let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
         let record: Value = serde_json::from_str(&line)
             .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
-        let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
+        let id = record
+            .get("currentElementId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                format!("GraphWalker path {path_index} record lacks a string currentElementId")
+            })?;
+        if let Some(index_text) = id.strip_prefix('n') {
+            if current_vertex_seen {
+                return Err(format!(
+                    "GraphWalker path {path_index} emitted consecutive vertex id {id:?}"
+                ));
+            }
+            let index = index_text.parse::<usize>().map_err(|error| {
+                format!("GraphWalker path {path_index} emitted invalid vertex id {id:?}: {error}")
+            })?;
+            let state = graph.states.get(index).ok_or_else(|| {
+                format!("GraphWalker path {path_index} emitted unknown vertex id {id:?}")
+            })?;
+            if *state != expected_state {
+                return Err(format!(
+                    "GraphWalker path {path_index} emitted vertex {id:?} for state {state:?}, expected {expected_state:?}"
+                ));
+            }
+            current_vertex_seen = true;
             continue;
-        };
+        }
         let Some(index_text) = id.strip_prefix('e') else {
-            continue;
+            return Err(format!(
+                "GraphWalker path {path_index} emitted unknown element id {id:?}"
+            ));
         };
+        if !current_vertex_seen {
+            return Err(format!(
+                "GraphWalker path {path_index} emitted edge {id:?} without its source vertex"
+            ));
+        }
         if edges.len() >= walk_horizon {
             return Err(format!(
                 "GraphWalker path {path_index} exceeded the requested {walk_horizon}-transition horizon"
@@ -689,27 +721,25 @@ fn parse_graphwalker_path(
         let edge = graph.edges.get(index).ok_or_else(|| {
             format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
         })?;
-        let expected_source = if let Some(previous_id) = edges.last() {
-            graph
-                .edges
-                .get(*previous_id)
-                .ok_or_else(|| format!("GraphWalker path {path_index} previous edge disappeared"))?
-                .target
-        } else {
-            MutexState::initial()
-        };
-        if edge.source != expected_source {
+        if edge.source != expected_state {
             return Err(format!(
-                "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
+                "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_state:?}, got {:?}",
                 edge.source
             ));
         }
+        expected_state = edge.target;
+        current_vertex_seen = false;
         edges.push(index);
     }
     if edges.len() != walk_horizon {
         return Err(format!(
             "GraphWalker path {path_index} emitted {} transitions, expected {walk_horizon}",
             edges.len()
+        ));
+    }
+    if !current_vertex_seen {
+        return Err(format!(
+            "GraphWalker path {path_index} ended before emitting the destination vertex"
         ));
     }
     Ok(edges)
@@ -1043,7 +1073,7 @@ mod qsl_5090_tests {
             .iter()
             .position(|edge| edge.source == graph.edges[first].target)
             .expect("the first target has an outgoing edge");
-        let short_path = format!("{{\"currentElementId\":\"e{first}\"}}\n");
+        let short_path = graphwalker_tape(&graph, &[first]);
         let exact = parse_graphwalker_path(short_path.as_bytes(), &graph, 0, 1)
             .expect("one transition meets a one-transition limit");
         assert_eq!(exact, [first]);
@@ -1051,12 +1081,78 @@ mod qsl_5090_tests {
             .expect_err("a short GraphWalker path cannot stand in for the requested horizon");
         assert!(short.contains("emitted 1 transitions, expected 2"));
 
-        let long_path = format!(
-            "{{\"currentElementId\":\"e{first}\"}}\n{{\"currentElementId\":\"e{second}\"}}\n"
-        );
+        let long_path = graphwalker_tape(&graph, &[first, second]);
         let long = parse_graphwalker_path(long_path.as_bytes(), &graph, 0, 1)
             .expect_err("extra GraphWalker transitions must not be silently truncated");
         assert!(long.contains("exceeded the requested 1-transition horizon"));
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn graphwalker_path_parser_rejects_contradictory_vertex_records() {
+        let graph = mutex_graph();
+        let first = graph
+            .edges
+            .iter()
+            .position(|edge| edge.source == MutexState::initial())
+            .expect("the initial state has an outgoing edge");
+        let initial_index = graph
+            .states
+            .iter()
+            .position(|state| *state == MutexState::initial())
+            .expect("the frozen graph contains its initial state");
+        let wrong_start = graph
+            .states
+            .iter()
+            .position(|state| *state != MutexState::initial())
+            .expect("the graph contains a noninitial state");
+        let target_index = graph
+            .states
+            .iter()
+            .position(|state| *state == graph.edges[first].target)
+            .expect("the selected edge target is a graph vertex");
+        let wrong_target = graph
+            .states
+            .iter()
+            .position(|state| *state != graph.edges[first].target)
+            .expect("the graph has a state other than the selected edge target");
+
+        let wrong_start_tape = format!(
+            "{{\"currentElementId\":\"n{wrong_start}\"}}\n{{\"currentElementId\":\"e{first}\"}}\n{{\"currentElementId\":\"n{target_index}\"}}\n"
+        );
+        let wrong_start = parse_graphwalker_path(wrong_start_tape.as_bytes(), &graph, 0, 1)
+            .expect_err("the first emitted vertex must be the frozen initial vertex");
+        assert!(wrong_start.contains("expected"));
+
+        let wrong_target_tape = format!(
+            "{{\"currentElementId\":\"n{initial_index}\"}}\n{{\"currentElementId\":\"e{first}\"}}\n{{\"currentElementId\":\"n{wrong_target}\"}}\n"
+        );
+        let wrong_target = parse_graphwalker_path(wrong_target_tape.as_bytes(), &graph, 0, 1)
+            .expect_err("the emitted destination vertex must match the edge target");
+        assert!(wrong_target.contains("expected"));
+    }
+
+    fn graphwalker_tape(graph: &super::MutexGraph, edge_indices: &[usize]) -> String {
+        let mut state = MutexState::initial();
+        let mut tape = String::new();
+        append_graphwalker_vertex(&mut tape, graph, state);
+        for index in edge_indices {
+            let edge = &graph.edges[*index];
+            assert_eq!(edge.source, state, "the helper builds connected test paths");
+            tape.push_str(&format!("{{\"currentElementId\":\"e{index}\"}}\n"));
+            state = edge.target;
+            append_graphwalker_vertex(&mut tape, graph, state);
+        }
+        tape
+    }
+
+    fn append_graphwalker_vertex(tape: &mut String, graph: &super::MutexGraph, state: MutexState) {
+        let index = graph
+            .states
+            .iter()
+            .position(|candidate| *candidate == state)
+            .expect("the tape state belongs to the frozen graph");
+        tape.push_str(&format!("{{\"currentElementId\":\"n{index}\"}}\n"));
     }
 
     #[test]
