@@ -352,7 +352,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         &occurrence.original().body
     ));
     assert!(std::ptr::eq(
-        prepared.reads().next().unwrap().read().domain().exact().unwrap(),
+        prepared.reads().next().unwrap().read().read_domain().exact().unwrap(),
         &domain
     ));
     let mut two_reads = Member::inputs(occurrence, &domain);

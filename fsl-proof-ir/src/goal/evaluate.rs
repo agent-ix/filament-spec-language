@@ -408,7 +408,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     };
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let domain = target.read().domain();
+                    let domain = target.read().read_domain();
                     let borrow = |slot: &Slot| {
                         value_at(&slots, *slot, bounds, invalid()).map(|(_, value)| value)
                     };
@@ -603,7 +603,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Err(invalid().into());
                     }
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let read_domain = target.read().domain();
+                    let read_domain = target.read().read_domain();
                     let Some(domain) = read_domain.exact() else {
                         return Err(invalid().into());
                     };

@@ -180,7 +180,7 @@ impl<'a> ReadBinding<'a> {
         if let Some(binding) = read.binding() {
             return self.same(binding)
                 && self.population_cap().map_or(true, |cap| {
-                    matches!(read.domain(), super::ReadDomain::Population(actual) if actual == cap)
+                    matches!(read.read_domain(), super::ReadDomain::Population(actual) if actual == cap)
                 });
         }
         if self.population.is_some() {
@@ -507,7 +507,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
             exact_type.value_type()
         };
         if !read
-            .domain()
+            .read_domain()
             .try_eq_value(original_domain, bounds, storage)?
         {
             return Err(invalid().into());
@@ -518,7 +518,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         if condition {
             if !builder.kind.completion_goal()
                 && !matches!(
-                    read.domain(),
+                    read.read_domain(),
                     super::ReadDomain::Exact(ValueType::Boolean)
                 )
                 || read.phase() != condition_spec.phase()

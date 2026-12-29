@@ -371,6 +371,7 @@ pub struct ReadSite<'a> {
     lane: u32,
     path: &'a CheckedTerm,
     domain: ReadDomain<'a>,
+    population_type: Option<ValueType>,
 }
 
 /// The Exact type borrowed by an original read, including census-owned
@@ -459,6 +460,7 @@ impl<'a> ReadSite<'a> {
             lane,
             path,
             domain: ReadDomain::Exact(domain),
+            population_type: None,
         }
     }
 
@@ -471,6 +473,7 @@ impl<'a> ReadSite<'a> {
             lane: 0,
             path,
             domain: ReadDomain::Exact(domain),
+            population_type: None,
         }
     }
 
@@ -487,6 +490,7 @@ impl<'a> ReadSite<'a> {
             lane: 0,
             path,
             domain: ReadDomain::Population(binding.population_cap()?),
+            population_type: Some(ValueType::Population(Some(binding.population_cap()?))),
         })
     }
 
@@ -499,6 +503,7 @@ impl<'a> ReadSite<'a> {
             lane: 0,
             path: result.path(),
             domain: ReadDomain::Exact(domain),
+            population_type: None,
         }
     }
 
@@ -526,8 +531,22 @@ impl<'a> ReadSite<'a> {
     pub const fn path(&self) -> &'a CheckedTerm {
         self.path
     }
-    /// The checked domain at the site.
-    pub const fn domain(&self) -> ReadDomain<'a> {
+    /// The checked Exact type at the site.
+    ///
+    /// Population reads return their effective population type. Use
+    /// [`Self::read_domain`] when the census-owned population distinction matters.
+    pub fn domain(&self) -> &ValueType {
+        match self.domain {
+            ReadDomain::Exact(domain) => domain,
+            ReadDomain::Population(_) => self
+                .population_type
+                .as_ref()
+                .expect("population reads retain their effective type"),
+        }
+    }
+
+    /// The original read's domain, including census-owned populations.
+    pub const fn read_domain(&self) -> ReadDomain<'a> {
         self.domain
     }
 

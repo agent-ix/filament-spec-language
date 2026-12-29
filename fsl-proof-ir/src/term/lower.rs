@@ -356,7 +356,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             self.bounds.poll()?;
             if let Some(operand) = self.parameter(location, target)? {
                 let required = match placement {
-                    Placement::Root => Some(self.original.domain()),
+                    Placement::Root => Some(self.original.read_domain()),
                     Placement::Arm((_, _, domain)) => Some(ReadDomain::Exact(domain)),
                     Placement::Inferred => None,
                 };
@@ -563,7 +563,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
                 return Ok(Some(Operand {
                     slot: self.captured(position, input.slot),
-                    domain: input.read.domain(),
+                    domain: input.read.read_domain(),
                 }));
             }
         }
@@ -652,7 +652,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Placement::Root => Some((
                 self.target.0,
                 self.target.1,
-                self.original.domain().exact().ok_or_else(|| self.missing())?,
+                self.original.read_domain().exact().ok_or_else(|| self.missing())?,
             )),
             Placement::Arm(target) => Some((
                 target.0,
@@ -679,10 +679,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let domain =
             if self
                 .original
-                .domain()
+                .read_domain()
                 .try_eq_value(projected, self.bounds, self.storage)?
             {
-                self.original.domain().exact().ok_or_else(|| self.missing())?
+                self.original.read_domain().exact().ok_or_else(|| self.missing())?
             } else if let Some(domain) = canonical_scalar_domain(projected) {
                 domain
             } else {

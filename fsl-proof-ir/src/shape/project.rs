@@ -273,7 +273,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             scratch: storage.reserve(0)?,
             retained: storage.reserve(0)?,
         };
-        let root = work.enqueue(read.domain(), None)?;
+        let root = work.enqueue(read.read_domain(), None)?;
         while let Some((id, ty, position)) = work.pending.pop() {
             work.bounds.poll()?;
             work.position = position;
