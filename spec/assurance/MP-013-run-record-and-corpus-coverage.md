@@ -37,35 +37,38 @@ statistical_design:
     collection as a threshold.
   decision_rule:
     comparator: lt
-    baseline: same-session-current-main
+    baseline: prior-collection
 protected_apparatus:
   - fsl-bench/src/run_record.rs
   - fsl-bench/src/bin/fsl-bench-probe.rs
   - fsl-bench/src/counters.rs
 negative_controls:
-  - kind: semantic-order
+  - kind: gain-within-noise
     description: >-
-      Instrumentation is caller-owned and passive. A counter-free execution
-      retains its original semantic ordering, verdict, first witness, typed
-      refusal, locus, and evidence bytes.
-  - kind: selected-versus-executed
+      A performance claim uses an interleaved same-host session with five
+      current-main and five candidate rounds. A candidate counts as faster only
+      when its median beats the current-main median by more than the session
+      noise computed from that same session. Earlier collections are not
+      thresholds.
+  - kind: suppressed-observation
     description: >-
-      A negotiated or selected backend is never reported as executed without
-      an execution result. Record the selected route, actual route, fallback,
-      refusal, and incomplete outcome independently.
-  - kind: exact-versus-fingerprint
+      The passive Analyze selection seam exposes echoed request entries and
+      selected providers, but not attempted or admitted counts, execution
+      receipts, or fallback receipts. Do not infer those values from selection.
+  - kind: stale-evidence
     description: >-
-      Exact identity and fingerprint runs use distinct labels and never share
-      a performance claim or correctness scope.
-  - kind: cold-versus-warm
+      Keep fresh/reused process and cold/warm request modes distinct. Name the
+      host for each collection; do not compare evidence from a different host
+      as if it came from the paired session.
+  - kind: apparatus-edit
     description: >-
-      Fresh process, reused binary, cold request, and warm repeated request
-      remain distinct observations; preparation and code size remain charged.
-  - kind: missing-corpus-data
+      Changes to the run-record schema, probe generators, or measurement seam
+      require a new current-main/candidate comparison for affected workloads.
+  - kind: selective-reporting
     description: >-
-      Every percentage names its denominator. Unmeasured rows and unavailable
-      counters carry an explicit reason and are never zero-filled or omitted
-      from coverage summaries.
+      Retain every raw observation, including refusals, unsupported and
+      incomplete results, timeouts, failed rows, and unavailable metrics. Do
+      not omit rows or zero-fill missing measurements.
 relationships:
   - target: ix://agent-ix/filament-spec-language/NFR-147
     type: measures
@@ -73,16 +76,61 @@ relationships:
 
 # Record exact paired workload and route measurements
 
+## Decision Use
+
+This plan defines an inventory and record format. The inventory alone is not a
+performance result, does not claim complete corpus coverage, and does not gate
+a release or merge. A performance claim needs the same-session paired
+comparison described here and in `fsl-bench/BENCHMARKING.md`.
+
+## Population
+
+The initial population is exactly the seven deterministic prepared probe rows
+listed under Coverage census. They cover state graph, exact symmetry-reduced
+state graph, safety, weak-fair liveness product, frame candidates, observation,
+and one checked-package read. This is not the complete request corpus, a Wayne
+family denominator, or the customer-shaped, example, conformance, and
+long-running populations. Those need their own stable rows before a coverage
+percentage is reported.
+
+## Collection Procedure
+
+`fsl-bench-probe census initial-prepared-probe` emits the seven-row inventory
+without running workloads. For later measurement, use one process per input
+and repetition on one host. Alternate current main and candidate for five
+rounds per side, record load before and after each round, and retain each raw
+observation. Counter-free wall measurements, route and engine counters, and
+allocation profiles are separate runs. Keep setup and preparation explicit in
+the row scope; complete-request costs include startup, preparation, output,
+and independent checking, while an isolated prepared probe reports only its
+named run interval. Exact results, counters, refusal points, and evidence are
+compared before making a speed claim.
+
+## Interpretation
+
+The decision rule's `prior-collection` means the current-main arm of the same
+interleaved session. It is not an earlier stored benchmark result or a fixed
+threshold. Phase timers can overlap, so only known disjoint intervals may be
+summed. A selected route is not an executed route without a receipt. Exact and
+fingerprint identities have different correctness scopes. Counter-free
+execution must preserve its semantic order, verdict, first witness, typed
+refusal and locus, and evidence bytes. Missing measurements remain explicit
+`NotMeasured` values. The explicit engine's stored-state counter can count
+bytes before candidate denial and misses retained liveness sites, so it is not
+a complete logical-charge or stored-state receipt.
+
 ## Record contract
 
-One `fsl-bench/run-record` value at version 1 represents one process observation. It
+One `fsl-bench/run-record` value at version 2 represents one process observation. It
 identifies the corpus row and semantic family, source and harness revisions,
 toolchain, host and CPU, worker count, load before and after, competing clients,
 seed, selected and executed backend, exact or fingerprint identity mode, and
 fresh/reused process plus cold/warm request mode. Missing values include a
-reason; they do not default to zero. The passive Analyze snapshot counts its
-admitted and selected requests, while executed and fallback counts stay
-explicitly unmeasured until a provider receipt is exposed after execution.
+reason; they do not default to zero. The passive Analyze snapshot counts
+request entries echoed by selection, including pre-negotiation refusals, and
+selected providers. It does not expose attempted or admitted counts. Executed
+and fallback counts stay explicitly unmeasured until a provider receipt is
+exposed after execution.
 
 The record separates request wall time from critical-path wall time and named
 phase durations: intake, preparation, enumeration, evaluation, identity/order,
@@ -94,9 +142,9 @@ materializations, logical charges, stored-state bytes, evidence bytes, and
 output artifact bytes.
 Overlapping phase timers are explicitly marked so their sums are not presented
 as request wall time.
-The passive Analyze selection seam reports admitted and selected counts, but
-does not observe attempts before intake; attempted, executed, and fallback
-counts remain explicitly unmeasured there.
+The passive Analyze selection seam reports echoed request entries and selected
+providers, but does not observe attempts or actual admission; attempted,
+admitted, executed, and fallback counts remain explicitly unmeasured there.
 
 Paired observations retain both revisions and every raw round. Summaries report
 medians, IQRs, paired differences, the noise measure defined in
@@ -116,8 +164,8 @@ backend, executed backend, baseline wall share, or coverage percentage.
 | --- | --- | --- |
 | `mc/state_graph/objects-2/values-2` | Two-object, two-value ring | Exact counter-free result: 4 states and 8 edges |
 | `mc/state_graph_symmetric/objects-3/values-3` | Three-object, three-value ring with exact symmetry | Exact symmetry-reduced result: 18 states and 54 edges |
-| `mc/safety/objects-2/values-2` | Two-object, two-value ring | Exact counter-free result: 4 states and 8 edges |
-| `mc/liveness/objects-2/values-2` | Two-object, two-value ring with weak-fair product | Exact result: 12 product states and 28 edges |
+| `mc/safety/objects-2/values-2` | Two-object, two-value safety product | 4 product states, 8 edges, and `Holds` |
+| `mc/liveness/objects-2/values-2` | Two-object, two-value weak-fair liveness product | 12 product states, 28 edges, and `Holds` |
 | `mc/frame_candidates/fields-2/range-1` | Two fields over the inclusive range zero to one | Exact counter-free enumeration: 4 states and 16 edges |
 | `mc/observation/records-1` | One unrelated record | Exact counter-free result: 2 states and 2 edges |
 | `package/read/models-1` | One prepared checked-package fixture | The checked package is read successfully |
@@ -152,10 +200,10 @@ measured. The remaining work is ranked by what blocks a defensible comparison:
    jobs, and each named semantic family. The seven-row initial prepared-probe
    denominator above does not satisfy this broader census. No broad corpus run
    or wall-share baseline is included here.
-2. **Executed-route receipts:** `with_analyze_execution` exposes admitted and
-   selected routes before execution, but no per-item receipt tying an outcome
-   to its actual provider. The snapshot leaves executed and fallback counts
-   unmeasured.
+2. **Route and execution receipts:** the passive selection snapshot echoes
+   request entries and selected providers, but does not expose attempts or
+   admitted counts. No per-item receipt ties an outcome to its actual provider,
+   so executed and fallback counts remain unmeasured.
 3. **Phase timing:** the ordinary command path exposes complete-request wall
    time, not separate intake, preparation, enumeration, evaluation,
    identity/order, merge, property, parent, transfer, settlement, serialization,

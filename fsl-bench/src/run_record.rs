@@ -9,13 +9,25 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "availability", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Metric<T> {
     /// The value was directly measured or counted by the named route.
-    Observed { value: T },
+    Observed {
+        /// The recorded measurement or declared inventory fact.
+        value: T,
+    },
     /// The metric does not apply to this row.
-    NotApplicable { reason: String },
+    NotApplicable {
+        /// Why the metric falls outside the observation's scope.
+        reason: String,
+    },
     /// The metric was relevant but this run did not collect it.
-    NotMeasured { reason: String },
+    NotMeasured {
+        /// Why this observation lacks the measurement.
+        reason: String,
+    },
     /// The owner could not obtain the metric from this route.
-    Unavailable { reason: String },
+    Unavailable {
+        /// Why the route could not supply the measurement.
+        reason: String,
+    },
 }
 
 /// Whether counters or allocation instrumentation were enabled for the run.
@@ -121,11 +133,11 @@ pub fn initial_prepared_probe_census() -> [CorpusRow; 7] {
         ),
         row(
             "synthetic-probe/mc/safety/objects-2/values-2",
-            "exact safety result: 4 states and 8 edges for the two-object, two-value ring",
+            "the two-object, two-value safety product reports 4 product states and 8 edges and returns Holds",
         ),
         row(
             "synthetic-probe/mc/liveness/objects-2/values-2",
-            "exact weak-fair product result: 12 product states and 28 edges for the two-object, two-value ring",
+            "the two-object, two-value weak-fair liveness product reports 12 product states and 28 edges and returns Holds",
         ),
         row(
             "synthetic-probe/mc/frame_candidates/fields-2/range-1",
@@ -190,8 +202,8 @@ pub struct PhaseObservation {
 pub struct RouteCounters {
     /// Items for which a route attempt began, when the seam observes attempts.
     pub attempted: Metric<u64>,
-    /// Items admitted far enough to select a route.
-    pub admitted: u64,
+    /// Items admitted far enough to select a route, when admission is observed.
+    pub admitted: Metric<u64>,
     /// Items with a concrete route selected during negotiation.
     pub selected: u64,
     /// Items for which the selected route returned an execution result.
@@ -260,15 +272,17 @@ impl WorkCounters {
                 reason: "the explicit probe does not expose expansion widths".to_owned(),
             },
             materializations: unavailable("the explicit probe does not expose materializations"),
-            logical_charges: Metric::Observed {
-                value: snapshot.stored_state_bytes,
+            logical_charges: Metric::NotMeasured {
+                reason: "the pre-denial stored-state counter is not a complete logical-charge receipt"
+                    .to_owned(),
             },
             workers_used: unavailable("the probe snapshot has no worker receipt"),
             allocation_requests: unavailable("allocation instrumentation is separate"),
             peak_live_allocation_bytes: unavailable("allocation instrumentation is separate"),
             process_peak_rss_bytes: unavailable("process RSS is sampled separately"),
-            stored_state_bytes: Metric::Observed {
-                value: snapshot.stored_state_bytes,
+            stored_state_bytes: Metric::NotMeasured {
+                reason: "the probe counts bytes before candidate denial and misses liveness retained sites"
+                    .to_owned(),
             },
             evidence_bytes: unavailable("the model-check probe has no evidence writer count"),
         }
@@ -392,7 +406,7 @@ pub struct RunRecord {
 impl RunRecord {
     /// The public schema marker every producer writes.
     pub const SCHEMA: &'static str = "fsl-bench/run-record";
-    /// The schema revision where route attempts became an availability metric.
+    /// The schema revision that records availability for attempts and admissions.
     pub const VERSION: u16 = 2;
 
     /// Whether this record uses this implementation's schema version.
@@ -491,6 +505,14 @@ mod tests {
         );
         assert_eq!(encoded[3]["verdict_obligation"]["availability"], "observed");
         assert_eq!(
+            encoded[2]["verdict_obligation"]["value"],
+            "the two-object, two-value safety product reports 4 product states and 8 edges and returns Holds"
+        );
+        assert_eq!(
+            encoded[3]["verdict_obligation"]["value"],
+            "the two-object, two-value weak-fair liveness product reports 12 product states and 28 edges and returns Holds"
+        );
+        assert_eq!(
             encoded[6]["selected_backend"]["availability"],
             "not_measured"
         );
@@ -537,10 +559,33 @@ mod tests {
         assert_eq!(encoded["width_histogram"]["value"], serde_json::Value::Null);
     }
 
+    #[cfg(feature = "engine-probe")]
+    #[test]
+    fn explicit_probe_does_not_promote_pre_denial_bytes_to_storage_or_charges() {
+        let snapshot = fsl_engine_explicit::model_check::ModelCheckProbeSnapshot {
+            stored_state_bytes: 64,
+            ..Default::default()
+        };
+        let work = WorkCounters::from_explicit_engine_probe(snapshot);
+        let Metric::NotMeasured {
+            reason: logical_charge_reason,
+        } = work.logical_charges
+        else {
+            panic!("pre-denial bytes do not establish logical charges");
+        };
+        let Metric::NotMeasured {
+            reason: stored_bytes_reason,
+        } = work.stored_state_bytes
+        else {
+            panic!("pre-denial bytes are not a retained-storage receipt");
+        };
+        assert_ne!(logical_charge_reason, stored_bytes_reason);
+    }
+
     #[test]
     fn route_selection_and_execution_are_distinct_fields() {
         let snapshot = AnalyzeRouteSnapshot {
-            admitted_items: 2,
+            echoed_items: 2,
             selected_items: 1,
             executed_items: Metric::NotMeasured {
                 reason: "route execution receipts are not available at this seam".to_owned(),
@@ -550,7 +595,7 @@ mod tests {
 
         let encoded = serde_json::to_value(counts).expect("route counts serialize");
         assert_eq!(encoded["attempted"]["availability"], "not_measured");
-        assert_eq!(encoded["admitted"], 2);
+        assert_eq!(encoded["admitted"]["availability"], "not_measured");
         assert_eq!(encoded["selected"], 1);
         assert_eq!(encoded["executed"]["availability"], "not_measured");
         assert_eq!(encoded["fallbacks"]["availability"], "not_measured");
@@ -588,13 +633,14 @@ mod tests {
 /// Counters visible at `with_analyze_execution`'s passive post-intake seam.
 ///
 /// This snapshot does not run a provider or infer execution from a selected
-/// backend. The command API currently exposes the admitted request list and
-/// negotiated provider list at this seam, but no per-item execution receipt.
+/// backend. The command API exposes echoed request entries, including
+/// pre-negotiation refusals, and the negotiated provider list, but it does not
+/// expose attempted or admitted counts or a per-item execution receipt.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnalyzeRouteSnapshot {
-    /// Effective request items present after command intake.
-    pub admitted_items: u64,
+    /// Request entries echoed by selection, including pre-negotiation refusals.
+    pub echoed_items: u64,
     /// Items with a negotiated backend at the observation seam.
     pub selected_items: u64,
     /// Execution receipts are unavailable before the one-shot continuation runs.
@@ -605,16 +651,16 @@ impl AnalyzeRouteSnapshot {
     /// Take a passive snapshot from the same selection used by command execution.
     ///
     /// This must run inside `fsl_command::command::with_analyze_execution`'s
-    /// callback. It only reads the already admitted selection.
+    /// callback. It only reads the echoed request entries and selected providers.
     pub fn from_selection(
         selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
     ) -> Self {
-        let admitted_items =
+        let echoed_items =
             u64::try_from(selection.requests().len()).expect("request item count fits in u64");
         let selected_items = u64::try_from(selection.indexed_providers().count())
             .expect("selected item count fits in u64");
         Self {
-            admitted_items,
+            echoed_items,
             selected_items,
             executed_items: Metric::NotMeasured {
                 reason: "the passive pre-execution API exposes no per-item execution receipt"
@@ -630,7 +676,11 @@ impl AnalyzeRouteSnapshot {
                 reason: "the selection callback starts after intake and exposes no attempt count"
                     .to_owned(),
             },
-            admitted: self.admitted_items,
+            admitted: Metric::NotMeasured {
+                reason:
+                    "selection echoes include pre-negotiation refusals and expose no admitted count"
+                        .to_owned(),
+            },
             selected: self.selected_items,
             executed: self.executed_items.clone(),
             fallbacks: Metric::NotMeasured {
