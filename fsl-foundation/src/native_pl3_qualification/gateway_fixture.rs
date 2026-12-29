@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared checked leaf and binding for the native gateway qualification.
 
-use filament_eval::result_wire::FaultIdentity;
 use filament_exact::{
     Bounds, Cancel, NodeKey, Origin, PathSegment, Role, ValueLimits,
 };
@@ -9,7 +8,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::identity_text::WireLimits;
 
 use fsl_foundation::native_pl3::result_owner::{
-    FamilyResultOwner, FamilyResultRegistry, NativeResultLeafAuthorities, NativeResultOwners,
+    FamilyResultOwner, FamilyResultRegistry, NativeResultOwners,
+    StaticNativeResultLeafAuthorities,
 };
 
 use super::{Binding, ContentDigest, FrameBudget};
@@ -17,21 +17,7 @@ use super::{Binding, ContentDigest, FrameBudget};
 pub(super) const REQUEST_ID: u64 = u64::MAX;
 pub(super) const FUNCTION: &str = "missing-function";
 
-#[derive(Default)]
-pub(super) struct LeafOwners;
-
-pub(super) type Owners<'a> = NativeResultOwners<'a, LeafOwners>;
-
-impl NativeResultLeafAuthorities for LeafOwners {
-    fn fault_identity(&self, _: &str, _: &str) -> Option<FaultIdentity> {
-        None
-    }
-
-    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
-        (operation == "filament.op.text.to_integer").then_some("filament.op.text.to_integer")
-    }
-
-}
+pub(super) type Owners<'a> = NativeResultOwners<'a, StaticNativeResultLeafAuthorities<'static>>;
 
 pub(super) fn owners<'a>(
     bounds: &'a Bounds,
@@ -53,7 +39,12 @@ pub(super) fn owners_with_registry<'a>(
     registry: FamilyResultRegistry<'a>,
 ) -> Owners<'a> {
     let family = FamilyResultOwner::new(registry, bounds, storage, types);
-    NativeResultOwners::new(LeafOwners::default(), family)
+    const OPERATIONS: [&str; 1] = ["filament.op.text.to_integer"];
+    const CATALOGS: [filament_semantic_value::catalog::CatalogCode; 0] = [];
+    const FIELDS: [&str; 0] = [];
+    let authorities = StaticNativeResultLeafAuthorities::new(&[], &OPERATIONS, &CATALOGS, &FIELDS)
+        .expect("fixture authority identities are unique");
+    NativeResultOwners::new(authorities, family)
 }
 
 pub(super) fn bounds(cancel: Cancel) -> Bounds {

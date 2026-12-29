@@ -447,6 +447,9 @@ impl<L: NativeResultLeafAuthorities>
         writer.begin_array()?;
         match value {
             EnvironmentFailure::Limit(limit) => {
+                if limit.actual() != u128::from(limit.configured_bound()) + 1 {
+                    return Err(filament_eval::result_wire::ResultWireError::Invalid);
+                }
                 writer.string("limit")?;
                 writer.begin_array()?;
                 writer.string("ancestor-steps")?;
@@ -479,13 +482,16 @@ impl<L: NativeResultLeafAuthorities>
         let [tag, detail] = result_pair(value)?;
         match node_text(tag)? {
             "limit" => {
-                let [kind, configured, actual] = result_array::<3>(detail, scope)?;
+                let [kind, configured, actual] = result_fields(detail)?;
                 let kind = match node_text(kind)? {
                     "ancestor-steps" => EnvironmentLimitKind::AncestorSteps,
                     _ => return Err(ResultWireError::Invalid),
                 };
                 let configured_bound = result_count(configured)?;
                 let actual = result_u128(actual)?;
+                if actual != u128::from(configured_bound) + 1 {
+                    return Err(ResultWireError::Invalid);
+                }
                 Ok(EnvironmentFailure::Limit(EnvironmentLimit::new(
                     kind,
                     configured_bound,
@@ -1713,7 +1719,7 @@ fn read_admission_record<L: NativeResultLeafAuthorities>(
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
 ) -> Result<filament_eval::CallAdmissionRecord, filament_eval::result_wire::ResultWireError> {
     use filament_eval::result_wire::ResultWireError;
-    let [code, cause, prefix, fields, path, kernel, locus] = result_array::<7>(value, scope)?;
+    let [code, cause, prefix, fields, path, kernel, locus] = result_array7(value)?;
     let code = node_text(code)?;
     let cause = node_text(cause)?;
     let prefix = match prefix.node() {
@@ -1731,7 +1737,14 @@ fn read_admission_record<L: NativeResultLeafAuthorities>(
     let Node::Array(field_nodes) = fields.node() else {
         return Err(ResultWireError::Invalid);
     };
-    let map_bytes = core::mem::size_of::<(&'static str, String)>()
+    // `BTreeMap` has no fallible reserve API. Reserve a conservative upper
+    // bound for one maximally-sized node per field before the infallible
+    // insertions; this covers both the entry arrays and child/parent links.
+    let map_node_bound = core::mem::size_of::<(&'static str, String)>()
+        .checked_mul(12)
+        .and_then(|bytes| bytes.checked_add(core::mem::size_of::<usize>() * 32))
+        .ok_or(ResultWireError::Invalid)?;
+    let map_bytes = map_node_bound
         .checked_mul(field_nodes.len())
         .ok_or(ResultWireError::Invalid)?;
     scope.retain_bytes(map_bytes)?;
@@ -2074,7 +2087,7 @@ fn read_supplied_context(
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLocus, SuppliedPhase,
     };
-    let [phase, parameter, event, locus, consumed] = result_array::<5>(value, scope)?;
+    let [phase, parameter, event, locus, consumed] = result_array5(value)?;
     let phase = match node_text(phase)? {
         "admission" => SuppliedPhase::Admission,
         "conversion" => SuppliedPhase::Conversion,
@@ -2514,8 +2527,11 @@ fn read_supplied_limit(
                 return Err(ResultWireError::Invalid);
             }
             SuppliedLimitKind::Value(
-                filament_exact::LimitKind::from_code(node_text(kind)?)
-                    .ok_or(ResultWireError::Invalid)?,
+                match node_text(kind)? {
+                    "live_occurrences" => filament_exact::LimitKind::LiveOccurrences,
+                    other => filament_exact::LimitKind::from_code(other)
+                        .ok_or(ResultWireError::Invalid)?,
+                },
             )
         }
         _ => return Err(ResultWireError::Invalid),
@@ -2870,34 +2886,44 @@ fn result_pair(
     Ok([first, second])
 }
 
-fn result_array<'a, const N: usize>(
+fn result_array5<'a>(
     node: NodeRef<'a>,
-    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
-) -> Result<[NodeRef<'a>; N], filament_eval::result_wire::ResultWireError> {
-    use filament_eval::result_wire::ResultWireError;
-    let Node::Array(fields) = node.node() else {
-        return Err(ResultWireError::Invalid);
+) -> Result<[NodeRef<'a>; 5], filament_eval::result_wire::ResultWireError> {
+    let Node::Array(mut fields) = node.node() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
     };
-    if fields.len() != N {
-        return Err(ResultWireError::Invalid);
-    }
-    let bytes = core::mem::size_of::<NodeRef<'_>>()
-        .checked_mul(N)
-        .ok_or(ResultWireError::Invalid)?;
-    scope.retain_bytes(bytes)?;
-    let mut values = Vec::new();
-    values.try_reserve_exact(N).map_err(|_| {
-        ResultWireError::Stopped(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: bytes,
-            },
-        ))
-    })?;
-    for field in fields {
-        scope.bounds().poll()?;
-        values.push(field);
-    }
-    values.try_into().map_err(|_| ResultWireError::Invalid)
+    let (Some(a), Some(b), Some(c), Some(d), Some(e), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    Ok([a, b, c, d, e])
+}
+
+fn result_array7<'a>(
+    node: NodeRef<'a>,
+) -> Result<[NodeRef<'a>; 7], filament_eval::result_wire::ResultWireError> {
+    let Node::Array(mut fields) = node.node() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    Ok([a, b, c, d, e, f, g])
 }
 
 fn result_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::ResultWireError> {
