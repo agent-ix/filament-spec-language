@@ -293,7 +293,7 @@ pub fn source_and_controls_census() -> SourceCorpus {
         Fixture::Benchmark {
             source: "fsl-bench/src/example_edit_replay.rs",
             criterion_id: None,
-            probe_args: &["example-edit-replay", "<examples-root>"],
+            probe_args: &["example-edit-replay", "<examples-root>", "<full-examples-revision>"],
         },
     ));
     rows.extend(wayne_families());
