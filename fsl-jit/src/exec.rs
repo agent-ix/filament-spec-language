@@ -392,8 +392,8 @@ typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
                                    _| {
-    state.enter_frame(a)?;
     state.observe_call_enter(&record.meta.location)?;
+    state.enter_frame(a)?;
     Ok(0)
 });
 typed_shim!(
