@@ -285,6 +285,7 @@ struct RouteProbe {
     packed_observations: std::sync::atomic::AtomicU64,
     actions: std::sync::atomic::AtomicU64,
     key_bits: std::sync::atomic::AtomicU32,
+    probes: std::sync::atomic::AtomicU64,
     attempted: std::sync::atomic::AtomicU64,
     serializations: std::sync::atomic::AtomicU64,
     unpacks: std::sync::atomic::AtomicU64,
@@ -346,6 +347,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
     fn scalar_attempts(&self, positions: u32) {
         self.attempted
             .fetch_add(positions.into(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_probes(&self, count: u64) {
+        self.probes
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn transition_serialized(&self) {
@@ -485,6 +491,7 @@ fn qsl_inner(
     let packed_observations = probe.packed_observations.load(Relaxed);
     let actions = probe.actions.load(Relaxed);
     let attempted = probe.attempted.load(Relaxed);
+    let probes = probe.probes.load(Relaxed);
     let serializations = probe.serializations.load(Relaxed);
     let unpacks = probe.unpacks.load(Relaxed);
     let after_prepare_serializations = serializations - probe.prepared_serializations.load(Relaxed);
@@ -508,12 +515,14 @@ fn qsl_inner(
             || after_prepare_serializations != 0
             || (complete
                 && (packed_parents != stats.product_states
+                    // Each safety fixture has one concrete initial row.
+                    || packed_edges.checked_add(1) != Some(probes)
                     || after_prepare_unpacks != 0
                     || actions.checked_mul(packed_parents) != Some(attempted)
                     || packed_observations != stats.product_states
                     || packed_edges != stats.product_edges)))
     {
-        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, generic parents={parents}, attempts={attempted}, serializations after preparation={after_prepare_serializations}, unpacks after preparation={after_prepare_unpacks}, stats={stats:?}"));
+        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, probes={probes}, generic parents={parents}, attempts={attempted}, serializations after preparation={after_prepare_serializations}, unpacks after preparation={after_prepare_unpacks}, stats={stats:?}"));
     }
     let mut record = json!({
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
@@ -538,6 +547,7 @@ fn qsl_inner(
     record["work"] = json!({
         "prepared_actions": actions, "attempted_operations": attempted,
         "dense_key_bits": probe.key_bits.load(Relaxed),
+        "membership_probes": probes,
         "transition_serializations": serializations, "row_unpacks": unpacks,
         "after_prepare_transition_serializations": after_prepare_serializations,
         "after_prepare_row_unpacks_including_witness": after_prepare_unpacks,
