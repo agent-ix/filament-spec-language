@@ -306,6 +306,7 @@ fn iteration<'g, Child: 'g>(
             has_identity,
             boolean,
             integer,
+            ..
         } => {
             let data = IterationStartData {
                 shape,
