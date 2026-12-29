@@ -193,6 +193,369 @@ use lanes::{keyable, LaneStore};
 
 pub(super) use fsl_eval::simulation::BOUND_POSITIONS;
 
+/// Resident space for one ordered-commit tile. `descriptor_count` deducts
+/// every retained fixed object and the external key lease before admitting
+/// descriptor storage. Each supplied byte count is the exact retained size,
+/// not an estimate. This layout does not yet wire into production's builder
+/// denials; the packed-consumer adapter must populate it from its active
+/// leases and continuation before allocating.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CommitTileBudget {
+    pub(super) rows: usize,
+    pub(super) bytes: u64,
+    /// Key/projection storage has its own producer lease and is not available
+    /// for candidate descriptors.
+    pub(super) leased_key_bytes: u64,
+    /// Resident exclusive watermark and ordering-key handle.
+    pub(super) watermark_bytes: u64,
+    /// Retained current winner while a challenger is examined.
+    pub(super) retained_winner_bytes: u64,
+    /// One challenger descriptor plus comparison handle.
+    pub(super) challenger_bytes: u64,
+    /// Replay continuation and parent pin retained across tiles.
+    pub(super) continuation_bytes: u64,
+    /// Streamed key-comparison scratch, excluding externally leased bytes.
+    pub(super) comparison_scratch_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CommitTileError {
+    NoCapacity,
+    Allocation { bytes: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CommitTileTail {
+    /// The stream ended before filling the descriptor allowance.
+    Exhausted,
+    /// The tile filled its allowance; more rows may remain. The consumer must
+    /// continue from the returned watermark without recharging semantics.
+    ContinueAfterWatermark,
+}
+
+#[derive(Debug)]
+pub(super) struct CommitTile<T> {
+    pub(super) rows: Vec<T>,
+    pub(super) tail: CommitTileTail,
+}
+
+/// Outcome of feeding one canonical tile to discovery/visited/frontier
+/// admission. A denied descriptor is returned for exact stop attribution;
+/// no later row in the tile reaches the callback.
+#[derive(Debug)]
+pub(super) struct CommitPrefix<D, E> {
+    pub(super) committed: usize,
+    pub(super) denied: Option<(D, E)>,
+}
+
+/// The common ordered commit path used by both EN-1 consumers. Preparation is
+/// already complete before this function is called. Admission effects happen
+/// once, in order, and a denial preserves only the admitted prefix.
+pub(super) fn drive_ordered_commit<I, D, E>(
+    rows: I,
+    mut admit: impl FnMut(&D) -> Result<(), E>,
+) -> CommitPrefix<D, E>
+where
+    I: IntoIterator<Item = D>,
+{
+    let mut committed = 0_usize;
+    for row in rows {
+        if let Err(stop) = admit(&row) {
+            return CommitPrefix {
+                committed,
+                denied: Some((row, stop)),
+            };
+        }
+        committed = committed.saturating_add(1);
+    }
+    CommitPrefix {
+        committed,
+        denied: None,
+    }
+}
+
+/// Borrowed canonical successor order. The byte slices are the producer's
+/// encoded or validated projected keys; consumers compare unsigned bytes and
+/// never decode them. Candidate occurrence is the final total-order tie.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PackedEdgeOrder<'a> {
+    pub(super) transition: &'a [u8],
+    pub(super) post_key: &'a [u8],
+    pub(super) occurrence: u128,
+}
+
+/// Shared ordering primitive used by both EN-1 consumers. `post_key` is
+/// compared through its key abstraction, which may stream canonical bytes
+/// from a lease or file without decoding it.
+pub(super) fn compare_packed_edge_parts<P: Ord + ?Sized, O: Ord>(
+    left_transition: &[u8],
+    left_post_key: &P,
+    left_occurrence: &O,
+    right_transition: &[u8],
+    right_post_key: &P,
+    right_occurrence: &O,
+) -> std::cmp::Ordering {
+    left_transition
+        .cmp(right_transition)
+        .then_with(|| left_post_key.cmp(right_post_key))
+        .then_with(|| left_occurrence.cmp(right_occurrence))
+}
+
+/// Safety-consumer ordering entry point, kept separate so its call site can
+/// be checked against the state-graph `EdgePos` comparator in one fixture.
+pub(super) fn compare_materialized_successor_order<P: Ord + ?Sized>(
+    left_transition: &[u8],
+    left_post_key: &P,
+    left_occurrence: u128,
+    right_transition: &[u8],
+    right_post_key: &P,
+    right_occurrence: u128,
+) -> std::cmp::Ordering {
+    compare_packed_edge_parts(
+        left_transition,
+        left_post_key,
+        &left_occurrence,
+        right_transition,
+        right_post_key,
+        &right_occurrence,
+    )
+}
+
+impl Ord for PackedEdgeOrder<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        compare_packed_edge_parts(
+            self.transition,
+            &self.post_key,
+            &self.occurrence,
+            other.transition,
+            &other.post_key,
+            &other.occurrence,
+        )
+    }
+}
+
+impl PartialOrd for PackedEdgeOrder<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for PackedEdgeOrder<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for PackedEdgeOrder<'_> {}
+
+/// A validated packed successor can be adopted into the next parent row only
+/// through the producer's custody operation. This adapter intentionally
+/// receives the producer-validated successor, parent identities, row arena,
+/// and route context; consumers do not rebuild post-state rows or origin data.
+/// The associated ID has the producer's binding/parent/local/global ordinal
+/// tuple. Its post-key outcome is the producer's `Encoded`, `Projected`,
+/// `Refused`, or `DeferredStop` sum; `Projected` supplies borrowed canonical
+/// RFC 8785 bytes to `PackedEdgeOrder` without unpacking the row.
+/// This is an adapter boundary only: the producer's types are not in the
+/// current dependency surface, and today's EN-1 call sites still materialize
+/// states before sorting. Do not count this trait or the shared comparator as
+/// live packed-consumer adoption until both call sites bind the producer's
+/// validated successor and adoption API.
+pub(super) trait NativeSuccessorAdopter {
+    type NativeCandidateId;
+    type NativePostKeyOutcome;
+    type Parent;
+    /// Producer-validated `NativeSuccessor` retaining post_state,
+    /// transition_key, post_key, origin_delta, writes, and charges.
+    type NativeSuccessor;
+    type NextParent;
+    type NativeRowArena;
+    type EvalContext;
+    type NativeStoredParentRow;
+    type Error;
+
+    fn adopt_successor(
+        &mut self,
+        parent: &Self::Parent,
+        validated_successor: Self::NativeSuccessor,
+        next_parent: &Self::NextParent,
+        arena: &mut Self::NativeRowArena,
+        ctx: &mut Self::EvalContext,
+    ) -> Result<Self::NativeStoredParentRow, Self::Error>;
+}
+
+impl CommitTileBudget {
+    /// Fixed-size descriptors share the row and byte bounds. Variable key
+    /// bytes are held under their own lease at the producer/consumer boundary.
+    pub(super) fn descriptor_count<T>(self) -> usize {
+        let reserved = [
+            self.leased_key_bytes,
+            self.watermark_bytes,
+            self.retained_winner_bytes,
+            self.challenger_bytes,
+            self.continuation_bytes,
+            self.comparison_scratch_bytes,
+        ]
+        .into_iter()
+        .try_fold(0_u64, u64::checked_add);
+        let Some(descriptor_bytes) = reserved.and_then(|reserved| self.bytes.checked_sub(reserved))
+        else {
+            return 0;
+        };
+        if self.rows == 0 || descriptor_bytes == 0 {
+            return 0;
+        }
+        let size = std::mem::size_of::<T>().max(1) as u64;
+        self.rows
+            .min(usize::try_from(descriptor_bytes / size).unwrap_or(usize::MAX))
+    }
+}
+
+/// Copy a bounded prefix from a producer-proven canonical iterator. This is
+/// the split-action fast path: it performs no key comparisons and keeps the
+/// producer's occurrence order intact.
+pub(super) fn ordered_commit_tile<I, T>(
+    rows: &mut I,
+    budget: CommitTileBudget,
+    demand: bool,
+) -> Result<CommitTile<T>, CommitTileError>
+where
+    I: Iterator<Item = T>,
+{
+    if !demand {
+        return Ok(CommitTile {
+            rows: Vec::new(),
+            tail: CommitTileTail::Exhausted,
+        });
+    }
+    let limit = budget.descriptor_count::<T>();
+    if limit == 0 {
+        return Err(CommitTileError::NoCapacity);
+    }
+    let bytes = limit
+        .checked_mul(std::mem::size_of::<T>().max(1))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(CommitTileError::Allocation { bytes: u64::MAX })?;
+    let mut tile = Vec::new();
+    tile.try_reserve_exact(limit)
+        .map_err(|_| CommitTileError::Allocation { bytes })?;
+    tile.extend(rows.by_ref().take(limit));
+    let tail = if tile.len() < limit {
+        CommitTileTail::Exhausted
+    } else {
+        // Do not probe row K+1: advancing a provider iterator can charge or
+        // evaluate it. A full tile resumes at its exclusive watermark.
+        CommitTileTail::ContinueAfterWatermark
+    };
+    Ok(CommitTile { rows: tile, tail })
+}
+
+/// Provider-facing replay contract for unordered parents. Implementations
+/// retain their once-charged validation summary and replay only immutable
+/// descriptors; this method must not enumerate or semantically charge again.
+pub(super) trait PrechargedDescriptorReplay {
+    type Descriptor: Copy;
+    type Replay<'a>: Iterator<Item = (u128, Self::Descriptor)>
+    where
+        Self: 'a;
+
+    fn replay_precharged(&mut self) -> Self::Replay<'_>;
+}
+
+/// Select at most K ordered descriptors from an unordered replayable parent.
+/// The heap is the only retained candidate workspace. Keys must be totally
+/// ordered, including stable occurrence ordinal, and `watermark` is lower
+/// exclusive. The caller replays the source to reconstruct the returned IDs.
+#[derive(Debug)]
+pub(super) struct SelectedCommit<K, D> {
+    pub(super) key: K,
+    pub(super) occurrence: u128,
+    pub(super) descriptor: D,
+}
+
+impl<K: Ord, D> PartialEq for SelectedCommit<K, D> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.occurrence == other.occurrence
+    }
+}
+
+impl<K: Ord, D> Eq for SelectedCommit<K, D> {}
+
+impl<K: Ord, D> PartialOrd for SelectedCommit<K, D> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K: Ord, D> Ord for SelectedCommit<K, D> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .cmp(&other.key)
+            .then_with(|| self.occurrence.cmp(&other.occurrence))
+    }
+}
+
+pub(super) fn select_unordered_commit_tile<R, D, K>(
+    replay: &mut R,
+    mut key: impl FnMut(&D) -> K,
+    watermark: Option<(K, u128)>,
+    budget: CommitTileBudget,
+    demand: bool,
+) -> Result<CommitTile<SelectedCommit<K, D>>, CommitTileError>
+where
+    R: PrechargedDescriptorReplay<Descriptor = D>,
+    D: Copy,
+    K: Copy + Ord,
+{
+    use std::collections::BinaryHeap;
+
+    if !demand {
+        return Ok(CommitTile {
+            rows: Vec::new(),
+            tail: CommitTileTail::Exhausted,
+        });
+    }
+    let limit = budget.descriptor_count::<SelectedCommit<K, D>>();
+    if limit == 0 {
+        return Err(CommitTileError::NoCapacity);
+    }
+    let bytes = limit
+        .checked_mul(std::mem::size_of::<SelectedCommit<K, D>>().max(1))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(CommitTileError::Allocation { bytes: u64::MAX })?;
+    let mut smallest = BinaryHeap::<SelectedCommit<K, D>>::new();
+    smallest
+        .try_reserve(limit)
+        .map_err(|_| CommitTileError::Allocation { bytes })?;
+    for (occurrence, descriptor) in replay.replay_precharged() {
+        let order = key(&descriptor);
+        if watermark.is_some_and(|(last_key, last_occurrence)| {
+            (order, occurrence) <= (last_key, last_occurrence)
+        }) {
+            continue;
+        }
+        let selected = SelectedCommit {
+            key: order,
+            occurrence,
+            descriptor,
+        };
+        if smallest.len() < limit {
+            smallest.push(selected);
+        } else if smallest.peek().is_some_and(|largest| &selected < largest) {
+            smallest.pop();
+            smallest.push(selected);
+        }
+    }
+    // This conversion reuses BinaryHeap's one bounded allocation.
+    let rows = smallest.into_sorted_vec();
+    let tail = if rows.len() < limit {
+        CommitTileTail::Exhausted
+    } else {
+        CommitTileTail::ContinueAfterWatermark
+    };
+    Ok(CommitTile { rows, tail })
+}
+
 /// One EN-1 run (FR-126 Inputs).
 pub struct ModelCheckRequest<'a> {
     /// The model subject.
@@ -666,6 +1029,7 @@ type Successor<S> = (
     Option<<S as TransitionSystem>::TransitionId>,
     <S as TransitionSystem>::State,
     Permutation,
+    u128,
 );
 
 /// An ended run, or a refusal discovered after exploration started.
@@ -6526,7 +6890,12 @@ where
                     continue;
                 }
                 let mut steps = Vec::with_capacity(expansion.successors.len());
-                for (transition, state) in expansion.successors {
+                // This occurrence is only the existing materialized success
+                // order. The packed consumer will instead use the producer's
+                // NativeCandidateId ordinal, which also accounts for rejects.
+                for (occurrence, (transition, state)) in
+                    expansion.successors.into_iter().enumerate()
+                {
                     let order = self
                         .system
                         .encoded_transition_key(&transition, self.limits.identity)?;
@@ -6536,9 +6905,21 @@ where
                         self.limits.identity,
                         ctx,
                     )?);
-                    steps.push((order, key, Some(transition), state, permutation));
+                    steps.push((
+                        order,
+                        key,
+                        Some(transition),
+                        state,
+                        permutation,
+                        u128::try_from(occurrence)
+                            .expect("candidate occurrence fits the specified u128 ordinal"),
+                    ));
                 }
-                steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+                steps.sort_by(|left, right| {
+                    compare_materialized_successor_order(
+                        &left.0, &left.1, left.5, &right.0, &right.1, right.5,
+                    )
+                });
                 if terminal && self.stutters() {
                     let key = product::Original(self.system.visited_state_key(
                         &state,
@@ -6551,6 +6932,7 @@ where
                         None,
                         state.clone(),
                         Permutation::identity(),
+                        u128::MAX,
                     ));
                 }
                 let depth = self.nodes[at].depth;
@@ -6559,7 +6941,7 @@ where
                     // A terminal stutter that coalesces with an explored product
                     // state leaves nothing unexplored.
                     let unexplored = match steps.pop() {
-                        Some((_, key, None, state, permutation)) => {
+                        Some((_, key, None, state, permutation, _)) => {
                             let node = Node {
                                 state: Some(Box::new(state)),
                                 identity: NodeIdentity::Memory(Vec::new()),
@@ -6586,7 +6968,7 @@ where
                 let mut reads = self
                     .ample(at, &state, &before, &mut steps, ctx)?
                     .into_iter();
-                for (order, key, transition, state, permutation) in steps {
+                for (order, key, transition, state, permutation, _occurrence) in steps {
                     #[cfg(feature = "test-support")]
                     fsl_eval::simulation::model::record_product_charge(
                         fsl_eval::simulation::model::ProductRouteCharge::Transition(self.edges),
@@ -6721,7 +7103,7 @@ where
         let depth = self.nodes[at].depth;
         let mut fresh: Vec<bool> = Vec::with_capacity(steps.len());
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
-        for (_, key, transition, state, permutation) in steps.iter() {
+        for (_, key, transition, state, permutation, _) in steps.iter() {
             self.count_candidate()?;
             let node = Node {
                 state: Some(Box::new(state.clone())),
@@ -8252,6 +8634,269 @@ pub fn every_protocol_step_is_visible_for_test(
             ..
         }
     ))
+}
+
+#[cfg(test)]
+mod commit_tile_tests {
+    use super::{
+        drive_ordered_commit, ordered_commit_tile, select_unordered_commit_tile, CommitTileBudget,
+        CommitTileError, CommitTileTail, PrechargedDescriptorReplay, SelectedCommit,
+    };
+
+    struct Rows<'a>(&'a [u8]);
+
+    fn ordinal_row((ordinal, row): (usize, u8)) -> (u128, u8) {
+        (ordinal as u128, row)
+    }
+
+    impl PrechargedDescriptorReplay for Rows<'_> {
+        type Descriptor = u8;
+        type Replay<'a>
+            = std::iter::Map<
+            std::iter::Enumerate<std::iter::Copied<std::slice::Iter<'a, u8>>>,
+            fn((usize, u8)) -> (u128, u8),
+        >
+        where
+            Self: 'a;
+
+        fn replay_precharged(&mut self) -> Self::Replay<'_> {
+            self.0
+                .iter()
+                .copied()
+                .enumerate()
+                .map(ordinal_row as fn((usize, u8)) -> (u128, u8))
+        }
+    }
+
+    fn budget(rows: usize, bytes: u64, leased_key_bytes: u64) -> CommitTileBudget {
+        CommitTileBudget {
+            rows,
+            bytes,
+            leased_key_bytes,
+            watermark_bytes: 0,
+            retained_winner_bytes: 0,
+            challenger_bytes: 0,
+            continuation_bytes: 0,
+            comparison_scratch_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn ordered_tile_keeps_fast_path_order_and_reports_full_tile_continuation() {
+        let mut source = [10_u8, 20, 30].into_iter();
+        let tile = ordered_commit_tile(&mut source, budget(2, 2, 0), true).unwrap();
+        assert_eq!(tile.rows, [10, 20]);
+        assert_eq!(tile.tail, CommitTileTail::ContinueAfterWatermark);
+        assert_eq!(source.next(), Some(30));
+    }
+
+    #[test]
+    fn no_demand_is_success_even_when_capacity_is_zero_and_does_not_poll_rows() {
+        let mut polled = false;
+        let mut source = std::iter::from_fn(|| {
+            polled = true;
+            Some(1_u8)
+        });
+        let tile = ordered_commit_tile(&mut source, budget(0, 0, 0), false).unwrap();
+        assert!(tile.rows.is_empty());
+        assert_eq!(tile.tail, CommitTileTail::Exhausted);
+        assert!(!polled);
+        assert_eq!(
+            ordered_commit_tile(&mut [1_u8].into_iter(), budget(1, 1, 1), true).unwrap_err(),
+            CommitTileError::NoCapacity
+        );
+    }
+
+    #[test]
+    fn tile_capacity_reserves_watermark_winner_challenger_continuation_and_compare_scratch() {
+        let base = CommitTileBudget {
+            rows: 8,
+            bytes: 128,
+            leased_key_bytes: 8,
+            watermark_bytes: 8,
+            retained_winner_bytes: 16,
+            challenger_bytes: 16,
+            continuation_bytes: 16,
+            comparison_scratch_bytes: 16,
+        };
+        assert_eq!(base.descriptor_count::<u64>(), 6);
+        assert_eq!(
+            CommitTileBudget { bytes: 79, ..base }.descriptor_count::<u64>(),
+            0
+        );
+    }
+
+    #[test]
+    fn unordered_selection_uses_occurrence_ties_and_exclusive_watermark() {
+        let source = [9_u8, 4, 2, 7, 3, 8];
+        let mut replay = Rows(&source);
+        let first = select_unordered_commit_tile(
+            &mut replay,
+            |row| *row,
+            None,
+            budget(
+                2,
+                2 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        let first_rows: Vec<_> = first.rows.iter().map(|row| row.descriptor).collect();
+        assert_eq!(first_rows, [2, 3]);
+        assert_eq!(first.tail, CommitTileTail::ContinueAfterWatermark);
+
+        let second = select_unordered_commit_tile(
+            &mut replay,
+            |row| *row,
+            Some((3, 4)),
+            budget(
+                2,
+                2 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        let second_rows: Vec<_> = second.rows.iter().map(|row| row.descriptor).collect();
+        assert_eq!(second_rows, [4, 7]);
+        assert_eq!(second.tail, CommitTileTail::ContinueAfterWatermark);
+
+        let last = select_unordered_commit_tile(
+            &mut replay,
+            |row| *row,
+            Some((7, 3)),
+            budget(
+                2,
+                2 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            last.rows
+                .iter()
+                .map(|row| row.descriptor)
+                .collect::<Vec<_>>(),
+            [8, 9]
+        );
+        assert_eq!(last.tail, CommitTileTail::ContinueAfterWatermark);
+    }
+
+    #[test]
+    fn unordered_empty_suffix_reports_exhaustion() {
+        let source = [1_u8, 2];
+        let mut replay = Rows(&source);
+        let tile = select_unordered_commit_tile(
+            &mut replay,
+            |row| *row,
+            Some((2, 1)),
+            budget(
+                3,
+                3 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        assert!(tile.rows.is_empty());
+        assert_eq!(tile.tail, CommitTileTail::Exhausted);
+    }
+
+    #[test]
+    fn equal_post_keys_keep_each_occurrence_across_watermark_tiles() {
+        let source = [40_u8, 41, 42];
+        let mut replay = Rows(&source);
+        let first = select_unordered_commit_tile(
+            &mut replay,
+            |_| 1_u8,
+            None,
+            budget(
+                2,
+                2 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            first
+                .rows
+                .iter()
+                .map(|row| row.descriptor)
+                .collect::<Vec<_>>(),
+            [40, 41]
+        );
+        assert_eq!(
+            first
+                .rows
+                .iter()
+                .map(|row| row.occurrence)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+
+        let next = select_unordered_commit_tile(
+            &mut replay,
+            |_| 1_u8,
+            Some((1, 1)),
+            budget(
+                2,
+                2 * std::mem::size_of::<SelectedCommit<u8, u8>>() as u64,
+                0,
+            ),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            next.rows
+                .iter()
+                .map(|row| row.descriptor)
+                .collect::<Vec<_>>(),
+            [42]
+        );
+        assert_eq!(next.rows[0].occurrence, 2);
+        assert_eq!(next.tail, CommitTileTail::Exhausted);
+    }
+
+    #[test]
+    fn packed_edge_order_is_unsigned_transition_then_post_key_then_occurrence() {
+        use super::PackedEdgeOrder;
+        let ten = PackedEdgeOrder {
+            transition: b"10",
+            post_key: b"{\"x\":1}",
+            occurrence: 9,
+        };
+        let two = PackedEdgeOrder {
+            transition: b"2",
+            post_key: b"{\"x\":0}",
+            occurrence: 0,
+        };
+        let same_transition = PackedEdgeOrder {
+            transition: b"10",
+            post_key: b"{\"x\":1}",
+            occurrence: 10,
+        };
+        assert!(ten < two);
+        assert!(ten < same_transition);
+    }
+
+    #[test]
+    fn ordered_driver_keeps_only_prefix_before_first_admission_denial() {
+        let mut admitted = Vec::new();
+        let driven = drive_ordered_commit([10_u8, 20, 30, 40], |row| {
+            if *row == 30 {
+                Err("transition limit")
+            } else {
+                admitted.push(*row);
+                Ok(())
+            }
+        });
+        assert_eq!(admitted, [10, 20]);
+        assert_eq!(driven.committed, 2);
+        assert_eq!(driven.denied, Some((30, "transition limit")));
+    }
 }
 
 #[cfg(test)]

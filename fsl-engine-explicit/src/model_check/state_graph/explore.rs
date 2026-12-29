@@ -66,7 +66,9 @@ use super::{
     cancelled, expansion_stop, kernel_halt, stopped, Budgets, ExploredStateGraph, GraphEdge,
     GraphNode, GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
-use crate::model_check::check::{key_refusal, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::check::{
+    compare_packed_edge_parts, key_refusal, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES,
+};
 use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::refusal::fault;
@@ -103,11 +105,14 @@ struct EdgePos<'a> {
 
 impl Ord for EdgePos<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.transition
-            .cmp(other.transition)
-            .then_with(|| self.post_state.cmp(other.post_state))
-            .then_with(|| self.candidate.parent.cmp(&other.candidate.parent))
-            .then_with(|| self.candidate.ordinal.cmp(&other.candidate.ordinal))
+        compare_packed_edge_parts(
+            self.transition,
+            self.post_state,
+            &(self.candidate.parent, self.candidate.ordinal),
+            other.transition,
+            other.post_state,
+            &(other.candidate.parent, other.candidate.ordinal),
+        )
     }
 }
 
@@ -1577,5 +1582,56 @@ mod tests {
             ..later
         };
         assert!(earlier < later);
+    }
+
+    #[test]
+    fn safety_and_state_graph_call_sites_share_transition_post_key_occurrence_order() {
+        use crate::model_check::check::compare_materialized_successor_order;
+
+        let transition_10 = b"10";
+        let transition_2 = b"2";
+        let post_key_10 = StateKey::from_canonical_bytes(b"10".to_vec());
+        let post_key_2 = StateKey::from_canonical_bytes(b"2".to_vec());
+
+        // Both active materialized call-site comparators apply the same
+        // lexicographic bytes and final occurrence tie-break.
+        assert_eq!(
+            EdgePos {
+                transition: transition_10,
+                post_state: &post_key_10,
+                candidate: CandidatePos {
+                    parent: 1,
+                    ordinal: 8,
+                },
+            }
+            .cmp(&EdgePos {
+                transition: transition_2,
+                post_state: &post_key_2,
+                candidate: CandidatePos {
+                    parent: 0,
+                    ordinal: 0,
+                },
+            }),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_materialized_successor_order(
+                transition_10,
+                &post_key_10,
+                8,
+                transition_2,
+                &post_key_2,
+                0,
+            ),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_materialized_successor_order(b"same", b"same-key", 2, b"same", b"same-key", 3,),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            compare_materialized_successor_order(b"same", &b"10"[..], 9, b"same", &b"2"[..], 0,),
+            std::cmp::Ordering::Less
+        );
     }
 }
