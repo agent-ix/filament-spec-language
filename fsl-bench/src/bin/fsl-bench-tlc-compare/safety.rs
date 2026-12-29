@@ -17,7 +17,10 @@ use fsl_bench::{
     world::{World, AMPLE},
 };
 use fsl_cst::ParserContext;
-use fsl_eval::simulation::{model::ModelSystem, ConstraintValue, TransitionSystem};
+use fsl_eval::simulation::{
+    model::{ModelFinding, ModelSystem},
+    ConstraintValue, TransitionSystem,
+};
 use fsl_replay::{
     CounterexampleKind, InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     TemporalCounterexample,
@@ -203,28 +206,33 @@ fn replay_prefix(
         let expansion = system
             .successors(&state, &mut context)
             .map_err(|error| format!("QSL terminal expansion: {error:?}"))?;
-        if !expansion.findings.is_empty() {
+        let [(_, next)] = expansion.successors.as_slice() else {
             return Err(format!(
-                "intended terminal expansion produced findings: {:?}",
+                "expected one explicit terminal no-op, got {}",
+                expansion.successors.len()
+            ));
+        };
+        let (_, key) = system
+            .state_key(next, limits.identity, &context)
+            .map_err(|error| format!("QSL terminal successor key: {error:?}"))?;
+        if key != terminal_key {
+            return Err("intended terminal has a non-stutter successor".into());
+        }
+        // The replay established that the terminal falsifies the planted
+        // invariant. Its no-op preserves that state, so the same finding at
+        // the successor's anchor is expected and no other finding is allowed.
+        if !matches!(
+            expansion.findings.as_slice(),
+            [ModelFinding::InvariantViolated { clause: found, self_object, anchor }]
+                if found == clause && self_object.object().as_str() == "system"
+                    && next.anchor() == Some(anchor)
+        ) {
+            return Err(format!(
+                "terminal no-op did not produce exactly its planted finding: {:?}",
                 expansion.findings
             ));
         }
-        let successors = expansion.successors;
-        for (_, next) in &successors {
-            let (_, key) = system
-                .state_key(next, limits.identity, &context)
-                .map_err(|error| format!("QSL terminal successor key: {error:?}"))?;
-            if key != terminal_key {
-                return Err("intended terminal has a non-stutter successor".into());
-            }
-        }
-        if successors.len() != 1 {
-            return Err(format!(
-                "expected one explicit terminal no-op, got {}",
-                successors.len()
-            ));
-        }
-        stutters = Some(successors.len());
+        stutters = Some(1);
     }
     Ok(json!({
         "depth": payload.prefix.len(), "initial_state": payload.initial_state,
