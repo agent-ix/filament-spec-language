@@ -1634,7 +1634,7 @@ struct OutcomeItemRecord {
     producer_stop: Option<ProducerStopKind>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum ProducerStopKind {
     SourceUse,
@@ -1645,7 +1645,7 @@ enum ProducerStopKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProducerStopOwner {
     Legacy,
-    SourceUse,
+    Tagged(ProducerStopKind),
 }
 
 /// FR-621 selection before negotiation. There is no request echo yet.
@@ -6077,15 +6077,19 @@ fn validate_producer_stop_item(
     };
     let producer_owner = match record.get("producer_stop") {
         None => ProducerStopOwner::Legacy,
-        Some(value) if value.as_str() == Some("source-use") => ProducerStopOwner::SourceUse,
-        Some(_) => {
-            return Err(fail(
+        Some(value) => ProducerStopOwner::Tagged(
+            serde_json::from_value::<ProducerStopKind>(value.clone()).map_err(|_| {
+                fail(
                 "/record/producer_stop",
                 "producer stop owner is malformed",
-            ));
-        }
+                )
+            })?,
+        ),
     };
-    let typed_source_use = producer_owner == ProducerStopOwner::SourceUse;
+    let typed_source_use = matches!(
+        producer_owner,
+        ProducerStopOwner::Tagged(ProducerStopKind::SourceUse)
+    );
     let Some(cause) = record
         .get("cause")
         .or_else(|| item.get("cause"))
@@ -6207,7 +6211,11 @@ fn validate_producer_stop_item(
         .and_then(serde_json::Value::as_str);
     let nested_cause = record.get("cause").is_some();
     if cause.len() != 3
-        || (!typed_source_use && record.len() != 4)
+        || (!typed_source_use
+            && (record.len() != 4
+                || !nested_cause
+                || item.get("cause").is_some()
+                || !record.contains_key("diagnostic")))
         || cause.get("kind").and_then(serde_json::Value::as_str) != Some("stopped")
         || record.get("settled_by").and_then(serde_json::Value::as_str) != Some("disposition")
         || record_result != Some("incomplete")
@@ -12684,6 +12692,17 @@ mod source_use_readback_tests {
         assert!(schema.is_valid(&legacy), "{legacy}");
         validate_producer_stop_item(&legacy, 0)
             .expect("historical nested-cause records retain their legacy wire form");
+
+        let mut forged_legacy =
+            source_use_item("emit.use_location_storage", "source_declaration", false);
+        forged_legacy["record"]["result"] = json!("incomplete");
+        forged_legacy["record"]["seed"] = json!("forged");
+        forged_legacy["request"] = Value::Null;
+        assert!(
+            !schema.is_valid(&forged_legacy),
+            "a seed field cannot substitute for the historical nested cause"
+        );
+        assert!(validate_producer_stop_item(&forged_legacy, 0).is_err());
 
         let mut unknown_owner =
             source_use_item("emit.use_location_storage", "source_declaration", true);
