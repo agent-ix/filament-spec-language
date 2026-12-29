@@ -175,6 +175,32 @@ fn orders_package_with_population_bound_and_functions(
             redefines: None,
             position: 1,
         }),
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("Pump/levels"),
+            owner: key("Pump"),
+            value_type: ValueTypeRef::Resolved(
+                filament_exact::StorageBox::admitted(
+                    filament_exact::ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            filament_exact::CollectionKind::Sequence,
+                            filament_exact::ValueType::Integer,
+                            Some(filament_exact::CardinalityBound::new(0, 4).unwrap()),
+                        ),
+                        &crate::common::fixture_bounds(),
+                        crate::common::fixture_storage(),
+                    )
+                    .unwrap(),
+                    &crate::common::fixture_bounds(),
+                    crate::common::fixture_storage(),
+                )
+                .unwrap(),
+            ),
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 0,
+        }),
         DomainPackageRecord::Relationship(RelationshipRecord::test_support(
             housing(),
             None,
@@ -345,7 +371,10 @@ fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
     let closure = ObjectClosure::new(
         types,
         [
-            (pump.clone(), vec![]),
+            (
+                pump.clone(),
+                vec![("levels", FieldValue::Present(levels.clone()))],
+            ),
             (
                 tank.clone(),
                 vec![
@@ -1657,26 +1686,36 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
 #[trace("FR-560-AC-7", "FR-265-AC-1")]
 #[test]
 fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_projection() {
-    for (name, domain, expected_index) in [
+    for (name, domain, expected_index, context_receiver) in [
         (
             "AllBelow",
             "forall(n in filter(m in ints(sequence[0, 1, 2, 3]): m > 0): n < 2)",
             2,
+            false,
         ),
         (
             "SomeAtLeast",
             "exists(n in map(m in ints(sequence[0, 1, 2]): m + 1): n >= 3)",
             2,
+            false,
         ),
         (
             "MappedSet",
             "forall(n in map(m in nums(set[0, 1, 2]): 3 - m): n < 1)",
             2,
+            false,
         ),
         (
             "StoredFiltered",
             "forall(n in filter(m in self.home.levels: m > 0): n < 2)",
             2,
+            false,
+        ),
+        (
+            "ContextStoredFiltered",
+            "forall(n in filter(m in self.levels: m > 0): n < 2)",
+            2,
+            true,
         ),
     ] {
         let functions = "function ints using v(xs: Sequence<Integer>[0, 4]): Sequence<Integer>[0, 4] pure { xs }\n\
@@ -1688,7 +1727,14 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             functions,
         )
         .0;
-        let observations = navigation_observations(&package);
+        let mut observations = navigation_observations(&package);
+        if context_receiver {
+            observations.self_kind = SelfKind::Context;
+            observations.invocation = Some(DocumentRef {
+                authority: "test".to_owned(),
+                identity: "selected-context-invocation".to_owned(),
+            });
+        }
         let clause_name = crate::common::name("TankLevel");
         let selection = EntrySelection::clause(clause_name.clone());
         let prepared = Jit
@@ -1787,8 +1833,14 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             stop_matches(actual_stop, expected_stop, actual_stop.index),
             "{name} complete stop detail matches the interpreter"
         );
+        let mutated = fsl_eval::value::StopReport {
+            quantifier: actual_stop.quantifier.clone(),
+            index: actual_stop.index + 1,
+            element: actual_stop.element.clone(),
+            value_path: actual_stop.value_path.clone(),
+        };
         assert!(
-            !stop_matches(actual_stop, expected_stop, actual_stop.index + 1),
+            !stop_matches(&mutated, expected_stop, mutated.index),
             "{name} deliberate source-index detail mutation must fail parity"
         );
         assert_eq!(
