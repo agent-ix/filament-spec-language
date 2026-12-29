@@ -283,6 +283,30 @@ fn registered_family_results_round_trip_every_public_field() {
         Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
     ));
 
+    const WRONG_CAUSE: &[FamilyResultDefinition] = &[FamilyResultDefinition {
+        category: FamilyResultCategory::Refused,
+        code: "unknown_required_feature",
+        cause: "wrong-cause",
+        prefix: None,
+        fields: &["construct"],
+    }];
+    let wrong_cause_owners = owners_with_registry(
+        &bounds,
+        &storage,
+        &types,
+        FamilyResultRegistry::new(WRONG_CAUSE).unwrap(),
+    );
+    let mut wrong_cause_wire = Vec::new();
+    let mut writer = Writer::new(&mut wrong_cause_wire, Limits::new(8192));
+    assert!(matches!(
+        result_wire::write_result(
+            &Ok(make_eval(FamilyResult::Refused(Box::new(ReferenceUnresolved)))),
+            &wrong_cause_owners,
+            &mut writer,
+        ),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
+
     const WRONG_PREFIX: &[FamilyResultDefinition] = &[FamilyResultDefinition {
         category: FamilyResultCategory::Undefined,
         code: "only-not-one",
@@ -391,6 +415,36 @@ fn registered_family_results_round_trip_every_public_field() {
         .unwrap();
     assert_eq!(undefined_projection_after, undefined_projection);
     drop(retained);
+
+    // Keep the registered code and cause intact while changing only the
+    // producer prefix. The decoder must reject this same-code, same-cause pair.
+    let mut prefixed_wire = Vec::new();
+    let mut writer = Writer::new(&mut prefixed_wire, Limits::new(8192));
+    result_wire::write_result(
+        &Ok(make_eval(FamilyResult::Undefined(Box::new(
+            StateModelUndefined::OnlyNotOne {
+                population: "customers".into(),
+                found: 2,
+            },
+        )))),
+        &owners,
+        &mut writer,
+    )
+    .unwrap();
+    writer.finish().unwrap();
+    let prefix = b"state-model";
+    let replacement = b"other-model";
+    assert_eq!(prefix.len(), replacement.len());
+    let start = prefixed_wire
+        .windows(prefix.len())
+        .position(|window| window == prefix)
+        .expect("the encoded prefix is present");
+    prefixed_wire[start..start + prefix.len()].copy_from_slice(replacement);
+    let document = filament_canonical::read(&prefixed_wire, 8192).unwrap();
+    assert!(matches!(
+        result_wire::read_result(document.root(), &owners, &bounds, &storage),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
 
     let incomplete = Incomplete {
         fields: fields("index", "9"),
