@@ -109,6 +109,20 @@ fn orders_package_with_population_bound(
     population_members: &[&str],
     population_bound: usize,
 ) -> (CheckedPackage, Vec<u8>) {
+    orders_package_with_population_bound_and_functions(
+        clause_body,
+        population_members,
+        population_bound,
+        "",
+    )
+}
+
+fn orders_package_with_population_bound_and_functions(
+    clause_body: &str,
+    population_members: &[&str],
+    population_bound: usize,
+    functions: &str,
+) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
@@ -159,6 +173,7 @@ fn orders_package_with_population_bound(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
+         {functions}\
          bound B on M::pumps [{population_bound}]\n\
          invariant TankLevel using v on M::Pump at current {{ {clause_body} }}\n"
     );
@@ -1571,6 +1586,52 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     ));
 }
 
+#[trace("FR-560-AC-7")]
+#[test]
+fn jit_clause_stop_inside_called_function_preserves_call_site() {
+    let package = orders_package_with_population_bound_and_functions(
+        "fail() = 0",
+        &["Pump"],
+        1,
+        "function fail using v(): Integer pure { 1 / 0 }\n",
+    )
+    .0;
+    let observations = navigation_observations(&package);
+    let clause = crate::common::name("TankLevel");
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[EntrySelection::clause(clause.clone())],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the JIT prepares the clause and called function");
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&clause, &observations, ctx)
+    })
+    .expect("the interpreter returns the stopped clause evaluation");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate_clause(
+            &clause,
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT returns the stopped clause evaluation");
+    assert_eq!(actual.stopped_call(), expected.stopped_call());
+    assert!(actual.stopped_call().is_some(), "the stop is inside fail()");
+}
+
 #[trace("TC-1381", "FR-560-AC-5")]
 #[test]
 fn option_boolean_and_bounded_integer_reads_match_the_interpreter() {
@@ -1581,5 +1642,153 @@ fn option_boolean_and_bounded_integer_reads_match_the_interpreter() {
     compare_population_clause(
         "let option = Some(2) in present(option) and value(option) = 2",
         true,
+    );
+}
+
+#[trace("FR-560-AC-7")]
+#[test]
+#[ignore = "51-pair release measurement for QSL-5064 clause report reuse"]
+fn qsl_5064_prepared_clause_report_reuse_measurement() {
+    use std::time::{Duration, Instant};
+
+    fn median(mut samples: Vec<Duration>) -> Duration {
+        samples.sort_unstable();
+        samples[samples.len() / 2]
+    }
+
+    let package = orders_package_with_population_bound(
+        "self.home.level < 50 and self.home.level >= 0",
+        &["Pump", "Tank"],
+        2,
+    )
+    .0;
+    let observations = navigation_observations(&package);
+    let clause = crate::common::name("TankLevel");
+    let selected = EntrySelection::clause(clause.clone());
+    let preparation_start = Instant::now();
+    let prepared = Jit
+        .prepare(
+            &package,
+            std::slice::from_ref(&selected),
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("JIT clause preparation succeeds");
+    let preparation = preparation_start.elapsed();
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+
+    let interpret = || {
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&clause, &observations, ctx)
+        })
+        .expect("interpreter clause call succeeds")
+    };
+    let jit = || {
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(
+                &clause,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("JIT clause call succeeds")
+    };
+    let assert_same_report =
+        |actual: &fsl_eval::value::ClauseEvaluation,
+         expected: &fsl_eval::value::ClauseEvaluation| {
+            assert_eq!(actual.completed_boolean(), expected.completed_boolean());
+            assert!(actual.completed_boolean().is_some(), "both calls complete");
+            assert_eq!(actual.reads().len(), expected.reads().len());
+            for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+                assert_eq!(actual.location, expected.location);
+                match (&actual.path, &expected.path) {
+                    (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+                    (None, None) => {}
+                    _ => panic!("JIT and interpreter read paths differ"),
+                }
+            }
+            let root = package
+                .checked()
+                .state_clause("TankLevel")
+                .expect("the clause is checked")
+                .body()
+                .root();
+            assert_eq!(
+                actual.decision(root.location()),
+                expected.decision(root.location())
+            );
+            let mut pending = vec![root];
+            while let Some(node) = pending.pop() {
+                match (
+                    actual.comparison(node.location()),
+                    expected.comparison(node.location()),
+                ) {
+                    (Some(actual), Some(expected)) => {
+                        assert!(comparison_matches(actual, expected, actual.result));
+                    }
+                    (None, None) => {}
+                    _ => panic!("comparison presence differs at {:?}", node.location()),
+                }
+                pending.extend(node.children());
+            }
+        };
+
+    let started = Instant::now();
+    let interpreter_first = interpret();
+    let interpreter_first_time = started.elapsed();
+    let started = Instant::now();
+    let jit_first = jit();
+    let jit_first_time = started.elapsed();
+    assert_same_report(&jit_first, &interpreter_first);
+
+    let mut interpreter_samples = Vec::with_capacity(51);
+    let mut jit_samples = Vec::with_capacity(51);
+    for pair in 0..51 {
+        let (interpreter_time, jit_time) = if pair % 2 == 0 {
+            let started = Instant::now();
+            let expected = interpret();
+            let interpreter_time = started.elapsed();
+            let started = Instant::now();
+            let actual = jit();
+            let jit_time = started.elapsed();
+            assert_same_report(&actual, &expected);
+            (interpreter_time, jit_time)
+        } else {
+            let started = Instant::now();
+            let actual = jit();
+            let jit_time = started.elapsed();
+            let started = Instant::now();
+            let expected = interpret();
+            let interpreter_time = started.elapsed();
+            assert_same_report(&actual, &expected);
+            (interpreter_time, jit_time)
+        };
+        interpreter_samples.push(interpreter_time);
+        jit_samples.push(jit_time);
+    }
+    let interpreter_median = median(interpreter_samples);
+    let jit_median = median(jit_samples);
+    let saved = interpreter_median.saturating_sub(jit_median);
+    let first_cost = (preparation + jit_first_time).saturating_sub(interpreter_first_time);
+    let additional = if first_cost.is_zero() {
+        Some(0)
+    } else if saved.is_zero() {
+        None
+    } else {
+        Some(first_cost.as_nanos().div_ceil(saved.as_nanos()))
+    };
+    let total = additional.map(|calls| calls.saturating_add(1));
+    eprintln!(
+        "QSL-5064 clause report: prepare={preparation:?}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}"
     );
 }
