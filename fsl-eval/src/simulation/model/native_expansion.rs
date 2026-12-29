@@ -282,6 +282,8 @@ pub struct NativeExpansionRangeSession<'a> {
 }
 
 static NEXT_NATIVE_SESSION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static NEXT_NATIVE_PREFLIGHT_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct NativeParentCommitToken {
@@ -423,7 +425,7 @@ impl<'a> NativeExpansionRangeSession<'a> {
 impl<'a> NativeExpansionSession<'a> {
     /// Create a session over an already retained parent cursor.
     #[must_use]
-    pub fn new(
+    pub(super) fn new(
         cursor: NativeExpansionCursor<'a>,
         preflight: NativeParentPreflight,
     ) -> Option<Self> {
@@ -431,6 +433,7 @@ impl<'a> NativeExpansionSession<'a> {
         if parent != preflight.parent
             || cursor.global_base != preflight.global_base
             || cursor.pinned_parent_bytes != preflight.pinned_parent_len()
+            || cursor.preflight_token_id != preflight.token_id()
         {
             return None;
         }
@@ -692,6 +695,7 @@ pub struct NativeExpansionCursor<'a> {
     parent: NativeParentOrdinal,
     global_base: NativeRowOrdinal,
     pinned_parent_bytes: u64,
+    preflight_token_id: u64,
     done: bool,
 }
 
@@ -701,12 +705,14 @@ impl<'a> NativeExpansionCursor<'a> {
         parent: NativeParentOrdinal,
         global_base: NativeRowOrdinal,
         pinned_parent_bytes: u64,
+        preflight_token_id: u64,
     ) -> Self {
         Self {
             provider,
             parent,
             global_base,
             pinned_parent_bytes,
+            preflight_token_id,
             done: false,
         }
     }
@@ -843,6 +849,7 @@ pub struct NativeParentFindings<'a> {
 /// Invariant outcomes evaluated and bounded before candidate enumeration.
 /// The session retains this vector and emits it before candidate rows.
 pub struct NativeParentPreflight {
+    token_id: u64,
     parent: NativeParentOrdinal,
     global_base: NativeRowOrdinal,
     pinned_parent: std::sync::Arc<[u8]>,
@@ -862,6 +869,7 @@ impl NativeParentPreflight {
         scratch_bytes: u64,
     ) -> Self {
         Self {
+            token_id: NEXT_NATIVE_PREFLIGHT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             parent,
             global_base,
             pinned_parent,
@@ -897,6 +905,10 @@ impl NativeParentPreflight {
         self.parent
     }
 
+    pub(super) fn token_id(&self) -> u64 {
+        self.token_id
+    }
+
     pub(super) fn global_base(&self) -> NativeRowOrdinal {
         self.global_base
     }
@@ -923,6 +935,7 @@ impl std::fmt::Debug for NativeParentPreflight {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("NativeParentPreflight")
+            .field("token_id", &self.token_id)
             .field("parent", &self.parent)
             .field("global_base", &self.global_base)
             .field("pinned_parent_len", &self.pinned_parent.len())
@@ -969,6 +982,8 @@ pub struct NativeExpansionStop {
 pub enum NativeKernelProviderFailure {
     /// Host or device allocation failed.
     Allocation,
+    /// A cold owner layout has no allocation-size bound for this provider.
+    ScratchBoundUnknown,
     /// Native backend initialization, compilation, or invocation failed.
     Backend,
     /// The provider returned malformed or incomplete packed output.
@@ -2326,6 +2341,7 @@ mod range_tests {
             NativeParentOrdinal(7),
             NativeRowOrdinal(41),
             0,
+            0,
         );
         let first = cursor
             .next_candidate()
@@ -2385,6 +2401,7 @@ mod range_tests {
             0,
         );
         let preflight = NativeParentPreflight {
+            token_id: 0,
             parent: NativeParentOrdinal(4),
             global_base: NativeRowOrdinal(19),
             pinned_parent: std::sync::Arc::from([]),
@@ -2425,10 +2442,12 @@ mod range_tests {
                 NativeParentOrdinal(5),
                 NativeRowOrdinal(20),
                 0,
+                0,
             );
             NativeExpansionSession::new(
                 cursor,
                 NativeParentPreflight {
+                    token_id: 0,
                     parent: NativeParentOrdinal(5),
                     global_base: NativeRowOrdinal(20),
                     pinned_parent: std::sync::Arc::from([]),
@@ -2476,10 +2495,12 @@ mod range_tests {
             NativeParentOrdinal(11),
             NativeRowOrdinal(90),
             0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
+                token_id: 0,
                 parent: NativeParentOrdinal(11),
                 global_base: NativeRowOrdinal(90),
                 pinned_parent: std::sync::Arc::from([]),
@@ -2511,10 +2532,12 @@ mod range_tests {
             NativeParentOrdinal(7),
             NativeRowOrdinal(30),
             0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
+                token_id: 0,
                 parent: NativeParentOrdinal(7),
                 global_base: NativeRowOrdinal(30),
                 pinned_parent: std::sync::Arc::from([]),
@@ -2557,10 +2580,12 @@ mod range_tests {
             NativeParentOrdinal(8),
             NativeRowOrdinal(40),
             0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
+                token_id: 0,
                 parent: NativeParentOrdinal(8),
                 global_base: NativeRowOrdinal(40),
                 pinned_parent: std::sync::Arc::from([]),
@@ -2599,10 +2624,12 @@ mod range_tests {
             NativeParentOrdinal(10),
             NativeRowOrdinal(80),
             0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
+                token_id: 0,
                 parent: NativeParentOrdinal(10),
                 global_base: NativeRowOrdinal(80),
                 pinned_parent: std::sync::Arc::from([]),
@@ -2644,6 +2671,14 @@ mod range_tests {
             },
         ])
         .unwrap();
+        let preflight = NativeParentPreflight::new(
+            NativeParentOrdinal(1),
+            NativeRowOrdinal(0),
+            std::sync::Arc::from([]),
+            Vec::new(),
+            0,
+            0,
+        );
         let cursor = NativeExpansionCursor::new(
             Box::new(CandidateSequence {
                 rows: Vec::new(),
@@ -2652,19 +2687,9 @@ mod range_tests {
             NativeParentOrdinal(1),
             NativeRowOrdinal(0),
             0,
+            preflight.token_id(),
         );
-        let session = NativeExpansionSession::new(
-            cursor,
-            NativeParentPreflight::new(
-                NativeParentOrdinal(1),
-                NativeRowOrdinal(0),
-                std::sync::Arc::from([]),
-                Vec::new(),
-                0,
-                0,
-            ),
-        )
-        .unwrap();
+        let mut session = NativeExpansionSession::new(cursor, preflight).unwrap();
         let page = session.next_page(1, 0, 0);
         let mut range = NativeExpansionRangeSession::new(&parents, NativeRowOrdinal(0));
         range.active_parent = Some(page.parent);
@@ -2673,6 +2698,39 @@ mod range_tests {
         range.active_session = Some(session.session_id);
         assert!(range.commit_complete_parent(&page));
         assert_eq!(range.parent_index, 1);
+    }
+
+    #[test]
+    fn session_rejects_a_same_shape_preflight_from_another_token() {
+        let parent = NativeParentOrdinal(12);
+        let global_base = NativeRowOrdinal(77);
+        let cursor_token = NativeParentPreflight::new(
+            parent,
+            global_base,
+            std::sync::Arc::from([0x5a]),
+            Vec::new(),
+            0,
+            0,
+        );
+        let other_token = NativeParentPreflight::new(
+            parent,
+            global_base,
+            std::sync::Arc::from([0x5a]),
+            Vec::new(),
+            0,
+            0,
+        );
+        let cursor = NativeExpansionCursor::new(
+            Box::new(CandidateSequence {
+                rows: Vec::new(),
+                position: 0,
+            }),
+            parent,
+            global_base,
+            1,
+            cursor_token.token_id(),
+        );
+        assert!(NativeExpansionSession::new(cursor, other_token).is_none());
     }
 
     #[test]
@@ -2692,10 +2750,12 @@ mod range_tests {
             NativeParentOrdinal(9),
             NativeRowOrdinal(50),
             0,
+            0,
         );
         let mut session = NativeExpansionSession::new(
             cursor,
             NativeParentPreflight {
+                token_id: 0,
                 parent: NativeParentOrdinal(9),
                 global_base: NativeRowOrdinal(50),
                 pinned_parent: std::sync::Arc::from([]),
@@ -2828,6 +2888,7 @@ mod range_tests {
             Box::new(StoppedCandidateCursor),
             NativeParentOrdinal(12),
             NativeRowOrdinal(70),
+            0,
             0,
         );
         let stop = match cursor.next_candidate() {

@@ -2915,6 +2915,7 @@ impl<'a> ModelSystem<'a> {
                 parent_ordinal,
                 global_base,
                 preflight.pinned_parent_len(),
+                preflight.token_id(),
             )
         }))
     }
@@ -2963,6 +2964,7 @@ impl<'a> ModelSystem<'a> {
                 parent_ordinal,
                 global_base,
                 preflight.pinned_parent_len(),
+                preflight.token_id(),
             )
         }))
     }
@@ -2993,6 +2995,17 @@ impl<'a> ModelSystem<'a> {
     ) -> Option<Result<NativeParentPreflightResult, NativeExpansionRangeStop>> {
         let kernel = self.native_successors.get()?;
         let (required_output_bytes, invariant_scratch_bytes) = kernel.invariant_outcome_bounds()?;
+        if matches!(&parent, NativeExpansionParent::State(_)) && self.packed_layout.get().is_none()
+        {
+            return Some(Err(native_expansion::range_stop(
+                parent_ordinal,
+                global_base.0,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(0),
+                    failure: NativeKernelProviderFailure::ScratchBoundUnknown,
+                }),
+            )));
+        }
         let (logical_parent_bytes, owner_row_bytes, snapshot_copy_bytes) = match &parent {
             NativeExpansionParent::Packed(bytes) => (bytes.len() as u64, bytes.len() as u64, 0),
             NativeExpansionParent::State(_) => match self.packed_layout(ctx) {

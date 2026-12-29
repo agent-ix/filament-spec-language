@@ -354,31 +354,10 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         &predecessor,
         &mut bounded_ctx,
     );
-    let mismatched_parent = vec![0; predecessor.len().saturating_add(1)];
-    let mut mismatch_ctx = root.exec();
-    let mismatch = system
-        .native_expansion_cursor(
-            NativeParentOrdinal(19),
-            NativeRowOrdinal(0),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&mismatched_parent),
-            &bounded_preflight,
-            &mut mismatch_ctx,
-        )
-        .expect("the prepared provider supports cursor setup");
-    assert!(matches!(
-        mismatch,
-        Err(fsl_eval::simulation::NativeExpansionError::Provider(
-            fsl_eval::simulation::NativeExpansionProviderStop {
-                failure: NativeKernelProviderFailure::MalformedOutput,
-                ..
-            }
-        ))
-    ));
     let mut bounded = system
         .native_expansion_cursor(
             NativeParentOrdinal(19),
             NativeRowOrdinal(0),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &bounded_preflight,
             &mut bounded_ctx,
         )
@@ -425,7 +404,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .native_expansion_cursor(
             NativeParentOrdinal(19),
             NativeRowOrdinal(0),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &charged_preflight,
             &mut charged_ctx,
         )
@@ -502,7 +480,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .native_expansion_cursor(
             NativeParentOrdinal(20),
             NativeRowOrdinal(0),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &key_preflight,
             &mut key_ctx,
         )
@@ -545,7 +522,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
             .native_expansion_cursor(
                 NativeParentOrdinal(17),
                 NativeRowOrdinal(0),
-                fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
                 &cursor_preflight,
                 &mut cursor_ctx,
             )
@@ -632,7 +608,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .native_expansion_cursor(
             NativeParentOrdinal(23),
             NativeRowOrdinal(100),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &limited_preflight,
             &mut cursor_budget_ctx,
         )
@@ -696,7 +671,6 @@ fn prepared_cursor_matches_synchronous_provider_at_every_candidate_split() {
         .native_expansion_cursor(
             NativeParentOrdinal(17),
             NativeRowOrdinal(90),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &stop_preflight,
             &mut cursor_stop_ctx,
         )
@@ -1076,7 +1050,6 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         .native_expansion_cursor_with_observer(
             NativeParentOrdinal(41),
             NativeRowOrdinal(100),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &observed_preflight,
             &mut cursor_ctx,
             &mut observer,
@@ -1165,7 +1138,6 @@ fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
         .native_expansion_cursor_with_observer(
             NativeParentOrdinal(41),
             NativeRowOrdinal(100),
-            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
             &failure_preflight,
             &mut failure_ctx,
             &mut failing_observer,
