@@ -2,7 +2,8 @@
 //! CPU-owned live expansion records for the compiled finite-model provider.
 
 use super::native_ir::{
-    NativeCandidateWrite, NativeInvariantOutcome, NativeModelIr, NativeObjectLayout,
+    NativeCandidateRange, NativeCandidateWrite, NativeInvariantOutcome, NativeModelIr,
+    NativeObjectLayout, NativeParentOrdinal, NativeParentRange, NativeRowOrdinal,
     NativeStateLayout, NativeValueDomain,
 };
 use super::{
@@ -42,19 +43,23 @@ pub enum NativeExpansionCandidateDisposition {
 /// One ordered candidate event before any accepted state and transition are
 /// materialized. Rejected candidates remain in the event stream for exact
 /// accounting and stable range/continuation identities.
-pub struct NativeExpansionCandidate<'a> {
+pub struct NativeExpansionCandidate {
+    /// Stable parent identity in an ordered parent range.
+    pub parent: NativeParentOrdinal,
     /// Position in the parent's canonical stream.
     pub ordinal: NativeExpansionOrdinal,
+    /// Global candidate ordinal across the complete ordered parent range.
+    pub global_ordinal: NativeRowOrdinal,
     /// Immutable admitted model that owns operation and layout identities.
-    pub model: &'a NativeModelIr,
+    pub model: std::sync::Arc<NativeModelIr>,
     /// Operation slot in `model.operations`.
     pub operation: u32,
     /// Receiver slot in the packed layout.
     pub receiver: u32,
     /// Finite argument ranks in checked parameter order.
-    pub argument_ranks: &'a [u128],
+    pub argument_ranks: Vec<u128>,
     /// Packed predecessor bytes.
-    pub predecessor: &'a [u8],
+    pub predecessor: std::sync::Arc<[u8]>,
     /// Candidate disposition, including rejected candidates with no post-state.
     pub disposition: NativeExpansionCandidateDisposition,
     /// Packed successor bytes when frame evaluation produced a state.
@@ -63,6 +68,76 @@ pub struct NativeExpansionCandidate<'a> {
     pub writes: Vec<NativeCandidateWrite>,
     /// Invariant outcomes in checked clause and receiver order.
     pub invariants: Vec<NativeInvariantOutcome>,
+}
+
+/// One event in the CPU-owned ordered expansion stream.
+pub enum NativeExpansionPageEvent {
+    /// One invariant result, in checked clause and receiver order.
+    Invariant(NativeInvariantOutcome),
+    /// One charged candidate, including precondition and frame rejections.
+    Candidate(NativeExpansionCandidate),
+}
+
+/// One page in a synchronous, one-shot traversal of an ordered parent range.
+///
+/// A nonterminal page is followed immediately by the next page in the same
+/// call. It is not a resume token and cannot continue in a later call without
+/// repeating the provider traversal.
+pub struct NativeExpansionPage {
+    /// Parent whose event stream this page belongs to.
+    pub parent: NativeParentOrdinal,
+    /// Zero-based page position for this parent.
+    pub page_index: usize,
+    /// Ordered invariant and candidate events, bounded by the requested page size.
+    pub events: Vec<NativeExpansionPageEvent>,
+    /// Whether this is the final page for this parent, including an empty stream.
+    pub terminal: bool,
+}
+
+/// Summary of one synchronous ordered-parent traversal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeExpansionRangeSummary {
+    /// Number of parent rows consumed.
+    pub parents: u128,
+    /// Number of candidate events emitted, including rejected candidates.
+    pub candidates: u128,
+    /// Number of invariant and candidate pages emitted.
+    pub pages: u128,
+    /// Total candidates charged by the CPU provider.
+    pub charged: u128,
+}
+
+/// A semantic or provider stop attributed to both parent and global stream position.
+#[derive(Debug, Eq, PartialEq)]
+pub struct NativeExpansionRangeStop {
+    /// Parent whose stream stopped.
+    pub parent: NativeParentOrdinal,
+    /// Original parent-local candidate ordinal.
+    pub ordinal: NativeExpansionOrdinal,
+    /// Global candidate ordinal across the ordered parent range.
+    pub global_ordinal: Option<NativeRowOrdinal>,
+    /// Original semantic/provider stop, preserved without reclassification.
+    pub error: NativeExpansionError,
+}
+
+/// A native range either stopped in model/provider evaluation or its page
+/// consumer rejected a delivered page.
+#[derive(Debug)]
+pub enum NativeExpansionRangeError<E> {
+    /// Original CPU semantic stop or native-provider failure.
+    Stop(NativeExpansionRangeStop),
+    /// Consumer/provider failure while handling a delivered page.
+    Consumer(E),
+}
+
+/// Synchronous page consumer for one ordered parent range.
+pub type NativeExpansionPageVisitor<'a, E> =
+    dyn FnMut(NativeExpansionPage) -> Result<(), E> + 'a;
+
+#[derive(Debug)]
+enum PageDispatchError<E> {
+    Provider(NativeKernelProviderFailure),
+    Consumer(E),
 }
 
 /// Ordered invariant findings and the immutable native model that supplies
@@ -122,7 +197,7 @@ pub enum NativeExpansionError {
 
 /// Synchronous consumer of accepted candidates. The provider waits for the
 /// visitor before evaluating a later candidate.
-pub type NativeExpansionVisitor<'a> = dyn FnMut(NativeExpansionCandidate<'_>, &mut EvalContext<'_>) -> Result<(), ExpansionFailure>
+pub type NativeExpansionVisitor<'a> = dyn FnMut(NativeExpansionCandidate, &mut EvalContext<'_>) -> Result<(), ExpansionFailure>
     + 'a;
 
 type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
@@ -168,6 +243,271 @@ fn allocation() -> MaterializeError {
 }
 
 impl ModelSystem<'_> {
+    /// Visit a bounded, one-shot stream of invariant and charged-candidate
+    /// events over an ordered set of packed parents. Pages are emitted
+    /// synchronously and cannot be resumed in another call; consumers never
+    /// enumerate or charge candidate work themselves.
+    ///
+    /// # Errors
+    /// The first semantic/provider stop is returned with its parent, local
+    /// ordinal, and global ordinal when representable.
+    pub fn native_expand_range<'a, E>(
+        &'a self,
+        parents: &'a NativeParentRange,
+        range: NativeCandidateRange,
+        ctx: &mut EvalContext<'_>,
+        visitor: &mut NativeExpansionPageVisitor<'a, E>,
+    ) -> Option<Result<NativeExpansionRangeSummary, NativeExpansionRangeError<E>>> {
+        let _kernel = self.native_successors.get()?;
+        let limit = range.row_limit().get();
+        let mut summary = NativeExpansionRangeSummary {
+            parents: 0,
+            candidates: 0,
+            pages: 0,
+            charged: 0,
+        };
+        let mut global_base = 0_u128;
+        for parent in parents.rows() {
+            let parent_base = global_base;
+            let mut page_index = 0_usize;
+            let mut events = Vec::new();
+            if events.try_reserve_exact(limit).is_err() {
+                return Some(Err(NativeExpansionRangeError::Stop(range_stop(
+                    parent.ordinal,
+                    parent_base,
+                    NativeExpansionError::Provider(NativeExpansionProviderStop {
+                        ordinal: NativeExpansionOrdinal(0),
+                        failure: NativeKernelProviderFailure::Allocation,
+                    }),
+                ))));
+            }
+            let mut dispatch_failure: Option<(NativeExpansionOrdinal, PageDispatchError<E>)> =
+                None;
+            let invariant_result = self.native_invariant_outcomes(
+                NativeExpansionParent::Packed(&parent.packed_state),
+                ctx,
+            );
+            match invariant_result {
+                Some(Ok(findings)) => {
+                    for outcome in findings.outcomes {
+                        if let Err(failure) = push_expansion_page_event(
+                            parent.ordinal,
+                            limit,
+                            &mut page_index,
+                            &mut events,
+                            NativeExpansionPageEvent::Invariant(outcome),
+                            visitor,
+                            &mut summary.pages,
+                        ) {
+                            return Some(Err(page_dispatch_error(
+                                parent.ordinal,
+                                parent_base,
+                                NativeExpansionOrdinal(0),
+                                failure,
+                            )));
+                        }
+                    }
+                }
+                Some(Err(error)) => {
+                    let stop = NativeExpansionRangeError::Stop(range_stop(
+                        parent.ordinal,
+                        parent_base,
+                        error,
+                    ));
+                    if let Err(failure) = emit_terminal_page(
+                        parent.ordinal,
+                        &mut page_index,
+                        &mut events,
+                        visitor,
+                        &mut summary.pages,
+                    ) {
+                        return Some(Err(page_dispatch_error(
+                            parent.ordinal,
+                            parent_base,
+                            NativeExpansionOrdinal(0),
+                            failure,
+                        )));
+                    }
+                    return Some(Err(stop));
+                }
+                None => return None,
+            }
+
+            let result = self.native_expand_live(
+                NativeExpansionParent::Packed(&parent.packed_state),
+                ctx,
+                &mut |mut candidate, _ctx| {
+                    let Some(global) = global_candidate_ordinal(global_base, candidate.ordinal)
+                    else {
+                        dispatch_failure = Some((
+                            candidate.ordinal,
+                            PageDispatchError::Provider(
+                                NativeKernelProviderFailure::MalformedOutput,
+                            ),
+                        ));
+                        return Err(ExpansionFailure::fault(BROKEN));
+                    };
+                    let local_ordinal = candidate.ordinal;
+                    candidate.parent = parent.ordinal;
+                    candidate.global_ordinal = global;
+                    if let Err(failure) = push_expansion_page_event(
+                        parent.ordinal,
+                        limit,
+                        &mut page_index,
+                        &mut events,
+                        NativeExpansionPageEvent::Candidate(candidate),
+                        visitor,
+                        &mut summary.pages,
+                    ) {
+                        dispatch_failure = Some((local_ordinal, failure));
+                        return Err(ExpansionFailure::fault(BROKEN));
+                    }
+                    let Some(candidates) = summary.candidates.checked_add(1) else {
+                        dispatch_failure = Some((
+                            local_ordinal,
+                            PageDispatchError::Provider(
+                                NativeKernelProviderFailure::MalformedOutput,
+                            ),
+                        ));
+                        return Err(ExpansionFailure::fault(BROKEN));
+                    };
+                    summary.candidates = candidates;
+                    Ok(())
+                },
+            )?;
+            match result {
+                Ok(charged) => {
+                    let charged = u128::from(charged);
+                    let Some(total_charged) = summary.charged.checked_add(charged) else {
+                        let error = NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(charged),
+                            failure: NativeKernelProviderFailure::MalformedOutput,
+                        });
+                        if let Err(failure) = emit_terminal_page(
+                            parent.ordinal,
+                            &mut page_index,
+                            &mut events,
+                            visitor,
+                            &mut summary.pages,
+                        ) {
+                            return Some(Err(page_dispatch_error(
+                                parent.ordinal,
+                                parent_base,
+                                NativeExpansionOrdinal(charged),
+                                failure,
+                            )));
+                        }
+                        return Some(Err(NativeExpansionRangeError::Stop(range_stop(
+                            parent.ordinal,
+                            parent_base,
+                            error,
+                        ))));
+                    };
+                    summary.charged = total_charged;
+                    let Some(next_base) = global_base.checked_add(charged) else {
+                        let error = NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(charged),
+                            failure: NativeKernelProviderFailure::MalformedOutput,
+                        });
+                        if let Err(failure) = emit_terminal_page(
+                            parent.ordinal,
+                            &mut page_index,
+                            &mut events,
+                            visitor,
+                            &mut summary.pages,
+                        ) {
+                            return Some(Err(page_dispatch_error(
+                                parent.ordinal,
+                                parent_base,
+                                NativeExpansionOrdinal(charged),
+                                failure,
+                            )));
+                        }
+                        return Some(Err(NativeExpansionRangeError::Stop(range_stop(
+                            parent.ordinal,
+                            parent_base,
+                            error,
+                        ))));
+                    };
+                    let Some(total_parents) = summary.parents.checked_add(1) else {
+                        let error = NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal: NativeExpansionOrdinal(charged),
+                            failure: NativeKernelProviderFailure::MalformedOutput,
+                        });
+                        if let Err(failure) = emit_terminal_page(
+                            parent.ordinal,
+                            &mut page_index,
+                            &mut events,
+                            visitor,
+                            &mut summary.pages,
+                        ) {
+                            return Some(Err(page_dispatch_error(
+                                parent.ordinal,
+                                parent_base,
+                                NativeExpansionOrdinal(charged),
+                                failure,
+                            )));
+                        }
+                        return Some(Err(NativeExpansionRangeError::Stop(range_stop(
+                            parent.ordinal,
+                            parent_base,
+                            error,
+                        ))));
+                    };
+                    summary.parents = total_parents;
+                    global_base = next_base;
+                    if let Err(failure) = emit_terminal_page(
+                        parent.ordinal,
+                        &mut page_index,
+                        &mut events,
+                        visitor,
+                        &mut summary.pages,
+                    ) {
+                        return Some(Err(page_dispatch_error(
+                            parent.ordinal,
+                            parent_base,
+                            NativeExpansionOrdinal(charged),
+                            failure,
+                        )));
+                    }
+                }
+                Err(error) => {
+                    let stop = if let Some((ordinal, failure)) = dispatch_failure {
+                        let failure = match failure {
+                            PageDispatchError::Consumer(error) => {
+                                return Some(Err(NativeExpansionRangeError::Consumer(error)));
+                            }
+                            PageDispatchError::Provider(failure) => failure,
+                        };
+                        let error = NativeExpansionError::Provider(NativeExpansionProviderStop {
+                            ordinal,
+                            failure,
+                        });
+                        range_stop(parent.ordinal, parent_base, error)
+                    } else {
+                        range_stop(parent.ordinal, parent_base, error)
+                    };
+                    if let Err(failure) = emit_terminal_page(
+                        parent.ordinal,
+                        &mut page_index,
+                        &mut events,
+                        visitor,
+                        &mut summary.pages,
+                    ) {
+                        return Some(Err(page_dispatch_error(
+                            parent.ordinal,
+                            parent_base,
+                            stop.ordinal,
+                            failure,
+                        )));
+                    }
+                    return Some(Err(NativeExpansionRangeError::Stop(stop)));
+                }
+            }
+        }
+        Some(Ok(summary))
+    }
+
     /// Stage the compiled parent's complete expansion in the compatibility
     /// representation used by EN-1's current FIFO. The caller retains charge
     /// arbitration, graph admission, and replay.
@@ -207,8 +547,8 @@ impl ModelSystem<'_> {
             ctx,
             &mut |candidate, ctx| {
                 let ordinal = candidate.ordinal;
-                if !std::ptr::eq(candidate.model, model)
-                    || candidate.predecessor != packed.bytes()
+                if !std::ptr::eq(candidate.model.as_ref(), model)
+                    || candidate.predecessor.as_ref() != packed.bytes()
                     || last_ordinal.is_some_and(|last| last >= ordinal)
                 {
                     operational
@@ -254,7 +594,7 @@ impl ModelSystem<'_> {
     fn materialize_native_candidate(
         &self,
         predecessor: &ModelSimState,
-        candidate: NativeExpansionCandidate<'_>,
+        candidate: NativeExpansionCandidate,
         ctx: &EvalContext<'_>,
     ) -> Result<(ModelTransition, ModelSimState), MaterializeError> {
         let layout = &candidate.model.layout;
@@ -314,7 +654,7 @@ impl ModelSystem<'_> {
         for (((_, value_type), parameter), &rank) in parameters
             .iter()
             .zip(&operation.parameters)
-            .zip(candidate.argument_ranks)
+            .zip(&candidate.argument_ranks)
         {
             let value = native_value_from_ordinal(value_type, &parameter.domain, rank, ctx)?;
             arguments.push(frames::text_of(&value, self.typing())?);
@@ -430,6 +770,116 @@ impl ModelSystem<'_> {
         }
         Ok(materialized)
     }
+}
+
+fn push_expansion_page_event<E>(
+    parent: NativeParentOrdinal,
+    limit: usize,
+    page_index: &mut usize,
+    events: &mut Vec<NativeExpansionPageEvent>,
+    event: NativeExpansionPageEvent,
+    visitor: &mut NativeExpansionPageVisitor<'_, E>,
+    pages: &mut u128,
+) -> Result<(), PageDispatchError<E>> {
+    events
+        .try_reserve(1)
+        .map_err(|_| PageDispatchError::Provider(NativeKernelProviderFailure::Allocation))?;
+    events.push(event);
+    if events.len() == limit {
+        let index = *page_index;
+        visitor(NativeExpansionPage {
+            parent,
+            page_index: index,
+            events: std::mem::take(events),
+            terminal: false,
+        })
+        .map_err(PageDispatchError::Consumer)?;
+        *pages = pages
+            .checked_add(1)
+            .ok_or(PageDispatchError::Provider(
+                NativeKernelProviderFailure::MalformedOutput,
+            ))?;
+        *page_index = page_index
+            .checked_add(1)
+            .ok_or(PageDispatchError::Provider(
+                NativeKernelProviderFailure::MalformedOutput,
+            ))?;
+        events
+            .try_reserve_exact(limit)
+            .map_err(|_| PageDispatchError::Provider(NativeKernelProviderFailure::Allocation))?;
+    }
+    Ok(())
+}
+
+fn emit_terminal_page<E>(
+    parent: NativeParentOrdinal,
+    page_index: &mut usize,
+    events: &mut Vec<NativeExpansionPageEvent>,
+    visitor: &mut NativeExpansionPageVisitor<'_, E>,
+    pages: &mut u128,
+) -> Result<(), PageDispatchError<E>> {
+    let index = *page_index;
+    visitor(NativeExpansionPage {
+        parent,
+        page_index: index,
+        events: std::mem::take(events),
+        terminal: true,
+    })
+    .map_err(PageDispatchError::Consumer)?;
+    *pages = pages
+        .checked_add(1)
+        .ok_or(PageDispatchError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ))?;
+    *page_index = page_index
+        .checked_add(1)
+        .ok_or(PageDispatchError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ))?;
+    Ok(())
+}
+
+fn page_dispatch_error<E>(
+    parent: NativeParentOrdinal,
+    parent_base: u128,
+    local: NativeExpansionOrdinal,
+    error: PageDispatchError<E>,
+) -> NativeExpansionRangeError<E> {
+    match error {
+        PageDispatchError::Provider(failure) => NativeExpansionRangeError::Stop(range_stop(
+            parent,
+            parent_base,
+            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                ordinal: local,
+                failure,
+            }),
+        )),
+        PageDispatchError::Consumer(error) => NativeExpansionRangeError::Consumer(error),
+    }
+}
+
+fn range_stop(
+    parent: NativeParentOrdinal,
+    global_base: u128,
+    error: NativeExpansionError,
+) -> NativeExpansionRangeStop {
+    let ordinal = match &error {
+        NativeExpansionError::Semantic(stop) => stop.ordinal,
+        NativeExpansionError::Provider(stop) => stop.ordinal,
+    };
+    NativeExpansionRangeStop {
+        parent,
+        ordinal,
+        global_ordinal: global_base.checked_add(ordinal.0).map(NativeRowOrdinal),
+        error,
+    }
+}
+
+fn global_candidate_ordinal(
+    parent_base: u128,
+    local: NativeExpansionOrdinal,
+) -> Option<NativeRowOrdinal> {
+    parent_base.checked_add(local.0).map(NativeRowOrdinal)
 }
 
 fn object(layout: &NativeStateLayout, index: u32) -> Result<&NativeObjectLayout, MaterializeError> {
@@ -561,4 +1011,151 @@ fn native_value_from_ordinal(
         _ => return Err(malformed()),
     };
     Ok(value)
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    use crate::simulation::model::native_ir::{NativePackedParentRow, NativeParentRangeError};
+    use ix_trace_rs::trace;
+
+    fn parent(ordinal: u128) -> NativePackedParentRow {
+        NativePackedParentRow {
+            ordinal: NativeParentOrdinal(ordinal),
+            packed_state: Vec::new(),
+        }
+    }
+
+    fn invariant() -> NativeExpansionPageEvent {
+        NativeExpansionPageEvent::Invariant(NativeInvariantOutcome {
+            invariant: 0,
+            object: None,
+            violated: false,
+        })
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn parent_range_requires_increasing_ordinals_and_accepts_empty_range() {
+        assert_eq!(
+            NativeParentRange::new(vec![parent(2), parent(1)]),
+            Err(NativeParentRangeError::RowsNotStrictlyIncreasing)
+        );
+        assert!(NativeParentRange::new(Vec::new())
+            .expect("empty parent range is valid")
+            .rows()
+            .is_empty());
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn bounded_pages_continue_in_order_and_terminate_empty_parent() {
+        let mut pages = Vec::new();
+        let mut visitor = |page: NativeExpansionPage| -> Result<(), std::convert::Infallible> {
+            pages.push((
+                page.parent,
+                page.page_index,
+                page.events.len(),
+                page.terminal,
+            ));
+            Ok(())
+        };
+        let mut page_index = 0;
+        let mut events = Vec::new();
+        events.try_reserve_exact(2).expect("small page allocation");
+        let mut page_count = 0;
+        for _ in 0..3 {
+            push_expansion_page_event(
+                NativeParentOrdinal(7),
+                2,
+                &mut page_index,
+                &mut events,
+                invariant(),
+                &mut visitor,
+                &mut page_count,
+            )
+            .expect("page construction succeeds");
+        }
+        emit_terminal_page(
+            NativeParentOrdinal(7),
+            &mut page_index,
+            &mut events,
+            &mut visitor,
+            &mut page_count,
+        )
+        .expect("terminal page construction succeeds");
+        let mut empty_page_index = 0;
+        let mut empty_events = Vec::new();
+        emit_terminal_page(
+            NativeParentOrdinal(8),
+            &mut empty_page_index,
+            &mut empty_events,
+            &mut visitor,
+            &mut page_count,
+        )
+        .expect("empty parent has a terminal page");
+
+        assert_eq!(
+            pages,
+            [
+                (NativeParentOrdinal(7), 0, 2, false),
+                (NativeParentOrdinal(7), 1, 1, true),
+                (NativeParentOrdinal(8), 0, 0, true),
+            ]
+        );
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn page_consumer_failure_is_returned_at_the_page_boundary() {
+        let mut visitor = |_page: NativeExpansionPage| Err("verifier unavailable");
+        let mut page_index = 0;
+        let mut events = Vec::new();
+        events.try_reserve_exact(1).expect("small page allocation");
+        let mut page_count = 0;
+
+        let failure = push_expansion_page_event(
+            NativeParentOrdinal(4),
+            1,
+            &mut page_index,
+            &mut events,
+            invariant(),
+            &mut visitor,
+            &mut page_count,
+        )
+        .expect_err("consumer failure stops the page stream");
+
+        assert!(matches!(failure, PageDispatchError::Consumer("verifier unavailable")));
+        assert_eq!(page_count, 0);
+        assert_eq!(page_index, 0);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn global_candidate_ordinals_and_stops_keep_parent_attribution() {
+        assert_eq!(
+            global_candidate_ordinal(0, NativeExpansionOrdinal(0)),
+            Some(NativeRowOrdinal(0))
+        );
+        assert_eq!(
+            global_candidate_ordinal(4, NativeExpansionOrdinal(0)),
+            Some(NativeRowOrdinal(4))
+        );
+        let error = NativeExpansionError::Provider(NativeExpansionProviderStop {
+            ordinal: NativeExpansionOrdinal(3),
+            failure: NativeKernelProviderFailure::Backend,
+        });
+        let stop = range_stop(NativeParentOrdinal(9), 4, error);
+        assert_eq!(stop.parent, NativeParentOrdinal(9));
+        assert_eq!(stop.ordinal, NativeExpansionOrdinal(3));
+        assert_eq!(stop.global_ordinal, Some(NativeRowOrdinal(7)));
+        assert!(matches!(
+            stop.error,
+            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                failure: NativeKernelProviderFailure::Backend,
+                ..
+            })
+        ));
+    }
 }

@@ -54,11 +54,13 @@ pub use model::native_ir::{
 };
 pub use model::{
     NativeCandidateMeter, NativeExpansionCandidate, NativeExpansionCandidateDisposition,
-    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionParent,
-    NativeExpansionProviderStop, NativeExpansionStop, NativeExpansionVisitor,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
-    NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeModelPreparationError,
-    NativeParentFindings, NativeSuccessorKernel,
+    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeExpansionPageVisitor, NativeExpansionParent, NativeExpansionProviderStop,
+    NativeExpansionRangeError, NativeExpansionRangeStop, NativeExpansionRangeSummary,
+    NativeExpansionStop,
+    NativeExpansionVisitor, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeKernelProviderFailure,
+    NativeModelPreparationError, NativeParentFindings, NativeSuccessorKernel,
 };
 mod not_simulated;
 mod order;

@@ -14,7 +14,8 @@ use fsl_eval::simulation::{
     NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionStop,
     NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError, NativeKernelCompiler,
     NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeOperation,
-    NativeStateLayout, NativeSuccessorKernel, NativeValueDomain,
+    NativeParentOrdinal, NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel,
+    NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,6 +157,7 @@ impl PreparedNativeModel {
     ) -> Result<u64, RunError> {
         let packed = packed_parent(system, parent, ctx)?;
         let predecessor = packed.as_ref();
+        let packed_predecessor: Arc<[u8]> = Arc::from(predecessor);
         self.validate_parent(predecessor)?;
         self.visit_trials(
             system,
@@ -194,12 +196,14 @@ impl PreparedNativeModel {
                 };
                 visit(
                     NativeExpansionCandidate {
+                        parent: NativeParentOrdinal(0),
                         ordinal,
-                        model: &self.ir,
+                        global_ordinal: NativeRowOrdinal(ordinal.0),
+                        model: self.ir.clone(),
                         operation: u32::try_from(binding.operation_index).map_err(|_| broken())?,
                         receiver: u32::try_from(binding.receiver).map_err(|_| broken())?,
-                        argument_ranks: binding.arguments,
-                        predecessor,
+                        argument_ranks: binding.arguments.to_vec(),
+                        predecessor: packed_predecessor.clone(),
                         disposition,
                         post_state,
                         writes,

@@ -60,8 +60,11 @@ mod native_export;
 pub mod native_ir;
 pub use native_expansion::{
     NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
-    NativeExpansionStop, NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
+    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeExpansionPageVisitor, NativeExpansionParent, NativeExpansionProviderStop,
+    NativeExpansionRangeError, NativeExpansionRangeStop, NativeExpansionRangeSummary,
+    NativeExpansionStop,
+    NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
 };
 mod nested_shape;
 mod plan_native;
