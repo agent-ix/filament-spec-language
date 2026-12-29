@@ -476,6 +476,8 @@ impl PackedLayout {
             let Some(object_keys) = universes.get(&population.key) else {
                 return Ok(None);
             };
+            let mut object_keys = object_keys.iter().collect::<Vec<_>>();
+            object_keys.sort_unstable();
             let mut objects = Vec::with_capacity(object_keys.len());
             for object_key in object_keys {
                 meter().map_err(PackedLayoutBuildError::Meter)?;
