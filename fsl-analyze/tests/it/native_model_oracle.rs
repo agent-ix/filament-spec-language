@@ -460,20 +460,22 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
 
-    let packed_parent = |key: &[u8]| {
+    let packed_active_parent = || {
         let mut bytes = vec![0; layout.bit_len.div_ceil(8)];
-        let object = layout
-            .objects
-            .iter()
-            .find(|object| object.identity.key == key)
-            .expect("the parent object is in the model");
-        bytes[object.presence_bit / 8] |= 1 << (object.presence_bit % 8);
+        for key in [b"x".as_slice(), b"y".as_slice()] {
+            let object = layout
+                .objects
+                .iter()
+                .find(|object| object.identity.key == key)
+                .expect("the parent object is in the model");
+            bytes[object.presence_bit / 8] |= 1 << (object.presence_bit % 8);
+        }
         bytes
     };
     let parents = fsl_eval::simulation::NativeParentRange::new(vec![
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(31),
-            packed_state: packed_parent(b"x"),
+            packed_state: packed_active_parent(),
         },
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(32),
@@ -481,7 +483,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         },
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(33),
-            packed_state: packed_parent(b"y"),
+            packed_state: packed_active_parent(),
         },
     ])
     .expect("parent ordinals are strictly increasing");
@@ -525,11 +527,14 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
             .expect("the parent range global ordinal fits");
     }
 
-    assert!(parent_counts[0] > 0, "the first parent emits candidates");
+    assert!(
+        parent_counts[0] >= 2,
+        "the first parent has multiple candidates for the later shared-budget stop"
+    );
     assert_eq!(parent_counts[1], 0, "the absent parent emits no candidates");
     assert!(
-        parent_counts[2] > 0,
-        "the next present parent emits candidates"
+        parent_counts[2] >= 2,
+        "the next parent has multiple candidates for the shared-budget stop"
     );
     assert_eq!(
         next_global,
