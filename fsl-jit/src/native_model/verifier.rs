@@ -8,7 +8,6 @@ use fsl_eval::simulation::{
     NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativePackedLayoutViewError,
     NativePreparedCandidateBatch,
 };
-use std::sync::Arc;
 
 /// Operational failure of a compiled candidate verifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,12 +54,13 @@ impl PreparedNativeModel {
         &self,
         operation: u32,
     ) -> Result<NativeModelVerifier<'_>, NativeModelProviderError> {
-        let layout = self
-            .ir
-            .layout
-            .packed_view()
-            .map_err(NativeModelProviderError::Layout)?;
-        let binding = NativeCandidateVerifierBinding::new(Arc::clone(&self.ir), layout, operation)
+        let binding = self
+            .verifier_binding
+            .as_ref()
+            .ok_or(NativeModelProviderError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            ))?
+            .for_operation(operation)
             .map_err(NativeModelProviderError::Binding)?;
         let operation = usize::try_from(operation).map_err(|_| {
             NativeModelProviderError::Binding(NativeCandidateBindingError::UnknownOperation)

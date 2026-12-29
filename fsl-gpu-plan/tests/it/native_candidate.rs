@@ -9,13 +9,14 @@ use fsl_bench::mc::ring;
 use fsl_bench::route;
 use fsl_bench::world::{World, AMPLE};
 use fsl_eval::context::EvalContext;
-use fsl_eval::execution::{PrepareLimits, PrepareSteps};
+use fsl_eval::execution::{PrepareFailure, PrepareLimits, PrepareSteps};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{
     NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver,
     NativeCandidatePhaseVerifier, NativeCandidateVerifierBinding, NativeCandidateVerifierError,
-    NativeKernelProviderFailure, NativeParentOrdinal, NativePostconditionIdentity,
-    NativePreparedCandidateBatch, NativePreparedCandidateRow, NativeRowOrdinal,
+    NativeExpression, NativeKernelProviderFailure, NativeParentOrdinal,
+    NativePostconditionIdentity, NativePreparedCandidateBatch, NativePreparedCandidateRow,
+    NativeRowOrdinal,
 };
 use fsl_gpu::U32_BLOCK_THREADS;
 use fsl_gpu_plan::{NativeCandidateGpuVerifier, NativeCandidateGpuVerifierError};
@@ -48,8 +49,13 @@ fn bound_model(
         .native_model_ir(ctx, &mut || meter.visit_node())
         .expect("the checked model exports native IR")
         .expect("the model has a finite native profile");
-    let binding = NativeCandidateVerifierBinding::from_model_layout(Arc::new(native_model), 0)
-        .expect("the verifier binds the checked operation and packed layout");
+    let binding = NativeCandidateVerifierBinding::from_model_layout_metered(
+        Arc::new(native_model),
+        0,
+        &mut || meter.visit_node(),
+        &mut |_| Ok::<(), PrepareFailure>(()),
+    )
+    .expect("the verifier binds the checked operation and packed layout");
     let initial = system
         .initial_states(ctx)
         .expect("the model has an admitted initial state")
@@ -168,6 +174,120 @@ fn unsupported_phase_is_an_operational_provider_error() {
             NativeCandidatePhase::Invariant
         ))
     ));
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
+fn observer_skips_unselected_operation_and_unsupported_phase() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, _) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let observer = verifier(binding, usize::MAX);
+    assert!(!NativeCandidatePhaseObserver::observes(
+        &observer,
+        0,
+        NativeCandidatePhase::Precondition
+    ));
+    assert!(!NativeCandidatePhaseObserver::observes(
+        &observer,
+        1,
+        NativeCandidatePhase::Postcondition
+    ));
+    assert!(NativeCandidatePhaseObserver::observes(
+        &observer,
+        0,
+        NativeCandidatePhase::Postcondition
+    ));
+
+    let mut compound_ctx = route::root(&bounds);
+    let (_, compound_binding, _) =
+        bound_model("amount < 7 and amount > 5", 5, 8, &mut compound_ctx);
+    let compound_observer = verifier(compound_binding, usize::MAX);
+    assert!(!NativeCandidatePhaseObserver::observes(
+        &compound_observer,
+        0,
+        NativeCandidatePhase::Postcondition
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
+fn observer_skips_entire_operation_with_mixed_supported_and_unsupported_postconditions() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, _) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let mut model = binding.model().clone();
+    let operation = &mut model.operations[0];
+    let mut unsupported = operation.postconditions[0].clone();
+    let root = unsupported.root;
+    let NativeExpression::Less(left, right) = &unsupported.nodes[root].expression else {
+        panic!("fixture has a direct less-than root");
+    };
+    unsupported.nodes[root].expression = NativeExpression::And(*left, *right);
+    unsupported.name.push_str("_unsupported");
+    operation.postconditions.push(unsupported);
+    let mixed_binding = NativeCandidateVerifierBinding::from_model_layout_metered(
+        Arc::new(model),
+        0,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        &mut |_| Ok::<(), std::convert::Infallible>(()),
+    )
+    .expect("the synthetic checked row retains the exact packed layout");
+    let observer = verifier(mixed_binding, usize::MAX);
+    assert!(
+        !NativeCandidatePhaseObserver::observes(&observer, 0, NativeCandidatePhase::Postcondition),
+        "the whole phase falls back to CPU when any clause is unsupported"
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
+fn packed_projection_meter_stop_is_preserved_before_projection() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, _) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let model = Arc::new(binding.model().clone());
+    let mut visits = 0;
+    let result = NativeCandidateVerifierBinding::from_model_layout_metered(
+        model,
+        0,
+        &mut || {
+            visits += 1;
+            Err(visits)
+        },
+        &mut |_| Ok::<(), usize>(()),
+    );
+    assert!(matches!(
+        result,
+        Err(fsl_eval::simulation::NativeCandidateBindingProjectionError::Meter(1))
+    ));
+    assert_eq!(visits, 1);
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
+fn packed_projection_retained_bytes_are_charged_before_projection() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, _) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let model = Arc::new(binding.model().clone());
+    let mut requested_bytes = 0;
+    let result = NativeCandidateVerifierBinding::from_model_layout_metered(
+        model,
+        0,
+        &mut || Ok::<(), &'static str>(()),
+        &mut |bytes| {
+            requested_bytes = bytes;
+            Err("layout byte limit")
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(
+            fsl_eval::simulation::NativeCandidateBindingProjectionError::Meter("layout byte limit")
+        )
+    ));
+    assert!(requested_bytes > 0, "the full output byte bound is charged");
 }
 
 #[test]
@@ -346,6 +466,8 @@ fn invalid_packed_padding_is_an_operational_provider_error() {
 fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
     let cases = [
         ("7 > amount", 5, 8, vec![0_u128, 1, 2, 3]),
+        ("amount > 1", -3, 4, (0_u32..8).map(u128::from).collect()),
+        ("amount != 1", -3, 4, (0_u32..8).map(u128::from).collect()),
         ("amount < 1", -3, 4, (0_u32..8).map(u128::from).collect()),
         ("amount = 2", -3, 4, (0_u32..8).map(u128::from).collect()),
         ("amount <= 1", -3, 4, (0_u32..8).map(u128::from).collect()),
@@ -354,7 +476,13 @@ fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
             -3,
             4,
             (0..=U32_BLOCK_THREADS)
-                .map(|rank| u128::from(rank % 8))
+                .map(|rank| {
+                    u128::from(if rank == U32_BLOCK_THREADS {
+                        7
+                    } else {
+                        rank % 8
+                    })
+                })
                 .collect(),
         ),
     ];
@@ -422,6 +550,9 @@ fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
             .map(|outcome| outcome.disposition == NativeCandidatePhaseDisposition::Accepted)
             .collect();
         assert_eq!(actual, cpu, "CPU/GPU parity for {expression}");
+        if expression == "amount >= 1" {
+            assert_eq!(actual.last(), Some(&true), "second-block tail sentinel");
+        }
         assert_eq!(
             reply
                 .outcomes

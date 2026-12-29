@@ -17,7 +17,7 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::{
     NativeCandidatePhase, NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver,
     NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseVerifier,
-    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeExpression,
+    NativeCandidateVerifierBinding, NativeCandidateVerifierError, NativeClause, NativeExpression,
     NativeKernelProviderFailure, NativeLiteral, NativePreparedCandidateBatch, NativeValueDomain,
 };
 use fsl_gpu::{GpuDevice, GpuError, PreparedU32Kernel, U32Launch, U32_BLOCK_THREADS};
@@ -109,24 +109,40 @@ pub struct NativeCandidateGpuVerifier {
     max_rows: NonZeroUsize,
     max_device_bytes: usize,
     cancel: Cancel,
+    attested_model: Option<bool>,
+    supports_all_postconditions: bool,
 }
 
 impl NativeCandidateGpuVerifier {
     /// Bind this provider to one checked model, exact packed-layout view, and
     /// operation. `max_rows` and `max_device_bytes` bound each provider call.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         binding: NativeCandidateVerifierBinding,
         max_rows: NonZeroUsize,
         max_device_bytes: usize,
         cancel: Cancel,
     ) -> Self {
-        Self {
+        let mut verifier = Self {
             binding,
             max_rows,
             max_device_bytes,
             cancel,
-        }
+            attested_model: None,
+            supports_all_postconditions: false,
+        };
+        let clause_count = verifier.binding.operation().postconditions.len();
+        verifier.supports_all_postconditions =
+            clause_count > 0 && (0..clause_count).all(|index| verifier.supports_clause(index));
+        verifier
+    }
+
+    fn supports_clause(&self, clause_index: usize) -> bool {
+        self.binding
+            .operation()
+            .postconditions
+            .get(clause_index)
+            .is_some_and(|clause| self.predicate_for_clause(clause).is_ok())
     }
 
     fn program(
@@ -167,6 +183,13 @@ impl NativeCandidateGpuVerifier {
             .postconditions
             .get(clause_index)
             .ok_or(NativeCandidateGpuVerifierError::UnknownPostcondition)?;
+        self.predicate_for_clause(clause)
+    }
+
+    fn predicate_for_clause(
+        &self,
+        clause: &NativeClause,
+    ) -> Result<RankPredicate, NativeCandidateGpuVerifierError> {
         let root = clause
             .nodes
             .get(clause.root)
@@ -324,8 +347,39 @@ impl NativeCandidateGpuVerifier {
 }
 
 impl NativeCandidatePhaseObserver for NativeCandidateGpuVerifier {
+    fn begin_cursor(&mut self) {
+        self.attested_model = None;
+    }
+
+    fn bind_model(
+        &mut self,
+        model: &fsl_eval::simulation::NativeModelIr,
+    ) -> Result<(), NativeKernelProviderFailure> {
+        let attested = match self.attested_model {
+            Some(result) => result,
+            None => {
+                let result = self
+                    .binding
+                    .attests_operation(model, self.binding.operation_index());
+                self.attested_model = Some(result);
+                result
+            }
+        };
+        if attested {
+            Ok(())
+        } else {
+            Err(NativeKernelProviderFailure::MalformedOutput)
+        }
+    }
+
     fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
         (operation == self.binding.operation_index()).then_some(&self.binding)
+    }
+
+    fn observes(&self, operation: u32, phase: NativeCandidatePhase) -> bool {
+        operation == self.binding.operation_index()
+            && phase == NativeCandidatePhase::Postcondition
+            && self.supports_all_postconditions
     }
 
     fn verify(

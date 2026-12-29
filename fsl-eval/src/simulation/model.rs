@@ -1845,7 +1845,7 @@ pub trait NativeKernelPreparationMeter {
     /// Charge one bounded preparation visit.
     fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
 
-    /// Charge exact executable-code bytes before retaining them.
+    /// Charge exact generated executable and immutable-table bytes before retaining them.
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
 }
 

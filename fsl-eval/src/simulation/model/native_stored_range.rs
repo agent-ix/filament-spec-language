@@ -302,6 +302,36 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         invariant_scratch_bytes: u64,
     ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
     {
+        self.start_next_parent_inner(ctx, None, invariant_output_bytes, invariant_scratch_bytes)
+    }
+
+    /// Start the next parent with one bounded observer callback for selected
+    /// checked precondition/postcondition clauses. The stored row arena and
+    /// provider cursor remain the sole owners of packed bytes and ordinals.
+    pub fn start_next_parent_with_observer<'session>(
+        &'session mut self,
+        ctx: &'session mut EvalContext<'_>,
+        observer: &'session mut dyn crate::simulation::NativeCandidatePhaseObserver,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+    ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
+    {
+        self.start_next_parent_inner(
+            ctx,
+            Some(observer),
+            invariant_output_bytes,
+            invariant_scratch_bytes,
+        )
+    }
+
+    fn start_next_parent_inner<'session>(
+        &'session mut self,
+        ctx: &'session mut EvalContext<'_>,
+        observer: Option<&'session mut dyn crate::simulation::NativeCandidatePhaseObserver>,
+        invariant_output_bytes: u64,
+        invariant_scratch_bytes: u64,
+    ) -> Result<NativeStoredParentSessionStart<'session, 'rows, 'model>, NativeStoredParentStartError>
+    {
         if let Some(terminal) = &self.terminal {
             return Err(terminal.clone());
         }
@@ -377,8 +407,16 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             }
             Some(Ok(NativeParentPreflightResult::Ready(preflight))) => preflight,
         };
-        let cursor_result =
-            system.native_expansion_cursor(parent_ordinal, global_base, &preflight, ctx);
+        let cursor_result = match observer {
+            Some(observer) => system.native_expansion_cursor_with_observer(
+                parent_ordinal,
+                global_base,
+                &preflight,
+                ctx,
+                observer,
+            ),
+            None => system.native_expansion_cursor(parent_ordinal, global_base, &preflight, ctx),
+        };
         let cursor = match cursor_result {
             None => {
                 let error = NativeStoredParentStartError::Expansion(range_stop(

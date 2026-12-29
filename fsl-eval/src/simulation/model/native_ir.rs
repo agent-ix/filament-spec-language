@@ -821,6 +821,226 @@ impl NativeStateLayout {
             },
         })
     }
+
+    /// Project the evaluator-owned checked layout after charging the caller's
+    /// preparation meter for every retained object, variant, field, and
+    /// nested finite-domain identity. The projection itself is performed once
+    /// after this bounded preflight, so callers can retain and reuse its result
+    /// without repeating an unmetered deep clone for each observed clause.
+    pub fn packed_view_metered<E>(
+        &self,
+        visit: &mut impl FnMut() -> Result<(), E>,
+        retain: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<NativePackedLayoutView, NativeIrExportError<E>> {
+        visit().map_err(NativeIrExportError::Meter)?;
+        for object in &self.objects {
+            visit().map_err(NativeIrExportError::Meter)?;
+            for variant in &object.variants {
+                visit().map_err(NativeIrExportError::Meter)?;
+                for field in &variant.fields {
+                    visit().map_err(NativeIrExportError::Meter)?;
+                    meter_native_domain(&field.domain, visit)?;
+                }
+            }
+        }
+        for _ in &self.references {
+            visit().map_err(NativeIrExportError::Meter)?;
+        }
+        let bytes = u64::try_from(
+            native_packed_view_bytes(self)
+                .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+        )
+        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+        retain(bytes).map_err(NativeIrExportError::Meter)?;
+        self.packed_view()
+            .map_err(|_| NativeIrExportError::UnrepresentableLayout)
+    }
+}
+
+fn meter_native_domain<E>(
+    domain: &NativeValueDomain,
+    meter: &mut impl FnMut() -> Result<(), E>,
+) -> Result<(), NativeIrExportError<E>> {
+    meter().map_err(NativeIrExportError::Meter)?;
+    match domain {
+        NativeValueDomain::Enumeration { variants, .. } => {
+            for _ in variants {
+                meter().map_err(NativeIrExportError::Meter)?;
+            }
+        }
+        NativeValueDomain::Reference { identities, .. } => {
+            for _ in identities {
+                meter().map_err(NativeIrExportError::Meter)?;
+            }
+        }
+        NativeValueDomain::Optional { inner, .. } => meter_native_domain(inner, meter)?,
+        NativeValueDomain::Boolean
+        | NativeValueDomain::Binary64
+        | NativeValueDomain::Integer { .. } => {}
+    }
+    Ok(())
+}
+
+fn native_packed_view_bytes(
+    layout: &NativeStateLayout,
+) -> Result<usize, NativeIrExportError<core::convert::Infallible>> {
+    fn add(total: &mut usize, bytes: usize) -> Option<()> {
+        *total = total.checked_add(bytes)?;
+        Some(())
+    }
+    fn array(count: usize, element: usize) -> Option<usize> {
+        count.checked_mul(element)
+    }
+    // Include allocator bookkeeping with each owned clone payload. This is a
+    // portable conservative allowance, not a claim about a particular allocator.
+    fn allocation(payload: usize) -> Option<usize> {
+        payload.checked_add(2 * std::mem::size_of::<usize>())
+    }
+    fn string(length: usize) -> Option<usize> {
+        allocation(length)
+    }
+    fn declaration_bytes(key: &DeclarationKey) -> Option<usize> {
+        std::mem::size_of::<DeclarationKey>()
+            .checked_add(string(key.package.len())?)?
+            .checked_add(string(key.node.len())?)
+    }
+    fn effective(identity: &filament_exact::EffectiveId) -> Option<usize> {
+        identity
+            .owner_chain()
+            .iter()
+            .try_fold(0_usize, |total, key| {
+                total
+                    .checked_add(std::mem::size_of::<filament_exact::OriginalDeclarationKey>())?
+                    .checked_add(string(key.package().len())?)?
+                    .checked_add(string(key.node().len())?)
+            })
+    }
+    fn reference(identity: &NativeReferenceIdentity) -> Option<usize> {
+        std::mem::size_of::<NativeReferenceIdentity>()
+            .checked_add(std::mem::size_of::<filament_exact::NodeKey>())?
+            .checked_add(effective(identity.reference.object_type())?)?
+            .checked_add(string(identity.reference.object().as_str().len())?)
+    }
+    fn finite_code(domain: &NativeValueDomain) -> Option<usize> {
+        let mut bytes = std::mem::size_of::<NativeFiniteCode>();
+        match domain {
+            NativeValueDomain::Enumeration { variants, .. } => {
+                // Enum declaration is a NodeKey whose clone shares its Arc.
+                add(&mut bytes, std::mem::size_of::<filament_exact::NodeKey>())?;
+                add(
+                    &mut bytes,
+                    allocation(array(
+                        variants.len(),
+                        std::mem::size_of::<filament_exact::VariantId>(),
+                    )?)?,
+                )?;
+            }
+            NativeValueDomain::Reference { target, identities } => {
+                add(&mut bytes, effective(target)?)?;
+                add(
+                    &mut bytes,
+                    allocation(array(
+                        identities.len(),
+                        std::mem::size_of::<NativeReferenceIdentity>(),
+                    )?)?,
+                )?;
+                for identity in identities {
+                    add(&mut bytes, reference(identity)?)?;
+                }
+            }
+            NativeValueDomain::Optional { inner, .. } => {
+                add(&mut bytes, allocation(finite_code(inner)?)?)?;
+            }
+            NativeValueDomain::Boolean
+            | NativeValueDomain::Binary64
+            | NativeValueDomain::Integer { .. } => {}
+        }
+        Some(bytes)
+    }
+
+    let mut bytes = std::mem::size_of::<NativePackedLayoutView>()
+        .checked_add(std::mem::size_of::<std::sync::Arc<NativePackedLayoutView>>())
+        .and_then(allocation)
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    add(
+        &mut bytes,
+        array(
+            layout.objects.len(),
+            std::mem::size_of::<NativePackedObjectRow>(),
+        )
+        .and_then(allocation)
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+    )
+    .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    add(
+        &mut bytes,
+        array(
+            layout.references.len(),
+            std::mem::size_of::<NativeReferenceIdentity>(),
+        )
+        .and_then(allocation)
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+    )
+    .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    for identity in &layout.references {
+        add(
+            &mut bytes,
+            reference(identity).ok_or(NativeIrExportError::UnrepresentableLayout)?,
+        )
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    }
+    for object in &layout.objects {
+        add(
+            &mut bytes,
+            declaration_bytes(&object.identity.population)
+                .and_then(|size| size.checked_add(string(object.identity.key.len())?))
+                .and_then(|size| {
+                    size.checked_add(
+                        object
+                            .identity
+                            .universe
+                            .as_ref()
+                            .map_or(0, |_| std::mem::size_of::<filament_exact::NodeKey>()),
+                    )
+                })
+                .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+        )
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        add(
+            &mut bytes,
+            array(
+                object.variants.len(),
+                std::mem::size_of::<NativePackedVariantRow>(),
+            )
+            .and_then(allocation)
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+        )
+        .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        for variant in &object.variants {
+            add(
+                &mut bytes,
+                array(
+                    variant.fields.len(),
+                    std::mem::size_of::<NativePackedFieldCode>(),
+                )
+                .and_then(allocation)
+                .and_then(|size| size.checked_add(std::mem::size_of::<NativePackedVariantRow>()))
+                .and_then(|size| size.checked_add(declaration_bytes(&variant.declaration)?))
+                .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+            )
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+            for field in &variant.fields {
+                add(
+                    &mut bytes,
+                    declaration_bytes(&field.declaration)
+                        .and_then(|size| size.checked_add(finite_code(&field.domain)?))
+                        .ok_or(NativeIrExportError::UnrepresentableLayout)?,
+                )
+                .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+            }
+        }
+    }
+    Ok(bytes)
 }
 
 fn finite_code(domain: &NativeValueDomain) -> NativeFiniteCode {
@@ -2349,8 +2569,17 @@ pub enum NativeCandidateVerifierError<E> {
 #[derive(Clone, Debug)]
 pub struct NativeCandidateVerifierBinding {
     model: std::sync::Arc<NativeModelIr>,
-    layout: NativePackedLayoutView,
+    layout: std::sync::Arc<NativePackedLayoutView>,
     operation: u32,
+}
+
+/// A checked verifier binding could not meter or attest its packed projection.
+#[derive(Debug)]
+pub enum NativeCandidateBindingProjectionError<E> {
+    /// The caller's preparation meter stopped the projection preflight.
+    Meter(E),
+    /// The checked model or operation did not match the supplied identity.
+    Binding(NativeCandidateBindingError),
 }
 
 /// A candidate batch did not match its verifier's bound model context.
@@ -2396,69 +2625,140 @@ fn candidate_reference<'a>(
 }
 
 impl NativeCandidateVerifierBinding {
-    /// Bind one verifier directly to the exact view projected from a checked
-    /// model's evaluator-owned native layout and one checked operation.
-    ///
-    /// This is the canonical construction path when the model exporter has
-    /// already obtained its layout from the shared packed owner.
-    pub fn from_model_layout(
+    /// Meter and retain one checked layout projection for this binding.
+    pub fn from_model_layout_metered<E>(
         model: std::sync::Arc<NativeModelIr>,
         operation: u32,
-    ) -> Result<Self, NativeCandidateBindingError> {
-        let operation_index = usize::try_from(operation)
-            .map_err(|_| NativeCandidateBindingError::UnknownOperation)?;
+        visit: &mut impl FnMut() -> Result<(), E>,
+        retain: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Self, NativeCandidateBindingProjectionError<E>> {
+        let operation_index = usize::try_from(operation).map_err(|_| {
+            NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            )
+        })?;
         if model.operations.get(operation_index).is_none() {
-            return Err(NativeCandidateBindingError::UnknownOperation);
+            return Err(NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            ));
         }
-        let layout = model
-            .layout
-            .packed_view()
-            .map_err(|_| NativeCandidateBindingError::LayoutMismatch)?;
+        let layout =
+            model
+                .layout
+                .packed_view_metered(visit, retain)
+                .map_err(|error| match error {
+                    NativeIrExportError::Meter(error) => {
+                        NativeCandidateBindingProjectionError::Meter(error)
+                    }
+                    _ => NativeCandidateBindingProjectionError::Binding(
+                        NativeCandidateBindingError::LayoutMismatch,
+                    ),
+                })?;
         Ok(Self {
             model,
-            layout,
+            layout: std::sync::Arc::new(layout),
             operation,
         })
     }
 
-    /// Bind a verifier to one immutable model, its exact owner-projected
-    /// format-v1 layout, and one checked operation. A mismatch with the model's
-    /// checked layout is rejected before any batch is verified.
-    pub fn new(
+    /// Meter the one checked-layout projection before attesting an owner view.
+    pub fn new_metered<E>(
         model: std::sync::Arc<NativeModelIr>,
         layout: NativePackedLayoutView,
         operation: u32,
-    ) -> Result<Self, NativeCandidateBindingError> {
-        let operation_index = usize::try_from(operation)
-            .map_err(|_| NativeCandidateBindingError::UnknownOperation)?;
+        visit: &mut impl FnMut() -> Result<(), E>,
+        retain: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Self, NativeCandidateBindingProjectionError<E>> {
+        let operation_index = usize::try_from(operation).map_err(|_| {
+            NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            )
+        })?;
         if model.operations.get(operation_index).is_none() {
-            return Err(NativeCandidateBindingError::UnknownOperation);
+            return Err(NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::UnknownOperation,
+            ));
         }
-        if model
-            .layout
-            .packed_view()
-            .map_err(|_| NativeCandidateBindingError::LayoutMismatch)?
-            != layout
-        {
-            return Err(NativeCandidateBindingError::LayoutMismatch);
+        let checked =
+            model
+                .layout
+                .packed_view_metered(visit, retain)
+                .map_err(|error| match error {
+                    NativeIrExportError::Meter(error) => {
+                        NativeCandidateBindingProjectionError::Meter(error)
+                    }
+                    _ => NativeCandidateBindingProjectionError::Binding(
+                        NativeCandidateBindingError::LayoutMismatch,
+                    ),
+                })?;
+        if checked != layout {
+            return Err(NativeCandidateBindingProjectionError::Binding(
+                NativeCandidateBindingError::LayoutMismatch,
+            ));
         }
         Ok(Self {
             model,
-            layout,
+            layout: std::sync::Arc::new(layout),
+            operation,
+        })
+    }
+
+    /// Derive an operation-specific binding from this already-metered shared
+    /// model/layout projection without allocating or projecting the layout
+    /// again.
+    pub fn for_operation(&self, operation: u32) -> Result<Self, NativeCandidateBindingError> {
+        if usize::try_from(operation)
+            .ok()
+            .and_then(|index| self.model.operations.get(index))
+            .is_none()
+        {
+            return Err(NativeCandidateBindingError::UnknownOperation);
+        }
+        Ok(Self {
+            model: std::sync::Arc::clone(&self.model),
+            layout: std::sync::Arc::clone(&self.layout),
             operation,
         })
     }
 
     /// Exact format-v1 packed layout used to bind this verifier.
     #[must_use]
-    pub const fn layout(&self) -> &NativePackedLayoutView {
-        &self.layout
+    pub fn layout(&self) -> &NativePackedLayoutView {
+        self.layout.as_ref()
+    }
+
+    /// Whether this already-projected binding belongs to the exact checked
+    /// model and operation. Call once at the provider-owned cursor boundary;
+    /// callers can then cache the result instead of re-projecting per clause.
+    #[must_use]
+    pub fn attests_operation(&self, model: &NativeModelIr, operation: u32) -> bool {
+        let Some(index) = usize::try_from(operation)
+            .ok()
+            .filter(|index| model.operations.get(*index).is_some())
+        else {
+            return false;
+        };
+        self.operation == operation
+            && model.operations.get(index).is_some()
+            && self.model.as_ref() == model
     }
 
     /// Bound immutable model.
     #[must_use]
     pub fn model(&self) -> &NativeModelIr {
         &self.model
+    }
+
+    /// Shared owner of the immutable model retained by this binding.
+    #[must_use]
+    pub fn model_arc(&self) -> &std::sync::Arc<NativeModelIr> {
+        &self.model
+    }
+
+    /// Shared owner of the exact metered packed-layout projection.
+    #[must_use]
+    pub fn layout_arc(&self) -> &std::sync::Arc<NativePackedLayoutView> {
+        &self.layout
     }
 
     /// Checked operation whose frame and clause slots define row semantics.
@@ -2957,8 +3257,28 @@ pub trait NativeCandidatePhaseVerifier: Send + Sync {
 /// A live cursor currently emits one row per clause. This preserves
 /// candidate-major and clause-major stop order without lookahead.
 pub trait NativeCandidatePhaseObserver {
+    /// Reset per-cursor qualification state before candidate enumeration.
+    fn begin_cursor(&mut self) {}
+
+    /// Attest the exact checked model once when a retained cursor is created.
+    /// The provider calls this lazily, only for a selected phase the observer
+    /// actually handles. Implementations may cache the result for this cursor.
+    fn bind_model(
+        &mut self,
+        _model: &NativeModelIr,
+    ) -> Result<(), crate::simulation::model::NativeKernelProviderFailure> {
+        Ok(())
+    }
+
     /// Immutable model/layout/operation context bound to a candidate row.
     fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding>;
+
+    /// Whether this observer is qualified to evaluate the named phase for the
+    /// operation. The CPU provider skips the callback when this returns false
+    /// and evaluates the clause through its ordinary checked path.
+    fn observes(&self, _operation: u32, _phase: NativeCandidatePhase) -> bool {
+        true
+    }
 
     /// Verify one pre-evaluation row. A provider failure remains a provider
     /// failure and must not be represented as a semantic stop.
@@ -3021,6 +3341,38 @@ pub struct NativeCandidateResult {
 mod packed_view_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    fn verifier_binding(
+        model: std::sync::Arc<NativeModelIr>,
+        layout: NativePackedLayoutView,
+        operation: u32,
+    ) -> NativeCandidateVerifierBinding {
+        NativeCandidateVerifierBinding::new_metered(
+            model,
+            layout,
+            operation,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+            &mut |_| Ok::<(), std::convert::Infallible>(()),
+        )
+        .expect("model and exact v1 layout bind through the metered path")
+    }
+
+    #[test]
+    fn binding_with_changed_operation_keeps_model_arc_but_fails_attestation() {
+        let model = verifier_model(Vec::new());
+        let layout = model
+            .layout
+            .packed_view()
+            .expect("fixture layout dimensions fit");
+        let binding = verifier_binding(model, layout, 0);
+        let mut swapped = binding.clone();
+        swapped.operation = 1;
+        assert!(std::sync::Arc::ptr_eq(
+            binding.model_arc(),
+            swapped.model_arc()
+        ));
+        assert!(!swapped.attests_operation(binding.model(), 0));
+    }
 
     fn declaration(node: &str) -> DeclarationKey {
         DeclarationKey {
@@ -3553,8 +3905,7 @@ mod packed_view_tests {
             .layout
             .packed_view()
             .expect("fixture layout dimensions fit");
-        let binding = NativeCandidateVerifierBinding::new(model, layout, 0)
-            .expect("model and exact v1 layout bind");
+        let binding = verifier_binding(model, layout, 0);
         let value =
             NativeCandidateValue::new(NativeRank::Present(1), NativeFiniteValue::Boolean(true))
                 .expect("present Boolean candidate");
@@ -3587,8 +3938,7 @@ mod packed_view_tests {
             .layout
             .packed_view()
             .expect("fixture layout dimensions fit");
-        let binding = NativeCandidateVerifierBinding::new(model, layout, 0)
-            .expect("model and exact v1 layout bind");
+        let binding = verifier_binding(model, layout, 0);
         let batch = NativePreparedCandidateBatch::new(
             NativeCandidatePhase::Precondition,
             std::num::NonZeroUsize::new(1).expect("non-zero batch limit"),
@@ -3630,9 +3980,7 @@ mod packed_view_tests {
             .layout
             .packed_view()
             .expect("fixture layout dimensions fit");
-        let receiver_binding =
-            NativeCandidateVerifierBinding::new(receiver_model, receiver_layout, 0)
-                .expect("model and exact v1 layout bind");
+        let receiver_binding = verifier_binding(receiver_model, receiver_layout, 0);
         let receiver_value =
             NativeCandidateValue::new(NativeRank::Present(1), NativeFiniteValue::Boolean(true))
                 .expect("present Boolean candidate");
@@ -3666,8 +4014,7 @@ mod packed_view_tests {
             .layout
             .packed_view()
             .expect("fixture layout dimensions fit");
-        let create_binding = NativeCandidateVerifierBinding::new(create_model, create_layout, 0)
-            .expect("model and exact v1 layout bind");
+        let create_binding = verifier_binding(create_model, create_layout, 0);
         let creation = NativeCandidateValue::new(
             NativeRank::Present(1),
             NativeFiniteValue::EnumerationOrdinal(0),
