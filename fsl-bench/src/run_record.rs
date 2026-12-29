@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod corpus;
+
 /// A measurement that was observed, does not apply, or was not collected.
 /// Uncollected evidence is never represented as numeric zero.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
