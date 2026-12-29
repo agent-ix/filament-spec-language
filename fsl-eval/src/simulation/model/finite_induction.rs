@@ -3,17 +3,19 @@
 
 use std::ops::{Deref, DerefMut};
 
-use filament_exact::{NodeKey, Stop, StorageLease, Value};
+use filament_checked::model::observation::Observation;
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::node::{Connective, NodeId, NodeKind, OrderedKind};
+use filament_exact::{
+    EffectiveId, IntegerInterval, NodeKey, OrderingOperator, Stop, StorageLease, Value, ValueType,
+};
+use filament_semantic_value::declaration::{EqualityOperator, EqualitySchedule};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::family::ClassifyFailure;
-use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::model::domain_package::DomainPackageRecord;
+use fsl_semantics::model::state::StateField;
 
-use super::native_ir::{
-    NativeClause, NativeExpression, NativeFrameAction, NativeFrameObject, NativeIrExportError,
-    NativeLiteral, NativeModelIr, NativeObservation, NativeOperation, NativeValueDomain,
-    NativeVariantLayout,
-};
-use super::{check_model_bounds, EvalContext, ModelSystem};
+use super::{check_model_bounds, Application, EvalContext, ModelSystem, StateClauseEntry};
 use crate::simulation::{ExpansionFailure, NotSimulated};
 
 type Mask = u64;
@@ -53,24 +55,6 @@ fn bound_failure(failure: NotSimulated) -> InductionRefusal {
         }
         NotSimulated::KernelFailure(failure) => failure.into(),
         _ => InductionRefusal::Unsupported,
-    }
-}
-
-fn export_failure(failure: NativeIrExportError<Stop>) -> InductionRefusal {
-    match failure {
-        NativeIrExportError::Meter(stop)
-        | NativeIrExportError::Admission(AdmissionFailure::Stopped(stop)) => stop.into(),
-        NativeIrExportError::Model(failure) => failure.into(),
-        NativeIrExportError::Admission(AdmissionFailure::Recorded(record)) => {
-            ExpansionFailure::Stopped(record).into()
-        }
-        NativeIrExportError::Admission(failure) => failure
-            .allocation_requested()
-            .map(|bytes| ExpansionFailure::allocation(bytes).into())
-            .unwrap_or(InductionRefusal::Unsupported),
-        NativeIrExportError::Unsupported { .. } | NativeIrExportError::UnrepresentableLayout => {
-            InductionRefusal::Unsupported
-        }
     }
 }
 
@@ -245,73 +229,71 @@ impl ModelSystem<'_> {
             return Err(Unsupported);
         }
         check_model_bounds(self, crate::simulation::BOUND_POSITIONS, ctx).map_err(bound_failure)?;
-        let ir = self
-            .native_model_ir(ctx, &mut || ctx.bounds().poll())
-            .map_err(export_failure)?
-            .ok_or(Unsupported)?;
-        let [object] = ir.layout.objects.as_slice() else {
+        let [population] = self.populations.as_slice() else {
             return Err(Unsupported);
         };
-        let [variant] = object.variants.as_slice() else {
+        let [variant] = population.member_types.as_slice() else {
             return Err(Unsupported);
         };
-        if variant.fields.is_empty()
-            || variant.fields.len() > MAX_FIELDS
-            || !self
-                .model
-                .members_declaring(&variant.declaration)
-                .ok_or(Unsupported)?
-                .relationships
-                .is_empty()
-            || !ir
-                .invariants
+        let [key] = self
+            .universes
+            .get(&population.key)
+            .ok_or(Unsupported)?
+            .as_slice()
+        else {
+            return Err(Unsupported);
+        };
+        let receiver = self.model.type_identity(variant).ok_or(Unsupported)?;
+        let fields = self.fields.get(variant).ok_or(Unsupported)?.as_slice();
+        let records = self.model.views.iter()
+            .map(|view| &view.view.domain_package().records)
+            .find(|records| records.iter().any(|record| {
+                matches!(record, DomainPackageRecord::ObjectType(declared) if &declared.key == variant)
+            })).ok_or(Unsupported)?;
+        if fields.is_empty()
+            || fields.len() > MAX_FIELDS
+            || records
                 .iter()
-                .any(|clause| &clause.identity == invariant)
+                .any(|record| matches!(record, DomainPackageRecord::Relationship(_)))
+            || !self
+                .input
+                .state_clauses
+                .iter()
+                .any(|clause| clause.invariant && &clause.identity == invariant)
         {
             return Err(Unsupported);
         }
         let mut domain = Cell::empty(0);
-        for field in &variant.fields {
-            if field.optional {
-                return Err(Unsupported);
-            }
-            domain.push(integer_domain(&field.domain).ok_or(Unsupported)?);
-        }
-        let applications = self
-            .applications
-            .get(variant.effective.as_ref().ok_or(Unsupported)?)
-            .ok_or(Unsupported)?;
-        if applications.len() != ir.operations.len() {
-            return Err(Unsupported);
-        }
-        let mut rules = Buffer::new();
-        for operation in &ir.operations {
+        for field in fields {
             ctx.bounds().poll()?;
-            let declaration = applications
-                .iter()
-                .find(|application| application.key == operation.declaration)
-                .ok_or(Unsupported)?
-                .declaration;
-            let frame = declaration.effect();
-            if !frame.creates.is_empty()
-                || !frame.deletes.is_empty()
-                || frame.deletes_receiver
-                || !frame.deletes_arguments.is_empty()
-                || !declaration.clock_parameters().is_empty()
-                || declaration.clock_result()
-                || frame.is_empty() != operation.frame.is_empty()
-                || frame.written_fields().any(|field| {
-                    !variant
-                        .fields
-                        .iter()
-                        .any(|native| &native.declaration == field)
+            // Admit only fields from the one original concrete receiver;
+            // inherited or redefined fields need a broader field-owner loan.
+            if field.optional
+                || !records.iter().any(|record| {
+                    matches!(record, DomainPackageRecord::FieldMember(declared)
+                    if declared.key == field.key && &declared.owner == variant)
                 })
             {
                 return Err(Unsupported);
             }
-            rules.push(Relation::project(variant, &domain, operation, ctx)?, ctx)?;
+            let ValueType::Int(interval) = &*field.value_type else {
+                return Err(Unsupported);
+            };
+            domain.push(integer_domain(interval).ok_or(Unsupported)?);
         }
-        let key = std::str::from_utf8(&object.identity.key).map_err(|_| Unsupported)?;
+        let applications = self.applications.get(&receiver).ok_or(Unsupported)?;
+        let checked = CheckedRelation {
+            system: self,
+            fields,
+            receiver: &receiver,
+            applications,
+        };
+        checked.validate_clauses(ctx)?;
+        let mut rules = Buffer::new();
+        for operation in applications {
+            ctx.bounds().poll()?;
+            rules.push(Relation::project(&checked, &domain, operation, ctx)?, ctx)?;
+        }
         let mut initial = self.generated_initial();
         let mut roots = Buffer::new();
         while let Some(state) = initial.pull(ctx).transpose()? {
@@ -331,21 +313,17 @@ impl ModelSystem<'_> {
             }
             let state_object = state
                 .populations
-                .get(&object.identity.population)
+                .get(&population.key)
                 .ok_or(Unsupported)?
-                .get(key)
+                .get(key.as_str())
                 .ok_or(Unsupported)?;
-            if state_object.type_identity != variant.declaration
-                || state_object.fields.len() != variant.fields.len()
-            {
+            if &state_object.type_identity != variant || state_object.fields.len() != fields.len() {
                 return Err(Unsupported);
             }
             let mut values = Cell::empty(0);
-            for (field, allowed) in variant.fields.iter().zip(domain.iter()) {
-                let Value::Integer(integer) = &**state_object
-                    .fields
-                    .get(&field.declaration)
-                    .ok_or(Unsupported)?
+            for (field, allowed) in fields.iter().zip(domain.iter()) {
+                let Value::Integer(integer) =
+                    &**state_object.fields.get(&field.key).ok_or(Unsupported)?
                 else {
                     return Err(Unsupported);
                 };
@@ -374,7 +352,7 @@ impl ModelSystem<'_> {
                 rounds,
                 cells,
                 &roots,
-                (&ir, variant, &domain),
+                (&checked, &domain),
                 ctx,
             )? {
                 return Ok(proof);
@@ -388,20 +366,83 @@ fn singleton(value: u64) -> Option<Mask> {
     (value < VALUE_COUNT).then(|| 1 << value)
 }
 
-fn integer_domain(domain: &NativeValueDomain) -> Option<Mask> {
-    let NativeValueDomain::Integer {
-        lower_value,
-        upper_value,
-        ..
-    } = domain
-    else {
-        return None;
-    };
-    let (low, high) = (lower_value.to_u64()?, upper_value.to_u64()?);
+fn integer_domain(domain: &IntegerInterval) -> Option<Mask> {
+    let (low, high) = (domain.lower().to_u64()?, domain.upper().to_u64()?);
     if low > high || high >= VALUE_COUNT {
         return None;
     }
     Some((Mask::MAX << low) & (Mask::MAX >> (VALUE_COUNT - 1 - high)))
+}
+
+/// Loans from the already admitted source model. Only projected machine
+/// masks are owned by induction; action, frame, and clause data remain here.
+struct CheckedRelation<'r, 'a> {
+    system: &'r ModelSystem<'a>,
+    fields: &'r [StateField],
+    receiver: &'r EffectiveId,
+    applications: &'r [Application<'a>],
+}
+
+impl CheckedRelation<'_, '_> {
+    fn entries(&self) -> &[StateClauseEntry] {
+        &self.system.input.state_clauses
+    }
+
+    fn clause(&self, entry: &StateClauseEntry) -> Attempt<&CheckedStateClause> {
+        use InductionRefusal::Unsupported;
+        let input = &self.system.input;
+        let clause = input
+            .source
+            .ok_or(Unsupported)?
+            .checked()
+            .state_clause(&entry.name)
+            .ok_or(Unsupported)?;
+        if clause.identity() != &entry.identity
+            || clause.claim() != &entry.claim
+            || !input
+                .evaluator
+                .state_clause(&entry.name)
+                .is_some_and(|runtime| std::ptr::eq(runtime, clause))
+        {
+            return Err(Unsupported);
+        }
+        Ok(clause)
+    }
+
+    fn validate_clauses(&self, ctx: &EvalContext<'_>) -> Attempt<()> {
+        use InductionRefusal::Unsupported;
+        for entry in self.entries() {
+            ctx.bounds().poll()?;
+            let clause = self.clause(entry)?;
+            if &entry.context != self.receiver
+                || clause.context() != self.receiver
+                || clause.observation() != entry.observation
+                || clause.is_invariant() != entry.invariant
+                || clause.binds_result()
+                || !clause.population_bounds().is_empty()
+                || clause.parameters().iter().any(|(name, typ)| {
+                    name != "self"
+                        || !matches!(typ, ValueType::Reference(target) if target == self.receiver)
+                })
+            {
+                return Err(Unsupported);
+            }
+            match (&entry.operation, clause.operation(), entry.observation) {
+                (None, None, Observation::Current) if entry.invariant => {}
+                (Some((owner, name)), Some(operation), Observation::Pre | Observation::Post)
+                    if !entry.invariant
+                        && operation.declaring() == owner
+                        && operation.declaration().name() == name
+                        && self.applications.iter().any(|application| {
+                            &application.declaring == owner
+                                && &application.name == name
+                                && application.declaration == operation.declaration()
+                        }) => {}
+                _ => return Err(Unsupported),
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Relation {
@@ -412,31 +453,34 @@ struct Relation {
 
 impl Relation {
     fn project(
-        variant: &NativeVariantLayout,
+        checked: &CheckedRelation<'_, '_>,
         domains: &Cell,
-        operation: &NativeOperation,
+        operation: &Application<'_>,
         ctx: &EvalContext<'_>,
     ) -> Attempt<Self> {
         use InductionRefusal::Unsupported;
-        if operation.receiver_variant != variant.declaration || !operation.parameters.is_empty() {
+        let declaration = operation.declaration;
+        let frame = declaration.effect();
+        if &operation.declaring != checked.receiver
+            || !declaration.parameters().is_empty()
+            || declaration.result().is_some()
+            || !declaration.clock_parameters().is_empty()
+            || declaration.clock_result()
+            || !frame.creates.is_empty()
+            || !frame.deletes.is_empty()
+            || frame.deletes_receiver
+            || !frame.deletes_arguments.is_empty()
+        {
             return Err(Unsupported);
         }
         let fields = domains.len();
         let mut post = std::array::from_fn(|field| field);
         let mut relation_domains = *domains;
-        for effect in &operation.frame {
-            let NativeFrameAction::WriteField {
-                object: NativeFrameObject::Fixed(0) | NativeFrameObject::Receiver(0),
-                field,
-                ..
-            } = effect
-            else {
-                return Err(Unsupported);
-            };
-            let field = variant
+        for written in frame.written_fields() {
+            let field = checked
                 .fields
                 .iter()
-                .position(|entry| entry.index == *field)
+                .position(|entry| &entry.key == written)
                 .ok_or(Unsupported)?;
             if post[field] != field {
                 return Err(Unsupported);
@@ -446,19 +490,20 @@ impl Relation {
         }
         let mut terms = Alternatives::new();
         terms.push(relation_domains, ctx)?;
-        for (phase, clauses) in [
-            (Phase::Precondition, &operation.preconditions),
-            (Phase::Postcondition, &operation.postconditions),
-        ] {
+        for entry in checked.entries().iter().filter(|entry| {
+            entry.operation.as_ref().is_some_and(|(owner, name)| {
+                owner == &operation.declaring && name == &operation.name
+            })
+        }) {
             let view = ClauseView {
-                variant,
+                fields: checked.fields,
+                receiver: checked.receiver,
                 domains: &relation_domains,
                 writes: &post[..fields],
-                phase,
+                observation: entry.observation,
             };
-            for clause in clauses {
-                terms = intersect(terms, view.project(clause, true, ctx)?, ctx)?;
-            }
+            let clause = checked.clause(entry)?;
+            terms = intersect(terms, view.project(clause, true, ctx)?, ctx)?;
         }
         Ok(Self { terms, post })
     }
@@ -508,18 +553,12 @@ impl Relation {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Phase {
-    Invariant,
-    Precondition,
-    Postcondition,
-}
-
 struct ClauseView<'a> {
-    variant: &'a NativeVariantLayout,
+    fields: &'a [StateField],
+    receiver: &'a EffectiveId,
     domains: &'a Cell,
     writes: &'a [usize],
-    phase: Phase,
+    observation: Observation,
 }
 
 #[derive(Clone, Copy)]
@@ -554,26 +593,25 @@ impl Comparison {
 impl ClauseView<'_> {
     fn project(
         &self,
-        clause: &NativeClause,
+        clause: &CheckedStateClause,
         wanted: bool,
         ctx: &EvalContext<'_>,
     ) -> Attempt<Alternatives> {
-        if clause.locus.declaration != self.variant.declaration
-            || clause
-                .parameters
-                .iter()
-                .any(|parameter| parameter.name.as_deref() != Some("self"))
-        {
-            return Err(InductionRefusal::Unsupported);
-        }
         let mut remaining = MAX_EXPRESSION_VISITS;
-        self.condition(clause, clause.root, wanted, 0, &mut remaining, ctx)
+        self.condition(
+            clause,
+            clause.body().root().id(),
+            wanted,
+            0,
+            &mut remaining,
+            ctx,
+        )
     }
 
     fn condition(
         &self,
-        clause: &NativeClause,
-        at: usize,
+        clause: &CheckedStateClause,
+        at: NodeId,
         wanted: bool,
         depth: usize,
         remaining: &mut usize,
@@ -585,34 +623,48 @@ impl ClauseView<'_> {
         }
         *remaining = remaining.checked_sub(1).ok_or(Unsupported)?;
         ctx.bounds().poll()?;
-        use NativeExpression as Expr;
         let mut descend =
             |child, wanted| self.condition(clause, child, wanted, depth + 1, remaining, ctx);
-        let node = clause.nodes.get(at).ok_or(Unsupported)?;
-        if node.domain != NativeValueDomain::Boolean {
+        let node = clause.body().node(at);
+        if node.value_type() != &ValueType::Boolean {
             return Err(Unsupported);
         }
-        let (left, right, cmp) = match node.expression {
-            Expr::Literal(NativeLiteral::Boolean(value)) => {
-                return alternative((value == wanted).then_some(*self.domains), ctx);
+        let (left, right, cmp) = match node.kind() {
+            NodeKind::Literal(literal) => {
+                let Value::Boolean(value) = &literal.0 else {
+                    return Err(Unsupported);
+                };
+                return alternative((*value == wanted).then_some(*self.domains), ctx);
             }
-            Expr::Not(child) => return descend(child, !wanted),
-            Expr::And(left, right) | Expr::Or(left, right) | Expr::Implies(left, right) => {
-                let conjunction = matches!(node.expression, Expr::And(..)) == wanted;
-                let left_wanted = wanted ^ matches!(node.expression, Expr::Implies(..));
-                let (left, right) = (descend(left, left_wanted)?, descend(right, wanted)?);
+            NodeKind::Not(child) => return descend(*child, !wanted),
+            NodeKind::Connective(connective, _, left, right) => {
+                let conjunction = matches!(connective, Connective::And) == wanted;
+                let left_wanted = wanted ^ matches!(connective, Connective::Implies);
+                let (left, right) = (descend(*left, left_wanted)?, descend(*right, wanted)?);
                 return if conjunction {
                     intersect(left, right, ctx)
                 } else {
                     union(left, right, ctx)
                 };
             }
-            Expr::Equal(left, right) => (left, right, Comparison::Eq),
-            Expr::NotEqual(left, right) => (left, right, Comparison::Ne),
-            Expr::Less(left, right) => (left, right, Comparison::Lt),
-            Expr::LessEqual(left, right) => (left, right, Comparison::Le),
-            Expr::Greater(left, right) => (left, right, Comparison::Gt),
-            Expr::GreaterEqual(left, right) => (left, right, Comparison::Ge),
+            NodeKind::Equality(op, equality, left, right)
+                if equality.schedule() == EqualitySchedule::Plan =>
+            {
+                let comparison = match op {
+                    EqualityOperator::Equal => Comparison::Eq,
+                    EqualityOperator::NotEqual => Comparison::Ne,
+                };
+                (*left, *right, comparison)
+            }
+            NodeKind::Order(op, OrderedKind::Integers, left, right) => {
+                let comparison = match op {
+                    OrderingOperator::Less => Comparison::Lt,
+                    OrderingOperator::LessOrEqual => Comparison::Le,
+                    OrderingOperator::Greater => Comparison::Gt,
+                    OrderingOperator::GreaterOrEqual => Comparison::Ge,
+                };
+                (*left, *right, comparison)
+            }
             _ => return Err(Unsupported),
         };
         let left = self
@@ -635,7 +687,7 @@ impl ClauseView<'_> {
         let allowed = *self.domains.get(field).ok_or(Unsupported)?;
         // Equality assigning a value outside the written field's domain is
         // outside this fragment, even if the relation might then be empty.
-        if field >= self.variant.fields.len()
+        if field >= self.fields.len()
             && matches!(cmp, Comparison::Eq)
             && allowed & singleton(literal).ok_or(Unsupported)? == 0
         {
@@ -663,59 +715,79 @@ impl ClauseView<'_> {
 
     fn operand(
         &self,
-        clause: &NativeClause,
-        at: usize,
+        clause: &CheckedStateClause,
+        at: NodeId,
         pre: bool,
         depth: usize,
     ) -> Option<Operand> {
         if depth == MAX_EXPRESSION_DEPTH {
             return None;
         }
-        use NativeExpression as Expr;
-        let node = clause.nodes.get(at)?;
-        let mask = integer_domain(&node.domain)?;
-        match node.expression {
-            Expr::Literal(NativeLiteral::Integer(ordinal)) => {
-                let value = u64::from(mask.trailing_zeros()).checked_add(ordinal)?;
-                (mask & singleton(value)? != 0).then_some(Operand::Literal(value))
+        let body = clause.body();
+        let node = body.node(at);
+        let operand = match node.kind() {
+            NodeKind::Literal(literal) => {
+                let Value::Integer(integer) = &literal.0 else {
+                    return None;
+                };
+                Operand::Literal(integer.to_u64()?)
             }
-            Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } => {
-                // Lowering has already established that the cast is total.
-                self.operand(clause, child, pre, depth + 1)
+            NodeKind::Coerce(child, interval) => {
+                let operand = self.operand(clause, *child, pre, depth + 1)?;
+                if self.mask(operand)? & !integer_domain(interval)? != 0 {
+                    return None;
+                }
+                operand
             }
-            Expr::Pre(child) if !matches!(self.phase, Phase::Invariant) => {
-                self.operand(clause, child, true, depth + 1)
+            NodeKind::ConvertScalar(conversion, child)
+                if conversion
+                    .target()
+                    .is_none_or(|typ| typ == node.value_type()) =>
+            {
+                // A read accepted by this recursion is an integer; only an
+                // exact integer target containing its entire domain is admitted.
+                self.operand(clause, *child, pre, depth + 1)?
             }
-            Expr::Field {
-                object,
+            NodeKind::Pre(child) if self.observation != Observation::Current => {
+                self.operand(clause, *child, true, depth + 1)?
+            }
+            NodeKind::Attribute {
+                reference,
                 field,
-                observation,
+                optional: false,
+                ..
             } => {
-                if let Some(object) = object {
-                    let Expr::Local(slot) = clause.nodes.get(object)?.expression else {
-                        return None;
-                    };
-                    if !clause.parameters.iter().any(|parameter| {
-                        parameter.slot == slot && parameter.name.as_deref() == Some("self")
-                    }) {
-                        return None;
-                    }
+                let NodeKind::Local(slot) = body.node(*reference).kind() else {
+                    return None;
+                };
+                if clause.parameters().get(*slot)?.0 != "self" || &field.owner != self.receiver {
+                    return None;
                 }
                 let field = self
-                    .variant
                     .fields
                     .iter()
-                    .position(|entry| entry.index == field)?;
-                let coordinate = match (self.phase, observation, pre) {
-                    (Phase::Invariant, NativeObservation::Current, false)
-                    | (Phase::Precondition, NativeObservation::Pre, _)
-                    | (Phase::Postcondition, _, true) => field,
-                    (Phase::Postcondition, NativeObservation::Post, false) => self.writes[field],
-                    _ => return None,
+                    .position(|entry| entry.name == field.name)?;
+                let coordinate = if self.observation == Observation::Post && !pre {
+                    self.writes[field]
+                } else {
+                    field
                 };
-                (self.domains[coordinate] & !mask == 0).then_some(Operand::Field(coordinate))
+                Operand::Field(coordinate)
             }
-            _ => None,
+            _ => return None,
+        };
+        let allowed = match node.value_type() {
+            ValueType::Integer => Mask::MAX,
+            ValueType::Int(interval) => integer_domain(interval)?,
+            _ => return None,
+        };
+        (self.mask(operand)? & !allowed == 0).then_some(operand)
+    }
+
+    fn mask(&self, operand: Operand) -> Option<Mask> {
+        match operand {
+            Operand::Field(field) => self.domains.get(field).copied(),
+            Operand::Literal(literal) => singleton(literal),
         }
     }
 }
@@ -817,7 +889,7 @@ fn verify(
     rounds: u64,
     cells: Buffer<Cell>,
     roots: &[Cell],
-    (ir, variant, domain): (&NativeModelIr, &NativeVariantLayout, &Cell),
+    (checked, domain): (&CheckedRelation<'_, '_>, &Cell),
     ctx: &EvalContext<'_>,
 ) -> Attempt<Option<FiniteInductionObservation>> {
     let includes = |outer: &Cell, inner: &Cell| {
@@ -847,12 +919,12 @@ fn verify(
     }
     let mut preservation_checks = 0;
     let mut identity_checks = 0;
-    for operation in &ir.operations {
-        let relation = Relation::project(variant, domain, operation, ctx)?;
+    for operation in checked.applications {
+        let relation = Relation::project(checked, domain, operation, ctx)?;
         for (_, source) in live() {
             ctx.bounds().poll()?;
             preservation_checks += 1;
-            if operation.frame.is_empty() {
+            if operation.declaration.effect().is_empty() {
                 // The contract determines which valuations enable this
                 // operation. Every enabled valuation must keep its identity.
                 identity_checks += 1;
@@ -873,12 +945,14 @@ fn verify(
     }
     let mut invariant_checks = 0;
     let view = ClauseView {
-        variant,
+        fields: checked.fields,
+        receiver: checked.receiver,
         domains: domain,
         writes: &[],
-        phase: Phase::Invariant,
+        observation: Observation::Current,
     };
-    for clause in &ir.invariants {
+    for clause in checked.entries().iter().filter(|entry| entry.invariant) {
+        let clause = checked.clause(clause)?;
         let forbidden = view.project(clause, false, ctx)?;
         for (_, cell) in live() {
             ctx.bounds().poll()?;
