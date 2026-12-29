@@ -1330,36 +1330,23 @@ impl Executor<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub fn run_and(&mut self, a: i64, b: i64, location: &ExpressionLocation) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0), a != 0, location)
+    pub fn run_and(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
     }
 
-    pub fn run_or(&mut self, a: i64, b: i64, location: &ExpressionLocation) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0), a != 0, location)
+    pub fn run_or(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
     }
 
-    pub fn run_implies(
-        &mut self,
-        a: i64,
-        b: i64,
-        location: &ExpressionLocation,
-    ) -> Result<i64, Halt> {
-        self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0), a != 0, location)
+    pub fn run_implies(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
     }
 
-    fn run_boolean_binary(
-        &mut self,
-        connective: BooleanConnective,
-        decision: bool,
-        location: &ExpressionLocation,
-    ) -> Result<i64, Halt> {
-        let result = completed(evaluate_boolean(connective, self.exec.bounds()))?;
-        if let Some(observer) = self.observer.as_deref_mut() {
-            observer
-                .decision(location, decision, self.exec)
-                .map_err(Halt::Stop)?;
-        }
-        Ok(i64::from(result))
+    fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
+        Ok(i64::from(completed(evaluate_boolean(
+            connective,
+            self.exec.bounds(),
+        ))?))
     }
 
     pub fn run_materialize(&mut self, operands: [Repr; 2], a: i64) -> Result<i64, Halt> {

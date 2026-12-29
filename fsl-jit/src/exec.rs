@@ -629,23 +629,17 @@ typed_shim!(
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>,
-                           record: &OperandRecord<()>,
-                           a,
-                           b| {
-    state.run_and(a, b, &record.meta.location)
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_and(a, b)
 });
-typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>,
-                          record: &OperandRecord<()>,
-                          a,
-                          b| {
-    state.run_or(a, b, &record.meta.location)
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_or(a, b)
 });
 typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
-                               record: &OperandRecord<()>,
+                               _,
                                a,
                                b| state
-    .run_implies(a, b, &record.meta.location));
+    .run_implies(a, b));
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,

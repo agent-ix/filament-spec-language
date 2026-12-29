@@ -49,15 +49,6 @@ pub trait ExecutorObserver {
         exec: &EvalContext<'_>,
     ) -> Result<(), Stop>;
 
-    /// An authored Boolean connective made a decision.
-    #[implements("FR-560-AC-7")]
-    fn decision(
-        &mut self,
-        location: &ExpressionLocation,
-        result: bool,
-        exec: &EvalContext<'_>,
-    ) -> Result<(), Stop>;
-
     /// A quantifier decided early at one visited source position.
     #[implements("FR-560-AC-7")]
     fn quantifier_stop(
