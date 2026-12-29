@@ -674,7 +674,7 @@ pub fn contradiction_wire(refusal: &ProgressRefusal) -> (TemporalWire, Outcome) 
         .record
         .fields
         .iter()
-        .map(|(name, value)| (*name, value.clone()))
+        .map(|(name, value)| (name, value.clone()))
         .collect::<std::collections::BTreeMap<_, _>>();
     (
         TemporalWire::ProgressContradicted {
