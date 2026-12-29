@@ -532,16 +532,23 @@ fn measure_nfr150_cpu_arms(
         ));
     }
     let workers = available.min(NonZeroUsize::new(4).expect("four is nonzero"));
+    let walk_steps = u64::try_from(WALK_HORIZON)
+        .map_err(|error| format!("convert NFR-150 walk horizon to u64: {error}"))?;
+    let window_cases = u64::try_from(WINDOW)
+        .map_err(|error| format!("convert NFR-150 window size to u64: {error}"))?;
+    let candidate_visits = walk_steps
+        .checked_add(1)
+        .and_then(|draws_per_case| draws_per_case.checked_mul(window_cases))
+        .and_then(|visits| visits.checked_mul(system.limits.max_candidates))
+        .ok_or_else(|| "NFR-150 proposal candidate-visit reservation overflow".to_owned())?;
     let proposals = SeededProposalLimits {
         workers,
         window_cases: NonZeroUsize::new(WINDOW).expect("window is nonzero"),
         scratch_bytes: 256 * 1024 * 1024,
         return_bytes: 16 * 1024 * 1024,
-        // ProposalCursor reserves `(walk_horizon + 1) * window *
-        // system.limits.max_candidates`; the model's canonical limit is
-        // 100,000,000, so the full 18 * 8 window reservation is 14.4B.
-        // The old 40M cap rejected every window before proposal generation.
-        candidate_visits: 14_400_000_000,
+        // Match ProposalCursor's preflight reservation so the host scratch
+        // and return-byte limits, not an unrelated lower cap, govern work.
+        candidate_visits,
     };
 
     println!(
