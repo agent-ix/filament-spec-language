@@ -2142,19 +2142,38 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
     for (name, body) in [
         (
             "GuardedAll",
-            "self.home.level > 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+            "flag(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         ),
         (
             "GuardedAllAbsent",
-            "self.home.level < 0 implies forall(x in seq(i in 0 .. 3: i): x < 1)",
+            "flag(self.level) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         ),
         (
             "MatchesParent",
-            "self.home.level > 0 implies self.home.pump.home.level < self.home.level",
+            "self.home.level > 0 implies self.home.level = self.level",
         ),
     ] {
-        let package = orders_package_with_population_bound(body, &["Pump", "Tank"], 2).0;
-        let observations = navigation_observations(&package);
+        let functions = if name.starts_with("GuardedAll") {
+            "function flag using v(value: Integer): Boolean pure { value > 0 }\n"
+        } else {
+            ""
+        };
+        let package = orders_package_with_population_bound_and_functions(
+            body,
+            &["Pump", "Tank"],
+            2,
+            functions,
+        )
+        .0;
+        let receiver_level = if name == "GuardedAll" { 10 } else { 0 };
+        let home_level = if name == "MatchesParent" { 600 } else { 10 };
+        let observations = navigation_observations_with_levels(
+            &package,
+            &[0, 1, 2, 3],
+            receiver_level,
+            home_level,
+            true,
+        );
         let clause_name = crate::common::name("TankLevel");
         let prepared = Jit
             .prepare(
@@ -2286,7 +2305,7 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
         let expected_basis = derive_clause_basis(&package, &clause_name, &mut expected);
         assert_eq!(actual_basis.0, expected_basis.0, "{name} settlement basis");
         let expected_kind = if name == "GuardedAllAbsent" {
-            fsl_replay_base::proof_result::SettlementBasis::DecisiveWitness
+            fsl_replay_base::proof_result::SettlementBasis::ClosedScope
         } else {
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample
         };
@@ -2303,6 +2322,15 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
                     assert!(actual.index.is_none());
                     assert!(actual.deciding_comparison.is_some());
                     assert_eq!(actual.operands.as_ref().map(|values| values.len()), Some(2));
+                    let operands = actual.operands.as_ref().expect("the equality operands");
+                    assert!(crate::common::same_value(
+                        &operands[0],
+                        &crate::common::int(600)
+                    ));
+                    assert!(crate::common::same_value(
+                        &operands[1],
+                        &crate::common::int(0)
+                    ));
                 }
             }
             (None, None) if name == "GuardedAllAbsent" => {}
