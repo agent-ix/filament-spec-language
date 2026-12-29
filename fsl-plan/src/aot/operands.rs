@@ -6,6 +6,7 @@ use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, ComparisonOperator, OrderingOperator, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_eval::value::collections::Shape;
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_semantics::check::SourceCheckedGraph;
 
@@ -201,8 +202,8 @@ pub(super) fn bind_at<'g, Child: 'g>(
             let site = node()?;
             match (site.kind, site.value_type) {
                 (NodeKind::Seq { .. }, ValueType::Collection(target)) => {
-                    Ok(plain(move |state, _, a, _| {
-                        state.run_sequence_finish(target, a)
+                    Ok(Box::new(move |state, _, a, _, location| {
+                        state.run_sequence_finish(target, a, location)
                     }))
                 }
                 _ => Err(unavailable("seq result type", location)),
@@ -343,8 +344,8 @@ fn iteration<'g, Child: 'g>(
                 result_boolean: boolean,
                 result_integer: integer,
             };
-            Ok(plain(move |state, _, a, _| {
-                state.run_iteration_finish(&data, a)
+            Ok(Box::new(move |state, _, a, _, location| {
+                state.run_iteration_finish(&data, a, location)
             }))
         }
         _ => Err(unavailable("collection iteration", location)),
@@ -534,7 +535,7 @@ fn projection<'g, Child: 'g>(
         ) => {
             let data = FieldData {
                 field: field.clone(),
-                operand: operand.read(),
+                operand: operand.clone().read(),
                 optional: *optional,
                 value_type: node.value_type,
             };

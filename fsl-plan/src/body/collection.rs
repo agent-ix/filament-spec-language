@@ -284,13 +284,14 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
             && matches!(source.value_type(), ValueType::Collection(ty)
                 if matches!(ty.element(), ValueType::Integer | ValueType::Int(_)))
             && matches!(owner.value_type(), ValueType::Integer | ValueType::Int(_));
+        let source_location = self.location(source);
         let identity_rep = identity_value.map(|value| self.builder.rep(value));
         let state = self.kernel(
             owner,
             KernelOp::IterationStart {
                 shape,
                 value_type: owner.value_type(),
-                source: Some(source.location().clone()),
+                source: Some(source_location.clone()),
                 direct_integer_sum,
                 reduce: accumulator.is_some() && identity.is_none(),
                 has_identity: identity.is_some(),
@@ -315,7 +316,7 @@ impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
             KernelOp::IterationNext {
                 element_boolean,
                 element_integer: false,
-                source: source.location().clone(),
+                source: source_location,
                 binder,
                 query_binder,
             },

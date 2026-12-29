@@ -155,7 +155,7 @@ pub(super) enum Kind {
         boolean: bool,
         integer: bool,
         source: ExpressionLocationWire,
-        #[serde(with = "crate::aot::word")]
+        #[serde(with = "fsl_foundation::scalar_wire::runtime_usize")]
         binder: usize,
         query_binder: bool,
     },
