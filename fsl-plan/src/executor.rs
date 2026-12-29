@@ -2859,26 +2859,9 @@ impl Executor<'_, '_> {
 
     /// Borrow the checked argument words for a call frame.
     ///
-    /// The returned slice is the frame's mutable argument storage. A backend
-    /// that needs an immediate process-local dispatch word can use
-    /// [`Self::run_frame_address`].
+    /// The returned slice is the frame's mutable argument storage.
     pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
         frame_slots_mut(&mut self.call_slots, &self.call_frame_open, frame_word)
-    }
-
-    /// Return the checked argument storage address for immediate backend dispatch.
-    ///
-    /// The address is process-local and remains valid only while this frame's
-    /// argument storage remains live and unchanged. An empty frame's returned
-    /// address must not be dereferenced. The address is not a portable plan
-    /// value and must not be serialized or retained after the frame is closed.
-    ///
-    /// # Errors
-    /// Returns a fault for an invalid frame index or an address that does not
-    /// fit the executor's signed runtime word.
-    #[implements("FR-1059-AC-11")]
-    pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
-        frame_address_word(&mut self.call_slots, &self.call_frame_open, frame_word)
     }
 
     pub(crate) fn frame_word(&self, frame: i64, position: usize) -> Option<i64> {
@@ -2997,19 +2980,6 @@ fn frame_slots_mut<'a>(
         .ok_or(Halt::Fault("executor-call-frame-index"))
 }
 
-fn frame_address_word(
-    call_slots: &mut [Vec<i64>],
-    call_frame_open: &[bool],
-    frame_word: i64,
-) -> Result<i64, Halt> {
-    let slots = frame_slots_mut(call_slots, call_frame_open, frame_word)?;
-    address_word(slots.as_mut_ptr() as usize)
-}
-
-fn address_word(address: usize) -> Result<i64, Halt> {
-    i64::try_from(address).map_err(|_| Halt::Fault("executor-call-frame-address"))
-}
-
 #[cfg(test)]
 mod backend_conformance {
     use super::*;
@@ -3018,100 +2988,6 @@ mod backend_conformance {
         StorageBudget, StorageClass, UniverseId,
     };
     use ix_trace_rs::trace;
-
-    #[trace("FR-1059-AC-11")]
-    #[test]
-    fn frame_address_is_the_checked_frame_words_address() {
-        let limits = filament_exact::ValueLimits {
-            integer_bits: 128,
-            decimal_digits: 128,
-            scale_expansion: 128,
-            text_input_bytes: 4096,
-            text_scalars: 4096,
-            normalized_scalars: 4096,
-            unit_edges: 16,
-            value_occurrences: 4096,
-        };
-        let bounds = Bounds::new(limits, Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
-        let callee = NodeKey::construct(
-            "example".into(),
-            vec![PathSegment::Text("callee".into())],
-            1,
-            &bounds,
-            &storage,
-        )
-        .expect("the frame callee is valid");
-        let mut context = EvalContext::route_root_with_owner(&bounds, storage);
-        let types = TypeEnvironment::default();
-        let mut executor = Executor::begin(&mut context, &types, None, None, 0, 16);
-
-        let frame = executor
-            .run_frame_start(&callee)
-            .unwrap_or_else(|_| panic!("frame starts"));
-        let argument = OperandRecord {
-            data: FrameArgumentData {
-                boolean: false,
-                integer: true,
-                target_boolean: false,
-                target_integer: true,
-                count_occurrence: true,
-            },
-            meta: OperandMeta {
-                operands: [Repr::Handle, Repr::Register],
-                location: ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[],
-                ),
-                sites: [None, None],
-            },
-        };
-        executor
-            .run_frame_argument(&argument, frame, 37)
-            .unwrap_or_else(|_| panic!("frame argument is admitted"));
-        let expected = executor
-            .run_frame_words(frame)
-            .unwrap_or_else(|_| panic!("frame words are live"))
-            .as_mut_ptr() as usize;
-        assert!(matches!(
-            executor.run_frame_address(frame),
-            Ok(address) if usize::try_from(address) == Ok(expected)
-        ));
-        assert!(matches!(
-            executor.run_frame_address(-1),
-            Err(Halt::Fault("executor-call-frame-index"))
-        ));
-        assert!(matches!(
-            executor.run_frame_address(1),
-            Err(Halt::Fault("executor-call-frame-index"))
-        ));
-
-        executor
-            .enter_frame(frame)
-            .unwrap_or_else(|_| panic!("frame enters"));
-        executor
-            .leave_frame(frame)
-            .unwrap_or_else(|_| panic!("frame closes"));
-        assert!(matches!(
-            executor.run_frame_address(frame),
-            Err(Halt::Fault("executor-call-frame-index"))
-        ));
-
-        let empty_frame = executor
-            .run_frame_start(&callee)
-            .unwrap_or_else(|_| panic!("frame starts"));
-        assert!(executor.run_frame_address(empty_frame).is_ok());
-    }
-
-    #[cfg(target_pointer_width = "64")]
-    #[trace("FR-1059-AC-11")]
-    #[test]
-    fn frame_address_refuses_when_the_pointer_does_not_fit_the_runtime_word() {
-        assert!(matches!(
-            address_word(usize::MAX),
-            Err(Halt::Fault("executor-call-frame-address"))
-        ));
-    }
 
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
     #[test]

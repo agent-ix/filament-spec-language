@@ -404,7 +404,11 @@ typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
 typed_shim!(
     frame_address_shim,
     (),
-    |state: &mut KernelState<'_, '_>, _, a, _| { state.run_frame_address(a) }
+    |state: &mut KernelState<'_, '_>, _, a, _| {
+        let slots = state.run_frame_words(a)?;
+        i64::try_from(slots.as_mut_ptr() as usize)
+            .map_err(|_| KernelHalt::Fault("executor-call-frame-address"))
+    }
 );
 typed_shim!(
     continuation_start_shim,
