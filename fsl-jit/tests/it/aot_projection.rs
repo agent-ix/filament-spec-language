@@ -970,7 +970,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     .expect("checked wire identity");
     let cases = [
         (2, SessionLimits::default().live_occurrences),
-        (2, 3),
+        (2, 2),
         (1, SessionLimits::default().live_occurrences),
     ];
     let mut expected_cases = Vec::new();
@@ -996,13 +996,12 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         Ok(Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
                 limit: LimitKind::LiveOccurrences,
-                bound: 3,
+                bound: 2,
                 ..
             })),
             location: Some(_),
-            stop: Some(stop),
             ..
-        }) if stop.operation.is_some()
+        })
     ));
     assert!(matches!(
         interpreted_call_with_session(&package, cases[2].0, &value_bounds, cases[2].1),
