@@ -60,10 +60,23 @@ corresponding Rust bound. `window_cases` and `walk_horizon` are positive JSON
 integers. Unknown members are refused.
 
 The ordinary model-based result SHALL contain a `guided` object only for a
-guided request. It carries selected candidate ordinals and the bounded
-coverage result; it does not carry a draw-source protocol, catalog identity
-receipt, or execution-accounting receipt. The guided result is written by the
-existing ordinary result writer.
+guided request. The closed object has exactly `status`, `cause`,
+`selected_ordinals`, and `coverage`. `status` is one of `bounded`,
+`incomplete`, or `stopped`. `cause` is `null` for `bounded`; otherwise it is
+one of `closure-context-limit`, `closure-transition-limit`,
+`report-byte-limit`, `suite-path-limit`, `suite-step-limit`, `walk-bound`,
+`cancelled`, or `native-expansion-failure`. `selected_ordinals` is an array of
+canonical unsigned 64-bit decimal strings, with no leading zero except `0`.
+`coverage` is a closed object with exactly `horizon`, `feasible_edges`,
+`observed_edges`, `feasible_pairs`, and `observed_pairs`; `horizon` is a
+nonnegative JSON integer and each count is a canonical unsigned 64-bit decimal
+string. `bounded` means the declared closure and suite finished within their
+explicit finite bounds; it makes no global unreachability claim. `incomplete`
+means a configured search or report bound left the bounded result unfinished.
+`stopped` means cancellation or a native expansion failure ended the run. The
+guided result is written by the existing ordinary result writer. The result
+does not carry a draw-source protocol, catalog identity receipt, or
+execution-accounting receipt.
 
 When ordinary simulation, Possible/state-graph witness search and guided
 selection share a prepared transition relation, the product SHALL route all
