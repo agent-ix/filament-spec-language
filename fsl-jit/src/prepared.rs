@@ -49,6 +49,7 @@ struct JitClauseObserver<'p> {
     claim_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     call_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     call_stack: Vec<ExpressionLocation>,
@@ -60,6 +61,7 @@ struct ClauseLocations {
     claim: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     calls: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
 }
 
 impl ClauseLocations {
@@ -70,14 +72,34 @@ impl ClauseLocations {
         let graph = package.checker_record().checked();
         let mut calls = std::collections::BTreeSet::new();
         let mut receiver_operands = std::collections::BTreeSet::new();
+        let mut local_nodes = Vec::new();
+        let mut bindings = std::collections::BTreeMap::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             calls.insert(node.location().clone());
-            if matches!(node.kind(), filament_checked::node::NodeKind::Local(slot) if *slot == 0) {
-                receiver_operands.insert(node.location().clone());
+            match node.kind() {
+                filament_checked::node::NodeKind::Local(slot) => {
+                    local_nodes.push((*slot, node.location().clone()));
+                    if *slot == 0 {
+                        receiver_operands.insert(node.location().clone());
+                    }
+                }
+                filament_checked::node::NodeKind::Let { slot, value, .. } => {
+                    bindings.insert(*slot, node.at(*value).location().clone());
+                }
+                _ => {}
             }
             pending.extend(node.children());
         }
+        let local_sources = local_nodes
+            .into_iter()
+            .filter_map(|(slot, location)| {
+                bindings
+                    .get(&slot)
+                    .cloned()
+                    .map(|source| (location, source))
+            })
+            .collect();
         let mut claim = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
@@ -96,6 +118,7 @@ impl ClauseLocations {
             claim: Arc::new(claim),
             calls: Arc::new(calls),
             receiver_operands: Arc::new(receiver_operands),
+            local_sources: Arc::new(local_sources),
         }
     }
 }
@@ -114,6 +137,7 @@ impl JitClauseObserver<'_> {
             claim_locations: locations.claim.clone(),
             call_locations: locations.calls.clone(),
             receiver_operands: locations.receiver_operands.clone(),
+            local_sources: locations.local_sources.clone(),
             receiver,
             context_invocation,
             call_stack: Vec::new(),
@@ -124,6 +148,36 @@ impl JitClauseObserver<'_> {
 
     fn visible_claim_event(&self, location: &ExpressionLocation) -> bool {
         self.claim_locations.contains(location)
+    }
+
+    fn operand_is_receiver(&self, operand: &ExpressionLocation) -> bool {
+        let mut location = operand;
+        loop {
+            if self.receiver_operands.contains(location) {
+                return true;
+            }
+            let Some(source) = self.local_sources.get(location) else {
+                return false;
+            };
+            location = source;
+        }
+    }
+
+    fn operand_path(
+        &self,
+        operand: &ExpressionLocation,
+        exec: &EvalContext<'_>,
+    ) -> Result<Option<RuntimeValuePath>, filament_exact::Stop> {
+        let mut location = operand;
+        loop {
+            if let Some(path) = self.source_paths.get(location) {
+                return copy_runtime_path(path, exec).map(Some);
+            }
+            let Some(source) = self.local_sources.get(location) else {
+                return Ok(None);
+            };
+            location = source;
+        }
     }
 
     fn occurrence(
@@ -205,16 +259,11 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let path = self
-            .source_paths
-            .get(operand)
-            .map(|path| copy_runtime_path(path, exec))
-            .transpose()?
-            .map(|mut path| {
-                path.steps
-                    .push(ValuePathStep::Field(field.name().to_owned()));
-                path
-            });
+        let path = self.operand_path(operand, exec)?.map(|mut path| {
+            path.steps
+                .push(ValuePathStep::Field(field.name().to_owned()));
+            path
+        });
         self.report.reads.push(ClauseRead {
             location: location.clone(),
             path: path
@@ -238,9 +287,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let path = match self.source_paths.get(operand) {
-            Some(path) => {
-                let mut path = copy_runtime_path(path, exec)?;
+        let path = match self.operand_path(operand, exec)? {
+            Some(mut path) => {
                 let step = if matches!(path.subject, ValuePathSubject::Invocation { .. }) {
                     ValuePathStep::Field(field.name.to_owned())
                 } else {
@@ -251,7 +299,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             }
             None if self.context_invocation.is_some()
                 && receiver == &self.receiver
-                && self.receiver_operands.contains(operand) =>
+                && self.operand_is_receiver(operand) =>
             {
                 RuntimeValuePath {
                     observation: self.observation.clone(),
