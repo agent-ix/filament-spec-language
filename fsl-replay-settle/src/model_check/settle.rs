@@ -908,7 +908,7 @@ pub fn settle_supplied_model_closure(
     observe: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     let transfer_storage = reserve_temporal_transfer_context(certificate, ctx)?;
-    let row = check_supplied_model_closure_row(certificate, clocks, limits, closure, observe, ctx)?;
+    let row = check_model_closure_row(certificate, clocks, limits, closure, observe, ctx, true)?;
     let checker = matches!(
         &row.value,
         TerminalValue::Proved {
@@ -943,19 +943,24 @@ pub fn settle_supplied_model_closure(
     Ok(record)
 }
 
-fn check_supplied_model_closure_row(
+fn check_model_closure_row(
     request: &CertificateRequest<'_>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     limits: &ModelCheckLimits,
     closure: &fsl_replay_base::model_check::outcome::ClosureCertificate,
     observe: Option<&dyn Fn(std::time::Duration)>,
     ctx: &mut EvalContext<'_>,
+    supplied: bool,
 ) -> Result<Row, ModelCheckSettlementError> {
     let prepared = prepare_model_certificate(request, clocks, ctx)?;
     let selected = prepared.as_ref().unwrap_or(request);
     row_of_check(
         observe_check(observe, || {
-            check_supplied_native_closure(selected, closure, limits, ctx)
+            if supplied {
+                check_supplied_native_closure(selected, closure, limits, ctx)
+            } else {
+                check_closure(selected, closure, limits, ctx)
+            }
         }),
         || {
             Ok(row_proved(
@@ -1056,7 +1061,7 @@ fn settle_model_check_product(
         ctx,
         |proof, _output_owner, ctx| match proof {
             ProofCertificate::Closure(closure) => {
-                check_supplied_model_closure_row(certificate, clocks, limits, closure, observe, ctx)
+                check_model_closure_row(certificate, clocks, limits, closure, observe, ctx, false)
             }
             ProofCertificate::Component(components) => {
                 let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
