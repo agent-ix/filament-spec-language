@@ -84,6 +84,88 @@ fn native_result_owners_with_locations<'a>(
     NativeResultOwners::new(leaves, family)
 }
 
+fn native_result_bytes(
+    result: &Result<Evaluation, CallFailure>,
+    owners: &impl filament_eval::result_wire::ResultOwners,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut writer = filament_canonical::Writer::new(
+        &mut bytes,
+        filament_canonical::Limits::new(BYTE_LIMIT as u64),
+    );
+    result_wire::write_result(result, owners, &mut writer)
+        .expect("native result uses the shared result codec");
+    writer.finish().expect("complete native result");
+    bytes
+}
+
+fn native_request_bytes(
+    arguments: &[Value],
+    live_occurrences: u64,
+    request_id: u64,
+    binding: &Binding,
+    wire: WireLimits<'_>,
+) -> Vec<u8> {
+    let argument_text = arguments
+        .iter()
+        .map(|value| {
+            encode_element(value, &wire)
+                .expect("exact argument")
+                .get()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let mut request = Vec::new();
+    let mut budget = FrameBudget::new(4096, 8192);
+    framing::write_native_request(
+        &mut request,
+        &mut budget,
+        request_id,
+        framing::Kind::Call,
+        binding,
+        &wire,
+        |writer| {
+            writer.begin_array().map_err(|error| error.to_string())?;
+            for argument in &argument_text {
+                writer.string(argument).map_err(|error| error.to_string())?;
+            }
+            writer.end_array().map_err(|error| error.to_string())
+        },
+        |writer| {
+            writer
+                .integer(i128::from(live_occurrences))
+                .map_err(|error| error.to_string())
+        },
+        |writer| writer.null().map_err(|error| error.to_string()),
+    )
+    .expect("canonical request frame")
+    .expect("request members encode");
+    request
+}
+
+fn interpreted_call_with_session(
+    package: &CheckedPackage,
+    arguments: &[Value],
+    bounds: &filament_exact::Bounds,
+    live_occurrences: u64,
+) -> Result<Evaluation, CallFailure> {
+    let mut run = supplied_run(bounds);
+    with_ctx(bounds, None, |context| {
+        fsl_eval::value::call_checked_package_with_session_limits(
+            package,
+            &name("same"),
+            arguments.to_vec(),
+            &ObjectEnvironment::default(),
+            context,
+            &mut run,
+            SessionLimits {
+                live_occurrences,
+                ..SessionLimits::default()
+            },
+        )
+    })
+}
+
 fn original_read(package: &CheckedPackage) -> OriginalPackageRead<'_> {
     fsl_package::read_original_package(
         package,
@@ -752,7 +834,13 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         .functions()
         .function_state(0)
         .expect("checked equality function");
-    let expression_locations = [checked_function.body().location()];
+    let expression_locations = [
+        checked_function
+            .body()
+            .location()
+            .try_clone()
+            .expect("copy checked expression authority"),
+    ];
     let original = original_read(&package);
     let read = original.admitted_read();
     let emitted = read.emission();
@@ -869,7 +957,6 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     else {
         panic!("the equality body has one shared operation");
     };
-    let arguments = [int(8), int(8)];
     let binding = Binding::new(
         package_digest,
         ContentDigest::plan(&plan),
@@ -877,43 +964,46 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         &wire,
     )
     .expect("checked wire identity");
-    let request_id = 17;
-    let argument_text = arguments
-        .iter()
-        .map(|value| {
-            encode_element(value, &wire)
-                .expect("exact argument")
-                .get()
-                .to_owned()
+    let cases = [
+        (vec![int(8), int(8)], SessionLimits::default().live_occurrences),
+        (vec![int(8), int(8)], 0),
+        (vec![int(8)], SessionLimits::default().live_occurrences),
+    ];
+    let mut expected_cases = Vec::new();
+    for (arguments, live_occurrences) in &cases {
+        let expected = interpreted_call_with_session(
+            &package,
+            arguments,
+            &value_bounds,
+            *live_occurrences,
+        );
+        expected_cases.push(native_result_bytes(
+            &expected,
+            &native_result_owners_with_locations(
+                &value_bounds,
+                &storage,
+                graph.scope().types(),
+                &expression_locations,
+            ),
+        ));
+    }
+    assert!(matches!(
+        interpreted_call_with_session(&package, &cases[1].0, &value_bounds, cases[1].1),
+        Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped { .. }),
+            ..
         })
-        .collect::<Vec<_>>();
-    let mut request_bytes = Vec::new();
-    let mut parent_budget = FrameBudget::new(4096, 8192);
-    framing::write_native_request(
-        &mut request_bytes,
-        &mut parent_budget,
-        request_id,
-        framing::Kind::Call,
-        &binding,
-        &wire,
-        |writer| {
-            writer.begin_array().map_err(|error| error.to_string())?;
-            for argument in &argument_text {
-                writer.string(argument).map_err(|error| error.to_string())?;
+    ));
+    assert!(matches!(
+        interpreted_call_with_session(&package, &cases[2].0, &value_bounds, cases[2].1),
+        Err(CallFailure::Input(
+            filament_semantic_value::call::InputRefusal::Arity {
+                expected: 2,
+                actual: 1
             }
-            writer.end_array().map_err(|error| error.to_string())
-        },
-        |writer| {
-            writer
-                .integer(i128::from(SessionLimits::default().live_occurrences))
-                .map_err(|error| error.to_string())
-        },
-        |writer| writer.null().map_err(|error| error.to_string()),
-    )
-    .expect("canonical request frame")
-    .expect("request members encode");
-    let mut response_bytes = Vec::new();
-    let retained = with_embedded_function(
+        ))
+    ));
+    let staged_cases = with_embedded_function(
         EmbeddedFunction {
             name: "same",
             package: bytes,
@@ -940,141 +1030,117 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
                 &expression_locations,
             );
             let codec = NativeCallCodec::new(&owners, wire);
-            codec.serve(
-                &mut request_bytes.as_slice(),
-                &mut response_bytes,
-                &mut FrameBudget::new(4096, 8192),
-                actual_binding,
-                |kind, inputs, limits, state| {
-                    if kind != framing::Kind::Call
-                        || !matches!(state.node(), filament_canonical::Node::Null)
-                    {
-                        return Err(FrameError::Identity);
-                    }
-                    let filament_canonical::Node::Array(arguments) = inputs.node() else {
-                        return Err(FrameError::Identity);
-                    };
-                    let filament_canonical::Node::Number(live_occurrences) = limits.node() else {
-                        return Err(FrameError::Identity);
-                    };
-                    let live_occurrences = live_occurrences
-                        .text()
-                        .parse::<u64>()
-                        .map_err(|_| FrameError::Identity)?;
-                    let values = arguments
-                        .map(|argument| {
-                            let filament_canonical::Node::String(argument) = argument.node() else {
-                                return Err(FrameError::Identity);
-                            };
-                            runtime
-                                .decode_value(argument, wire)
-                                .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let mut run = supplied_run(&value_bounds);
-                    let result = with_ctx(&value_bounds, None, |context| {
-                        runtime.call_function(
-                            0,
-                            PreparedCall {
-                                entry: &name("same"),
-                                arguments: &values,
-                                environment: &ObjectEnvironment::default(),
-                                limits: &CallLimits {
-                                    session: SessionLimits {
-                                        live_occurrences,
-                                        ..SessionLimits::default()
+            let mut staged = Vec::new();
+            for (index, ((arguments, live_occurrences), expected)) in
+                cases.iter().zip(&expected_cases).enumerate()
+            {
+                let request_id = 17 + index as u64;
+                let request_bytes = native_request_bytes(
+                    arguments,
+                    *live_occurrences,
+                    request_id,
+                    actual_binding,
+                    wire,
+                );
+                let mut response_bytes = Vec::new();
+                codec.serve(
+                    &mut request_bytes.as_slice(),
+                    &mut response_bytes,
+                    &mut FrameBudget::new(4096, 8192),
+                    actual_binding,
+                    |kind, inputs, limits, state| {
+                        if kind != framing::Kind::Call
+                            || !matches!(state.node(), filament_canonical::Node::Null)
+                        {
+                            return Err(FrameError::Identity);
+                        }
+                        let filament_canonical::Node::Array(arguments) = inputs.node() else {
+                            return Err(FrameError::Identity);
+                        };
+                        let filament_canonical::Node::Number(live_occurrences) = limits.node()
+                        else {
+                            return Err(FrameError::Identity);
+                        };
+                        let live_occurrences = live_occurrences
+                            .text()
+                            .parse::<u64>()
+                            .map_err(|_| FrameError::Identity)?;
+                        let values = arguments
+                            .map(|argument| {
+                                let filament_canonical::Node::String(argument) = argument.node()
+                                else {
+                                    return Err(FrameError::Identity);
+                                };
+                                runtime
+                                    .decode_value(argument, wire)
+                                    .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let mut run = supplied_run(&value_bounds);
+                        let result = with_ctx(&value_bounds, None, |context| {
+                            runtime.call_function(
+                                0,
+                                PreparedCall {
+                                    entry: &name("same"),
+                                    arguments: &values,
+                                    environment: &ObjectEnvironment::default(),
+                                    limits: &CallLimits {
+                                        session: SessionLimits {
+                                            live_occurrences,
+                                            ..SessionLimits::default()
+                                        },
                                     },
+                                    ctx: context,
+                                    run: &mut run,
+                                    cancel: value_bounds.cancel(),
                                 },
-                                ctx: context,
-                                run: &mut run,
-                                cancel: value_bounds.cancel(),
-                            },
-                            |_, runtime, state, words| {
-                                runtime.invoke(*op, state, (words[0], words[1]))
-                            },
-                        )
-                    });
-                    Ok((result, (run.admission_spent(), run.conversion_spent())))
-                },
-            )?;
-            codec.receive(
-                &mut response_bytes.as_slice(),
-                &mut FrameBudget::new(4096, 8192),
-                request_id,
-                actual_binding,
-            )
+                                |_, runtime, state, words| {
+                                    runtime.invoke(*op, state, (words[0], words[1]))
+                                },
+                            )
+                        });
+                        Ok((result, (run.admission_spent(), run.conversion_spent())))
+                    },
+                )?;
+                let retained = codec.receive(
+                    &mut response_bytes.as_slice(),
+                    &mut FrameBudget::new(4096, 8192),
+                    request_id,
+                    actual_binding,
+                )?;
+                let actual = native_result_bytes(retained.as_result(), &owners);
+                assert_eq!(&actual, expected);
+                if index == 0 {
+                    let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
+                    assert!(matches!(
+                        codec.receive(
+                            &mut duplicate.as_slice(),
+                            &mut FrameBudget::new(4096, 8192),
+                            request_id,
+                            actual_binding,
+                        ),
+                        Err(fsl_plan::aot::NativeCallWireError::Frame(FrameError::Trailing))
+                    ));
+                }
+                staged.push((request_bytes, expected.clone()));
+            }
+            Ok(staged)
         },
     )
     .expect("package-only runtime binds the admitted callable")
-    .expect("native result is admitted");
-    let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
-        .expect("interpreter call");
-    let mut expected_result_bytes = Vec::new();
-    let expected_owners = native_result_owners_with_locations(
-        &value_bounds,
-        &storage,
-        graph.scope().types(),
-        &expression_locations,
-    );
-    let mut expected_writer = filament_canonical::Writer::new(
-        &mut expected_result_bytes,
-        filament_canonical::Limits::new(1 << 20),
-    );
-    result_wire::write_result(&Ok(expected), &expected_owners, &mut expected_writer)
-        .expect("interpreter result uses the shared native result codec");
-    expected_writer
-        .finish()
-        .expect("complete interpreter result");
-    let expected_bytes = expected_result_bytes;
-    let mut actual_result_bytes = Vec::new();
-    let mut actual_writer = filament_canonical::Writer::new(
-        &mut actual_result_bytes,
-        filament_canonical::Limits::new(1 << 20),
-    );
-    result_wire::write_result(
-        retained.as_result(),
-        &native_result_owners_with_locations(
-            &value_bounds,
-            &storage,
-            graph.scope().types(),
-            &expression_locations,
-        ),
-        &mut actual_writer,
-    )
-    .expect("generated result uses the shared native result codec");
-    actual_writer
-        .finish()
-        .expect("complete generated result");
-    assert_eq!(actual_result_bytes, expected_bytes);
-    let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
-    assert!(matches!(
-        NativeCallCodec::new(
-            &native_result_owners_with_locations(
-                &value_bounds,
-                &storage,
-                graph.scope().types(),
-                &expression_locations,
-            ),
-            wire,
-        )
-        .receive(
-            &mut duplicate.as_slice(),
-            &mut FrameBudget::new(4096, 8192),
-            request_id,
-            &binding,
-        ),
-        Err(fsl_plan::aot::NativeCallWireError::Frame(
-            FrameError::Trailing
-        ))
-    ));
+    .expect("all fixture cases run through the package-only runtime")
+    .expect("all native result frames are admitted");
+    let staged_cases = staged_cases
+        .into_iter()
+        .map(|(request, expected)| generated_fixture::Case { request, expected })
+        .collect::<Vec<_>>();
     generated_fixture::write_if_selected(
         generated_fixture::Files {
             package: bytes,
             plan: &plan,
             identities: &identity_bytes,
             equality: &equality_bytes,
-            request: &request_bytes,
-            expected: &expected_bytes,
+            cases: &staged_cases,
         },
         package_digest,
         ContentDigest::plan(&plan),

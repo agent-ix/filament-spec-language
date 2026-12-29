@@ -12,6 +12,10 @@ pub(super) struct Files<'a> {
     pub(super) plan: &'a [u8],
     pub(super) identities: &'a [u8],
     pub(super) equality: &'a [u8],
+    pub(super) cases: &'a [Case<'a>],
+}
+
+pub(super) struct Case<'a> {
     pub(super) request: &'a [u8],
     pub(super) expected: &'a [u8],
 }
@@ -87,9 +91,15 @@ pub(super) fn write_if_selected(
         ("plan.json", files.plan),
         ("identities.json", files.identities),
         ("equality.json", files.equality),
-        ("request.bin", files.request),
-        ("expected.json", files.expected),
     ] {
         fs::write(directory.join(path), bytes).expect("exact fixture member");
+    }
+    fs::write(directory.join("case-count"), files.cases.len().to_string())
+        .expect("fixture case count");
+    for (index, case) in files.cases.iter().enumerate() {
+        fs::write(directory.join(format!("request-{index}.bin")), case.request)
+            .expect("exact request member");
+        fs::write(directory.join(format!("expected-{index}.json")), case.expected)
+            .expect("exact expected-result member");
     }
 }

@@ -132,39 +132,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let owners = NativeResultOwners::new(leaves, family);
             let codec = NativeCallCodec::new(&owners, wire);
             if verify {
-                let request = fs::read("request.bin")?;
-                let expected = fs::read("expected.json")?;
-                let mut child = Command::new(std::env::current_exe()?)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .spawn()?;
-                child
-                    .stdin
-                    .take()
-                    .ok_or_else(|| io::Error::other("no child stdin"))?
-                    .write_all(&request)?;
-                let output = child.wait_with_output()?;
-                if !output.status.success() {
-                    return Err(io::Error::other("generated child failed").into());
+                let case_count = fs::read_to_string("case-count")?.parse::<usize>()?;
+                for index in 0..case_count {
+                    let request = fs::read(format!("request-{index}.bin"))?;
+                    let expected = fs::read(format!("expected-{index}.json"))?;
+                    let mut child = Command::new(std::env::current_exe()?)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .spawn()?;
+                    child
+                        .stdin
+                        .take()
+                        .ok_or_else(|| io::Error::other("no child stdin"))?
+                        .write_all(&request)?;
+                    let output = child.wait_with_output()?;
+                    if !output.status.success() {
+                        return Err(io::Error::other("generated child failed").into());
+                    }
+                    let retained = codec.receive(
+                        &mut output.stdout.as_slice(),
+                        &mut FrameBudget::new(4096, 8192),
+                        REQUEST_ID + index as u64,
+                        binding,
+                    )?;
+                    let mut result = Vec::new();
+                    let mut writer = filament_canonical::Writer::new(
+                        &mut result,
+                        filament_canonical::Limits::new(1 << 20),
+                    );
+                    result_wire::write_result(retained.as_result(), &owners, &mut writer)
+                        .map_err(|_| io::Error::other("generated child result encoding"))?;
+                    writer.finish()?;
+                    if result != expected {
+                        return Err(
+                            io::Error::other("generated child differs from interpreter").into(),
+                        );
+                    }
                 }
-                let retained = codec.receive(
-                    &mut output.stdout.as_slice(),
-                    &mut FrameBudget::new(4096, 8192),
-                    REQUEST_ID,
-                    binding,
-                )?;
-                let mut result = Vec::new();
-                let mut writer = filament_canonical::Writer::new(
-                    &mut result,
-                    filament_canonical::Limits::new(1 << 20),
-                );
-                result_wire::write_result(retained.as_result(), &owners, &mut writer)
-                    .map_err(|_| io::Error::other("generated child result encoding"))?;
-                writer.finish()?;
-                if result != expected {
-                    return Err(io::Error::other("generated child differs from interpreter").into());
-                }
-                println!("generated Rust child matched the complete interpreter result");
+                println!("generated Rust child matched all complete interpreter results");
                 return Ok(());
             }
             codec.serve(
