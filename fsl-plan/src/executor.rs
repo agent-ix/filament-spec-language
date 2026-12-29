@@ -2863,7 +2863,7 @@ impl Executor<'_, '_> {
     /// that needs an immediate process-local dispatch word can use
     /// [`Self::run_frame_address`].
     pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
-        frame_slots_mut(&mut self.call_slots, frame_word)
+        frame_slots_mut(&mut self.call_slots, &self.call_frame_open, frame_word)
     }
 
     /// Return the checked argument storage address for immediate backend dispatch.
@@ -2981,11 +2981,11 @@ impl Executor<'_, '_> {
     }
 }
 
-fn frame_slots_mut(
-    call_slots: &mut [Vec<i64>],
+fn frame_slots_mut<'a>(
+    call_slots: &'a mut [Vec<i64>],
     call_frame_open: &[bool],
     frame_word: i64,
-) -> Result<&mut [i64], Halt> {
+) -> Result<&'a mut [i64], Halt> {
     let index =
         usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
     if call_frame_open.get(index) != Some(&true) {
@@ -3053,10 +3053,10 @@ mod backend_conformance {
     #[trace("FR-1059-AC-11")]
     #[test]
     fn frame_address_refuses_when_the_pointer_does_not_fit_the_runtime_word() {
-        assert_eq!(
+        assert!(matches!(
             address_word(usize::MAX),
             Err(Halt::Fault("executor-call-frame-address"))
-        );
+        ));
     }
 
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
