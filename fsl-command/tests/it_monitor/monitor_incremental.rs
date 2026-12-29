@@ -7390,7 +7390,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
     for (index, (stamp, value)) in [
-        (0_u64, 6),
+        (0_u64, 1),
         (2, 6),
         (2, 7),
         (1, 1),
@@ -7508,18 +7508,18 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         .finite_window
         .as_ref()
         .expect("the closed finite window retains its support");
-    let support_has_tied_late_sample = match finite_window {
+    let support_has_tied_breach = match finite_window {
         fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
-            window.support.iter().any(|support| support.position == 2)
+            window.support.iter().any(|support| support.position == 3)
         }
         fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
             .evaluation
             .support_positions()
-            .any(|(position, _)| position == 2),
+            .any(|(position, _)| position == 3),
     };
     assert!(
-        support_has_tied_late_sample,
-        "the first witness support includes the tied late sample at canonical position 2"
+        support_has_tied_breach,
+        "the first witness support includes the tied breach at canonical position 3"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
@@ -7542,10 +7542,11 @@ fn qsl_2750_uncovered_reordering(world: &World) {
 
     // Correct the late tied breach from seven to four. The incremental and
     // batch reports first agree in full; then the same native correction
-    // chain is applied to the batch result and checked for its predecessor,
-    // lineage and ledger.
+    // chain replaces both tied over-threshold values and is checked for its
+    // predecessor, lineage and ledger.
     let mut corrected = inputs.clone();
     corrected[2].1 = qsl_2750_response(4);
+    corrected[1].1 = qsl_2750_response(4);
     qsl_2750_correction_chain(world, inputs, missing, corrected, covered, &cancel);
 }
 
@@ -7650,6 +7651,11 @@ fn qsl_2750_correction_chain(
     }
     let step = incremental.assert_progress(assertion, cancel).unwrap();
     let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
+    assert_ne!(
+        final_batch.disposition.category(),
+        filament_semantic_value::catalog::Category::Violation,
+        "the correction removes the tied breach"
+    );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
         assert_eq!(name, "MissingQuantile");
