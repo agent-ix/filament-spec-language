@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The emitted Rust entry for the checked equality qualification fixture.
 
+use std::fs;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
@@ -76,6 +77,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wire,
         |runtime, binding| {
             if verify {
+                let request = fs::read("request.bin")?;
+                let expected = fs::read("expected.json")?;
                 let mut child = Command::new(std::env::current_exe()?)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -84,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .stdin
                     .take()
                     .ok_or_else(|| io::Error::other("no child stdin"))?
-                    .write_all(include_bytes!("../request.bin"))?;
+                    .write_all(&request)?;
                 let output = child.wait_with_output()?;
                 if !output.status.success() {
                     return Err(io::Error::other("generated child failed").into());
@@ -95,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     REQUEST_ID,
                     binding,
                 )?;
-                if result.outcome.as_bytes() != include_bytes!("../expected.json") {
+                if result.outcome.as_bytes() != expected.as_slice() {
                     return Err(io::Error::other("generated child differs from interpreter").into());
                 }
                 println!("generated Rust child matched the interpreter");
