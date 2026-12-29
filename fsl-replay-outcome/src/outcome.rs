@@ -1627,6 +1627,17 @@ struct OutcomeItemRecord {
     /// A disposition's terminal diagnostic inside the record envelope.
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
+    /// Typed identity for an emission stop whose cause is carried beside the
+    /// record. It lets cold readers reject a missing or edited stop without
+    /// classifying the producer from diagnostic prose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    producer_stop: Option<ProducerStopKind>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ProducerStopKind {
+    SourceUse,
 }
 
 /// FR-621 selection before negotiation. There is no request echo yet.
@@ -1658,6 +1669,11 @@ impl OutcomeItemRecord {
             } else {
                 None
             },
+            producer_stop: matches!(
+                record.value(),
+                TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { .. })
+            )
+            .then_some(ProducerStopKind::SourceUse),
         }
     }
 }
@@ -2304,6 +2320,7 @@ impl RecordingHeaderStorage {
             seed: None,
             witness_samples: None,
             diagnostic,
+            producer_stop: None,
         });
         item.label = ItemLabel::of(value);
         item.result = (!invalid_request).then_some(item.label);
@@ -4375,6 +4392,7 @@ impl OutcomeItem {
                 seed: None,
                 witness_samples: None,
                 diagnostic: diagnostic.clone(),
+                producer_stop: None,
             }),
             result: None,
             label: ItemLabel::Declined,
@@ -4563,6 +4581,7 @@ impl OutcomeItem {
                 seed: None,
                 witness_samples: None,
                 diagnostic: None,
+                producer_stop: None,
             }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
@@ -6048,11 +6067,19 @@ fn validate_producer_stop_item(
     let Some(record) = item.get("record").and_then(serde_json::Value::as_object) else {
         return Ok(());
     };
-    let Some(cause) = record.get("cause").and_then(serde_json::Value::as_object) else {
-        return if record.get("settled_by").and_then(serde_json::Value::as_str)
-            == Some("disposition")
-            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
-            && has_source_use_limit_diagnostic(record)
+    let typed_source_use = record
+        .get("producer_stop")
+        .and_then(serde_json::Value::as_str)
+        == Some("source-use");
+    let Some(cause) = record
+        .get("cause")
+        .or_else(|| item.get("cause"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return if typed_source_use
+            || record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
+                && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
+                && has_source_use_limit_diagnostic(record)
         {
             Err(fail(
                 "/record/cause",
@@ -6073,11 +6100,20 @@ fn validate_producer_stop_item(
                 "emit.use_location_steps" | "emit.use_location_storage"
             )
         });
-    let incomplete_disposition =
-        record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
-            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete");
-    let source_diagnostic = incomplete_disposition && has_source_use_limit_diagnostic(record);
-    let producer_disposition = has_locus
+    let incomplete_disposition = record.get("settled_by").and_then(serde_json::Value::as_str)
+        == Some("disposition")
+        && record
+            .get("result")
+            .or_else(|| item.get("result"))
+            .and_then(serde_json::Value::as_str)
+            == Some("incomplete");
+    let source_diagnostic = incomplete_disposition
+        && (has_source_use_limit_diagnostic(record)
+            || item
+                .as_object()
+                .is_some_and(has_source_use_limit_diagnostic));
+    let producer_disposition = typed_source_use
+        || has_locus
         || source_diagnostic
         || (incomplete_disposition
             && source_setting
@@ -6142,12 +6178,18 @@ fn validate_producer_stop_item(
             "source-use stop is missing its producer locus",
         ));
     }
+    let record_result = record
+        .get("result")
+        .or_else(|| item.get("result"))
+        .and_then(serde_json::Value::as_str);
+    let nested_cause = record.get("cause").is_some();
     if cause.len() != 3
-        || record.len() != 4
+        || (!typed_source_use && record.len() != 4)
         || cause.get("kind").and_then(serde_json::Value::as_str) != Some("stopped")
         || record.get("settled_by").and_then(serde_json::Value::as_str) != Some("disposition")
-        || record.get("result").and_then(serde_json::Value::as_str) != Some("incomplete")
-        || !item.get("request").is_some_and(serde_json::Value::is_null)
+        || record_result != Some("incomplete")
+        || (!typed_source_use && !item.get("request").is_some_and(serde_json::Value::is_null))
+        || (typed_source_use && nested_cause && record.len() != 5)
     {
         return Err(fail(
             "/record/cause",
@@ -6169,8 +6211,19 @@ fn validate_producer_stop_item(
             "producer locus index is not canonical",
         ));
     }
+    let storage_locus = matches!(
+        locus,
+        ProducerLocusWire::SourceDeclaration { .. } | ProducerLocusWire::CompositeAlias { .. }
+    );
+    if (stop.setting == Some("emit.use_location_storage")) != storage_locus {
+        return Err(fail(
+            "/record/cause/producer_locus",
+            "producer locus kind does not match the source-use stop setting",
+        ));
+    }
     let diagnostic = record
         .get("diagnostic")
+        .or_else(|| item.get("diagnostic"))
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| fail("/record/diagnostic", "producer stop diagnostic is missing"))?;
     if diagnostic.len() != 3 {
@@ -6261,9 +6314,10 @@ fn has_source_use_limit_diagnostic(record: &serde_json::Map<String, serde_json::
     let Some(setting_name) = detail.get("setting").and_then(serde_json::Value::as_str) else {
         return false;
     };
-    let Some(setting @ (fsl_foundation::Setting::EmitUseLocationSteps
-    | fsl_foundation::Setting::EmitUseLocationStorage)) =
-        fsl_foundation::Setting::from_name(setting_name)
+    let Some(
+        setting @ (fsl_foundation::Setting::EmitUseLocationSteps
+        | fsl_foundation::Setting::EmitUseLocationStorage),
+    ) = fsl_foundation::Setting::from_name(setting_name)
     else {
         return false;
     };
@@ -6287,14 +6341,10 @@ fn has_source_use_limit_diagnostic(record: &serde_json::Map<String, serde_json::
     {
         return false;
     }
-    let expected = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
-    let expected_reason = format!("{expected} was reached");
     diagnostic.get("code").and_then(serde_json::Value::as_str)
         == Some(fsl_foundation::Code::StageLimitExceeded.as_str())
         && diagnostic.get("cause").and_then(serde_json::Value::as_str)
             == Some(setting.kind().catalog_cause())
-        && detail.get("reason").and_then(serde_json::Value::as_str)
-            == Some(expected_reason.as_str())
 }
 
 /// Validate an already materialized outcome value through the shared semantic,
@@ -12435,6 +12485,183 @@ mod tests {
             wire["hint"], "Import the package that supplies the selected name.",
             "{wire}"
         );
+    }
+}
+
+#[cfg(test)]
+mod source_use_readback_tests {
+    use super::validate_producer_stop_item;
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+    use fsl_foundation::{Code, Setting};
+    use fsl_replay_base::proof_result::TerminalRecord;
+    use fsl_semantics::check::SourceUseLocus;
+    use serde_json::{json, Value};
+
+    fn source_use_item(setting: &str, locus_type: &str, producer_marker: bool) -> Value {
+        let (stop_cause, unit, bound, needed) = match setting {
+            "emit.use_location_steps" => ("search-limit", "count", 3, 4),
+            "emit.use_location_storage" => ("storage-limit", "bytes", 63, 64),
+            other => panic!("unexpected fixture setting {other}"),
+        };
+        let setting_kind = if stop_cause == "storage-limit" {
+            "storage-limit-exceeded"
+        } else {
+            "search-limit-exceeded"
+        };
+        let limit = fsl_foundation::diagnostic::LimitExceeded::new(
+            fsl_foundation::Setting::from_name(setting).expect("registered source-use setting"),
+            bound,
+            u128::from(needed),
+        );
+        let mut record = json!({
+            "settled_by": "disposition",
+            "result": "incomplete",
+            "diagnostic": {
+                "code": "stage_limit_exceeded",
+                "cause": setting_kind,
+                "detail": {
+                    "reason": format!("{limit} was reached"),
+                    "kind": setting_kind,
+                    "bound": bound.to_string(),
+                    "actual": needed.to_string(),
+                    "setting": setting,
+                }
+            }
+        });
+        if producer_marker {
+            record["producer_stop"] = json!("source-use");
+        }
+        json!({
+            "request_index": 0,
+            "category": "incomplete",
+            "record": record,
+            "cause": {
+                "kind": "stopped",
+                "stop": {
+                    "cause": stop_cause,
+                    "setting": setting,
+                    "bound": bound,
+                    "needed": {"kind":"exact", "amount": needed, "unit": unit},
+                    "location": null,
+                    "call_stack": null,
+                    "position": null
+                },
+                "producer_locus": {"type": locus_type, "index": "0"}
+            }
+        })
+    }
+
+    fn real_source_use_item(locus: SourceUseLocus) -> Value {
+        let setting = Setting::EmitUseLocationStorage;
+        let needed = 64_u64;
+        let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, 63, needed);
+        let detail = serde_json::Map::from_iter([
+            ("reason".to_owned(), json!(format!("{limit} was reached"))),
+            ("kind".to_owned(), json!(setting.kind().catalog_cause())),
+            ("bound".to_owned(), json!("63")),
+            ("actual".to_owned(), json!("64")),
+            ("setting".to_owned(), json!(setting.name())),
+        ]);
+        let mut terminal = TerminalRecord::disposition_unavailable_graph_stopped_at_producer(
+            fsl_foundation::RequestIndex::new(0),
+            Code::StageLimitExceeded,
+            filament_semantic_value::catalog::CatalogCode::new(
+                Code::StageLimitExceeded.as_str(),
+                setting.kind().catalog_cause(),
+            ),
+            detail,
+            StopRecord {
+                cause: StopCause::StorageLimit,
+                setting: Some(setting.name()),
+                bound: Some(63),
+                needed: Some(StopNeeded {
+                    amount: filament_exact::Needed::Exact(needed),
+                    unit: StopUnit::Bytes,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
+            },
+            locus,
+        );
+        serde_json::to_value(super::OutcomeItem::from_terminal(&mut terminal))
+            .expect("typed source-use producer item serializes")
+    }
+
+    /// FR-621-AC-52: the reader pairs storage-denial loci with the exact
+    /// source-use stop and detects missing causes by typed producer identity.
+    #[test]
+    #[ix_trace_rs::trace("FR-621-AC-52")]
+    fn source_use_stop_readback_checks_typed_locus_and_cause_identity() {
+        let source_declaration =
+            source_use_item("emit.use_location_storage", "source_declaration", true);
+        validate_producer_stop_item(&source_declaration, 0)
+            .expect("a source-declaration storage denial reads back");
+        let composite_alias = source_use_item("emit.use_location_storage", "composite_alias", true);
+        validate_producer_stop_item(&composite_alias, 0)
+            .expect("a composite-alias storage denial reads back");
+
+        let mut wrong_pair = source_use_item("emit.use_location_steps", "source_declaration", true);
+        assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
+        wrong_pair["cause"]["producer_locus"]["index"] = json!("00");
+        assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
+
+        let mut missing_cause = source_declaration.clone();
+        missing_cause.as_object_mut().unwrap().remove("cause");
+        missing_cause["record"]
+            .as_object_mut()
+            .unwrap()
+            .remove("producer_stop");
+        missing_cause["record"]["diagnostic"]["detail"]["reason"] =
+            json!("edited prose must not erase the typed source-use identity");
+        assert!(validate_producer_stop_item(&missing_cause, 0).is_err());
+
+        let mut missing_cause_with_marker = source_declaration;
+        missing_cause_with_marker
+            .as_object_mut()
+            .unwrap()
+            .remove("cause");
+        assert!(validate_producer_stop_item(&missing_cause_with_marker, 0).is_err());
+
+        let mut schema: Value =
+            serde_json::from_str(super::OUTCOME_SCHEMA_1).expect("published outcome schema parses");
+        schema["$ref"] = json!("#/$defs/item");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("published item schema compiles");
+        assert!(schema.is_valid(&source_use_item(
+            "emit.use_location_storage",
+            "source_declaration",
+            true
+        )));
+        let mut malformed =
+            source_use_item("emit.use_location_storage", "source_declaration", true);
+        malformed["cause"]["producer_locus"]["index"] = json!(7);
+        assert!(!schema.is_valid(&malformed));
+
+        for locus in [
+            SourceUseLocus::SourceDeclaration(0),
+            SourceUseLocus::CompositeAlias(0),
+        ] {
+            let item = real_source_use_item(locus);
+            assert_eq!(item["record"]["producer_stop"], "source-use");
+            let wire = json!({
+                "format": super::OUTCOME_FORMAT,
+                "operation": "analyze",
+                "last_stage": "S4",
+                "category": "incomplete",
+                "items": [item],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": null,
+                "registry": [],
+                "aggregate": {"status": "incomplete", "gaps": []}
+            });
+            super::read_outcome_document_owned(wire)
+                .expect("the actual typed producer item reads back");
+        }
     }
 }
 
