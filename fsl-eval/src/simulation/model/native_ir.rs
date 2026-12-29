@@ -2188,18 +2188,25 @@ pub struct NativePreparedCandidateRow {
     pub operation: u32,
     /// Receiver identity ordinal in the shared packed layout.
     pub receiver: u32,
-    /// Parameter values in checked declaration order.
+    /// Finite parameter carriers when the phase exposes them. The live
+    /// precondition/postcondition hook leaves this empty and supplies the
+    /// exact selected-clause locals in `bound_locals` instead.
     pub parameters: Vec<NativeCandidateValue>,
-    /// Frame selections and field values in checked candidate order.
+    /// Frame selections and field values in checked candidate order. The
+    /// first live phase hook does not evaluate these CPU-owned phases and
+    /// leaves this empty.
     pub frame_values: Vec<NativeCandidateValue>,
     /// Exact semantic slot for each `frame_values` entry. Verifiers must use
     /// these identities and the bound operation contract; vector position or
     /// length alone does not identify a frame action or field.
     pub frame_value_identities: Vec<NativeFrameValueIdentity>,
-    /// Full-width finite ranks already bound by the CPU provider for the clause.
+    /// Full-width finite ranks already bound by the CPU provider for the
+    /// selected precondition or postcondition clause.
     pub bound_locals: Vec<u128>,
     /// Selected checked postcondition identity for clause verification.
     pub postcondition: Option<NativePostconditionIdentity>,
+    /// Selected checked precondition identity for clause verification.
+    pub precondition: Option<NativePreconditionIdentity>,
     /// Exact packed predecessor bytes owned and produced by the CPU path.
     pub predecessor_state: Vec<u8>,
     /// Exact packed candidate bytes when this phase has a post-state.
@@ -2229,6 +2236,15 @@ pub struct NativePostconditionIdentity {
     /// Operation index in the checked native model.
     pub operation: u32,
     /// Postcondition index in that operation's checked clause order.
+    pub index: u32,
+}
+
+/// Stable identity of one checked operation precondition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativePreconditionIdentity {
+    /// Operation index in the checked native model.
+    pub operation: u32,
+    /// Precondition index in that operation's checked clause order.
     pub index: u32,
 }
 
@@ -2269,6 +2285,12 @@ pub enum NativeCandidateBatchError {
     UnexpectedPostconditionIdentity,
     /// The row and selected postcondition named different operations.
     PostconditionOperationMismatch,
+    /// A precondition row omitted its selected checked clause.
+    MissingPreconditionIdentity,
+    /// A non-precondition row carried a precondition identity.
+    UnexpectedPreconditionIdentity,
+    /// The row and selected precondition named different operations.
+    PreconditionOperationMismatch,
     /// A postcondition row omitted its exact packed candidate state.
     MissingCandidateState,
 }
@@ -2421,6 +2443,12 @@ impl NativeCandidateVerifierBinding {
     #[must_use]
     pub fn operation(&self) -> &NativeOperation {
         &self.model.operations[self.operation as usize]
+    }
+
+    /// Checked operation slot used by the immutable binding.
+    #[must_use]
+    pub const fn operation_index(&self) -> u32 {
+        self.operation
     }
 
     fn parameter_object(
@@ -2730,6 +2758,20 @@ impl NativePreparedCandidateBatch {
                 }
                 (_, None) => {}
             }
+            match (phase, row.precondition) {
+                (NativeCandidatePhase::Precondition, Some(identity))
+                    if identity.operation == row.operation => {}
+                (NativeCandidatePhase::Precondition, Some(_)) => {
+                    return Err(NativeCandidateBatchError::PreconditionOperationMismatch);
+                }
+                (NativeCandidatePhase::Precondition, None) => {
+                    return Err(NativeCandidateBatchError::MissingPreconditionIdentity);
+                }
+                (_, Some(_)) => {
+                    return Err(NativeCandidateBatchError::UnexpectedPreconditionIdentity);
+                }
+                (_, None) => {}
+            }
         }
         Ok(Self {
             phase,
@@ -2884,6 +2926,32 @@ pub trait NativeCandidatePhaseVerifier: Send + Sync {
     ) -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<Self::ProviderError>>;
 }
 
+/// CPU-owned, single-row phase hook used while the prepared provider walks a
+/// candidate. The provider supplies the exact pre-evaluation row and remains
+/// authoritative for enumeration, charging, frame construction, writes, and
+/// the final candidate disposition. A hook reply is checked against the same
+/// compiled CPU phase result; a mismatch or provider failure is operational,
+/// never a semantic model stop.
+///
+/// The first live session deliberately emits one row per phase call. This
+/// preserves candidate-major and clause-major stop ordering without looking
+/// ahead and charging candidates beyond a failure point. Frame membership and
+/// field-value generation remain CPU-owned and are not evaluated by this hook.
+pub trait NativeCandidatePhaseObserver {
+    /// Exact immutable model/layout/operation binding for a candidate row.
+    /// A complete expansion may visit several operations, so an observer
+    /// routes each row to the verifier bound to its operation.
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding>;
+
+    /// Verify one CPU-prepared phase row before the CPU evaluates that phase.
+    /// Implementations map infrastructure failures to the provider vocabulary;
+    /// they must never return a semantic stop.
+    fn verify(
+        &mut self,
+        batch: &NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, crate::simulation::model::NativeKernelProviderFailure>;
+}
+
 /// Synchronously consume one bounded page before the provider advances any
 /// further. Visitor failures use the same semantic-stop/provider distinction
 /// as [`NativeCandidatePhaseVerifier`].
@@ -3024,6 +3092,7 @@ mod packed_view_tests {
                 frame_value_identities: identities,
                 bound_locals: Vec::new(),
                 postcondition: None,
+                precondition: None,
                 predecessor_state: vec![0],
                 candidate_state: None,
             }],
@@ -3170,6 +3239,7 @@ mod packed_view_tests {
             .expect("present integer rank carries an integer")],
             bound_locals: Vec::new(),
             postcondition: None,
+            precondition: None,
             frame_values: vec![NativeCandidateValue::new(
                 NativeRank::Absent,
                 NativeFiniteValue::Optional(NativeOptionalValue::Absent),
@@ -3264,6 +3334,7 @@ mod packed_view_tests {
             parameters: Vec::new(),
             bound_locals: Vec::new(),
             postcondition: None,
+            precondition: None,
             frame_values: Vec::new(),
             frame_value_identities: Vec::new(),
             predecessor_state: Vec::new(),
@@ -3554,6 +3625,10 @@ mod packed_view_tests {
                 frame_value_identities: Vec::new(),
                 bound_locals: Vec::new(),
                 postcondition: None,
+                precondition: Some(NativePreconditionIdentity {
+                    operation: 0,
+                    index: 0,
+                }),
                 predecessor_state: vec![0],
                 candidate_state: None,
             }],

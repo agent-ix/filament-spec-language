@@ -7,7 +7,9 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, NativeKernelPreparationMeter, NativeKernelPreparationStopped},
-    ExplorationLimits, NativeParentOrdinal, NativeRowOrdinal,
+    ExplorationLimits, NativeCandidatePhase, NativeCandidatePhaseObserver,
+    NativeCandidatePhaseReply, NativeCandidateVerifierBinding, NativeKernelProviderFailure,
+    NativeParentOrdinal, NativeRowOrdinal,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -138,6 +140,55 @@ impl NativeKernelPreparationMeter for PreparationMeter {
 
     fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
         Ok(())
+    }
+}
+
+struct FailingPhaseObserver {
+    binding: NativeCandidateVerifierBinding,
+}
+
+struct RecordingPhaseObserver<'a> {
+    verifier: fsl_jit::NativeModelVerifier<'a>,
+    seen: Vec<(
+        NativeCandidatePhase,
+        NativeParentOrdinal,
+        NativeRowOrdinal,
+        Option<u32>,
+        Option<u32>,
+    )>,
+}
+
+impl NativeCandidatePhaseObserver for RecordingPhaseObserver<'_> {
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        NativeCandidatePhaseObserver::binding(&self.verifier, operation)
+    }
+
+    fn verify(
+        &mut self,
+        batch: &fsl_eval::simulation::NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        let row = batch.rows().first().expect("phase hook emits one row");
+        self.seen.push((
+            batch.phase(),
+            row.parent,
+            row.ordinal,
+            row.precondition.map(|identity| identity.index),
+            row.postcondition.map(|identity| identity.index),
+        ));
+        NativeCandidatePhaseObserver::verify(&mut self.verifier, batch)
+    }
+}
+
+impl NativeCandidatePhaseObserver for FailingPhaseObserver {
+    fn binding(&self, operation: u32) -> Option<&NativeCandidateVerifierBinding> {
+        (self.binding.operation_index() == operation).then_some(&self.binding)
+    }
+
+    fn verify(
+        &mut self,
+        _batch: &fsl_eval::simulation::NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeKernelProviderFailure> {
+        Err(NativeKernelProviderFailure::Backend)
     }
 }
 
@@ -695,4 +746,181 @@ fn liveness_request_outside_native_capability_routes_to_the_reference_explorer()
         format!("{reference:?}"),
         "a liveness request outside the native capability uses exact EN-1 reference behavior"
     );
+}
+
+#[trace("FR-1070-AC-1")]
+#[test]
+fn observed_phase_session_checks_selected_clauses_before_cpu_evaluation() {
+    let model = Model {
+        package: "test/native-phase-session",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre Bounds using v on M::Cell::step { self.f0 = 0 or self.f0 = 1 }\n",
+        "pre Enabled using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+    );
+    let cells: [Object<'_>; 2] = [("x", &[("f0", 0)]), ("y", &[("f0", 1)])];
+    let world = World::new(model, body, &[&cells]);
+    let mut subject = world.subject(&["x", "y"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
+        .expect("the checked finite model admits");
+    assert!(system
+        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .expect("the compiled provider prepares"));
+
+    let ir = system
+        .native_model_ir(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the same admitted model exports")
+        .expect("the model has a finite native layout");
+    let mut verifier_meter = PreparationMeter;
+    let prepared_verifier = fsl_jit::NativeModelCompiler
+        .prepare(ir, &mut verifier_meter)
+        .expect("the same checked model compiles for phase comparison");
+    let verifier = prepared_verifier
+        .candidate_phase_verifier(0)
+        .expect("the operation phase verifier binds");
+    let mut observer = RecordingPhaseObserver {
+        verifier,
+        seen: Vec::new(),
+    };
+
+    let layout = system
+        .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the packed layout exports");
+    let mut predecessor = vec![0; layout.bit_len.div_ceil(8)];
+    for (key, value) in [(b"x".as_slice(), 0), (b"y".as_slice(), 1)] {
+        let object = layout
+            .objects
+            .iter()
+            .find(|object| object.identity.key == key)
+            .expect("each parent object is in the packed layout");
+        predecessor[object.presence_bit / 8] |= 1 << (object.presence_bit % 8);
+        let field = &object.variants[0].fields[0];
+        if value != 0 {
+            predecessor[field.bit_offset / 8] |= 1 << (field.bit_offset % 8);
+        }
+    }
+    let mut cursor_ctx = root.exec();
+    let mut cursor = system
+        .native_expansion_cursor_with_observer(
+            NativeParentOrdinal(41),
+            NativeRowOrdinal(100),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut cursor_ctx,
+            &mut observer,
+        )
+        .expect("the compiled provider has an observed session")
+        .expect("the observed session starts");
+    let mut dispositions = Vec::new();
+    while let Some(candidate) = cursor
+        .next_candidate()
+        .expect("the same-input verifier agrees with CPU evaluation")
+    {
+        dispositions.push(candidate.disposition);
+    }
+    drop(cursor);
+    assert_eq!(
+        dispositions,
+        vec![
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PostconditionRejected,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor,
+            fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionRejected,
+        ]
+    );
+    assert_eq!(
+        observer.seen,
+        vec![
+            (
+                NativeCandidatePhase::Precondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(100),
+                Some(0),
+                None
+            ),
+            (
+                NativeCandidatePhase::Precondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(100),
+                Some(1),
+                None
+            ),
+            (
+                NativeCandidatePhase::Postcondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(101),
+                None,
+                Some(0)
+            ),
+            (
+                NativeCandidatePhase::Postcondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(102),
+                None,
+                Some(0)
+            ),
+            (
+                NativeCandidatePhase::Precondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(103),
+                Some(0),
+                None
+            ),
+            (
+                NativeCandidatePhase::Precondition,
+                NativeParentOrdinal(41),
+                NativeRowOrdinal(103),
+                Some(1),
+                None
+            ),
+        ],
+        "each bounded one-row hook follows canonical candidate and clause order"
+    );
+
+    let binding = NativeCandidatePhaseObserver::binding(&observer, 0)
+        .expect("operation binding remains available")
+        .clone();
+    let mut failing_observer = FailingPhaseObserver { binding };
+    let mut failure_ctx = root.exec();
+    let mut failing_cursor = system
+        .native_expansion_cursor_with_observer(
+            NativeParentOrdinal(41),
+            NativeRowOrdinal(100),
+            fsl_eval::simulation::model::NativeExpansionParent::Packed(&predecessor),
+            &mut failure_ctx,
+            &mut failing_observer,
+        )
+        .expect("the compiled provider has an observed session")
+        .expect("the failing observer binds");
+    assert!(matches!(
+        failing_cursor.next_candidate(),
+        Err(stop)
+            if stop.parent == NativeParentOrdinal(41)
+                && stop.ordinal == fsl_eval::simulation::NativeExpansionOrdinal(0)
+                && stop.global_ordinal == Some(NativeRowOrdinal(100))
+                && matches!(
+                    stop.error,
+                    fsl_eval::simulation::NativeExpansionError::Provider(provider_stop)
+                        if provider_stop.failure == NativeKernelProviderFailure::Backend
+                )
+    ));
 }

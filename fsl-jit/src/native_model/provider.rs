@@ -9,13 +9,16 @@ use super::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    model::ModelSystem, ExpansionFailure, NativeCandidateCursor, NativeClause,
+    model::ModelSystem, ExpansionFailure, NativeCandidateCursor, NativeCandidatePhase,
+    NativeCandidatePhaseDisposition, NativeCandidatePhaseObserver, NativeCandidatePhaseOutcome,
+    NativeCandidatePhaseReply, NativeCandidateValue, NativeCandidateVerifierBinding, NativeClause,
     NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionError,
     NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionProviderStop,
     NativeExpansionStop, NativeExpansionVisitor, NativeInvariantOutcome, NativeKernelCompileError,
     NativeKernelCompiler, NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr,
-    NativeOperation, NativeParentOrdinal, NativeRowOrdinal, NativeStateLayout,
-    NativeSuccessorKernel, NativeValueDomain,
+    NativeOperation, NativeOptionalValue, NativeParentOrdinal, NativePostconditionIdentity,
+    NativePreconditionIdentity, NativePreparedCandidateBatch, NativePreparedCandidateRow,
+    NativeRowOrdinal, NativeStateLayout, NativeSuccessorKernel, NativeValueDomain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,7 +107,45 @@ impl NativeSuccessorKernel for PreparedNativeModel {
             let packed = packed_parent(system, parent, ctx)?;
             let predecessor: Arc<[u8]> = Arc::from(packed.as_ref());
             self.validate_parent(&predecessor)?;
-            Ok::<_, RunError>(PreparedCandidateCursor::new(self, system, predecessor, ctx))
+            Ok::<_, RunError>(PreparedCandidateCursor::new(
+                self,
+                system,
+                predecessor,
+                ctx,
+                NativeParentOrdinal(0),
+                NativeRowOrdinal(0),
+                None,
+            ))
+        })();
+        Some(
+            result
+                .map(|cursor| Box::new(cursor) as Box<dyn NativeCandidateCursor + 'a>)
+                .map_err(|error| error.at(NativeExpansionOrdinal(0))),
+        )
+    }
+
+    fn candidate_cursor_with_observer<'a>(
+        &'a self,
+        system: &'a ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'a mut EvalContext<'_>,
+        parent_ordinal: NativeParentOrdinal,
+        global_base: NativeRowOrdinal,
+        observer: &'a mut dyn NativeCandidatePhaseObserver,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        let result = (|| {
+            let packed = packed_parent(system, parent, ctx)?;
+            let predecessor: Arc<[u8]> = Arc::from(packed.as_ref());
+            self.validate_parent(&predecessor)?;
+            Ok::<_, RunError>(PreparedCandidateCursor::new(
+                self,
+                system,
+                predecessor,
+                ctx,
+                parent_ordinal,
+                global_base,
+                Some(observer),
+            ))
         })();
         Some(
             result
@@ -377,6 +418,9 @@ struct PreparedCandidateCursor<'a, 'system, 'ctx> {
     system: &'a ModelSystem<'system>,
     predecessor: Arc<[u8]>,
     ctx: &'a mut EvalContext<'ctx>,
+    parent_ordinal: NativeParentOrdinal,
+    global_base: NativeRowOrdinal,
+    phase_observer: Option<&'a mut dyn NativeCandidatePhaseObserver>,
     meter: fsl_eval::simulation::NativeCandidateMeter,
     operation_index: usize,
     operation: Option<OperationCursor>,
@@ -392,6 +436,9 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
         system: &'a ModelSystem<'system>,
         predecessor: Arc<[u8]>,
         ctx: &'a mut EvalContext<'ctx>,
+        parent_ordinal: NativeParentOrdinal,
+        global_base: NativeRowOrdinal,
+        phase_observer: Option<&'a mut dyn NativeCandidatePhaseObserver>,
     ) -> Self {
         Self {
             prepared,
@@ -399,6 +446,9 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
             predecessor,
             meter: system.native_candidate_meter(),
             ctx,
+            parent_ordinal,
+            global_base,
+            phase_observer,
             operation_index: 0,
             operation: None,
             pending_frame: None,
@@ -409,7 +459,7 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
     }
 
     fn candidate(
-        &self,
+        &mut self,
         invocation: &InvocationCursor,
         ordinal: NativeExpansionOrdinal,
         disposition: NativeExpansionCandidateDisposition,
@@ -434,14 +484,29 @@ impl<'a, 'system, 'ctx> PreparedCandidateCursor<'a, 'system, 'ctx> {
                     .operations
                     .get(invocation.operation_index)
                     .ok_or_else(broken)?;
-                let holds = self.prepared.postconditions_hold(
-                    invocation.operation_index,
-                    operation,
-                    &self.predecessor,
-                    &trial.post,
-                    trial.locals,
-                    invocation.receiver,
-                )?;
+                let holds = if let Some(observer) = self.phase_observer.as_deref_mut() {
+                    self.prepared.postconditions_hold_observed(
+                        invocation.operation_index,
+                        operation,
+                        &self.predecessor,
+                        &trial.post,
+                        trial.locals,
+                        invocation.receiver,
+                        self.parent_ordinal,
+                        self.global_base,
+                        ordinal,
+                        observer,
+                    )?
+                } else {
+                    self.prepared.postconditions_hold(
+                        invocation.operation_index,
+                        operation,
+                        &self.predecessor,
+                        &trial.post,
+                        trial.locals,
+                        invocation.receiver,
+                    )?
+                };
                 let writes = trial.writes();
                 (
                     if holds {
@@ -607,13 +672,27 @@ impl PreparedCandidateCursor<'_, '_, '_> {
                 .collect::<Result<Vec<_>, _>>()?;
             let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
             let ordinal = charge_candidate(&mut self.meter, self.ctx, &mut self.ordinal)?;
-            let enabled = self.prepared.preconditions_hold(
-                operation_index,
-                operation,
-                &self.predecessor,
-                &arguments,
-                receiver,
-            )?;
+            let enabled = if let Some(observer) = self.phase_observer.as_deref_mut() {
+                self.prepared.preconditions_hold_observed(
+                    operation_index,
+                    operation,
+                    &self.predecessor,
+                    &arguments,
+                    receiver,
+                    self.parent_ordinal,
+                    self.global_base,
+                    ordinal,
+                    observer,
+                )?
+            } else {
+                self.prepared.preconditions_hold(
+                    operation_index,
+                    operation,
+                    &self.predecessor,
+                    &arguments,
+                    receiver,
+                )?
+            };
             let invocation = InvocationCursor {
                 operation_index,
                 receiver,
@@ -915,7 +994,31 @@ impl PreparedNativeModel {
         receiver: u64,
     ) -> Result<bool, RunError> {
         Ok(self
-            .rejected_precondition(operation_index, operation, state, values, receiver)?
+            .rejected_precondition(operation_index, operation, state, values, receiver, None)?
+            .is_none())
+    }
+
+    fn preconditions_hold_observed(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        state: &[u8],
+        values: &[u128],
+        receiver: u64,
+        parent: NativeParentOrdinal,
+        global_base: NativeRowOrdinal,
+        ordinal: NativeExpansionOrdinal,
+        observer: &mut dyn NativeCandidatePhaseObserver,
+    ) -> Result<bool, RunError> {
+        Ok(self
+            .rejected_precondition(
+                operation_index,
+                operation,
+                state,
+                values,
+                receiver,
+                Some((parent, global_base, ordinal, observer)),
+            )?
             .is_none())
     }
 
@@ -926,24 +1029,54 @@ impl PreparedNativeModel {
         state: &[u8],
         values: &[u128],
         receiver: u64,
+        mut observer: Option<(
+            NativeParentOrdinal,
+            NativeRowOrdinal,
+            NativeExpansionOrdinal,
+            &mut dyn NativeCandidatePhaseObserver,
+        )>,
     ) -> Result<Option<usize>, RunError> {
-        for (clause_index, compiled_index) in self
+        let entries = self
             .clauses
             .precondition_indices(operation_index)
-            .ok_or_else(broken)?
-            .iter()
-            .enumerate()
-        {
+            .ok_or_else(broken)?;
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        for (clause_index, compiled_index) in entries.iter().enumerate() {
             let clause = operation
                 .preconditions
                 .get(clause_index)
                 .ok_or_else(broken)?;
             let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
-            if !self
+            let observed =
+                if let Some((parent, global_base, ordinal, phase_observer)) = observer.as_mut() {
+                    Some(observe_phase(
+                        self,
+                        &mut **phase_observer,
+                        NativeCandidatePhase::Precondition,
+                        *parent,
+                        *global_base,
+                        *ordinal,
+                        operation_index,
+                        receiver,
+                        &locals,
+                        state,
+                        None,
+                        None,
+                        Some(u32::try_from(clause_index).map_err(|_| broken())?),
+                    )?)
+                } else {
+                    None
+                };
+            let accepted = self
                 .clauses
                 .evaluate(*compiled_index, state, state, &locals, receiver)
-                .map_err(compile_failure)?
-            {
+                .map_err(compile_failure)?;
+            if let Some((batch, reply)) = &observed {
+                compare_phase_reply(batch, reply, accepted)?;
+            }
+            if !accepted {
                 return Ok(Some(clause_index));
             }
         }
@@ -967,6 +1100,33 @@ impl PreparedNativeModel {
                 post,
                 values,
                 receiver,
+                None,
+            )?
+            .is_none())
+    }
+
+    fn postconditions_hold_observed(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        predecessor: &[u8],
+        post: &[u8],
+        values: &[u128],
+        receiver: u64,
+        parent: NativeParentOrdinal,
+        global_base: NativeRowOrdinal,
+        ordinal: NativeExpansionOrdinal,
+        observer: &mut dyn NativeCandidatePhaseObserver,
+    ) -> Result<bool, RunError> {
+        Ok(self
+            .rejected_postcondition(
+                operation_index,
+                operation,
+                predecessor,
+                post,
+                values,
+                receiver,
+                Some((parent, global_base, ordinal, observer)),
             )?
             .is_none())
     }
@@ -979,6 +1139,12 @@ impl PreparedNativeModel {
         post: &[u8],
         values: &[u128],
         receiver: u64,
+        mut observer: Option<(
+            NativeParentOrdinal,
+            NativeRowOrdinal,
+            NativeExpansionOrdinal,
+            &mut dyn NativeCandidatePhaseObserver,
+        )>,
     ) -> Result<Option<usize>, RunError> {
         for (clause_index, compiled_index) in self
             .clauses
@@ -992,11 +1158,34 @@ impl PreparedNativeModel {
                 .get(clause_index)
                 .ok_or_else(broken)?;
             let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
-            if !self
+            let observed =
+                if let Some((parent, global_base, ordinal, phase_observer)) = observer.as_mut() {
+                    Some(observe_phase(
+                        self,
+                        &mut **phase_observer,
+                        NativeCandidatePhase::Postcondition,
+                        *parent,
+                        *global_base,
+                        *ordinal,
+                        operation_index,
+                        receiver,
+                        &locals,
+                        predecessor,
+                        Some(post),
+                        Some(u32::try_from(clause_index).map_err(|_| broken())?),
+                        None,
+                    )?)
+                } else {
+                    None
+                };
+            let accepted = self
                 .clauses
                 .evaluate(*compiled_index, predecessor, post, &locals, receiver)
-                .map_err(compile_failure)?
-            {
+                .map_err(compile_failure)?;
+            if let Some((batch, reply)) = observed {
+                compare_phase_reply(&batch, &reply, accepted)?;
+            }
+            if !accepted {
                 return Ok(Some(clause_index));
             }
         }
@@ -1139,6 +1328,99 @@ pub(super) fn read_bits(bytes: &[u8], offset: usize, width: usize) -> Result<u64
 pub(super) enum RunError {
     Semantic(ExpansionFailure),
     Provider(NativeKernelProviderFailure),
+}
+
+fn observe_phase(
+    prepared: &PreparedNativeModel,
+    observer: &mut dyn NativeCandidatePhaseObserver,
+    phase: NativeCandidatePhase,
+    parent: NativeParentOrdinal,
+    global_base: NativeRowOrdinal,
+    local_ordinal: NativeExpansionOrdinal,
+    operation_index: usize,
+    receiver: u64,
+    bound_locals: &[u128],
+    predecessor: &[u8],
+    candidate_state: Option<&[u8]>,
+    postcondition_index: Option<u32>,
+    precondition_index: Option<u32>,
+) -> Result<(NativePreparedCandidateBatch, NativeCandidatePhaseReply), RunError> {
+    let operation = u32::try_from(operation_index).map_err(|_| broken())?;
+    let ordinal = NativeRowOrdinal(
+        global_base
+            .0
+            .checked_add(local_ordinal.0)
+            .ok_or_else(broken)?,
+    );
+    let postcondition =
+        postcondition_index.map(|index| NativePostconditionIdentity { operation, index });
+    let precondition =
+        precondition_index.map(|index| NativePreconditionIdentity { operation, index });
+    let row = NativePreparedCandidateRow {
+        parent,
+        ordinal,
+        operation,
+        receiver: u32::try_from(receiver).map_err(|_| broken())?,
+        parameters: Vec::<NativeCandidateValue>::new(),
+        frame_values: Vec::new(),
+        frame_value_identities: Vec::new(),
+        bound_locals: bound_locals.to_vec(),
+        postcondition,
+        precondition,
+        predecessor_state: predecessor.to_vec(),
+        candidate_state: candidate_state.map(|bytes| bytes.to_vec()),
+    };
+    let batch = NativePreparedCandidateBatch::new(
+        phase,
+        std::num::NonZeroUsize::new(1).ok_or_else(broken)?,
+        vec![row],
+        None,
+    )
+    .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
+    let binding = observer.binding(operation).ok_or(RunError::Provider(
+        NativeKernelProviderFailure::MalformedOutput,
+    ))?;
+    let layout = prepared
+        .ir
+        .layout
+        .packed_view()
+        .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
+    if binding.model() != prepared.ir.as_ref()
+        || binding.layout() != &layout
+        || binding.operation_index() != operation
+    {
+        return Err(RunError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ));
+    }
+    binding
+        .validate_batch(&batch)
+        .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
+    let reply = observer.verify(&batch).map_err(RunError::Provider)?;
+    batch
+        .validate_reply(&reply)
+        .map_err(|_| RunError::Provider(NativeKernelProviderFailure::MalformedOutput))?;
+    Ok((batch, reply))
+}
+
+fn compare_phase_reply(
+    batch: &NativePreparedCandidateBatch,
+    reply: &NativeCandidatePhaseReply,
+    cpu_accepted: bool,
+) -> Result<(), RunError> {
+    let expected = if cpu_accepted {
+        NativeCandidatePhaseDisposition::Accepted
+    } else {
+        NativeCandidatePhaseDisposition::Rejected
+    };
+    if reply.outcomes.first().map(|outcome| outcome.disposition) != Some(expected)
+        || batch.rows().len() != 1
+    {
+        return Err(RunError::Provider(
+            NativeKernelProviderFailure::MalformedOutput,
+        ));
+    }
+    Ok(())
 }
 
 impl From<ExpansionFailure> for RunError {

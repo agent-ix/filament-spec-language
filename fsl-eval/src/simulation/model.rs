@@ -1764,6 +1764,22 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
+    /// Start a retained candidate walk with an optional checked phase observer.
+    /// The observer sees each precondition or postcondition row immediately
+    /// before CPU evaluation; CPU enumeration, charging, frame writes, and
+    /// semantic disposition remain authoritative.
+    fn candidate_cursor_with_observer<'a>(
+        &'a self,
+        _system: &'a ModelSystem<'_>,
+        _parent: NativeExpansionParent<'_>,
+        _ctx: &'a mut EvalContext<'_>,
+        _parent_ordinal: native_ir::NativeParentOrdinal,
+        _global_base: native_ir::NativeRowOrdinal,
+        _observer: &'a mut dyn native_ir::NativeCandidatePhaseObserver,
+    ) -> Option<Result<Box<dyn NativeCandidateCursor + 'a>, NativeExpansionError>> {
+        None
+    }
+
     /// Whether this provider implements the retained candidate cursor.
     /// Providers that only implement the synchronous visitor keep their
     /// existing `None` capability result for range APIs.
@@ -2853,6 +2869,35 @@ impl<'a> ModelSystem<'a> {
             .native_successors
             .get()?
             .candidate_cursor(self, parent, ctx)?;
+        Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
+    }
+
+    /// Start a retained ordered expansion session with a bounded phase hook.
+    /// Each supported phase callback contains exactly one row and runs before
+    /// the corresponding CPU evaluator. A successful hook result is compared
+    /// with that CPU result before the cursor yields its candidate.
+    ///
+    /// Frame membership and field-value generation remain CPU-owned. The hook
+    /// currently covers precondition and postcondition clause evaluation only.
+    pub fn native_expansion_cursor_with_observer<'cursor>(
+        &'cursor self,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
+        parent: NativeExpansionParent<'_>,
+        ctx: &'cursor mut EvalContext<'_>,
+        observer: &'cursor mut dyn native_ir::NativeCandidatePhaseObserver,
+    ) -> Option<Result<NativeExpansionCursor<'cursor>, NativeExpansionError>> {
+        let provider = self
+            .native_successors
+            .get()?
+            .candidate_cursor_with_observer(
+                self,
+                parent,
+                ctx,
+                parent_ordinal,
+                global_base,
+                observer,
+            )?;
         Some(provider.map(|cursor| NativeExpansionCursor::new(cursor, parent_ordinal, global_base)))
     }
 
