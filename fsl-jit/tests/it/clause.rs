@@ -1472,6 +1472,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
             assert_eq!(actual_derived.0, expected_derived.0, "{name} basis parity");
             match (&actual_derived.1, &expected_derived.1) {
                 (Some(actual), Some(expected)) => {
+                    eprintln!("checking named witness for {name} at home level {home_level}");
                     assert_witness_records_match(actual, expected);
                     assert!(actual.quantifier.is_some(), "{name} quantifier occurrence");
                     assert_eq!(actual.index, Some(1), "{name} source index");
@@ -1539,6 +1540,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         assert_eq!(actual_derived.0, expected_derived.0);
         match (&actual_derived.1, &expected_derived.1) {
             (Some(actual), Some(expected)) => {
+                eprintln!("checking guarded witness with home={with_home}");
                 assert_witness_records_match(actual, expected);
                 assert!(actual.quantifier.is_some());
                 assert_eq!(actual.index, Some(1));
