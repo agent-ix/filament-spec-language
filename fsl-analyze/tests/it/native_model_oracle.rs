@@ -1318,7 +1318,7 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
             constraint["identity"] == "ix://example/config-version/VersionNumber/constraints/max"
         })
         .expect("version-number maximum");
-    max_constraint["operands"]["value"] = serde_json::Value::String("1".to_owned());
+    max_constraint["operands"]["value"] = serde_json::Value::String("2".to_owned());
     let model_bytes = serde_json::to_vec(&model).expect("model with bounded finite operation");
     let models = fsl_model_intake::package_input(
         [model_bytes.as_slice()],
