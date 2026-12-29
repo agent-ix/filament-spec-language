@@ -55,8 +55,10 @@ pub use model::native_ir::{
 pub use model::{
     ModelRowArena, ModelRowError, ModelRowId, NativeCandidateAdvance,
     NativeCandidateAdvanceAllowance, NativeCandidateCursor, NativeCandidateMeter,
-    NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeExpansionCursor,
-    NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
+    NativeCandidateOriginDelta, NativeCandidateOriginDeltaPage,
+    NativeCandidateOriginDeltaPageError, NativeCandidateOriginWrite, NativeExpansionCandidate,
+    NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
     NativeExpansionPageState, NativeExpansionPageVisitor, NativeExpansionParent,
     NativeExpansionProviderStop, NativeExpansionRangeError, NativeExpansionRangeSession,
     NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,

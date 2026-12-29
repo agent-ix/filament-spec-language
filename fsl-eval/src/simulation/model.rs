@@ -60,19 +60,20 @@ mod native_export;
 pub mod native_ir;
 mod native_stored_range;
 pub use native_expansion::{
-    NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeExpansionCandidate,
-    NativeExpansionCandidateDisposition, NativeExpansionCursor, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionPage, NativeExpansionPageEvent,
-    NativeExpansionPageState, NativeExpansionPageVisitor, NativeExpansionParent,
-    NativeExpansionProviderStop, NativeExpansionRangeError, NativeExpansionRangeSession,
-    NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,
-    NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
-    NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
+    NativeCandidateAdvance, NativeCandidateAdvanceAllowance, NativeCandidateOriginDelta,
+    NativeCandidateOriginWrite, NativeExpansionCandidate, NativeExpansionCandidateDisposition,
+    NativeExpansionCursor, NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPage,
+    NativeExpansionPageEvent, NativeExpansionPageState, NativeExpansionPageVisitor,
+    NativeExpansionParent, NativeExpansionProviderStop, NativeExpansionRangeError,
+    NativeExpansionRangeSession, NativeExpansionRangeStop, NativeExpansionRangeSummary,
+    NativeExpansionSession, NativeExpansionSessionPage, NativeExpansionSessionStart,
+    NativeExpansionStop, NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
     NativeParentPreflight, NativeParentPreflightResult, NativeTransitionDescriptor,
     NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 pub use native_stored_range::{
-    ModelRowArena, ModelRowError, ModelRowId, NativeStoredParentOriginCustody,
+    ModelRowArena, ModelRowError, ModelRowId, NativeCandidateOriginDeltaPage,
+    NativeCandidateOriginDeltaPageError, NativeStoredParentOriginCustody,
     NativeStoredParentOriginError, NativeStoredParentRange, NativeStoredParentRangeBuildError,
     NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
     NativeStoredParentSessionStart, NativeStoredParentStartError,

@@ -5,7 +5,8 @@ pub use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use ix_trace_rs::implements;
 
 use super::native_expansion::{
-    range_stop, NativeExpansionError, NativeExpansionOrdinal, NativeExpansionPageState,
+    range_stop, NativeCandidateOriginDelta, NativeCandidateOriginWrite, NativeExpansionError,
+    NativeExpansionOrdinal, NativeExpansionPageEvent, NativeExpansionPageState,
     NativeExpansionProviderStop, NativeExpansionRangeStop, NativeExpansionSession,
     NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
 };
@@ -460,11 +461,173 @@ pub struct NativeStoredParentSessionPage {
     origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
 }
 
+/// Ordered native origin deltas for one stored-parent event page.
+#[derive(Debug)]
+pub struct NativeCandidateOriginDeltaPage {
+    parent: NativeParentOrdinal,
+    deltas: Vec<NativeCandidateOriginDelta>,
+    _lease: Option<StorageLease>,
+}
+
+impl NativeCandidateOriginDeltaPage {
+    /// Parent identity shared by all candidate origin deltas in this page.
+    #[must_use]
+    pub const fn parent(&self) -> NativeParentOrdinal {
+        self.parent
+    }
+
+    /// One exact origin delta per reference-bearing candidate write event.
+    #[must_use]
+    pub fn deltas(&self) -> &[NativeCandidateOriginDelta] {
+        &self.deltas
+    }
+}
+
+/// Failure while exporting producer-owned candidate origin deltas.
+#[derive(Debug)]
+pub enum NativeCandidateOriginDeltaPageError<E> {
+    /// Re-export of the actual bound model stopped.
+    ModelExport(NativeIrExportError<E>),
+    /// The bound model no longer has a finite native representation.
+    MissingModel,
+    /// The page and its parent sidecar disagree.
+    ParentMismatch,
+    /// A candidate did not carry the actual bound checked model/layout.
+    CandidateModelMismatch(NativeRowOrdinal),
+    /// Candidate ordinals were duplicated or reordered within this page.
+    CandidateOrdinalOrder(NativeRowOrdinal),
+    /// A write-bearing successor did not produce its native origin delta.
+    MissingDelta(NativeRowOrdinal),
+    /// Delta construction, storage admission, or allocation stopped.
+    Storage(crate::simulation::ExpansionFailure),
+}
+
 impl NativeStoredParentSessionPage {
     /// Parent origin sidecar shared by all candidate events on this page.
     #[must_use]
     pub fn origin_custody(&self) -> Option<&NativeStoredParentOriginCustody> {
         self.origin_custody.as_deref()
+    }
+
+    /// Compute one checked native origin delta for each reference-bearing
+    /// successor candidate on this page. The exact model export is compared
+    /// before any private layout selectors are used. Pages without parent
+    /// custody return `None` without allocating or charging delta storage.
+    pub fn candidate_origin_deltas<E>(
+        &self,
+        system: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<NativeCandidateOriginDeltaPage>, NativeCandidateOriginDeltaPageError<E>>
+    {
+        let Some(custody) = self.origin_custody.as_ref() else {
+            return Ok(None);
+        };
+        if custody.parent != self.page.parent {
+            return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
+        }
+        let model = system
+            .native_model_ir(ctx, meter)
+            .map_err(NativeCandidateOriginDeltaPageError::ModelExport)?
+            .ok_or(NativeCandidateOriginDeltaPageError::MissingModel)?;
+        let mut delta_count = 0_usize;
+        let mut write_count = 0_usize;
+        let mut last_local = None;
+        let mut last_global = None;
+        for event in &self.page.events {
+            let NativeExpansionPageEvent::Candidate(candidate) = event else {
+                continue;
+            };
+            if candidate.parent != self.page.parent {
+                return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
+            }
+            if candidate.model.as_ref() != &model {
+                return Err(NativeCandidateOriginDeltaPageError::CandidateModelMismatch(
+                    candidate.global_ordinal,
+                ));
+            }
+            if last_local.is_some_and(|last| last >= candidate.ordinal.0)
+                || last_global.is_some_and(|last| last >= candidate.global_ordinal.0)
+            {
+                return Err(NativeCandidateOriginDeltaPageError::CandidateOrdinalOrder(
+                    candidate.global_ordinal,
+                ));
+            }
+            last_local = Some(candidate.ordinal.0);
+            last_global = Some(candidate.global_ordinal.0);
+            if candidate.disposition
+                == super::native_expansion::NativeExpansionCandidateDisposition::Successor
+                && !candidate.writes.is_empty()
+            {
+                delta_count = delta_count.checked_add(1).ok_or_else(|| {
+                    NativeCandidateOriginDeltaPageError::Storage(
+                        crate::simulation::ExpansionFailure::allocation(usize::MAX),
+                    )
+                })?;
+                write_count = write_count
+                    .checked_add(candidate.writes.len())
+                    .ok_or_else(|| {
+                        NativeCandidateOriginDeltaPageError::Storage(
+                            crate::simulation::ExpansionFailure::allocation(usize::MAX),
+                        )
+                    })?;
+            }
+        }
+        let lease = if delta_count == 0 {
+            None
+        } else {
+            let header_bytes = std::mem::size_of::<[std::sync::atomic::AtomicUsize; 2]>()
+                .saturating_mul(delta_count.saturating_add(2));
+            let requested = std::mem::size_of::<NativeCandidateOriginDeltaPage>()
+                .saturating_add(
+                    delta_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginDelta>()),
+                )
+                .saturating_add(
+                    write_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginWrite>()),
+                )
+                .saturating_add(header_bytes);
+            let bytes = u64::try_from(requested).map_err(|_| {
+                NativeCandidateOriginDeltaPageError::Storage(
+                    crate::simulation::ExpansionFailure::allocation(requested),
+                )
+            })?;
+            Some(ctx.builder().reserve(bytes).map_err(|stop| {
+                NativeCandidateOriginDeltaPageError::Storage(
+                    crate::simulation::ExpansionFailure::from_stop(stop),
+                )
+            })?)
+        };
+        let mut deltas = Vec::new();
+        deltas.try_reserve_exact(delta_count).map_err(|_| {
+            NativeCandidateOriginDeltaPageError::Storage(
+                crate::simulation::ExpansionFailure::allocation(
+                    delta_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginDelta>()),
+                ),
+            )
+        })?;
+        for event in &self.page.events {
+            let NativeExpansionPageEvent::Candidate(candidate) = event else {
+                continue;
+            };
+            if candidate.disposition
+                != super::native_expansion::NativeExpansionCandidateDisposition::Successor
+                || candidate.writes.is_empty()
+            {
+                continue;
+            }
+            let delta = system
+                .native_candidate_origin_delta(candidate, &custody.indices, ctx)
+                .map_err(NativeCandidateOriginDeltaPageError::Storage)?
+                .ok_or(NativeCandidateOriginDeltaPageError::MissingDelta(
+                    candidate.global_ordinal,
+                ))?;
+            deltas.push(delta);
+        }
+        Ok(Some(NativeCandidateOriginDeltaPage {
+            parent: self.page.parent,
+            deltas,
+            _lease: lease,
+        }))
     }
 
     /// Borrow the underlying expansion page without dropping parent custody.

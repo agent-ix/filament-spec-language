@@ -1447,6 +1447,20 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
             writes
         })
         .expect("packed state row remains live");
+    let mut materialize_ctx = root.exec();
+    let materialized = system
+        .materialize_native_expansion(&state, &mut materialize_ctx)
+        .expect("synchronous producer materializes reference successors");
+    let expected_origin_indices = materialized
+        .successors
+        .iter()
+        .map(|(_, successor)| {
+            successor
+                .product_test_origin_custody()
+                .map(|(indices, _)| format!("{indices:?}"))
+                .expect("reference-bearing successors retain origin indices")
+        })
+        .collect::<Vec<_>>();
 
     let arena =
         fsl_eval::simulation::ModelRowArena::try_new().expect("origin parent arena allocates");
@@ -1487,6 +1501,7 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
 
     let mut sidecar_identity = None;
     let mut page_writes = Vec::new();
+    let mut page_origin_deltas = Vec::new();
     loop {
         let page = session.next_page(1, u64::MAX, u64::MAX);
         let sidecar = page
@@ -1500,6 +1515,26 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         let identity = std::ptr::from_ref(sidecar);
         assert!(sidecar_identity.is_none_or(|first| first == identity));
         sidecar_identity = Some(identity);
+        let mut delta_ctx = root.exec();
+        let origin_page = page
+            .candidate_origin_deltas(&system, &delta_ctx, &mut || {
+                Ok::<(), std::convert::Infallible>(())
+            })
+            .expect("bounded candidate page exports origin deltas")
+            .expect("reference-bearing parent exports its write origins");
+        assert_eq!(origin_page.parent(), NativeParentOrdinal(91));
+        for delta in origin_page.deltas() {
+            assert_eq!(delta.parent(), NativeParentOrdinal(91));
+            assert_eq!(delta.global_ordinal().0, delta.ordinal().0);
+            assert_eq!(delta.writes().len(), 1);
+            assert!(delta.writes()[0]
+                .holder()
+                .population
+                .node
+                .ends_with("/config_history"));
+            assert!(delta.writes()[0].field().node.ends_with("/versionNumber"));
+            page_origin_deltas.push((delta.ordinal().0, format!("{:?}", delta.indices())));
+        }
         for event in &page.events {
             if let fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) = event {
                 page_writes.push(candidate.writes.clone());
@@ -1518,6 +1553,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     }
     assert_eq!(page_writes, expected_writes);
     assert!(page_writes.iter().any(|writes| !writes.is_empty()));
+    assert_eq!(page_origin_deltas.len(), expected_origin_indices.len());
+    for ((ordinal, indices), expected) in page_origin_deltas.iter().zip(&expected_origin_indices) {
+        assert!(ordinal > &0, "accepted invocations do not produce deltas");
+        assert_eq!(
+            indices, expected,
+            "bounded and synchronous origin results match"
+        );
+    }
     let repeated_terminal = session.next_page(1, u64::MAX, u64::MAX);
     assert_eq!(repeated_terminal.parent, NativeParentOrdinal(91));
     assert!(matches!(
@@ -1599,9 +1642,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         }
         Err(error) => panic!("reference-free parent session starts: {error:?}"),
     };
-    assert!(plain_session
-        .next_page(1, u64::MAX, u64::MAX)
-        .origin_custody()
+    let plain_page = plain_session.next_page(1, u64::MAX, u64::MAX);
+    assert!(plain_page.origin_custody().is_none());
+    assert!(plain_page
+        .candidate_origin_deltas(&plain_system, &plain_run, &mut || Ok::<
+            (),
+            std::convert::Infallible,
+        >(()),)
+        .expect("reference-free pages need no origin work")
         .is_none());
 }
 
