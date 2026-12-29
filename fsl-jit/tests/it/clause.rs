@@ -124,11 +124,6 @@ fn orders_package_with_population_bound_and_functions(
     functions: &str,
 ) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let fixture_bounds = crate::common::fixture_bounds();
-    let fixture_storage = crate::common::fixture_storage();
-    let pump_identity =
-        EffectiveId::construct(None, key("Pump"), &fixture_bounds, &fixture_storage)
-            .expect("the optional parent type identity is admitted");
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
         role: Some(role.to_owned()),
@@ -219,16 +214,7 @@ fn orders_package_with_population_bound_and_functions(
         DomainPackageRecord::FieldMember(FieldMemberRecord {
             key: key("Pump/parent"),
             owner: key("Pump"),
-            value_type: ValueTypeRef::Resolved(
-                filament_exact::StorageBox::admitted(
-                    filament_exact::ValueType::Option(Arc::new(
-                        filament_exact::ValueType::Reference(pump_identity),
-                    )),
-                    &fixture_bounds,
-                    &fixture_storage,
-                )
-                .unwrap(),
-            ),
+            value_type: ValueTypeRef::Package(key("Pump")),
             multiplicity: one(),
             presence: Presence::Optional,
             subsets: Vec::new(),
@@ -313,6 +299,24 @@ fn navigation_observations_with_levels(
     receiver_level: i64,
     level: i64,
     with_home: bool,
+) -> AdmittedObservations {
+    navigation_observations_with_levels_and_parent(
+        package,
+        level_values,
+        receiver_level,
+        level,
+        with_home,
+        false,
+    )
+}
+
+fn navigation_observations_with_levels_and_parent(
+    package: &CheckedPackage,
+    level_values: &[i64],
+    receiver_level: i64,
+    level: i64,
+    with_home: bool,
+    with_parent: bool,
 ) -> AdmittedObservations {
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let graph = package.checker_record();
@@ -436,49 +440,60 @@ fn navigation_observations_with_levels(
         crate::common::fixture_storage(),
     )
     .expect("relationship extents are admitted");
+    let parent_levels = with_parent.then(|| {
+        levels
+            .checked_copy(&bounds, crate::common::fixture_storage())
+            .expect("parent levels copy within the fixture budget")
+    });
+    let mut objects = vec![
+        (
+            pump.clone(),
+            vec![
+                (
+                    "level",
+                    FieldValue::Present(Value::Integer(Integer::from(receiver_level))),
+                ),
+                ("levels", FieldValue::Present(pump_levels)),
+                (
+                    "parent",
+                    if with_parent {
+                        FieldValue::Present(Value::Reference(parent.clone()))
+                    } else {
+                        FieldValue::Absent
+                    },
+                ),
+            ],
+        ),
+        (
+            tank.clone(),
+            vec![
+                (
+                    "level",
+                    FieldValue::Present(Value::Integer(Integer::from(level))),
+                ),
+                ("levels", FieldValue::Present(levels)),
+            ],
+        ),
+    ];
+    if with_parent {
+        objects.push((
+            parent.clone(),
+            vec![
+                (
+                    "level",
+                    FieldValue::Present(Value::Integer(Integer::from(0))),
+                ),
+                (
+                    "levels",
+                    FieldValue::Present(parent_levels.expect("parent levels were copied")),
+                ),
+                ("parent", FieldValue::Absent),
+            ],
+        ));
+    }
     let closure = ObjectClosure::new(
         types,
-        [
-            (
-                pump.clone(),
-                vec![
-                    (
-                        "level",
-                        FieldValue::Present(Value::Integer(Integer::from(receiver_level))),
-                    ),
-                    ("levels", FieldValue::Present(pump_levels)),
-                    (
-                        "parent",
-                        if with_home {
-                            FieldValue::Present(Value::Reference(parent.clone()))
-                        } else {
-                            FieldValue::Absent
-                        },
-                    ),
-                ],
-            ),
-            (
-                parent.clone(),
-                vec![
-                    (
-                        "level",
-                        FieldValue::Present(Value::Integer(Integer::from(0))),
-                    ),
-                    ("levels", FieldValue::Present(levels.clone())),
-                    ("parent", FieldValue::Absent),
-                ],
-            ),
-            (
-                tank.clone(),
-                vec![
-                    (
-                        "level",
-                        FieldValue::Present(Value::Integer(Integer::from(level))),
-                    ),
-                    ("levels", FieldValue::Present(levels)),
-                ],
-            ),
-        ],
+        objects,
         &[],
         &bounds,
         crate::common::fixture_storage(),
@@ -2384,8 +2399,14 @@ fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
         session: filament_eval::SessionLimits::default(),
     };
     for (with_home, expected_index) in [(true, Some(1)), (false, None)] {
-        let observations =
-            navigation_observations_with_levels(&package, &[0, 1, 2, 3], 10, 10, with_home);
+        let observations = navigation_observations_with_levels_and_parent(
+            &package,
+            &[0, 1, 2, 3],
+            10,
+            10,
+            with_home,
+            with_home,
+        );
         let bounds = crate::common::bounds(crate::common::ROOMY);
         let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&clause, &observations, ctx)
