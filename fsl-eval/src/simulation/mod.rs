@@ -34,6 +34,7 @@ pub use model::native_ir::{
     NativeCandidateBatchError, NativeCandidateBindingError, NativeCandidatePhase,
     NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome, NativeCandidatePhaseReply,
     NativeCandidatePhaseStop, NativeCandidatePhaseVerifier, NativeCandidateRange,
+    NativeCandidateVerifierError,
     NativeCandidateResult, NativeCandidateStep, NativeCandidateValue, NativeCandidateValueError,
     NativeCandidateVerifierBinding, NativeCandidateWrite, NativeClause, NativeClausePhase,
     NativeCreateField, NativeCreateVariant, NativeExpression, NativeExpressionNode,
