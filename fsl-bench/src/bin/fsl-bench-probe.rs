@@ -61,7 +61,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-named-probe-suite | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | example-observation <system> <case> <examples-root> | example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>] | example-phases <system> <case> <examples-root> | case-heap <system> <case> <examples-root> | mc-heap <safety|liveness|state_graph> <objects> <values> (heap-probe) | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-named-probe <safety|liveness> <objects> <values> | mc-named-probe-suite | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> | census <initial-prepared-probe|source-and-controls>"
     );
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
@@ -833,7 +833,7 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
     }
 }
 
-/// `mc-heap <safety|liveness> <objects> <values>` (requires `heap-probe`):
+/// `mc-heap <safety|liveness|state_graph> <objects> <values>` (requires `heap-probe`):
 /// measure only the model-check operation, excluding construction of its
 /// world. The allocator peak covers the whole check; it does not isolate a
 /// handoff.
@@ -843,6 +843,7 @@ fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserConte
     let world = match axis {
         "safety" => mc::ring_safety(objects, values, parser),
         "liveness" => mc::ring_liveness(objects, values, parser),
+        "state_graph" => mc::ring_state_graph(objects, values, false, parser),
         _ => {
             eprintln!("unknown allocation probe axis: {axis}");
             return ExitCode::from(2);
@@ -862,13 +863,14 @@ fn probe_mc_heap(axis: &str, objects: usize, values: usize, parser: &ParserConte
     // Handoff measurements run only on the separate opt-in probe route.
     let allocation = allocation_counter::measure(|| {
         result = Some(match axis {
-            "safety" => mc::run_safety(&world, false),
-            "liveness" => mc::run_liveness(&world),
+            "safety" => mc::run_safety(&world, false).map(|(work, _)| work),
+            "liveness" => mc::run_liveness(&world).map(|(work, _)| work),
+            "state_graph" => mc::run_state_graph(&world, false),
             _ => unreachable!("axis was validated before measuring"),
         });
     });
     match result.expect("the measured operation always stores its result") {
-        Ok((work, _atoms)) => {
+        Ok(work) => {
             println!(
                 "mc_heap axis={axis} objects={objects} values={values} states={} edges={} whole_check_peak_live_heap_bytes={} whole_check_allocated_bytes_total={}",
                 work.states, work.edges, allocation.bytes_max, allocation.bytes_total
@@ -1384,7 +1386,7 @@ fn main() -> ExitCode {
             size(arguments.get(2)),
             size(arguments.get(3)),
         ) {
-            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+            (Some(axis @ ("safety" | "liveness" | "state_graph")), Some(objects), Some(values)) => {
                 probe_mc_heap(axis, objects, values, parser.context())
             }
             _ => usage(),
