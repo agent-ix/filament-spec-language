@@ -307,6 +307,42 @@ fn registered_family_results_round_trip_every_public_field() {
     let registry = FamilyResultRegistry::new(DEFINITIONS).unwrap();
     let owners = owners_with_registry(&bounds, &storage, &types, registry);
 
+    // The checked definition table is the sole code-to-owner authority for
+    // both directions. A pair absent from it cannot be written or admitted
+    // from a child, even when its wire shape is otherwise valid.
+    let restricted = owners_with_registry(
+        &bounds,
+        &storage,
+        &types,
+        FamilyResultRegistry::new(&[]).unwrap(),
+    );
+    let refusal = FamilyResult::Refused(Box::new(Refusal {
+        fields: fields("member", "customer-7"),
+    }));
+    let mut bytes = Vec::new();
+    let mut writer = Writer::new(&mut bytes, Limits::new(8192));
+    result_wire::write_result(&Ok(make_eval(refusal)), &owners, &mut writer)
+        .expect("registered family writes with its owner table");
+    writer.finish().unwrap();
+    let document = filament_canonical::read(&bytes, 8192).unwrap();
+    assert!(matches!(
+        result_wire::read_result(document.root(), &restricted, &bounds, &storage),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
+
+    let mut rejected = Vec::new();
+    let mut writer = Writer::new(&mut rejected, Limits::new(8192));
+    assert!(matches!(
+        result_wire::write_result(
+            &Ok(make_eval(FamilyResult::Refused(Box::new(Refusal {
+                fields: fields("member", "customer-7"),
+            })))),
+            &restricted,
+            &mut writer,
+        ),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
+
     let retained = round_trip(
         "refused",
         &owners,
