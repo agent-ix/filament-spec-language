@@ -1003,17 +1003,24 @@ impl Admission<'_> {
 impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn new(admitted: &'a CheckedPackageV2) -> Self {
-        Self::new_using(admitted, None, LocationPathCache::new)
+        Self::new_using(admitted, None)
             .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
     }
     #[cfg(test)]
     pub(in crate::reader_protocol_projection) fn new_legacy(
         admitted: &'a CheckedPackageV2,
     ) -> Self {
-        Self::new_using(admitted, None, LocationPathCache::legacy)
+        Self::new_using_with_cache(admitted, None, LocationPathCache::legacy)
             .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
     }
-    fn new_using(
+    pub(in crate::reader_protocol_projection) fn new_using(
+        admitted: &'a CheckedPackageV2,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<Self, BuildError> {
+        Self::new_using_with_cache(admitted, caller, LocationPathCache::new)
+    }
+
+    fn new_using_with_cache(
         admitted: &'a CheckedPackageV2,
         caller: Option<&dyn ReaderProvision>,
         mut make_cache: impl FnMut(&'a str) -> LocationPathCache<'a>,
