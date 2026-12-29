@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared checked leaf and binding for the native gateway qualification.
 
-use filament_canonical::{NodeRef, Sink, Writer};
-use filament_eval::result_wire::{
-    FaultIdentity, ResultLeaf, ResultReadScope, ResultWireError,
-};
-use filament_eval::CallAdmissionFailure;
+use filament_eval::result_wire::FaultIdentity;
 use filament_exact::{
     Bounds, Cancel, NodeKey, Origin, PathSegment, Role, ValueLimits,
 };
-use filament_semantic_value::{
-    declaration::EnvironmentFailure,
-    provenance::OccurrenceKey,
-    supplied_stop::{SuppliedStop, UnsupportedHelperStop},
-};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::identity_text::WireLimits;
 
 use fsl_foundation::native_pl3::result_owner::{
@@ -29,35 +21,6 @@ pub(super) const FUNCTION: &str = "missing-function";
 pub(super) struct LeafOwners;
 
 pub(super) type Owners<'a> = NativeResultOwners<'a, LeafOwners>;
-
-macro_rules! unsupported_leaves {
-    ($($leaf:ty),+ $(,)?) => {
-        $(impl ResultLeaf<$leaf> for LeafOwners {
-            fn write<S: Sink + ?Sized>(
-                &self,
-                _: &$leaf,
-                _: &mut Writer<'_, S>,
-            ) -> Result<(), ResultWireError> {
-                Err(ResultWireError::UnsupportedOwner)
-            }
-
-            fn read(
-                &self,
-                _: NodeRef<'_>,
-                _: &mut ResultReadScope<'_>,
-            ) -> Result<$leaf, ResultWireError> {
-                Err(ResultWireError::UnsupportedOwner)
-            }
-        })+
-    };
-}
-
-unsupported_leaves!(
-    CallAdmissionFailure,
-    EnvironmentFailure,
-    SuppliedStop,
-    UnsupportedHelperStop,
-);
 
 impl NativeResultLeafAuthorities for LeafOwners {
     fn fault_identity(&self, _: &str, _: &str) -> Option<FaultIdentity> {
