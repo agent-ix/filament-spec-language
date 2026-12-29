@@ -3408,7 +3408,47 @@ mod packed_view_tests {
             bit_len: usize::MAX,
         };
         assert_eq!(
-            layout.packed_view().err(),
+            layout
+                .packed_view()
+                .expect("maximum bit dimensions are representable")
+                .bit_len,
+            usize::MAX
+        );
+
+        let overflowing_field = NativeStateLayout {
+            objects: vec![NativeObjectLayout {
+                identity: NativeObjectIdentity {
+                    population: declaration("population"),
+                    key: b"object".to_vec(),
+                    universe: None,
+                },
+                variants: vec![NativeVariantLayout {
+                    declaration: declaration("object-type"),
+                    effective: None,
+                    conforms_to: Vec::new(),
+                    fields: vec![NativeFieldLayout {
+                        index: 0,
+                        owner: None,
+                        declaration: declaration("object-type/field"),
+                        name: "field".to_owned(),
+                        domain: NativeValueDomain::Optional {
+                            inner: Box::new(NativeValueDomain::Boolean),
+                            depth: 1,
+                        },
+                        optional: true,
+                        bit_offset: usize::MAX,
+                        bit_width: 2,
+                    }],
+                }],
+                presence_bit: 0,
+                variant_bit: 1,
+                variant_width: 0,
+            }],
+            references: Vec::new(),
+            bit_len: 1,
+        };
+        assert_eq!(
+            overflowing_field.packed_view().err(),
             Some(NativePackedLayoutViewError::InvalidDimensions)
         );
 
