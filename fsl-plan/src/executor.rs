@@ -1604,27 +1604,29 @@ impl Executor<'_, '_> {
         )?
         .into_owned(self.exec)?;
         self.sequences[index].results.push(value);
-        let source_index = self.sequences[index]
-            .last_index
-            .ok_or(Halt::Fault("executor-sequence-push-follows-advance"))?;
-        let bytes = u64::try_from(
-            std::mem::size_of::<usize>().saturating_add(std::mem::size_of::<StorageLease>()),
-        )
-        .map_err(|_| continuation_capacity())?;
-        let lease = self.exec.builder().reserve(bytes).map_err(Halt::Stop)?;
-        self.sequences[index]
-            .origins
-            .try_reserve(1)
-            .map_err(|_| continuation_allocation(std::mem::size_of::<usize>()))?;
-        self.sequences[index]
-            .origin_storage
-            .try_reserve(1)
-            .map_err(|_| continuation_allocation(std::mem::size_of::<StorageLease>()))?;
-        self.sequences[index].origins.push(source_index);
-        self.sequences[index].origin_storage.push(lease);
-        self.sequences[index]
-            .element_location
-            .get_or_insert_with(|| data.source.clone());
+        if self.observer.is_some() {
+            let source_index = self.sequences[index]
+                .last_index
+                .ok_or(Halt::Fault("executor-sequence-push-follows-advance"))?;
+            let bytes = u64::try_from(
+                std::mem::size_of::<usize>().saturating_add(std::mem::size_of::<StorageLease>()),
+            )
+            .map_err(|_| continuation_capacity())?;
+            let lease = self.exec.builder().reserve(bytes).map_err(Halt::Stop)?;
+            self.sequences[index]
+                .origins
+                .try_reserve(1)
+                .map_err(|_| continuation_allocation(std::mem::size_of::<usize>()))?;
+            self.sequences[index]
+                .origin_storage
+                .try_reserve(1)
+                .map_err(|_| continuation_allocation(std::mem::size_of::<StorageLease>()))?;
+            self.sequences[index].origins.push(source_index);
+            self.sequences[index].origin_storage.push(lease);
+            self.sequences[index]
+                .element_location
+                .get_or_insert_with(|| data.source.clone());
+        }
         Ok(handle)
     }
 
