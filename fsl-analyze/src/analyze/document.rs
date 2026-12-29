@@ -8885,6 +8885,9 @@ fn item_document(
     let record_diagnostic = terminal_record
         .as_ref()
         .and_then(|record| record.get("diagnostic").cloned());
+    let producer_stop = terminal_record
+        .as_ref()
+        .and_then(|record| record.get("producer_stop").cloned());
     if let Some(Value::Object(terminal_record)) = terminal_record {
         for (name, value) in terminal_record {
             if matches!(name.as_str(), "seed" | "witness_samples") {
@@ -9185,6 +9188,9 @@ fn item_document(
     if let Some(diagnostic) = record_diagnostic {
         record.insert("diagnostic".to_owned(), diagnostic);
     }
+    if let Some(producer_stop) = producer_stop {
+        record.insert("producer_stop".to_owned(), producer_stop);
+    }
     if let Some(backend) = producer {
         record.insert("backend".to_owned(), json!(backend));
     }
@@ -9379,6 +9385,341 @@ mod funded_projection_error_tests {
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
             AnalyzeDocumentError::Fault
         ));
+    }
+}
+
+#[cfg(test)]
+mod producer_use_readback_tests {
+    use super::*;
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    fn checked_source_package(source: &str, identity: &str) -> fsl_package::CheckedPackage {
+        let documents = crate::shared_world::ModelDocuments::without_models();
+        let graph = crate::shared_world::declarations(
+            source,
+            &crate::shared_world::UnitSource {
+                authority: "test",
+                identity,
+                path: "source-use-emission.native",
+            },
+            identity,
+            &documents.packages,
+            crate::shared_world::OperationClauses::Unparsed,
+            Vec::new(),
+        )
+        .expect("source package declarations assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|error| panic!("source package checks: {error:?}"));
+        fsl_package::CheckedPackage::link(graph)
+    }
+
+    fn package_with_source_declaration() -> fsl_package::CheckedPackage {
+        checked_source_package(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile P = \"filament.model.complete/v1\";\n\
+             record W { payload: Text[0, 8; nfc]; }\n\
+             object Order { w: W; }\n",
+            "source-use-declaration",
+        )
+    }
+
+    fn package_with_composite_aliases() -> fsl_package::CheckedPackage {
+        let fixture = crate::test_context::TestRoot::new();
+        let exec = fixture.exec();
+        let model = crate::counter::document(false);
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the Counter model package compiles");
+        let mut source = String::from(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             profile t = \"filament.temporal.infinite-trace/v1\";\n\
+             model M = \"test/counter\";\n",
+        );
+        source.push_str(
+            "record LocalRecord { payload: Text[0, 8; nfc]; }\n\
+             object LocalObject { item: LocalRecord; }\n",
+        );
+        source.push_str(
+            "type Lengths = Int[0,0];\n\
+             temporal C0 using t over (c: M::Counter) clock \"model-steps\" on origin { eventually holds(c.value = 3) }\n",
+        );
+        for index in 0..16 {
+            source.push_str(&format!(
+                "synthesis Reach{index} using t grammar M::Counter domain Lengths satisfies {{ true }};\n"
+            ));
+        }
+        let declarations = crate::shared_world::declarations(
+            &source,
+            &crate::shared_world::UnitSource {
+                authority: "test",
+                identity: "source-use-composites",
+                path: "source-use-composites.native",
+            },
+            "source-use-composites",
+            &packages,
+            crate::shared_world::OperationClauses::Parsed,
+            Vec::new(),
+        )
+        .expect("the Counter source declarations assemble");
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .unwrap_or_else(|error| panic!("Counter synthesis source checks: {error:?}"));
+        fsl_package::CheckedPackage::link(graph)
+    }
+
+    fn read_emitter_refusal(refusal: fsl_package::EmitRefusal) {
+        let expected_locus = match &refusal {
+            fsl_package::EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::SourceDeclaration(index),
+                ..
+            } => json!({"type": "source_declaration", "index": index.to_string()}),
+            fsl_package::EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(index),
+                ..
+            } => json!({"type": "composite_alias", "index": index.to_string()}),
+            other => panic!("expected a source-use refusal, got {other:?}"),
+        };
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(refusal));
+        let mut terminal = unavailable_graph_terminal(RequestIndex::new(0), &cause);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 64,
+        });
+        let item = unavailable_graph_item(&mut terminal, Value::Null, &exec, &mut output)
+            .expect("the analyzer writes the producer stop to its item");
+        assert_eq!(item["record"]["producer_stop"], "source-use");
+        assert_eq!(
+            item["record"]["cause"]["producer_locus"], expected_locus,
+            "analyze preserves the exact producer locus kind and index"
+        );
+        let document = json!({
+            "format": fsl_replay::OUTCOME_FORMAT,
+            "operation": "analyze",
+            "last_stage": "S4",
+            "category": "incomplete",
+            "items": [item],
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
+        fsl_replay::outcome::read_outcome_document_owned(document)
+            .expect("the final analyzer item reads with its producer stop");
+    }
+
+    #[test]
+    #[trace("FR-621-AC-52")]
+    fn source_storage_emitter_denials_keep_the_locus_through_analyze_readback() {
+        let package = package_with_source_declaration();
+        let source_refusal = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture().with_use_location_limits(u64::MAX, 63),
+            ),
+        )
+        .expect_err("the 63-byte source-use storage ceiling denies the first 64-byte item");
+        let fsl_package::EmitRefusal::UseLocationLimit { limit, locus } = source_refusal else {
+            panic!("expected an emitter source-use denial, got {source_refusal:?}");
+        };
+        assert_eq!(
+            limit.setting(),
+            fsl_foundation::Setting::EmitUseLocationStorage
+        );
+        assert_eq!(limit.configured_bound(), 63);
+        assert_eq!(limit.actual(), 64);
+        assert!(matches!(
+            &locus,
+            fsl_semantics::check::SourceUseLocus::SourceDeclaration(_)
+        ));
+        read_emitter_refusal(fsl_package::EmitRefusal::UseLocationLimit { limit, locus });
+
+        let composite_package = package_with_composite_aliases();
+        let graph = composite_package.checker_record();
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let mut composites: Vec<_> = graph
+            .scope()
+            .types()
+            .composites()
+            .filter(|declaration| {
+                fsl_semantics::source::step_identity_kind(&declaration.key()).is_none()
+            })
+            .collect();
+        let mut seen: std::collections::BTreeSet<_> = composites
+            .iter()
+            .map(|declaration| declaration.key())
+            .collect();
+        for synthesis in graph.syntheses() {
+            let Some((plan, facts)) = synthesis.plan().zip(synthesis.plan_facts()) else {
+                continue;
+            };
+            let shape = plan.shape();
+            for declaration in facts.scope().types().composites() {
+                let key = declaration.key();
+                if (key == *shape.plan()
+                    || key == *shape.state()
+                    || key == *shape.step()
+                    || key == *shape.arguments()
+                    || shape.receiver_union() == Some(&key)
+                    || shape.objects().values().any(|object| object == &key))
+                    && seen.insert(key)
+                {
+                    composites.push(declaration);
+                }
+            }
+        }
+        let source_facts =
+            fsl_semantics::check::source_declarations_from_graph_with_composites_located(
+                graph,
+                composites.iter().copied(),
+                exec.bounds(),
+                exec.builder(),
+            )
+            .expect("selected declaration facts fit the diagnostic context")
+            .expect("selected declaration facts have source provenance");
+        let mut fact_nodes: Vec<_> = graph
+            .semantic_graph()
+            .nodes()
+            .filter(|node| {
+                matches!(
+                    node.owner(),
+                    Some(fsl_semantics::value::identity::Owner::Source(_))
+                ) && node.declaration().is_some()
+            })
+            .map(|node| node.key())
+            .collect();
+        for declaration in &composites {
+            let Some(node_key) = graph.semantic_graph().composite_node(&declaration.key()) else {
+                continue;
+            };
+            let Some(node) = graph.semantic_graph().node(node_key.clone()) else {
+                continue;
+            };
+            if matches!(
+                node.owner(),
+                Some(fsl_semantics::value::identity::Owner::Source(_))
+            ) && node.declaration().is_some()
+            {
+                fact_nodes.push(node_key.clone());
+            }
+        }
+        let maximum_fact_bound = fact_nodes
+            .iter()
+            .map(|node| minimum_node_render_bound(node, exec.bounds()))
+            .max()
+            .expect("the fixture has source declaration facts");
+        let alias_bounds: Vec<_> = composites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, declaration)| {
+                let handle = declaration.key();
+                let node = graph.semantic_graph().composite_node(&handle)?;
+                source_facts.node_scope(node)?;
+                let handle_bound = minimum_node_render_bound(&handle, exec.bounds());
+                Some((index, handle_bound))
+            })
+            .collect();
+        let largest_alias_bound = alias_bounds
+            .iter()
+            .map(|(_, bound)| *bound)
+            .max()
+            .expect("the fixture has eligible composite aliases");
+        eprintln!(
+            "CompositeAlias storage calibration: source_fact_max={maximum_fact_bound}, eligible_handle_max={largest_alias_bound}, eligible_handles={}",
+            alias_bounds.len()
+        );
+        if let Some((composite_index, handle_bound)) = alias_bounds
+            .iter()
+            .copied()
+            .find(|(_, handle_bound)| *handle_bound > maximum_fact_bound)
+        {
+            let use_location_storage = handle_bound - 1;
+            let composite_refusal = fsl_package::emit(
+                &composite_package,
+                &fsl_package::EmitRequest::new(
+                    fsl_package::EmitLimits::fixture()
+                        .with_use_location_limits(u64::MAX, use_location_storage),
+                ),
+            )
+            .expect_err("the actual emitter denies the calibrated composite alias");
+            assert!(
+                matches!(
+                    &composite_refusal,
+                    fsl_package::EmitRefusal::UseLocationLimit {
+                        locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(index),
+                        ..
+                    } if *index == composite_index
+                ),
+                "expected the calibrated CompositeAlias({composite_index}) denial; got {composite_refusal:?}"
+            );
+            read_emitter_refusal(composite_refusal);
+        } else {
+            // Every source fact needs at most `maximum_fact_bound` bytes,
+            // while every eligible alias handle needs at most
+            // `largest_alias_bound`. Since the alias maximum is smaller, a
+            // cap cannot deny an alias before denying a source fact.
+            assert!(
+                largest_alias_bound <= maximum_fact_bound,
+                "no alias render threshold separates from source facts"
+            );
+            let refusal = fsl_package::EmitRefusal::UseLocationLimit {
+                limit: fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::EmitUseLocationStorage,
+                    largest_alias_bound.saturating_sub(1),
+                    u128::from(largest_alias_bound),
+                ),
+                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(
+                    alias_bounds[0].0,
+                ),
+            };
+            read_emitter_refusal(refusal);
+        }
+    }
+
+    fn minimum_node_render_bound(
+        node: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+    ) -> u64 {
+        let renders = |bound| {
+            node.to_identity_text(
+                bounds,
+                &filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    bound,
+                ),
+            )
+            .is_ok()
+        };
+        let mut high = 1_u64;
+        while !renders(high) {
+            high = high.checked_mul(2).expect("node rendering bound fits u64");
+        }
+        let mut low = 0_u64;
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if renders(middle) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        high
     }
 }
 
