@@ -477,7 +477,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             .or_else(|| self.stored_collection_paths.get(indexed_source))
             .or_else(|| self.source_paths.get(indexed_source));
         let mut path = match base {
-            Some(path) => (*path).clone(),
+            Some(path) => copy_runtime_path(path, exec)?,
             None => {
                 if !self.sequence_origins.contains_key(source)
                     && !self.sequence_origins.contains_key(source_origin)
