@@ -472,10 +472,22 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         }
         bytes
     };
+    let packed_rejected_parent = || {
+        let mut bytes = packed_parent(&[b"x"]);
+        let object = layout
+            .objects
+            .iter()
+            .find(|object| object.identity.key == b"x")
+            .expect("the first parent object is in the model");
+        let field = &object.variants[0].fields[0];
+        assert_eq!(field.bit_width, 1, "the bounded 0..1 field uses one bit");
+        bytes[field.bit_offset / 8] |= 1 << (field.bit_offset % 8);
+        bytes
+    };
     let parents = fsl_eval::simulation::NativeParentRange::new(vec![
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(31),
-            packed_state: packed_parent(&[b"x"]),
+            packed_state: packed_rejected_parent(),
         },
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(32),
@@ -532,6 +544,10 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     assert!(
         parent_counts[2] >= 2,
         "the final parent has multiple candidates for its local limit stop"
+    );
+    assert_eq!(
+        expected[0].3 .4,
+        fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionRejected
     );
     assert_eq!(
         next_global,
