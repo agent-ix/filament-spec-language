@@ -698,6 +698,7 @@ fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
                     }
                     let closed = ProgressAssertion {
                         scope: ProgressClosure::Closed,
+                        execution: ProgressClosure::Closed,
                         ..progress(at)
                     };
                     reader.assert_progress(closed, &cancel).unwrap();
@@ -2118,6 +2119,7 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
     let cancel = Cancel::new();
     let base = limits(DEFAULT_RETAINED_POSITIONS);
     let bounded = MonitorLimits {
+        retained_identities: 2,
         clause: fsl_replay::spine::CarriedClauseLimits {
             covered_positions: 2,
             ..base.clause
@@ -7521,7 +7523,7 @@ fn qsl_2750_report_fields(report: &ClauseRunReport) -> String {
 fn qsl_2750_assert_status(
     status: &fsl_analyze::monitor_session::ClauseStatus,
     current: &ClauseRunReport,
-    frozen: &mut Option<String>,
+    frozen: &mut Option<(String, u64)>,
 ) {
     let record = status.record();
     assert_eq!(
@@ -7535,15 +7537,39 @@ fn qsl_2750_assert_status(
         "truth agrees over every extension"
     );
     let batch = qsl_2750_report_fields(current);
+    let settlement = status.settlement();
+    let later_event = settlement.is_some_and(|settlement| {
+        frozen
+            .as_ref()
+            .is_some_and(|(_, primary_step)| settlement.step > *primary_step)
+    });
+    if later_event {
+        let settlement = settlement.expect("later events have a settlement");
+        let report = status.record().report();
+        assert!(
+            matches!(
+                &report.disposition,
+                fsl_replay::spine::ClauseDisposition::Temporal(
+                    fsl_replay::spine::TemporalVerdict::Violated { at }
+                ) if settlement.reading.as_ref().and_then(|reading| reading.position) == Some(*at)
+            ),
+            "the later event retains its breach position and witness: {:?} {:?}",
+            report.disposition,
+            settlement.reading
+        );
+        assert!(report.ledger.is_none(), "a later event is not the frozen primary ledger");
+        return;
+    }
     let expected = if status.is_settled() {
-        frozen.get_or_insert(batch)
+        let settlement_step = settlement.expect("settled status has settlement").step;
+        frozen.get_or_insert((batch, settlement_step))
     } else {
         assert!(frozen.is_none(), "a settled clause never becomes pending");
-        &batch
+        &(batch, 0)
     };
     assert_eq!(
         &qsl_2750_report_fields(record.report()),
-        expected,
+        &expected.0,
         "pending reports equal B(k); settled reports retain every member of B(s)"
     );
 }
@@ -7551,7 +7577,7 @@ fn qsl_2750_assert_status(
 fn qsl_2750_assert_finished(
     record: &fsl_analyze::monitor::MonitorRecord,
     current: &ClauseRunReport,
-    frozen: &Option<String>,
+    frozen: &Option<(String, u64)>,
 ) {
     assert_eq!(record.category, current.disposition.category());
     assert_eq!(
@@ -7561,7 +7587,7 @@ fn qsl_2750_assert_finished(
     let batch = qsl_2750_report_fields(current);
     assert_eq!(
         &qsl_2750_report_fields(record.report()),
-        frozen.as_ref().unwrap_or(&batch)
+        frozen.as_ref().map(|(report, _)| report).unwrap_or(&batch)
     );
 }
 
@@ -7571,7 +7597,7 @@ fn qsl_2750_restore_report<'a>(
     world: &'a World,
     session: MonitorSession<'a>,
     batch: &ClauseRunReport,
-    frozen: &Option<String>,
+    frozen: &Option<(String, u64)>,
     cancel: &Cancel,
 ) -> MonitorSession<'a> {
     let checkpoint = session.checkpoint().unwrap();
