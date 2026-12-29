@@ -2,10 +2,13 @@
 
 //! Reachable-invariant cases. Closure and invariant evidence use separate entry points.
 
+use super::tlc_runtime::run_tlc_with_trace;
 use super::{
     download_tlc_jar, fixture, measure_tlc_output, parse_tlc_measurement, run_tlc_config,
     tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
 };
+#[path = "tlc_witness.rs"]
+mod tlc_witness;
 use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_bench::{
@@ -23,8 +26,9 @@ use fsl_replay::{
 };
 use serde_json::{json, Value};
 use std::{
+    os::unix::process::ExitStatusExt,
     path::Path,
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, ExitStatus},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -196,10 +200,16 @@ fn replay_prefix(
         let (_, terminal_key) = system
             .state_key(&state, limits.identity, &context)
             .map_err(|error| format!("QSL terminal key: {error:?}"))?;
-        let successors = system
+        let expansion = system
             .successors(&state, &mut context)
-            .map_err(|error| format!("QSL terminal expansion: {error:?}"))?
-            .successors;
+            .map_err(|error| format!("QSL terminal expansion: {error:?}"))?;
+        if !expansion.findings.is_empty() {
+            return Err(format!(
+                "intended terminal expansion produced findings: {:?}",
+                expansion.findings
+            ));
+        }
+        let successors = expansion.successors;
         for (_, next) in &successors {
             let (_, key) = system
                 .state_key(next, limits.identity, &context)
@@ -375,13 +385,28 @@ fn tlc(
         "timing_scope": "external JVM process wall through TLC result",
     });
     let invocation = Instant::now();
-    let output = run_tlc_config(
-        family.module_name(),
-        family.module_source(),
-        &config,
-        jar,
-        tier,
-    )?;
+    let (output, trace) = if case.violation(size).is_some() {
+        record["trace_option"] = json!("-dumpTrace json witness.json");
+        run_tlc_with_trace(
+            family.module_name(),
+            family.module_source(),
+            &config,
+            jar,
+            tier,
+        )?
+    } else {
+        (
+            run_tlc_config(
+                family.module_name(),
+                family.module_source(),
+                &config,
+                jar,
+                tier,
+            )?,
+            None,
+        )
+    };
+    record["parent_arm_wall_s"] = json!(invocation.elapsed().as_secs_f64());
     if output.status.success() {
         let measured = measure_tlc_output(output)?;
         record["status"] = json!("holds");
@@ -396,12 +421,10 @@ fn tlc(
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         record["exit_code"] = json!(output.status.code());
-        if matches!(output.status.code(), Some(124 | 137)) {
+        if let Some(stop) = child_interruption(output.status, WALL_SECONDS) {
             record["status"] = json!("stopped");
             record["proof_strength"] = json!("none");
-            record["stop"] =
-                json!({ "category": "deadline", "setting": "wall_cap_s", "bound": WALL_SECONDS });
-            record["observed_invocation_wall_s"] = json!(invocation.elapsed().as_secs_f64());
+            record["stop"] = stop;
         } else if let Some((name, _)) = case.violation(size) {
             let marker = format!("Invariant {name} is violated");
             let last = stdout
@@ -424,7 +447,18 @@ fn tlc(
             }
             record["status"] = json!("violated");
             record["proof_strength"] = json!("tlc_concrete_trace");
-            record["witness"] = json!({"depth": last.unwrap() - 1, "transcript": stdout});
+            let trace = trace
+                .as_ref()
+                .ok_or("TLC did not retain the structured witness")?;
+            let replayed = tlc_witness::replay(trace, family, size, case)?;
+            if last
+                .and_then(|state_number| state_number.checked_sub(1))
+                .map(|d| d as u64)
+                != replayed["depth"].as_u64()
+            {
+                return Err("TLC stdout and structured witness depths differ".into());
+            }
+            record["witness"] = replayed;
         } else {
             return Err(format!(
                 "TLC safety failed with {}: {stdout}\n{stderr}",
@@ -457,9 +491,9 @@ fn run(f: impl FnOnce() -> Result<(), String>) -> ExitCode {
     }
 }
 
-pub(super) fn qsl_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+fn qsl_arguments(arguments: &mut impl Iterator<Item = String>) -> Option<(Family, usize, Case)> {
     let Some((family, size)) = parse_family_and_size(arguments) else {
-        return usage();
+        return None;
     };
     let case = match (arguments.next().as_deref(), family, size) {
         (None | Some("type-and-safety"), _, _) => Case::Baseline,
@@ -471,11 +505,28 @@ pub(super) fn qsl_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode
             Case::TerminalStutter { committed: true }
         }
         (Some("planted-false"), Family::Mutex, 3) => Case::Planted,
-        _ => return usage(),
+        _ => return None,
     };
     if arguments.next().is_some() {
-        return usage();
+        return None;
     }
+    Some((family, size, case))
+}
+
+pub(super) fn qsl_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some((family, size, case)) = qsl_arguments(arguments) else {
+        return usage();
+    };
+    run(|| {
+        println!("{}", qsl_child(family, size, case)?);
+        Ok(())
+    })
+}
+
+pub(super) fn qsl_child_entry(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some((family, size, case)) = qsl_arguments(arguments) else {
+        return usage();
+    };
     run(|| {
         println!("{}", qsl(family, size, case)?);
         Ok(())
@@ -507,21 +558,21 @@ fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
         .args(["--kill-after=5s", &format!("{CHILD_WALL_SECONDS}s")])
         .arg(executable)
         .args([
-            "safety-qsl",
+            "--qsl-safety-child",
             family.label(),
             &size.to_string(),
             case.label(),
         ])
         .output()
         .map_err(|err| format!("start QSL safety child: {err}"))?;
-    if matches!(output.status.code(), Some(124 | 137)) {
+    let elapsed = started.elapsed().as_secs_f64();
+    if let Some(stop) = child_interruption(output.status, CHILD_WALL_SECONDS) {
         return Ok(json!({
             "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
             "size": size, "case": case.label(), "workers": 1, "status": "stopped",
-            "proof_strength": "none", "observed_child_wall_s": started.elapsed().as_secs_f64(),
+            "proof_strength": "none", "parent_arm_wall_s": elapsed,
             "exit_code": output.status.code(),
-            "stop": { "category": "external_deadline", "setting": "child_wall_cap_s",
-                      "bound": CHILD_WALL_SECONDS, "kill_grace_s": 5 },
+            "stop": stop,
         }));
     }
     if !output.status.success() {
@@ -530,7 +581,25 @@ fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    serde_json::from_slice(&output.stdout).map_err(|err| format!("QSL safety child result: {err}"))
+    let mut record: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("QSL safety child result: {err}"))?;
+    record["parent_arm_wall_s"] = json!(elapsed);
+    Ok(record)
+}
+
+fn child_interruption(status: ExitStatus, configured_wall_s: u64) -> Option<Value> {
+    match (status.code(), status.signal()) {
+        (Some(124), _) => Some(json!({
+            "category": "external_deadline", "setting": "child_wall_cap_s",
+            "bound": configured_wall_s, "kill_grace_s": 5,
+        })),
+        (Some(137), _) | (_, Some(_)) => Some(json!({
+            "category": "external_termination_unattributed",
+            "exit_code": status.code(), "signal": status.signal(),
+            "configured_wall_cap_s": configured_wall_s,
+        })),
+        _ => None,
+    }
 }
 
 pub(super) fn paired(arguments: &mut impl Iterator<Item = String>) -> ExitCode {

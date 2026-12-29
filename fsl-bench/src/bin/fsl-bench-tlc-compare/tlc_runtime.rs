@@ -24,6 +24,8 @@ const TLC_ARGS: &[&str] = &[
     "-noGenerateSpecTE",
 ];
 const C1: &str = "-XX:TieredStopAtLevel=1";
+const VERSION_TIMEOUT: &str = "10s";
+const VERSION_KILL_GRACE: &str = "2s";
 pub(super) const CASE_TIMEOUT: &str = "600s";
 const TIMEOUT_KILL_GRACE: &str = "5s";
 
@@ -50,13 +52,18 @@ fn java() -> Result<&'static Java, String> {
                 .into_os_string(),
             None => OsString::from("java"),
         };
-        let output = java_environment(&mut Command::new(&executable))
+        let output = java_environment(&mut Command::new("/usr/bin/timeout"))
+            .args(["--kill-after", VERSION_KILL_GRACE, VERSION_TIMEOUT])
+            .arg(&executable)
             .arg("-version")
             .output()
             .map_err(|error| format!("start Java for version reporting: {error}"))?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
-            return Err(format!("Java version command failed: {stderr}"));
+            return Err(format!(
+                "Java version probe exited with {} (wall limit {VERSION_TIMEOUT}, kill grace {VERSION_KILL_GRACE}): {stderr}",
+                output.status
+            ));
         }
         let version = stderr
             .lines()
@@ -93,6 +100,27 @@ pub(super) fn run_tlc_config(
     jar: &Path,
     tier: TlcTier,
 ) -> Result<Output, String> {
+    run_tlc_command(module_name, module_source, config, jar, tier, false).map(|(output, _)| output)
+}
+
+pub(super) fn run_tlc_with_trace(
+    module_name: &str,
+    module_source: &str,
+    config: &str,
+    jar: &Path,
+    tier: TlcTier,
+) -> Result<(Output, Option<serde_json::Value>), String> {
+    run_tlc_command(module_name, module_source, config, jar, tier, true)
+}
+
+fn run_tlc_command(
+    module_name: &str,
+    module_source: &str,
+    config: &str,
+    jar: &Path,
+    tier: TlcTier,
+    trace: bool,
+) -> Result<(Output, Option<serde_json::Value>), String> {
     let mut name = module_name.bytes();
     if !name.next().is_some_and(|byte| byte.is_ascii_alphabetic())
         || !name.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
@@ -121,18 +149,33 @@ pub(super) fn run_tlc_config(
     if tier == TlcTier::C1 {
         command.arg(C1);
     }
-    command
-        .arg("-jar")
-        .arg(jar)
-        .args(TLC_ARGS)
+    command.arg("-jar").arg(jar).args(TLC_ARGS);
+    let trace_name = "witness.json";
+    if trace {
+        command.args(["-dumpTrace", "json", trace_name]);
+    }
+    let output = command
         .args(["-config", config_name, &module_name])
         .output()
-        .map_err(|error| format!("start user-space TLC under GNU timeout and time: {error}"))
+        .map_err(|error| format!("start user-space TLC under GNU timeout and time: {error}"))?;
+    let witness = if trace && output.status.code() == Some(12) {
+        let bytes = fs::read(directory.path().join(trace_name))
+            .map_err(|error| format!("read TLC structured invariant witness: {error}"))?;
+        Some(
+            serde_json::from_slice(&bytes)
+                .map_err(|error| format!("decode TLC structured invariant witness: {error}"))?,
+        )
+    } else {
+        None
+    };
+    Ok((output, witness))
 }
 
 // Keep the temporary directory alive for callers that obtain the jar from
 // the release. A supplied, checked user-space jar needs no temporary owner.
 pub(super) fn download_tlc_jar() -> Result<(Option<tempfile::TempDir>, PathBuf), String> {
+    // Resolve and validate the shared Java executable before timing any arm.
+    java()?;
     if let Some(path) = std::env::var_os("QSL_TLC_JAR") {
         let jar = PathBuf::from(path);
         verify_jar(&jar)?;

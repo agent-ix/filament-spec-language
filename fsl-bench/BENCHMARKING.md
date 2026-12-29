@@ -336,12 +336,16 @@ count includes the initial state, which the harness subtracts for successor
 counts.
 
 Build the release binary in a separate admitted job before running any case.
-The matrix's `*_parent_wall_s` columns use the same Rust parent monotonic
-clock, from before child or input preparation through result receipt. The
-QSL child wall includes fixture generation, world setup and checking. GNU
-`time` reports the TLC Java process wall, including JVM startup and TLC model
-loading. Compare the parent-wall measurements only after semantic parity,
-and keep the narrower child rates labelled with their own boundaries.
+The matrix records parent-wall columns for QSL, the byte-vector oracle,
+Stateright, ordinary TLC and C1 TLC. The large graph output also reports
+parent wall for each engine. These measurements use the same Rust monotonic
+clock from before each arm's child or input preparation through receipt of
+its parsed result. Shared jar acquisition and JVM validation happen before
+timing. The QSL child wall includes fixture generation, world setup and
+checking. GNU `time` reports the TLC Java process wall, including JVM startup
+and TLC model loading. Compare the parent-wall measurements only after
+semantic parity, and keep the narrower child rates labelled with their own
+boundaries.
 
 The models use these reachable-state counts as a cross-check: two-phase commit
 has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.
@@ -356,7 +360,9 @@ setup, extract the [Temurin 21.0.9+10 HotSpot JRE archive][qsl1907-jre] in a
 user-owned tools directory after verifying SHA256
 `aeab55d064a1a27a3744b0880b9b414077b4ed2b1790817eea3df60aec946431`.
 Set `QSL_TLC_JAVA` to its `bin/java`. The harness reports the Java runtime
-version. Without that variable it uses the Java on `PATH`.
+version during shared tool setup before timing either engine. The version
+probe has a 10-second deadline and a two-second kill grace. Without that
+variable the harness uses the Java on `PATH`.
 
 Set `QSL_TLC_JAR` to the official [TLA+ Tools v1.8.0 jar][qsl1907-tlc] for
 offline runs. Without that variable, the harness downloads the same jar
@@ -386,9 +392,11 @@ termination independently and exclude unfinished runs from matched rates.
 [qsl1907-jre]: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.9%2B10/OpenJDK21U-jre_x64_linux_hotspot_21.0.9_10.tar.gz
 [qsl1907-tlc]: https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
 
-The TLA+ files are the requested model inputs; all harness and measurement
-logic remains Rust. Compare only fresh live runs of the two tools; stored state
-counts above are consistency formulas, not timing thresholds.
+The TLA+ files are the requested model inputs. All harness and measurement
+logic remains Rust. The field-kit paired CSVs are unavailable in this
+repository and in the QSL-1907 ticket artifacts. The current observations
+come from fresh live runs. CSV reproduction remains unavailable. Use the
+stored state-count formulas only for consistency checks.
 
 The historical Docker-based paired matrix was measured on titan at branch
 head `4c2d470b91` on 2026-12-28. Every tool used one worker. TLC reported `TLC2 Version

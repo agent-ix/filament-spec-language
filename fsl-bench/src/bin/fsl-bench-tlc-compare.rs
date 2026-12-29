@@ -519,6 +519,7 @@ fn main() -> ExitCode {
         Some("safety-controls") => run_safety_controls(&mut arguments),
         Some("safety") => run_safety_case(&mut arguments),
         Some("safety-qsl") => run_safety_qsl_case(&mut arguments),
+        Some("--qsl-safety-child") => safety::qsl_child_entry(&mut arguments),
         Some("tlc-safety") => run_tlc_safety_case(&mut arguments),
         _ => usage(),
     }
@@ -535,7 +536,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_level_buckets,oracle_projected_multigraph_rows,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_version,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_level_match,oracle_multigraph_match,stateright_match,tlc_tiers_match,qsl_parent_wall_s,tlc_ordinary_parent_wall_s,tlc_c1_parent_wall_s");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_level_buckets,oracle_projected_multigraph_rows,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_version,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_level_match,oracle_multigraph_match,stateright_match,tlc_tiers_match,qsl_parent_wall_s,oracle_parent_wall_s,stateright_parent_wall_s,tlc_ordinary_parent_wall_s,tlc_c1_parent_wall_s");
     let mut failed = false;
     for family in [
         Family::TwoPhaseCommit,
@@ -647,8 +648,12 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let qsl_started = Instant::now();
     let qsl = run_qsl_graph_child(family, size, Variant::Split)?;
     let qsl_parent_wall = qsl_started.elapsed().as_secs_f64();
+    let oracle_started = Instant::now();
     let oracle = run_oracle_child_process(family, size)?;
+    let oracle_parent_wall = oracle_started.elapsed().as_secs_f64();
+    let stateright_started = Instant::now();
     let stateright = run_stateright_child_process(family, size)?;
+    let stateright_parent_wall = stateright_started.elapsed().as_secs_f64();
     let tlc_started = Instant::now();
     let tlc = run_tlc(family, size, jar, TlcTier::Ordinary)?;
     let tlc_parent_wall = tlc_started.elapsed().as_secs_f64();
@@ -734,6 +739,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         stateright_match.to_string(),
         tlc_tiers_match.to_string(),
         format!("{qsl_parent_wall:.6}"),
+        format!("{oracle_parent_wall:.6}"),
+        format!("{stateright_parent_wall:.6}"),
         format!("{tlc_parent_wall:.6}"),
         format!("{c1_parent_wall:.6}"),
     ];
@@ -781,16 +788,28 @@ fn graph_child_output(
         .map_err(|error| format!("start {child} for {}({size}): {error}", family.label()))?;
     if output.status.code() == Some(124) {
         return Err(format!(
-            "wall-time stop: {child} {}({size}); wall_seconds={GRAPH_WALL_LIMIT_SECS}; exit=124",
-            family.label()
+            "wall-time stop: {child} {}({size}); wall_seconds={GRAPH_WALL_LIMIT_SECS}; exit=124; stdout={:?}; stderr={:?}",
+            family.label(),
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let category = if child == "--qsl-child"
+            && output.status.code() == Some(1)
+            && stderr.starts_with("graph resource stop:")
+        {
+            "typed QSL resource stop"
+        } else {
+            "process failure with unproven termination cause"
+        };
         return Err(format!(
-            "{child} {}({size}) failed with {}: {}",
+            "{category}: {child} {}({size}); wall_seconds={GRAPH_WALL_LIMIT_SECS}; status={}; stdout={:?}; stderr={:?}",
             family.label(),
             output.status,
-            String::from_utf8_lossy(&output.stderr).trim(),
+            String::from_utf8_lossy(&output.stdout).trim(),
+            stderr.trim(),
         ));
     }
     Ok(output.stdout)
