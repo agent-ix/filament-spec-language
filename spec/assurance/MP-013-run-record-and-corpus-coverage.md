@@ -93,6 +93,16 @@ family denominator, or the customer-shaped, example, conformance, and
 long-running populations. Those need their own stable rows before a coverage
 percentage is reported.
 
+For QSL-5070, customer inputs comprise the published `filament-examples`
+population and internal FSL workflows. The examples inventory enumerates every
+case in the pinned Git tree's system manifests, preserving its command family,
+declared exit, and any declared verdict. The inventory marks the configured
+campaign cases, and runtime artifacts provide observed outcomes, routes, and
+wall time. Report a count against the named source population and a wall share
+only against the named measured denominator. A route without runtime evidence
+or a comparison with missing archived parity input is a censored negative in
+the collection, with its specific reason retained.
+
 The separate source-and-controls inventory has 25 definitions from
 `fsl-bench/src/run_record/corpus.rs`, including ten independent graph
 families covering 31 catalogue variants, repository-owned controls, benchmark

@@ -52,6 +52,7 @@ pub mod check;
 pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
+pub mod example_inventory;
 pub mod example_phases;
 pub mod external_examples;
 pub mod format_idempotent;
