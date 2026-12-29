@@ -22,8 +22,8 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_stacker = "0.1.11"
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "af00836c6ce4128ec90a6605aa8df4d47ad39f70", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "94818e56077d0540747dff494dcd09e602b1c92f", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "263b765866a6be49cc60a44400cfb2a8471049ef", features = ["json-object"] }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2aace0f77a47efbdd6d21edb3d28a515b01f6036", default-features = false }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7004ebeaa9344fb22b02cfce5d9224608931e" }
@@ -42,7 +42,7 @@ filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev 
 # so the lock holds one quire-rs and one agent-ix-semantic-schema.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "0d7ebfb345e376285e614378f26054357f82ddb1", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "57db5606af90740a588d3ba50cef8488706aaf56" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "cda265bd6fe87d8b9276daa49baa45a65777fbb2" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "c7d6c2391a59ad13ac3f53d19fad5da0001bcdd1" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
