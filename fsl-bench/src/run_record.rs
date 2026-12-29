@@ -239,7 +239,7 @@ pub struct WorkCounters {
     pub product_states: Metric<u64>,
     /// Duplicate candidate or edge count.
     pub duplicates: Metric<u64>,
-    /// Candidate-count histogram by expansion width.
+    /// Completed raw expansions by emitted-successor width. The final bin is an overflow bin.
     pub width_histogram: Metric<Vec<u64>>,
     /// Materialized semantic values or states.
     pub materializations: Metric<u64>,
@@ -281,8 +281,12 @@ impl WorkCounters {
                 value: snapshot.product_states,
             },
             duplicates: unavailable("the explicit probe does not expose a duplicate count"),
-            width_histogram: Metric::NotMeasured {
-                reason: "the explicit probe does not expose expansion widths".to_owned(),
+            width_histogram: if snapshot.model_expansions == 0 {
+                unavailable("the probe observed no completed raw expansion")
+            } else {
+                Metric::Observed {
+                    value: snapshot.successor_widths.to_vec(),
+                }
             },
             materializations: unavailable("the explicit probe does not expose materializations"),
             logical_charges: Metric::NotMeasured {
@@ -732,10 +736,7 @@ impl AnalyzeRouteSnapshot {
 pub fn execute_observing_native(
     execution: fsl_command::command::AnalyzeExecution<'_>,
 ) -> (
-    std::result::Result<
-        fsl_command::command::RunResult,
-        Box<fsl_command::command::RunError>,
-    >,
+    std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>,
     NativeInvocationObservation,
 ) {
     let selection = AnalyzeRouteSnapshot::from_selection(execution.selection());

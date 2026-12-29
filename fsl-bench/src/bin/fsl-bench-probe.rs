@@ -25,7 +25,7 @@
 //! fsl-bench-probe example-observation <system> <case> <examples-root>
 //! fsl-bench-probe example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>]
 //! fsl-bench-probe example-phases <system> <case> <examples-root>
-//! fsl-bench-probe example-edit-replay <examples-root>
+//! fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -62,7 +62,9 @@ fn usage() -> ExitCode {
     eprintln!(
         "       fsl-bench-probe census published-examples <examples-root> <full-examples-revision>"
     );
-    eprintln!("       fsl-bench-probe example-edit-replay <examples-root>");
+    eprintln!(
+        "       fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>"
+    );
     ExitCode::from(2)
 }
 
@@ -1097,15 +1099,10 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Some("example-edit-replay") if arguments.len() == 2 => {
+        Some("example-edit-replay") if arguments.len() == 3 => {
             let root = std::path::Path::new(&arguments[1]);
-            let edit = fsl_bench::example_edit_replay::lock_weak_each_to_strong_each();
-            match fsl_bench::example_edit_replay::observe(
-                root,
-                "lock",
-                "analyze-served-weak-each",
-                edit,
-            ) {
+            match fsl_bench::example_edit_replay::lock_weak_each_to_strong_each(root, &arguments[2])
+            {
                 Ok(workflow) => write_census(&workflow),
                 Err(error) => {
                     eprintln!("{error}");

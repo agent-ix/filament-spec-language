@@ -148,9 +148,13 @@ native invocation callback; their absence is not evidence that a provider ran.
 The phase-aware command boundary is opt-in through
 `with_analyze_execution_observing_phases`. It can measure request intake,
 preparation including selection, native-adapter evaluation, and settlement.
-Provider work, dedicated subphases, and engine-internal subphases are not
-exposed by that boundary and remain unmeasured. Phase intervals can overlap;
-only measured disjoint intervals may be summed.
+The shared Analyze item runner records route attempts, admissions, native
+adapter entry, and native adapter return at those boundaries. A native return
+includes typed refusal and does not by itself establish a completed verdict.
+Request-wide route totals require evidence from specialized and external
+routes as well. The model-check settlement probe records independent checking
+inside adapter evaluation. Its interval overlaps evaluation. Only measured
+disjoint intervals may be summed.
 
 The opt-in `run_observing_phases` entry uses the original Run path. The
 snapshot-lasso route records input intake, request preparation, clause
@@ -234,6 +238,11 @@ medians, IQRs, paired differences, the noise measure defined in
 live allocation, process RSS, stored state bytes, evidence bytes, and logical
 storage charges are independent metrics and are never substituted for one
 another.
+
+The explicit engine's width histogram counts each completed raw expansion
+once, by emitted successor count. Bins zero through fifteen are exact widths.
+The last bin counts widths sixteen and greater. Refused or unfinished
+expansions are outside this observed denominator.
 
 ## Coverage census
 
