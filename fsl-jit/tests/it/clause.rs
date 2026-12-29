@@ -1457,7 +1457,7 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
     }
 
     let comparison = orders_package_with_population_bound(
-        "present(self.home) implies self.home.level = self.level",
+        "self.home.level = self.level",
         &["Pump", "Tank"],
         2,
     )
