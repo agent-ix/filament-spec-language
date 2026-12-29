@@ -1459,7 +1459,11 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
         &mut || Ok::<(), std::convert::Infallible>(()),
     )
     .expect("row and exact origin sidecar pair together");
-    let rows = [parent];
+    let next_row = parent.row().clone();
+    let rows = [
+        parent,
+        fsl_eval::simulation::NativeStoredParentRow::new(NativeParentOrdinal(92), &next_row),
+    ];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &arena,
@@ -1514,6 +1518,19 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     }
     assert_eq!(page_writes, expected_writes);
     assert!(page_writes.iter().any(|writes| !writes.is_empty()));
+    let repeated_terminal = session.next_page(1, u64::MAX, u64::MAX);
+    assert_eq!(repeated_terminal.parent, NativeParentOrdinal(91));
+    assert!(matches!(
+        &repeated_terminal.state,
+        fsl_eval::simulation::NativeExpansionPageState::Complete
+    ));
+    let repeated_sidecar = repeated_terminal
+        .origin_custody()
+        .expect("repeated terminal page retains the completed parent's custody");
+    assert_eq!(
+        std::ptr::from_ref(repeated_sidecar),
+        sidecar_identity.expect("the first page captured the sidecar identity")
+    );
 
     let plain_model = Model {
         package: "test/native-stored-no-origin-sidecar",

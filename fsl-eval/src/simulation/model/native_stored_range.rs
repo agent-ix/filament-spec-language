@@ -313,6 +313,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
         };
         let parent_ordinal = parent.ordinal;
         let row = &parent.row;
+        let origin_custody = parent.origin_custody.clone();
         if let Some(custody) = &parent.origin_custody {
             if custody.parent != parent_ordinal || &custody.row != row {
                 return Err(self.record_error(
@@ -413,6 +414,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             NativeStoredParentSession {
                 range: self,
                 session,
+                origin_custody,
                 completed: false,
             },
         ))
@@ -443,6 +445,7 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
 pub struct NativeStoredParentSession<'session, 'range, 'model> {
     range: &'session mut NativeStoredParentRange<'range, 'model>,
     session: NativeExpansionSession<'session>,
+    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
     completed: bool,
 }
 
@@ -502,15 +505,9 @@ impl NativeStoredParentSession<'_, '_, '_> {
         let page = self
             .session
             .next_page(max_rows, max_output_bytes, max_scratch_bytes);
-        let origin_custody = self
-            .range
-            .rows
-            .get(self.range.parent_index)
-            .and_then(|parent| parent.origin_custody.as_ref())
-            .cloned();
         let page = NativeStoredParentSessionPage {
             page,
-            origin_custody,
+            origin_custody: self.origin_custody.clone(),
         };
         if self.completed {
             return page;
