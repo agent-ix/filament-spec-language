@@ -81,6 +81,13 @@ use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
 use fsl_replay_base::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 
+/// Use the borrowed exact key unless the request selected fingerprint
+/// identity. The canonical key stays owned by its `StateKey` and needs no
+/// second copy just to probe the visited set.
+fn identity_bytes<'a>(key: &'a [u8], fingerprint: Option<&'a [u8]>) -> &'a [u8] {
+    fingerprint.unwrap_or(key)
+}
+
 /// Position of one logical candidate in a parent's canonical expansion. The
 /// provider's enumeration order (operation, receiver, arguments, membership,
 /// field values, then result) is represented by `ordinal`; it is deliberately
@@ -652,7 +659,7 @@ impl Exploration<'_, '_, '_> {
                 let digest = self
                     .fingerprint
                     .map(|options| fingerprint(options, key.as_bytes()));
-                let identity = digest.as_deref().unwrap_or_else(|| key.as_bytes());
+                let identity = identity_bytes(key.as_bytes(), digest.as_deref());
                 let node = if let Some(existing) = known
                     .get(identity)
                     .map_err(ModelCheckRefusal::SpillStorage)?
@@ -907,7 +914,7 @@ impl Exploration<'_, '_, '_> {
                 .system
                 .canonical_state_key(&state, ctx)
                 .map_err(key_refusal)?;
-            let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
+            let fingerprint = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
             let candidate = CandidatePos {
                 parent: u128::try_from(at).expect("usize fits in u128"),
                 ordinal: u128::try_from(successors.len()).expect("usize fits in u128"),
@@ -915,7 +922,7 @@ impl Exploration<'_, '_, '_> {
             successors.push((
                 order,
                 key,
-                identity,
+                fingerprint,
                 transition,
                 state,
                 permutation,
@@ -945,7 +952,12 @@ impl Exploration<'_, '_, '_> {
                 known,
                 successors
                     .iter()
-                    .map(|(_, _, identity, transition, _, _, _)| (transition, identity.as_slice())),
+                    .map(|(_, key, fingerprint, transition, _, _, _)| {
+                        (
+                            transition,
+                            identity_bytes(key.as_bytes(), fingerprint.as_deref()),
+                        )
+                    }),
             )?;
             let fresh =
                 |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
@@ -963,13 +975,14 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (order, key, identity, transition, state, permutation, _) in successors {
+        for (order, key, fingerprint, transition, state, permutation, _) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
             {
                 continue;
             }
+            let identity = identity_bytes(key.as_bytes(), fingerprint.as_deref());
             if walk.transitions >= self.limits.limits.max_transitions {
                 return Ok(Err(stopped(
                     ModelCheckLimit::MaxTransitions,
@@ -1028,7 +1041,7 @@ impl Exploration<'_, '_, '_> {
                         .insert(
                             retained,
                             key.clone(),
-                            self.fingerprint.map(|_| identity.clone()),
+                            fingerprint.clone(),
                             depth.saturating_add(1),
                             Some(parent),
                             root,
@@ -1180,12 +1193,6 @@ impl Exploration<'_, '_, '_> {
     }
 
     #[implements("FR-126-AC-33")]
-    fn identity(&self, key: &[u8]) -> Vec<u8> {
-        self.fingerprint
-            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
-    }
-
-    #[implements("FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
     fn record_identity(
         &self,
@@ -1197,7 +1204,7 @@ impl Exploration<'_, '_, '_> {
                 fsl_replay_base::outcome::accounting::AccountingError,
             >,
         >,
-    ) -> Vec<u8> {
+    ) -> Option<Vec<u8>> {
         if let Some(options) = self.fingerprint {
             walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
             super::capture_accounting(accounting, |record| {
@@ -1208,7 +1215,7 @@ impl Exploration<'_, '_, '_> {
                 )
             });
         }
-        self.identity(key)
+        self.fingerprint.map(|options| fingerprint(options, key))
     }
 
     /// The deadlock-freedom item's outcome, as FR-126 decides it.
@@ -1634,5 +1641,16 @@ mod tests {
             compare_materialized_successor_order(b"same", &b"10"[..], 9, b"same", &b"2"[..], 0,),
             std::cmp::Ordering::Less
         );
+    }
+
+    #[test]
+    #[trace("FR-101-AC-1")]
+    fn exact_membership_view_borrows_the_canonical_key() {
+        let key = b"canonical-state";
+        let borrowed = super::identity_bytes(key, None);
+        assert!(std::ptr::eq(borrowed.as_ptr(), key.as_ptr()));
+
+        let fingerprint = b"fingerprint";
+        assert_eq!(super::identity_bytes(key, Some(fingerprint)), fingerprint);
     }
 }
