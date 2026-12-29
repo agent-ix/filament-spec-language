@@ -1536,14 +1536,15 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         &mut self,
         _units: u64,
     ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
-        #[cfg(feature = "test-support")]
-        {
-            self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
-        }
-        self.context.begin_dispatch().map(drop).map_err(|stop| {
+        let result = self.context.begin_dispatch().map(drop).map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
-        })
+        });
+        #[cfg(feature = "test-support")]
+        if result.is_ok() {
+            self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
+        }
+        result
     }
 
     fn reserve_storage(
