@@ -861,12 +861,13 @@ pub fn settle_model_check_observing(
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
-    settle_observed_model_product(outcome, request, output_owner, ctx, observe)
+    settle_observed_model_product(outcome, request, output_owner, ctx, observe, None)
         .map(SettlementProduct::into_record)
 }
 
 /// Settle an EN-1 outcome and move out the original closure only when the
 /// independent checker certified it. The ordinary result retains its receipt.
+/// `checker_bounds` can only tighten independent state and transition checks.
 ///
 /// # Errors
 /// Preserves the original settlement error.
@@ -874,6 +875,7 @@ pub fn settle_model_check_observing(
 pub fn settle_model_check_retaining_accepted_closure(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
+    checker_bounds: fsl_eval::simulation::ExplorationLimits,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
@@ -884,8 +886,23 @@ pub fn settle_model_check_retaining_accepted_closure(
     ),
     ModelCheckSettlementError,
 > {
-    let SettlementProduct { record, source } =
-        settle_observed_model_product(outcome, request, output_owner, ctx, observe)?;
+    let mut checker_limits = *request.limits;
+    checker_limits.limits.max_states = checker_limits
+        .limits
+        .max_states
+        .min(checker_bounds.max_states);
+    checker_limits.limits.max_transitions = checker_limits
+        .limits
+        .max_transitions
+        .min(checker_bounds.max_transitions);
+    let SettlementProduct { record, source } = settle_observed_model_product(
+        outcome,
+        request,
+        output_owner,
+        ctx,
+        observe,
+        Some(&checker_limits),
+    )?;
     let closure = match source {
         RetainedModelCheckSource::Holds {
             certificate: ProofCertificate::Closure(closure),
@@ -902,6 +919,7 @@ fn settle_observed_model_product(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
+    checker_limits: Option<&ModelCheckLimits>,
 ) -> Result<SettlementProduct<ModelTransition>, ModelCheckSettlementError> {
     settle_model_check_product(
         outcome,
@@ -911,6 +929,7 @@ fn settle_observed_model_product(
         output_owner,
         ctx,
         observe,
+        checker_limits,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 observe_check(observe, || {
@@ -1051,6 +1070,7 @@ pub fn settle_model_check_with_source(
         output_owner,
         ctx,
         None,
+        None,
         |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
@@ -1084,6 +1104,7 @@ fn settle_model_check_product(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
     observe: Option<&dyn Fn(std::time::Duration)>,
+    checker_limits: Option<&ModelCheckLimits>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -1101,9 +1122,15 @@ fn settle_model_check_product(
         output_owner,
         ctx,
         |proof, _output_owner, ctx| match proof {
-            ProofCertificate::Closure(closure) => {
-                check_model_closure_row(certificate, clocks, limits, closure, observe, ctx, false)
-            }
+            ProofCertificate::Closure(closure) => check_model_closure_row(
+                certificate,
+                clocks,
+                checker_limits.unwrap_or(limits),
+                closure,
+                observe,
+                ctx,
+                false,
+            ),
             ProofCertificate::Component(components) => {
                 let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
                 let certificate = prepared.as_ref().unwrap_or(certificate);
