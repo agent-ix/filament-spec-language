@@ -670,7 +670,7 @@ pub struct ClauseMark {
     monitor_window: Option<fsl_eval::temporal::WindowMonitor>,
     objects_over: Option<Result<filament_exact::ObjectReference, snapshot::OverMiss>>,
     objects_stop: Option<u64>,
-    snapshot_bytes_journal: fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+    snapshot_bytes_journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
     snapshot_failed_journal: fsl_replay_base::transactions::VecJournal<(
         u64,
         fsl_semantics::model::observation::AdmissionFailure,
@@ -1407,8 +1407,7 @@ impl<'a> ClauseState<'a> {
         self.window.replace(mark.window);
         self.open_window.replace(mark.open_window);
         self.monitor_window.replace(mark.monitor_window);
-        mark.snapshot_bytes_journal
-            .rollback(&mut self.objects.bytes.rows);
+        self.objects.bytes.rollback(mark.snapshot_bytes_journal);
         mark.snapshot_failed_journal
             .rollback(&mut self.objects.failed.rows);
         mark.snapshot_environment_journal

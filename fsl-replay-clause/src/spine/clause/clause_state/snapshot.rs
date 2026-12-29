@@ -228,13 +228,174 @@ impl<T> SlotRows<T> {
         Ok(())
     }
 
-    /// Remove only the named stable slots, in descending key order so each
-    /// journal operation can use the current binary-search position. This
-    /// avoids a retained-table scan when a prune pass evicts a sparse set.
+    #[implements("FR-643-AC-29")]
+    pub(super) fn retain_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        mut keep: impl FnMut(&u64, &T) -> bool,
+    ) -> Result<(), super::ClauseRefusal> {
+        journal
+            .retain(&mut self.rows, |(slot, value)| keep(slot, value))
+            .map_err(super::journal_refusal)
+    }
+}
+
+/// Snapshot byte rows use stable slots with tombstones. Removing one expired
+/// payload drops its bytes immediately without shifting the retained window;
+/// occasional journaled compaction bounds dead-slot storage amortized over
+/// many appends.
+#[derive(Debug, Default)]
+pub(super) struct ByteRows {
+    rows: Vec<(u64, Option<Vec<u8>>)>,
+    live: usize,
+    tombstones: usize,
+}
+
+impl ByteRows {
+    #[implements("FR-643-AC-29")]
+    fn index(&self, slot: u64) -> Result<usize, usize> {
+        self.rows.binary_search_by_key(&slot, |(key, _)| *key)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn len(&self) -> usize {
+        self.live
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn as_slice(&self) -> &[(u64, Option<Vec<u8>>)] {
+        &self.rows
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn entries(&self) -> impl Iterator<Item = (u64, &Vec<u8>)> {
+        self.rows
+            .iter()
+            .filter_map(|(slot, bytes)| bytes.as_ref().map(|bytes| (*slot, bytes)))
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn keys(&self) -> impl Iterator<Item = &u64> {
+        self.rows
+            .iter()
+            .filter_map(|(slot, bytes)| bytes.as_ref().map(|_| slot))
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn contains_key(&self, slot: &u64) -> bool {
+        self.get(slot).is_some()
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn get(&self, slot: &u64) -> Option<&Vec<u8>> {
+        self.index(*slot)
+            .ok()
+            .and_then(|index| self.rows.get(index))
+            .and_then(|(_, bytes)| bytes.as_ref())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn reserve_one(&mut self) -> Result<(), super::ClauseRefusal> {
+        let requested = self
+            .rows
+            .len()
+            .saturating_add(1)
+            .saturating_mul(std::mem::size_of::<(u64, Option<Vec<u8>>)>());
+        self.rows
+            .try_reserve(1)
+            .map_err(|_| super::allocation_refusal(requested))
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert_fallible(
+        &mut self,
+        slot: u64,
+        bytes: Vec<u8>,
+    ) -> Result<(), super::ClauseRefusal> {
+        match self.index(slot) {
+            Ok(index) => {
+                if self.rows[index].1.is_none() {
+                    self.live = self.live.saturating_add(1);
+                    self.tombstones = self.tombstones.saturating_sub(1);
+                }
+                self.rows[index].1 = Some(bytes);
+            }
+            Err(index) => {
+                self.reserve_one()?;
+                self.rows.insert(index, (slot, Some(bytes)));
+                self.live = self.live.saturating_add(1);
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn insert_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+        slot: u64,
+        bytes: Vec<u8>,
+    ) -> Result<(), super::ClauseRefusal> {
+        match self.index(slot) {
+            Ok(index) => {
+                let was_tombstone = self.rows[index].1.is_none();
+                journal
+                    .replace(&mut self.rows, index, (slot, Some(bytes)))
+                    .map_err(super::journal_refusal)?;
+                if was_tombstone {
+                    self.live = self.live.saturating_add(1);
+                    self.tombstones = self.tombstones.saturating_sub(1);
+                }
+            }
+            Err(index) => {
+                journal
+                    .insert(&mut self.rows, index, (slot, Some(bytes)))
+                    .map_err(super::journal_refusal)?;
+                self.live = self.live.saturating_add(1);
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove(&mut self, slot: &u64) -> Option<Vec<u8>> {
+        let index = self.index(*slot).ok()?;
+        let bytes = self.rows.get_mut(index)?.1.take()?;
+        self.live = self.live.saturating_sub(1);
+        self.tombstones = self.tombstones.saturating_add(1);
+        self.compact_unjournaled_if_needed();
+        Some(bytes)
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn remove_journaled(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+        slot: &u64,
+    ) -> Result<(), super::ClauseRefusal> {
+        let Ok(index) = self.index(*slot) else {
+            return Ok(());
+        };
+        if self.rows[index].1.is_none() {
+            return Ok(());
+        }
+        journal
+            .replace(&mut self.rows, index, (*slot, None))
+            .map_err(super::journal_refusal)?;
+        self.live = self.live.saturating_sub(1);
+        self.tombstones = self.tombstones.saturating_add(1);
+        self.compact_journaled_if_needed(journal)
+    }
+
     #[implements("FR-643-AC-29")]
     pub(super) fn remove_slots_journaled(
         &mut self,
-        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         slots: &[u64],
     ) -> Result<(), super::ClauseRefusal> {
         for slot in slots.iter().rev() {
@@ -246,12 +407,58 @@ impl<T> SlotRows<T> {
     #[implements("FR-643-AC-29")]
     pub(super) fn retain_journaled(
         &mut self,
-        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, T)>,
-        mut keep: impl FnMut(&u64, &T) -> bool,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+        mut keep: impl FnMut(&u64, &Vec<u8>) -> bool,
     ) -> Result<(), super::ClauseRefusal> {
         journal
-            .retain(&mut self.rows, |(slot, value)| keep(slot, value))
-            .map_err(super::journal_refusal)
+            .retain(&mut self.rows, |(slot, bytes)| {
+                bytes.as_ref().is_some_and(|bytes| keep(slot, bytes))
+            })
+            .map_err(super::journal_refusal)?;
+        self.recount();
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    pub(super) fn rollback(
+        &mut self,
+        journal: fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+    ) {
+        journal.rollback(&mut self.rows);
+        self.recount();
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn compact_journaled_if_needed(
+        &mut self,
+        journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
+    ) -> Result<(), super::ClauseRefusal> {
+        if self.tombstones < 64 || self.tombstones.saturating_mul(8) < self.rows.len() {
+            return Ok(());
+        }
+        journal
+            .retain(&mut self.rows, |(_, bytes)| bytes.is_some())
+            .map_err(super::journal_refusal)?;
+        self.tombstones = 0;
+        Ok(())
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn compact_unjournaled_if_needed(&mut self) {
+        if self.tombstones >= 64 && self.tombstones.saturating_mul(8) >= self.rows.len() {
+            self.rows.retain(|(_, bytes)| bytes.is_some());
+            self.tombstones = 0;
+        }
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn recount(&mut self) {
+        self.live = self
+            .rows
+            .iter()
+            .filter(|(_, bytes)| bytes.is_some())
+            .count();
+        self.tombstones = self.rows.len().saturating_sub(self.live);
     }
 }
 
@@ -357,7 +564,7 @@ pub(super) struct SnapshotRead {
     /// report. A trace that is not `Timestamped` admits nothing after it.
     pub(super) failed: SlotRows<AdmissionFailure>,
     /// The snapshot bytes the state keeps, by position.
-    pub(super) bytes: SlotRows<Vec<u8>>,
+    pub(super) bytes: ByteRows,
     /// Admitted environments retained by stable slot.
     pub(super) environments: SlotRows<ObjectEnvironment>,
     /// Derived provisional letters keyed by their stable source slot.
@@ -777,7 +984,7 @@ impl<'a> ClauseState<'a> {
         &mut self,
         index: u64,
         prepared: PreparedSnapshot,
-        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
         environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
             u64,
@@ -834,7 +1041,7 @@ impl<'a> ClauseState<'a> {
         from: u64,
         ctx: &mut EvalContext<'_>,
         tape_journal: &mut TapeJournal,
-        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
         environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
             u64,
@@ -1127,7 +1334,7 @@ impl<'a> ClauseState<'a> {
         &mut self,
         first: u64,
         tape_journal: &mut TapeJournal,
-        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
         failed_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, AdmissionFailure)>,
         environment_journal: &mut fsl_replay_base::transactions::VecJournal<(
             u64,
@@ -1187,7 +1394,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-350-AC-35", "FR-643-AC-29")]
     pub(super) fn drop_unread_bytes(
         &mut self,
-        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Vec<u8>)>,
+        bytes_journal: &mut fsl_replay_base::transactions::VecJournal<(u64, Option<Vec<u8>>)>,
     ) -> Result<(), ClauseRefusal> {
         let floor = self.descent_floor();
         let found = match (self.stream.as_ref(), *self.snapshot_cache.borrow()) {
@@ -1944,9 +2151,9 @@ mod journal_tests {
     #[trace("FR-643-AC-29")]
     #[test]
     fn snapshot_slot_journals_restore_bytes_and_failures() {
-        let mut bytes = SlotRows::default();
-        bytes.insert_direct(2, vec![0, 2, 9]);
-        bytes.insert_direct(7, vec![7, 1, 4]);
+        let mut bytes = ByteRows::default();
+        bytes.insert_fallible(2, vec![0, 2, 9]).unwrap();
+        bytes.insert_fallible(7, vec![7, 1, 4]).unwrap();
         let mut failures = SlotRows::default();
         failures.insert_direct(
             7,
@@ -1956,9 +2163,8 @@ mod journal_tests {
             )),
         );
         let original_bytes = bytes
-            .as_slice()
-            .iter()
-            .map(|(slot, payload)| (*slot, payload.clone()))
+            .entries()
+            .map(|(slot, payload)| (slot, payload.clone()))
             .collect::<Vec<_>>();
         let original_failures = failures
             .as_slice()
@@ -2000,10 +2206,16 @@ mod journal_tests {
             .insert_journaled(&mut environments_journal, 8, ObjectEnvironment::default())
             .expect("environment insertion is journaled");
 
-        bytes_journal.rollback(&mut bytes.rows);
+        bytes.rollback(bytes_journal);
         failures_journal.rollback(&mut failures.rows);
         environments_journal.rollback(&mut environments.rows);
-        assert_eq!(bytes.as_slice(), original_bytes.as_slice());
+        assert_eq!(
+            bytes
+                .entries()
+                .map(|(slot, payload)| (slot, payload.clone()))
+                .collect::<Vec<_>>(),
+            original_bytes
+        );
         assert_eq!(failures.as_slice(), original_failures.as_slice());
         assert_eq!(
             environments.keys().copied().collect::<Vec<_>>(),
@@ -2016,14 +2228,15 @@ mod journal_tests {
     #[trace("FR-643-AC-29")]
     #[test]
     fn sparse_snapshot_byte_eviction_avoids_table_retain_and_rolls_back() {
-        let mut bytes = SlotRows::default();
+        let mut bytes = ByteRows::default();
         for slot in [1, 3, 8, 13, 21] {
-            bytes.insert_direct(slot, vec![u8::try_from(slot).unwrap_or_default()]);
+            bytes
+                .insert_fallible(slot, vec![u8::try_from(slot).unwrap_or_default()])
+                .unwrap();
         }
         let original = bytes
-            .as_slice()
-            .iter()
-            .map(|(slot, payload)| (*slot, payload.clone()))
+            .entries()
+            .map(|(slot, payload)| (slot, payload.clone()))
             .collect::<Vec<_>>();
         let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
 
@@ -2032,8 +2245,14 @@ mod journal_tests {
             .expect("only the selected slots are removed");
         assert_eq!(bytes.keys().copied().collect::<Vec<_>>(), [1, 8, 21]);
 
-        journal.rollback(&mut bytes.rows);
-        assert_eq!(bytes.as_slice(), original.as_slice());
+        bytes.rollback(journal);
+        assert_eq!(
+            bytes
+                .entries()
+                .map(|(slot, payload)| (slot, payload.clone()))
+                .collect::<Vec<_>>(),
+            original
+        );
     }
 
     /// FR-643-AC-29: a moving descent floor revisits only the crossed range
@@ -2065,6 +2284,92 @@ mod journal_tests {
             .map(|position| position == 0 || position >= 7)
             .collect::<Vec<_>>();
         assert_eq!(incremental, full_scan);
+    }
+
+    /// FR-643-AC-29: one expired snapshot byte payload per append is a
+    /// tombstone write; periodic compaction is amortized and retained bytes
+    /// match the moving-window oracle.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn moving_snapshot_byte_window_has_amortized_removal_and_parity() {
+        const WINDOW: u64 = 256;
+        const APPENDS: u64 = 10_000;
+        let mut bytes = ByteRows::default();
+        let mut compaction_work = 0usize;
+
+        for slot in 0..APPENDS {
+            let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+            bytes
+                .insert_journaled(&mut journal, slot, slot.to_le_bytes().to_vec())
+                .expect("new snapshot bytes append");
+            if slot >= WINDOW {
+                let before_remove = bytes.rows.len();
+                bytes
+                    .remove_journaled(&mut journal, &(slot - WINDOW))
+                    .expect("one expired payload becomes a tombstone");
+                if bytes.rows.len() < before_remove {
+                    compaction_work = compaction_work.saturating_add(before_remove);
+                }
+            }
+            journal.commit();
+
+            assert!(
+                bytes.rows.len() <= usize::try_from(WINDOW).unwrap_or(usize::MAX) + 64,
+                "tombstones are compacted before storage grows without bound"
+            );
+            if slot % 127 == 0 || slot + 1 == APPENDS {
+                let first = slot.saturating_add(1).saturating_sub(WINDOW);
+                let expected = (first..=slot)
+                    .map(|held| (held, held.to_le_bytes().to_vec()))
+                    .collect::<Vec<_>>();
+                let actual = bytes
+                    .entries()
+                    .map(|(held, payload)| (held, payload.clone()))
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, expected);
+            }
+        }
+
+        assert!(
+            compaction_work <= usize::try_from(APPENDS).unwrap_or(usize::MAX) * 8,
+            "periodic compaction work stays bounded by a constant per append"
+        );
+    }
+
+    /// FR-643-AC-29: rolling back an amortized byte-row compaction restores
+    /// both live payloads and tombstone accounting exactly.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn snapshot_byte_compaction_rollback_restores_payloads() {
+        let mut bytes = ByteRows::default();
+        for slot in 0..300_u64 {
+            bytes
+                .insert_fallible(slot, slot.to_le_bytes().to_vec())
+                .expect("populate byte window");
+        }
+        let original = bytes
+            .entries()
+            .map(|(slot, payload)| (slot, payload.clone()))
+            .collect::<Vec<_>>();
+        let mut journal = fsl_replay_base::transactions::VecJournal::new(bytes.as_slice());
+
+        for slot in 0..64_u64 {
+            bytes
+                .remove_journaled(&mut journal, &slot)
+                .expect("expiry is journaled");
+        }
+        assert!(bytes.rows.len() < 300, "threshold compacts tombstones");
+        assert_eq!(bytes.len(), 236);
+
+        bytes.rollback(journal);
+        assert_eq!(bytes.len(), 300);
+        assert_eq!(
+            bytes
+                .entries()
+                .map(|(slot, payload)| (slot, payload.clone()))
+                .collect::<Vec<_>>(),
+            original
+        );
     }
 
     /// FR-643-AC-29: a timestamp reorder changes the logical slot view while
