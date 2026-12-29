@@ -115,7 +115,8 @@ impl<'g> Plan<'g> {
                 next.kind,
                 KernelOp::IterationNext {
                     element_boolean: false,
-                    element_integer: false
+                    element_integer: false,
+                    ..
                 }
             )
         {

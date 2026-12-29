@@ -2068,6 +2068,12 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             .expect("the witness clause is checked")
             .body()
             .root();
+        if name == "ContextStoredFilteredWithoutInvocation" {
+            assert!(
+                actual.reads().iter().any(|read| read.path.is_none()),
+                "an invocation-less context receiver read has no fabricated path"
+            );
+        }
         let location = root.location();
         let actual_stop = actual
             .stop(location)
@@ -2146,6 +2152,78 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             (Some(actual), Some(expected)) => assert_witness_records_match(actual, expected),
             (None, None) => panic!("{name} must retain the decisive settlement witness"),
             _ => panic!("{name} witness presence differs"),
+        }
+    }
+}
+
+#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[test]
+fn jit_reference_binder_and_called_frame_read_paths_match_the_interpreter() {
+    let functions = "function check_tank using v(t: Reference<M::Tank>): Boolean pure { t.level > 0 }\n";
+    for (name, body, declarations) in [
+        (
+            "reference-binder",
+            "forall(c in seq(i in 0 .. 1: self.home): c.level < 1000)",
+            "",
+        ),
+        ("called-frame", "check_tank(self.home)", functions),
+    ] {
+        let package = orders_package_with_population_bound_and_functions(
+            body,
+            &["Pump", "Tank"],
+            2,
+            declarations,
+        )
+        .0;
+        let observations = navigation_observations(&package);
+        let clause = crate::common::name("TankLevel");
+        let prepared = Jit
+            .prepare(
+                &package,
+                &[EntrySelection::clause(clause.clone())],
+                &PrepareLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the report clause prepares");
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&clause, &observations, ctx)
+        })
+        .expect("the interpreter returns its clause report");
+        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate_clause(
+                &clause,
+                &observations,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("the JIT returns its clause report");
+        assert_eq!(actual.evaluation.outcome, expected.evaluation.outcome, "{name}");
+        assert_eq!(actual.reads().len(), expected.reads().len(), "{name}");
+        for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+            assert_eq!(actual.location, expected.location, "{name} read location");
+            match (&actual.path, &expected.path) {
+                (Some(actual), Some(expected)) => {
+                    assert!(same_runtime_path(actual, expected), "{name} read path")
+                }
+                (None, None) => {}
+                _ => panic!("{name} read path presence differs"),
+            }
+        }
+        if name == "reference-binder" {
+            assert!(
+                actual.reads().iter().all(|read| read.path.is_some()),
+                "each reference binder member read has its indexed source path"
+            );
+        } else {
+            assert!(
+                actual.reads().iter().any(|read| read.path.is_none()),
+                "called-frame member reads have no caller-owned location"
+            );
         }
     }
 }
@@ -2252,12 +2330,6 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
             expected.decision(root.location()),
             "{name} decision"
         );
-        if name == "ContextStoredFilteredWithoutInvocation" {
-            assert!(
-                actual.reads().iter().any(|read| read.path.is_none()),
-                "an invocation-less context receiver read has no fabricated path"
-            );
-        }
         if name.starts_with("GuardedAll") {
             let mut pending = vec![root];
             let query = loop {
@@ -2592,11 +2664,12 @@ fn qsl_5064_prepared_clause_report_reuse_measurement() {
     };
     let total = additional.map(|calls| calls.saturating_add(1));
     eprintln!(
-        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, page_rounded_code_bytes={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported={:?}",
+        "QSL-5064 clause report: prepare={preparation:?}, generated_code_bytes={}, page_rounded_code_bytes={}, retained_clause_metadata_entries={}, retained_operand_records={}, retained_operand_shallow_bytes={}, call_storage_delta={jit_call_storage_delta}, interpreter_first={interpreter_first_time:?}, jit_first={jit_first_time:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, total_calls_to_payback={total:?}, unsupported_entries={}",
         prepared.generated_code_bytes(),
         prepared.generated_code_bytes().div_ceil(4096) * 4096,
+        prepared.retained_clause_metadata_entries(),
         prepared.retained_operand_records(),
         prepared.retained_operand_shallow_bytes(),
-        prepared.unsupported()
+        prepared.unsupported().len()
     );
 }

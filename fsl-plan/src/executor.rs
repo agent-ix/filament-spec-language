@@ -2414,34 +2414,49 @@ impl Executor<'_, '_> {
         data: &IterationNextData,
         handle: i64,
     ) -> Result<i64, Halt> {
-        let Self {
-            iterations,
-            values,
-            exec,
-            ..
-        } = self;
-        let index = iteration_index(iterations, handle)?;
-        let state = iterations[index]
-            .as_mut()
-            .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
-        match state.next(exec).map_err(iteration_halt)? {
-            Flow::Exhausted => Ok(-1),
+        let flow = {
+            let index = iteration_index(&mut self.iterations, handle)?;
+            let state = self.iterations[index]
+                .as_mut()
+                .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+            state.next(self.exec).map_err(iteration_halt)?
+        };
+        match flow {
+            Flow::Exhausted => {
+                if let Some(observer) = self.observer.as_deref_mut() {
+                    observer
+                        .iteration_element(&data.source, data.binder, None, None, self.exec)
+                        .map_err(Halt::Stop)?;
+                }
+                Ok(-1)
+            }
             Flow::Unavailable { position } => Err(Halt::FamilyIncomplete(Box::new(
                 UnavailableObservation::new(position),
             ))),
-            Flow::Visit { element, .. } => {
+            Flow::Visit { element, position } => {
+                if let Some(observer) = self.observer.as_deref_mut() {
+                    observer
+                        .iteration_element(
+                            &data.source,
+                            data.binder,
+                            Some(position),
+                            Some(&element),
+                            self.exec,
+                        )
+                        .map_err(Halt::Stop)?;
+                }
                 if data.element_boolean {
                     match element {
                         Value::Boolean(value) => Ok(i64::from(value)),
                         _ => Err(Halt::Fault("executor-iteration-boolean-element")),
                     }
                 } else if data.element_integer {
-                    match element {
-                        Value::Integer(_) => store(values, exec, &element),
+                    match &element {
+                        Value::Integer(_) => store(&mut self.values, self.exec, &element),
                         _ => Err(Halt::Fault("executor-iteration-integer-element")),
                     }
                 } else {
-                    store(values, exec, &element)
+                    store(&mut self.values, self.exec, &element)
                 }
             }
         }

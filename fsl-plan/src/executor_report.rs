@@ -40,6 +40,19 @@ pub trait ExecutorObserver {
         Ok(())
     }
 
+    /// A checked query or fold binder entered an element, or its iteration
+    /// completed and the binder left scope.
+    fn iteration_element(
+        &mut self,
+        _source: &ExpressionLocation,
+        _binder: usize,
+        _position: Option<usize>,
+        _element: Option<&Value>,
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        Ok(())
+    }
+
     /// A checked call entered from the current expression.
     fn call_enter(
         &mut self,

@@ -49,11 +49,13 @@ struct JitClauseObserver<'p> {
     claim_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     call_locations: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     receiver: ObjectReference,
     context_invocation: Option<InvocationIdentity>,
     context_receiver_without_invocation: bool,
+    active_binders: std::collections::BTreeMap<usize, RuntimeValuePath>,
     call_stack: Vec<ExpressionLocation>,
     report: NativeClauseReport,
     source_paths: std::collections::BTreeMap<ExpressionLocation, RuntimeValuePath>,
@@ -68,11 +70,21 @@ struct ClauseLocations {
     claim: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     calls: Arc<std::collections::BTreeSet<ExpressionLocation>>,
     receiver_operands: Arc<std::collections::BTreeSet<ExpressionLocation>>,
+    local_slots: Arc<std::collections::BTreeMap<ExpressionLocation, usize>>,
     local_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
     call_sources: Arc<std::collections::BTreeMap<ExpressionLocation, ExpressionLocation>>,
 }
 
 impl ClauseLocations {
+    fn entry_count(&self) -> usize {
+        self.claim
+            .len()
+            .saturating_add(self.calls.len())
+            .saturating_add(self.receiver_operands.len())
+            .saturating_add(self.local_sources.len())
+            .saturating_add(self.call_sources.len())
+    }
+
     fn new(
         package: &CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
@@ -119,13 +131,17 @@ impl ClauseLocations {
             pending.extend(node.children());
         }
         let local_sources = local_nodes
-            .into_iter()
+            .iter()
             .filter_map(|(slot, location)| {
                 bindings
-                    .get(&slot)
+                    .get(slot)
                     .cloned()
-                    .map(|source| (location, source))
+                    .map(|source| (location.clone(), source))
             })
+            .collect();
+        let local_slots = local_nodes
+            .into_iter()
+            .map(|(slot, location)| (location, *slot))
             .collect();
         let mut claim = std::collections::BTreeSet::new();
         let mut pending = vec![clause.body().root()];
@@ -145,6 +161,7 @@ impl ClauseLocations {
             claim: Arc::new(claim),
             calls: Arc::new(calls),
             receiver_operands: Arc::new(receiver_operands),
+            local_slots: Arc::new(local_slots),
             local_sources: Arc::new(local_sources),
             call_sources: Arc::new(call_sources),
         }
@@ -166,11 +183,13 @@ impl JitClauseObserver<'_> {
             claim_locations: locations.claim.clone(),
             call_locations: locations.calls.clone(),
             receiver_operands: locations.receiver_operands.clone(),
+            local_slots: locations.local_slots.clone(),
             local_sources: locations.local_sources.clone(),
             call_sources: locations.call_sources.clone(),
             receiver,
             context_invocation,
             context_receiver_without_invocation,
+            active_binders: std::collections::BTreeMap::new(),
             call_stack: Vec::new(),
             report: NativeClauseReport::default(),
             source_paths: std::collections::BTreeMap::new(),
@@ -258,6 +277,11 @@ impl JitClauseObserver<'_> {
         loop {
             if let Some(path) = self.source_paths.get(location) {
                 return Self::copy_path(&mut self.report.storage, path, exec).map(Some);
+            }
+            if let Some(slot) = self.local_slots.get(location) {
+                if let Some(path) = self.active_binders.get(slot) {
+                    return Self::copy_path(&mut self.report.storage, path, exec).map(Some);
+                }
             }
             let Some(source) = self.local_sources.get(location) else {
                 return Ok(None);
@@ -406,6 +430,56 @@ fn copy_runtime_path(
 }
 
 impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
+    fn iteration_element(
+        &mut self,
+        source: &ExpressionLocation,
+        binder: usize,
+        position: Option<usize>,
+        element: Option<&Value>,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let (Some(position), Some(element)) = (position, element) else {
+            self.active_binders.remove(&binder);
+            return Ok(());
+        };
+        let source_origin = self.source_origin(source);
+        let base = self
+            .stored_collection_paths
+            .get(source)
+            .or_else(|| self.source_paths.get(source))
+            .or_else(|| self.stored_collection_paths.get(source_origin))
+            .or_else(|| self.source_paths.get(source_origin));
+        let mut path = match base {
+            Some(path) => Self::copy_path(&mut self.report.storage, path, exec)?,
+            None => {
+                let Some(occurrence) = self
+                    .occurrence(source)
+                    .or_else(|| self.occurrence(source_origin))
+                else {
+                    self.active_binders.remove(&binder);
+                    return Ok(());
+                };
+                RuntimeValuePath {
+                    observation: self.observation.clone(),
+                    subject: ValuePathSubject::Built(occurrence),
+                    steps: Vec::new(),
+                }
+            }
+        };
+        let index = u64::try_from(position).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        path.steps.push(ValuePathStep::Index(index));
+        if let Value::Reference(reference) = element {
+            path.steps.push(ValuePathStep::Reference(reference.clone()));
+        }
+        let owned = Self::copy_path(&mut self.report.storage, &path, exec)?;
+        self.active_binders.insert(binder, owned);
+        Ok(())
+    }
+
     fn sequence_origins(
         &mut self,
         location: &ExpressionLocation,
@@ -527,11 +601,15 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _value: &Value,
         exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
-        let path = self.operand_path(operand, exec)?.map(|mut path| {
-            path.steps
-                .push(ValuePathStep::Field(field.name().to_owned()));
-            path
-        });
+        let path = if self.call_stack.is_empty() {
+            self.operand_path(operand, exec)?.map(|mut path| {
+                path.steps
+                    .push(ValuePathStep::Field(field.name().to_owned()));
+                path
+            })
+        } else {
+            None
+        };
         let read_path = path
             .as_ref()
             .map(|path| Self::copy_path(&mut self.report.storage, path, exec))
@@ -569,7 +647,8 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                     }
                 )
         });
-        let path = match operand_path {
+        let path = if self.call_stack.is_empty() {
+            match operand_path {
             Some(mut path) => {
                 if invocation_receiver {
                     path.steps.push(ValuePathStep::Field(field.name.to_owned()));
@@ -579,7 +658,11 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                             &path.subject,
                             ValuePathSubject::Object(object) if object == receiver
                         );
-                    if !direct_object {
+                    let already_referenced = matches!(
+                        path.steps.last(),
+                        Some(ValuePathStep::Reference(object)) if object == receiver
+                    );
+                    if !direct_object && !already_referenced {
                         path.steps.push(ValuePathStep::Reference(receiver.clone()));
                     }
                     path.steps
@@ -608,6 +691,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                 subject: ValuePathSubject::Object(receiver.clone()),
                 steps: vec![ValuePathStep::Member(field.name.to_owned())],
             }),
+            }
+        } else {
+            None
         };
         let read_path = path
             .as_ref()
@@ -1464,6 +1550,15 @@ impl<'p> PreparedJit<'p> {
     /// and allocator metadata.
     pub const fn retained_operand_shallow_bytes(&self) -> u64 {
         self.pool.shallow_record_bytes()
+    }
+
+    /// Number of retained clause location and alias entries.
+    pub fn retained_clause_metadata_entries(&self) -> usize {
+        self.clause_locations
+            .values()
+            .fold(0usize, |total, locations| {
+                total.saturating_add(locations.entry_count())
+            })
     }
 
     /// The callable entry of the translated function `name`, borrowed from

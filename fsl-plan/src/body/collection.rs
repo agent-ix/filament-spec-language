@@ -307,6 +307,8 @@ impl<'g> Lower<'g, '_, '_> {
             KernelOp::IterationNext {
                 element_boolean,
                 element_integer: false,
+                source: source.location().clone(),
+                binder,
             },
             [Some(state), None],
             element_rep,

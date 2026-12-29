@@ -2745,6 +2745,8 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 ShimOp::Kernel(fsl_plan::KernelOp::IterationNext {
                     element_boolean,
                     element_integer,
+                        source,
+                        binder,
                 }),
             ..
         }) = self.ops.get(id)
@@ -2754,6 +2756,8 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::IterationNextData {
                     element_boolean: *element_boolean,
                     element_integer: *element_integer,
+                    source: source.clone(),
+                    binder: *binder,
                 },
                 operands,
                 location,

@@ -172,6 +172,8 @@ pub enum KernelOp<'g> {
     IterationNext {
         element_boolean: bool,
         element_integer: bool,
+        source: ExpressionLocation,
+        binder: Slot,
     },
     IterationAccumulator {
         boolean: bool,

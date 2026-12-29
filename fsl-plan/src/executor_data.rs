@@ -309,6 +309,10 @@ pub struct IterationNextData {
     pub element_boolean: bool,
     /// The element is an integer.
     pub element_integer: bool,
+    /// Source expression of the checked query or fold.
+    pub source: ExpressionLocation,
+    /// Checked local slot bound to this iteration's element.
+    pub binder: usize,
 }
 
 /// Data for an iteration accumulator.
