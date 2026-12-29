@@ -6049,7 +6049,18 @@ fn validate_producer_stop_item(
         return Ok(());
     };
     let Some(cause) = record.get("cause").and_then(serde_json::Value::as_object) else {
-        return Ok(());
+        return if record.get("settled_by").and_then(serde_json::Value::as_str)
+            == Some("disposition")
+            && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
+            && has_source_use_limit_diagnostic(record)
+        {
+            Err(fail(
+                "/record/cause",
+                "source-use disposition is missing its stopped cause",
+            ))
+        } else {
+            Ok(())
+        };
     };
     let has_locus = cause.contains_key("producer_locus");
     let source_setting = cause
@@ -6063,10 +6074,13 @@ fn validate_producer_stop_item(
             )
         });
     let producer_disposition = has_locus
-        || (source_setting
-            && record.get("settled_by").and_then(serde_json::Value::as_str) == Some("disposition")
+        || (record.get("settled_by").and_then(serde_json::Value::as_str)
+            == Some("disposition")
             && record.get("result").and_then(serde_json::Value::as_str) == Some("incomplete")
-            && cause.get("kind").and_then(serde_json::Value::as_str) == Some("stopped"));
+            && (has_source_use_limit_diagnostic(record)
+                || (source_setting
+                    && cause.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("stopped"))));
     if !producer_disposition {
         return Ok(());
     }
@@ -6175,9 +6189,7 @@ fn validate_producer_stop_item(
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| fail("/record/diagnostic/cause", "diagnostic cause is missing"))?;
     let expected_catalog = fsl_foundation::stop_record::stage_limit_code(&stop);
-    if code.as_str() != expected_catalog.code().as_str()
-        || catalog_cause != expected_catalog.cause()
-    {
+    if code.as_str() != expected_catalog.code() || catalog_cause != expected_catalog.cause() {
         return Err(fail(
             "/record/diagnostic",
             "diagnostic catalog does not match the producer stop",
@@ -6227,6 +6239,61 @@ fn validate_producer_stop_item(
         ));
     }
     Ok(())
+}
+
+fn has_source_use_limit_diagnostic(record: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let Some(diagnostic) = record
+        .get("diagnostic")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    let Some(detail) = diagnostic
+        .get("detail")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    if detail.len() != 5 {
+        return false;
+    }
+    let Some(setting_name) = detail.get("setting").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Some(setting @ (fsl_foundation::Setting::EmitUseLocationSteps
+    | fsl_foundation::Setting::EmitUseLocationStorage)) =
+        fsl_foundation::Setting::from_name(setting_name)
+    else {
+        return false;
+    };
+    let Some(bound) = detail
+        .get("bound")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let Some(actual) = detail
+        .get("actual")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u128>().ok())
+    else {
+        return false;
+    };
+    if actual <= u128::from(bound)
+        || detail.get("kind").and_then(serde_json::Value::as_str)
+            != Some(setting.kind().catalog_cause())
+    {
+        return false;
+    }
+    let expected = fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual);
+    let expected_reason = format!("{expected} was reached");
+    diagnostic.get("code").and_then(serde_json::Value::as_str)
+        == Some(fsl_foundation::Code::StageLimitExceeded.as_str())
+        && diagnostic.get("cause").and_then(serde_json::Value::as_str)
+            == Some(setting.kind().catalog_cause())
+        && detail.get("reason").and_then(serde_json::Value::as_str)
+            == Some(expected_reason.as_str())
 }
 
 /// Validate an already materialized outcome value through the shared semantic,

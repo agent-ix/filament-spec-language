@@ -121,9 +121,7 @@ use fsl_replay_base::proof_result::{
     ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::result::terminal_data::{
-    IdleTailUndecided, IncompleteCause, ProducerLocusWire,
-};
+use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
@@ -569,13 +567,6 @@ pub fn read_result_entry(
     origin: ProviderParty,
     exec: &Exec<'_>,
 ) -> EntryRead {
-    if entry
-        .get("cause")
-        .and_then(Value::as_object)
-        .is_some_and(|cause| cause.contains_key("producer_locus"))
-    {
-        return Defect::invalid("/cause/producer_locus".to_owned()).into_read(item_index);
-    }
     match read_entry(entry, origin, exec) {
         Ok(entry) => Ok(Ok(entry)),
         Err(defect) => defect.into_read(item_index),
@@ -640,13 +631,6 @@ fn analyze_record(
                 feature: "disposition accounting record".to_owned(),
             },
         ));
-    }
-    if record
-        .get("cause")
-        .and_then(Value::as_object)
-        .is_some_and(|cause| cause.contains_key("producer_locus"))
-    {
-        return Err(fault("/cause/producer_locus", EntryCause::InvalidValue));
     }
     for name in ["request_index", "kind", "counterexample"] {
         if record.contains_key(name) {
@@ -1041,7 +1025,7 @@ type Table = &'static [(
 const BOUNDED_PROOF: Table = &[("bounded-proof", &["checks"], &[])];
 
 const INCOMPLETE: Table = &[
-    ("stopped", &["stop"], &["producer_locus"]),
+    ("stopped", &["stop"], &[]),
     (
         "limit-reached",
         &["limit", "setting", "value"],
@@ -1346,23 +1330,13 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
         }
         "stopped" => {
             let stop = read_stop_record(member_of(members, "stop", "/cause")?, "/cause/stop")?;
-            let producer_locus = members
-                .get("producer_locus")
-                .map(read_producer_locus)
-                .transpose()?;
-            if producer_locus.is_some() && !is_source_use_stop(&stop) {
-                return Err(Defect::invalid("/cause/producer_locus".to_owned()));
-            }
-            let cause = producer_locus.map_or_else(
-                || IncompleteCause::Stopped {
+            Ok(CauseValue::Incomplete(
+                IncompleteCause::Stopped {
                     stop: Box::new(stop.clone()),
                 },
-                |producer_locus| IncompleteCause::StoppedAtProducer {
-                    stop: Box::new(stop.clone()),
-                    producer_locus,
-                },
-            );
-            Ok(CauseValue::Incomplete(cause, Some(stop), false))
+                Some(stop),
+                false,
+            ))
         }
         "bounded-search-incomplete" => {
             let reason = read_text(member_of(members, "reason", "/cause")?, "/cause/reason")?;
@@ -1382,74 +1356,6 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
             }
         }
         other => Err(Defect::unsupported("/cause/type".to_owned(), other)),
-    }
-}
-
-fn read_producer_locus(value: &Value) -> Result<fsl_semantics::check::SourceUseLocus, Defect> {
-    const PRODUCER_LOCUS: Table = &[
-        ("root", &["index"], &[]),
-        ("edge", &["index"], &[]),
-        ("record", &["index"], &[]),
-        ("source_map", &["index"], &[]),
-        ("output_row", &["index"], &[]),
-        ("composite_alias", &["index"], &[]),
-        ("model_alias", &["index"], &[]),
-        ("source_declaration", &["index"], &[]),
-        ("canonical_node", &["index"], &[]),
-    ];
-    let (members, kind) = typed_object_at(value, "/cause/producer_locus", PRODUCER_LOCUS)?;
-    let index = read_text(
-        member_of(members, "index", "/cause/producer_locus")?,
-        "/cause/producer_locus/index",
-    )?;
-    if index != "0"
-        && (!matches!(index.as_bytes().first(), Some(b'1'..=b'9'))
-            || !index.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return Err(Defect::invalid("/cause/producer_locus/index".to_owned()));
-    }
-    let wire = match kind {
-        "root" => ProducerLocusWire::Root { index },
-        "edge" => ProducerLocusWire::Edge { index },
-        "record" => ProducerLocusWire::Record { index },
-        "source_map" => ProducerLocusWire::SourceMap { index },
-        "output_row" => ProducerLocusWire::OutputRow { index },
-        "composite_alias" => ProducerLocusWire::CompositeAlias { index },
-        "model_alias" => ProducerLocusWire::ModelAlias { index },
-        "source_declaration" => ProducerLocusWire::SourceDeclaration { index },
-        "canonical_node" => ProducerLocusWire::CanonicalNode { index },
-        _ => return Err(Defect::invalid("/cause/producer_locus/type".to_owned())),
-    };
-    wire.into_source_use()
-        .ok_or_else(|| Defect::invalid("/cause/producer_locus/index".to_owned()))
-}
-
-fn is_source_use_stop(stop: &StopRecord) -> bool {
-    use fsl_foundation::stop_record::{StopCause, StopUnit};
-
-    match stop.setting {
-        Some("emit.use_location_steps") => {
-            stop.cause == StopCause::SearchLimit
-                && stop.needed.is_some_and(|needed| {
-                    needed.unit == StopUnit::Count && exceeds_stop_bound(stop, needed)
-                })
-        }
-        Some("emit.use_location_storage") => {
-            stop.cause == StopCause::StorageLimit
-                && stop.needed.is_some_and(|needed| {
-                    needed.unit == StopUnit::Bytes && exceeds_stop_bound(stop, needed)
-                })
-        }
-        _ => false,
-    }
-}
-
-fn exceeds_stop_bound(stop: &StopRecord, needed: fsl_foundation::stop_record::StopNeeded) -> bool {
-    match needed.amount {
-        filament_exact::Needed::Exact(actual) | filament_exact::Needed::AtLeast(actual) => {
-            stop.bound.is_some_and(|bound| actual > bound)
-        }
-        filament_exact::Needed::Unrepresentable => stop.bound.is_some(),
     }
 }
 
