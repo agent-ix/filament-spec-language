@@ -239,6 +239,9 @@ pub const EXPLICIT_STATE: &str = "explicit-state";
 /// The settlement method of an EN-3 induction record (FR-182).
 pub const K_INDUCTION: &str = "k-induction";
 
+/// The independent checking method for a caller-supplied EN-1 closure.
+pub const SUPPLIED_CLOSURE_CHECK: &str = "en-1-closure-check";
+
 /// A borrowed view of the original model-check outcome retained by a
 /// [`SettledModelCheck`].
 #[cfg(feature = "test-support")]
@@ -889,6 +892,82 @@ pub fn settle_model_check_observing(
     .map(SettlementProduct::into_record)
 }
 
+/// Settle an independently supplied closure certificate against the selected
+/// checked request without running a model-check producer.
+///
+/// The certificate is only input to the ordinary closure checker. A terminal
+/// proof is marked certified only when that checker returns its actual
+/// accepted result; rejected and stopped checks use the same settlement row
+/// mapping as the ordinary model-check path. The checker must also perform
+/// native admission of every supplied model-state key, including unreachable
+/// keys, before this entry can serve untrusted supplied certificates.
+#[implements("FR-621-AC-54")]
+pub fn settle_supplied_model_closure(
+    certificate: &CertificateRequest<'_>,
+    clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    limits: &ModelCheckLimits,
+    closure: &fsl_replay_base::model_check::outcome::ClosureCertificate,
+    ctx: &mut EvalContext<'_>,
+    observe: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    let transfer_storage = reserve_temporal_transfer_context(certificate, ctx)?;
+    let row = check_supplied_model_closure_row(certificate, clocks, limits, closure, observe, ctx)?;
+    let checker = matches!(
+        &row.value,
+        TerminalValue::Proved {
+            certification: Certification::Certified,
+            ..
+        }
+    )
+    .then_some(CertificateChecker::Closure);
+    let mut record = model_record_from_parts(
+        None,
+        row.canonical_refusal,
+        row.value,
+        row.label,
+        row.basis,
+        row.execution,
+        row.truth,
+        SUPPLIED_CLOSURE_CHECK.to_owned(),
+        None,
+        limits.used(),
+        None,
+        Vec::new(),
+        Vec::new().into(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        checker,
+        None,
+    );
+    retain_temporal_transfer_context(&mut record, certificate, false, transfer_storage);
+    Ok(record)
+}
+
+fn check_supplied_model_closure_row(
+    request: &CertificateRequest<'_>,
+    clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    limits: &ModelCheckLimits,
+    closure: &fsl_replay_base::model_check::outcome::ClosureCertificate,
+    observe: Option<&dyn Fn(std::time::Duration)>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Row, ModelCheckSettlementError> {
+    let prepared = prepare_model_certificate(request, clocks, ctx)?;
+    let selected = prepared.as_ref().unwrap_or(request);
+    row_of_check(
+        observe_check(observe, || check_closure(selected, closure, limits, ctx)),
+        || {
+            Ok(row_proved(
+                ProofBasis::Exhaustive,
+                SettlementBasis::ClosedScope,
+            ))
+        },
+        ctx,
+    )
+}
+
 fn observe_check<T>(observe: Option<&dyn Fn(std::time::Duration)>, check: impl FnOnce() -> T) -> T {
     let Some(observe) = observe else {
         return check();
@@ -976,21 +1055,14 @@ fn settle_model_check_product(
         limits,
         output_owner,
         ctx,
-        |proof, output_owner, ctx| {
-            let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
-            let certificate = prepared.as_ref().unwrap_or(certificate);
-            match proof {
-                ProofCertificate::Closure(closure) => row_of_check(
-                    observe_check(observe, || check_closure(certificate, closure, limits, ctx)),
-                    || {
-                        Ok(row_proved(
-                            ProofBasis::Exhaustive,
-                            SettlementBasis::ClosedScope,
-                        ))
-                    },
-                    ctx,
-                ),
-                ProofCertificate::Component(components) => row_of_check(
+        |proof, _output_owner, ctx| match proof {
+            ProofCertificate::Closure(closure) => {
+                check_supplied_model_closure_row(certificate, clocks, limits, closure, observe, ctx)
+            }
+            ProofCertificate::Component(components) => {
+                let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
+                let certificate = prepared.as_ref().unwrap_or(certificate);
+                row_of_check(
                     observe_check(observe, || {
                         check_components(certificate, components, limits, ctx)
                     }),
@@ -1001,7 +1073,7 @@ fn settle_model_check_product(
                         ))
                     },
                     ctx,
-                ),
+                )
             }
         },
         replay,
