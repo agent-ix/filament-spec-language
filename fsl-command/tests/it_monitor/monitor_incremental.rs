@@ -7519,7 +7519,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     };
     assert!(
         support_has_tied_breach,
-        "the first witness support includes the tied breach at canonical position 2"
+        "the first witness support includes the tied breach at canonical position 2: {finite_window:#?}"
     );
     assert_eq!(step.statuses.len(), 1, "terminal assertion reports every clause");
     for (name, status) in &step.statuses {
