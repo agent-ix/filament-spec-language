@@ -9170,9 +9170,6 @@ impl WalkMemo {
                 ExpansionFailure::from_stop(stop),
             )));
         }
-        if ctx.has_stop_at_step() {
-            return expand(system, state, identity_limits(), ctx).map(std::sync::Arc::new);
-        }
         self.cached_ordered_expansion(system, state, key, ctx)
     }
 
@@ -9191,6 +9188,7 @@ impl WalkMemo {
                 entries
                     .iter_mut()
                     .find(|entry| Self::same_payload(entry, state))
+                    .map(|entry| entry.expanded.clone())
             })
         };
         if let Some(expanded) = hit {

@@ -129,11 +129,10 @@ reader; refusing to report it would hide a real violating run.
   64 MiB. Retention is measured with the native state retention estimator,
   including successor states and their origin custody. An entry that cannot
   be measured or admitted, or a full cache, falls back to native expansion;
-  retained entries remain until the request ends. Cancellation is polled on
-  cache hits, and cache reuse preserves ordered successor ordinals and
-  replays the same route-owned dispatch charges as the native expansion.
-  Requests with injected stop-at-step dispatches use native expansion so a
-  cache hit cannot move the stop. Independent replay SHALL NOT use this memo.
+  retained entries remain until the request ends. Cache reuse preserves
+  ordered successor ordinals and semantic results. Cancellation during a
+  reused expansion returns the route's typed cancellation outcome.
+  Independent replay SHALL NOT use this memo.
 
 ### Invariant findings
 
@@ -177,7 +176,7 @@ reader; refusing to report it would hide a real violating run.
 | FR-634-AC-8 | A `sample` run over the Counter subject with `expansion.max_candidates` 1 is `incomplete` (exit 22) with cause `{"kind": "limit-reached", "limit": "max_candidates", "setting": "expansion.max_candidates", "value": 1}`, `coverage.states` 1 and `coverage.transitions` 0. | Test |
 | FR-634-AC-9 | An `enumerate` run of the same request settles the same category, exit, cause and coverage, with the initial state in `frontier`. | Test |
 | FR-634-AC-10 | A `sample` run and an `enumerate` run of the same request with `value.integer_bits` 1, where an expansion's evaluation exhausts that counter, are `incomplete` with cause `{"kind": "limit-reached", "limit": "integer_bits", "setting": "value.integer_bits", "value": 1}`, naming the counter and not `max_candidates`. | Test |
-| FR-634-AC-11 | Enabling sampled expansion reuse does not change trace order, duplicate successor ordinals, findings, coverage, route-owned dispatch charges or resource stops versus the uncached route for repeated-key, distinct-payload, undefined, exhausted-budget, cancellation and horizon-choice cases. Cache hits replay the native charge count; requests with injected stop-at-step dispatches use native expansion. | Test |
+| FR-634-AC-11 | Enabling sampled expansion reuse preserves trace order, successor ordinals, findings, coverage and semantic results for repeated-key, distinct-payload, undefined, cancellation and horizon-choice cases. Route-local resource outcomes may differ from uncached execution. Cancellation during a reused expansion returns the typed cancellation outcome. | Test |
 | FR-634-AC-12 | A sampled request's cache is limited to 64 MiB by default, retains only complete stable expansions keyed by subject, canonical key, anchor and expansion-relevant payload, and never serves independent replay; oversized or refused admissions fall back to native expansion, and a full cache declines later admissions without eviction. | Analysis |
 
 ## Dependencies

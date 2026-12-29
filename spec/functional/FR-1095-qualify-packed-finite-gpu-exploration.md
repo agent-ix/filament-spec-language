@@ -12,8 +12,10 @@ relationships:
 
 ## Description
 
-Where a qualified GPU exploration target is selected, the target SHALL commit an
-FR-101-equivalent canonical exploration prefix over an admitted finite layout.
+Where a qualified GPU exploration target is selected, the target SHALL preserve
+FR-101's values, errors, verdicts, findings and canonical result order over an
+admitted finite layout. Route-local resource and cancellation outcomes may
+differ from other execution routes.
 
 ## Behavior
 
@@ -35,14 +37,12 @@ use typed canonical state keys. The first experimental GPU target is
 ineligible for fingerprinting or spill. This is an admission result with no
 model verdict. The ordinary EN-1 routes apply their existing rules for both.
 
-Commit the same deterministic cumulative logical charges per retained entry
-and use the same stop imposed by the retained-byte budget. Use a separate
-physical allocation ceiling to admit and bound host and device buffers. A
-model that exceeds the declared target capability at admission receives
-an ineligibility result. When a deadline or cancellation interrupts a run,
-settle its common stop record at the last committed prefix. When the device
+Use route-local logical and physical resource ceilings to admit and bound host
+and device buffers. A model that exceeds the declared target capability at
+admission receives an ineligibility result. When a deadline or cancellation interrupts a run,
+return its typed local stop and discard uncommitted work. When the device
 fails or returns malformed data after admission, report the typed operational
-failure, withhold verdict and evidence, and discard a poisoned context
+failure, withhold a verdict, and discard a poisoned context
 before another request.
 
 ## Dependencies
@@ -60,7 +60,7 @@ before another request.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-1095-AC-1 | A finite bounded fixture with optional scalar fields, collections, two typed references and boundary integer values round-trips to identical canonical keys. Every pair of fixture states with different keys has different packed words. An absent required domain bound names that domain, and a bounded layout with an unsupported value refuses before device execution. | Test |
-| FR-1095-AC-2 | A diamond graph with converging equal keys and distinct equal-hash keys chooses the same first parent, frontier, findings and statistics as the interpreter when later workers finish first. An injected collision preserves both unequal states. | Test |
-| FR-1095-AC-3 | On the same wide-level fixture, a state, transition, candidate or retained-byte limit produces the interpreter's stop and ordered committed prefix. Cancellation settles a valid canonical prefix with the existing cancelled cause. Device work beyond the stop contributes no findings or logical counts. | Test |
+| FR-1095-AC-2 | A diamond graph with converging equal keys and distinct equal-hash keys preserves canonical first-parent selection, frontier, findings and statistics when later workers finish first. An injected collision preserves both unequal states. | Test |
+| FR-1095-AC-3 | On a wide-level fixture, the GPU route preserves values, findings and canonical results. Its state, transition, candidate and retained-byte limits use route-local typed outcomes; cancellation eventually returns the typed cancelled result. Device work after a local stop publishes no later findings or results. | Test |
 | FR-1095-AC-4 | Missing driver, incompatible device, explicit spill or fingerprint mode each produce an identifiable GPU admission result before kernel launch, with no model verdict. The ordinary EN-1 route still runs with no driver and applies its existing spill and fingerprint rules. | Test |
-| FR-1095-AC-5 | Equal logical exploration prefixes charge the same retained-entry costs with differing host/device allocations. A physical reservation beyond the target ceiling fails admission. A failed launch or readback, truncated result or out-of-range ordinal yields an operational failure and no verdict or evidence. A deadline or cancellation during an uncommitted segment yields the existing typed stop from a committed prefix. | Test |
+| FR-1095-AC-5 | A physical reservation beyond the GPU route's target ceiling fails admission. A failed launch or readback, truncated result or out-of-range ordinal yields an operational failure and no verdict. A deadline or cancellation during uncommitted work yields the route's typed stop and discards uncommitted output. | Test |

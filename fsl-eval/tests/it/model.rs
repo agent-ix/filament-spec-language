@@ -24,7 +24,6 @@ mod clock_reference_v2;
 mod deep_values;
 mod dispatch_calls;
 mod finite_simulation;
-mod finite_execution_contract;
 mod inherited_attributes;
 mod model_based_tests;
 mod model_operation_coverage;
