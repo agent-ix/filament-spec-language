@@ -459,7 +459,7 @@ fn select_window<'s, 'a>(
             if candidate.gain() > (0, 0)
                 && best_drawn
                     .as_ref()
-                    .is_none_or(|prior| candidate.score.gain() > prior.score.gain())
+                    .is_none_or(|prior| candidate.gain() > prior.gain())
             {
                 best_drawn = Some(DrawnCandidate::replayed(candidate));
             }
@@ -564,7 +564,7 @@ impl CandidateScore {
                 .map_or(&trace.initial, |edge| &edge.target)
                 .clone();
             let edge = ConcreteModelEdge {
-                source,
+                source: source.clone(),
                 transition: step.transition.clone(),
                 ordinal: step.ordinal,
                 target: step.key.clone(),
