@@ -1122,6 +1122,168 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     }
 }
 
+#[trace("FR-1070-AC-1")]
+#[test]
+fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_events() {
+    let model = Model {
+        package: "test/native-stored-event-contract",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = "invariant Safe using v on M::Cell at current { self.f0 <= 1 }\n";
+    let cells: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cells]);
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
+        .expect("the checked finite model admits");
+    assert!(system
+        .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
+        .expect("the complete native provider prepares"));
+    let layout = system
+        .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
+        .expect("the native packed layout exports");
+    let packed_view = layout
+        .packed_view()
+        .expect("the shared packed-layout view exports");
+    let mut parent = vec![0; layout.bit_len.div_ceil(8)];
+    let object = layout
+        .objects
+        .iter()
+        .find(|object| object.identity.key == b"x")
+        .expect("the parent object is in the model");
+    parent[object.presence_bit / 8] |= 1 << (object.presence_bit % 8);
+
+    let arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the event-contract row arena allocates");
+    let padded = packed_view
+        .pad_logical_row(&parent)
+        .expect("the parent row pads to the shared stride");
+    let row = arena
+        .intern(&padded)
+        .expect("the packed parent is interned");
+    let rows = [fsl_eval::simulation::NativeStoredParentRow {
+        ordinal: NativeParentOrdinal(41),
+        row: &row,
+    }];
+    let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &arena,
+        &rows,
+        &setup_ctx,
+        &mut || Ok::<(), std::convert::Infallible>(()),
+        NativeRowOrdinal(700),
+    )
+    .expect("the single stored parent has a valid order");
+    let mut run_ctx = root.exec();
+    let mut session = match range.start_next_parent(&mut run_ctx, u64::MAX, u64::MAX) {
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Ready(session)) => session,
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Complete) => {
+            panic!("the nonempty stored-parent range is not complete")
+        }
+        Ok(fsl_eval::simulation::NativeStoredParentSessionStart::Paused { .. }) => {
+            panic!("unbounded stored-parent preflight does not pause")
+        }
+        Err(error) => panic!("the stored parent opens its retained session: {error:?}"),
+    };
+
+    let mut events = Vec::new();
+    loop {
+        let page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(
+            page.events.len() <= 1,
+            "each page respects its event-row bound"
+        );
+        events.extend(page.events);
+        match page.state {
+            fsl_eval::simulation::NativeExpansionPageState::Complete => break,
+            fsl_eval::simulation::NativeExpansionPageState::More => {}
+            other => panic!("the no-postcondition stream completes: {other:?}"),
+        }
+    }
+
+    let mut event_order = Vec::new();
+    let mut candidate_ordinals = Vec::new();
+    let mut successors = Vec::new();
+    for event in events {
+        match event {
+            fsl_eval::simulation::NativeExpansionPageEvent::Invariant(outcome) => {
+                event_order.push("invariant");
+                assert_eq!(outcome.invariant, 0);
+                assert_eq!(outcome.object, Some(0));
+                assert!(!outcome.violated);
+            }
+            fsl_eval::simulation::NativeExpansionPageEvent::Candidate(candidate) => {
+                event_order.push(match candidate.disposition {
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted => {
+                        "precondition"
+                    }
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor => {
+                        "successor"
+                    }
+                    other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
+                });
+                assert!(candidate
+                    .model
+                    .operations
+                    .get(candidate.operation as usize)
+                    .expect("the emitted operation is in its model")
+                    .postconditions
+                    .is_empty());
+                assert_eq!(candidate.parent, NativeParentOrdinal(41));
+                assert_eq!(candidate.global_ordinal.0, 700 + candidate.ordinal.0);
+                candidate_ordinals.push(candidate.ordinal.0);
+                match candidate.disposition {
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::PreconditionAccepted => {
+                        assert!(candidate.post_state.is_none());
+                        assert!(candidate.writes.is_empty());
+                    }
+                    fsl_eval::simulation::NativeExpansionCandidateDisposition::Successor => {
+                        assert!(candidate.post_state.is_some());
+                        assert_eq!(candidate.writes.len(), 1);
+                        assert_eq!(candidate.writes[0].object, 0);
+                        assert_eq!(candidate.writes[0].field, 0);
+                        assert!(candidate.transition_key.is_some());
+                        successors.push(candidate);
+                    }
+                    other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
+                }
+            }
+        }
+    }
+    assert_eq!(
+        event_order,
+        ["invariant", "precondition", "successor", "successor"],
+        "the invariant, invocation and frame events retain their order"
+    );
+    assert_eq!(
+        successors.len(),
+        2,
+        "both no-postcondition frame candidates emit"
+    );
+    assert_eq!(candidate_ordinals, [0, 1, 2]);
+    assert_eq!(successors[0].ordinal.0, 1);
+    assert_eq!(successors[1].ordinal.0, 2);
+    drop(session);
+    assert!(range.is_complete());
+}
+
 #[trace("FR-1070-AC-4")]
 #[test]
 fn liveness_request_outside_native_capability_routes_to_the_reference_explorer() {
