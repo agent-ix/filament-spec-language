@@ -99,7 +99,10 @@ pub(super) fn write_if_selected(
     for (index, case) in files.cases.iter().enumerate() {
         fs::write(directory.join(format!("request-{index}.bin")), case.request)
             .expect("exact request member");
-        fs::write(directory.join(format!("expected-{index}.json")), case.expected)
-            .expect("exact expected-result member");
+        fs::write(
+            directory.join(format!("expected-{index}.json")),
+            case.expected,
+        )
+        .expect("exact expected-result member");
     }
 }

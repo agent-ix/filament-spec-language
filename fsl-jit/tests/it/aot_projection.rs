@@ -145,16 +145,22 @@ fn native_request_bytes(
 
 fn interpreted_call_with_session(
     package: &CheckedPackage,
-    arguments: &[Value],
+    argument_count: usize,
     bounds: &filament_exact::Bounds,
     live_occurrences: u64,
 ) -> Result<Evaluation, CallFailure> {
+    let arguments = match argument_count {
+        0 => Vec::new(),
+        1 => vec![int(8)],
+        2 => vec![int(8), int(8)],
+        _ => unreachable!("fixture only constructs up to two arguments"),
+    };
     let mut run = supplied_run(bounds);
     with_ctx(bounds, None, |context| {
         fsl_eval::value::call_checked_package_with_session_limits(
             package,
             &name("same"),
-            arguments.to_vec(),
+            arguments,
             &ObjectEnvironment::default(),
             context,
             &mut run,
@@ -834,13 +840,11 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         .functions()
         .function_state(0)
         .expect("checked equality function");
-    let expression_locations = [
-        checked_function
-            .body()
-            .location()
-            .try_clone()
-            .expect("copy checked expression authority"),
-    ];
+    let expression_locations = [checked_function
+        .body()
+        .location()
+        .try_clone()
+        .expect("copy checked expression authority")];
     let original = original_read(&package);
     let read = original.admitted_read();
     let emitted = read.emission();
@@ -965,15 +969,15 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
     )
     .expect("checked wire identity");
     let cases = [
-        (vec![int(8), int(8)], SessionLimits::default().live_occurrences),
-        (vec![int(8), int(8)], 0),
-        (vec![int(8)], SessionLimits::default().live_occurrences),
+        (2, SessionLimits::default().live_occurrences),
+        (2, 0),
+        (1, SessionLimits::default().live_occurrences),
     ];
     let mut expected_cases = Vec::new();
-    for (arguments, live_occurrences) in &cases {
+    for (argument_count, live_occurrences) in &cases {
         let expected = interpreted_call_with_session(
             &package,
-            arguments,
+            *argument_count,
             &value_bounds,
             *live_occurrences,
         );
@@ -988,18 +992,18 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         ));
     }
     assert!(matches!(
-        interpreted_call_with_session(&package, &cases[1].0, &value_bounds, cases[1].1),
+        interpreted_call_with_session(&package, cases[1].0, &value_bounds, cases[1].1),
         Ok(Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Stopped { .. }),
             ..
         })
     ));
     assert!(matches!(
-        interpreted_call_with_session(&package, &cases[2].0, &value_bounds, cases[2].1),
+        interpreted_call_with_session(&package, cases[2].0, &value_bounds, cases[2].1),
         Err(CallFailure::Input(
             filament_semantic_value::call::InputRefusal::Arity {
-                expected: 2,
-                actual: 1
+                declared: 2,
+                supplied: 1
             }
         ))
     ));
@@ -1031,12 +1035,17 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
             );
             let codec = NativeCallCodec::new(&owners, wire);
             let mut staged = Vec::new();
-            for (index, ((arguments, live_occurrences), expected)) in
+            for (index, ((argument_count, live_occurrences), expected)) in
                 cases.iter().zip(&expected_cases).enumerate()
             {
+                let arguments = match argument_count {
+                    1 => vec![int(8)],
+                    2 => vec![int(8), int(8)],
+                    _ => unreachable!("fixture only constructs one- and two-argument calls"),
+                };
                 let request_id = 17 + index as u64;
                 let request_bytes = native_request_bytes(
-                    arguments,
+                    &arguments,
                     *live_occurrences,
                     request_id,
                     actual_binding,
@@ -1119,7 +1128,9 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
                             request_id,
                             actual_binding,
                         ),
-                        Err(fsl_plan::aot::NativeCallWireError::Frame(FrameError::Trailing))
+                        Err(fsl_plan::aot::NativeCallWireError::Frame(
+                            FrameError::Trailing
+                        ))
                     ));
                 }
                 staged.push((request_bytes, expected.clone()));
@@ -1128,8 +1139,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
         },
     )
     .expect("package-only runtime binds the admitted callable")
-    .expect("all fixture cases run through the package-only runtime")
-    .expect("all native result frames are admitted");
+    .expect("all fixture cases run through the package-only runtime");
     let staged_cases = staged_cases
         .into_iter()
         .map(|(request, expected)| generated_fixture::Case { request, expected })
