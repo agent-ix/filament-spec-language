@@ -279,7 +279,7 @@ impl<'g> Lower<'g, '_, '_> {
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
                 let otherwise = self.builder.block();
-                self.branch(on, then, otherwise)?;
+                self.branch(on, then, otherwise, owner.location().cloned())?;
                 self.builder.switch(then);
                 self.work.push(Work::SelectOtherwise {
                     owner,
@@ -791,7 +791,7 @@ impl<'g> Lower<'g, '_, '_> {
             );
             let body_block = self.builder.block();
             let next = self.builder.block();
-            self.branch(selected, body_block, next)?;
+            self.branch(selected, body_block, next, None)?;
             (body_block, Some(next))
         };
         self.builder.switch(body_block);
@@ -881,7 +881,7 @@ impl<'g> Lower<'g, '_, '_> {
             [Some(state), None],
             Rep::Boolean,
         );
-        self.branch(available, visit, finish)?;
+        self.branch(available, visit, finish, None)?;
         self.builder.switch(visit);
         let item = self.kernel(
             owner,
@@ -1092,7 +1092,7 @@ impl<'g> Lower<'g, '_, '_> {
         } else {
             (take, skip)
         };
-        self.branch(left, then, otherwise)?;
+        self.branch(left, then, otherwise, owner.location().cloned())?;
         self.builder.switch(skip);
         let known = self.constant(i64::from(connective != Connective::And), Rep::Boolean);
         self.jump(merge, vec![known])?;
@@ -1226,9 +1226,11 @@ impl<'g> Lower<'g, '_, '_> {
         on: SlotId,
         then: BlockId,
         otherwise: BlockId,
+        decision: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), PrepareFailure> {
         self.builder.end(Terminator::Branch {
             on,
+            decision,
             then: Edge {
                 to: then,
                 args: Vec::new(),

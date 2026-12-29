@@ -56,7 +56,6 @@ impl JitClauseObserver<'_> {
         package: &'p CheckedPackage,
         clause: &filament_checked::model::state_clause::CheckedStateClause,
         observation: ObservationIdentity,
-        receiver_path: Option<RuntimeValuePath>,
     ) -> JitClauseObserver<'p> {
         let graph = package.checker_record().checked();
         let mut visible_locations = std::collections::BTreeSet::new();
@@ -69,7 +68,7 @@ impl JitClauseObserver<'_> {
                 _ => None,
             };
             let excluded_key = excluded_child.and_then(|child| graph.node_key(child));
-            pending.extend(node.children().filter(|child| {
+            pending.extend(node.children().into_iter().filter(|child| {
                 excluded_key.is_none_or(|key| graph.node_key(*child) != Some(key))
             }));
         }
@@ -78,7 +77,7 @@ impl JitClauseObserver<'_> {
             observation,
             visible_locations,
             report: NativeClauseReport::default(),
-            last_path: receiver_path,
+            last_path: None,
         }
     }
 
@@ -101,6 +100,38 @@ impl JitClauseObserver<'_> {
     }
 }
 
+fn copy_runtime_path(
+    path: &RuntimeValuePath,
+    exec: &EvalContext<'_>,
+) -> Result<RuntimeValuePath, filament_exact::Stop> {
+    let mut steps = Vec::new();
+    steps
+        .try_reserve_exact(path.steps.len())
+        .map_err(|_| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: path
+                .steps
+                .len()
+                .saturating_mul(std::mem::size_of::<ValuePathStep>()),
+        }))?;
+    for step in &path.steps {
+        steps.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(key) => {
+                ValuePathStep::MapKey(key.checked_copy(exec.bounds(), exec.builder())?)
+            }
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    Ok(RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps,
+    })
+}
+
 impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
     fn decision(
         &mut self,
@@ -119,16 +150,20 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         _record: &Value,
         field: &filament_checked::node::RecordField,
         _value: &Value,
-        _exec: &EvalContext<'_>,
+        exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
         if !self.visible(location) {
             return Ok(());
         }
-        let path = self.last_path.as_ref().map(|path| {
-            let mut path = path.clone();
-            path.steps.push(ValuePathStep::Field(field.name().to_owned()));
-            path
-        });
+        let path = self
+            .last_path
+            .as_ref()
+            .map(|path| copy_runtime_path(path, exec))
+            .transpose()?
+            .map(|mut path| {
+                path.steps.push(ValuePathStep::Field(field.name().to_owned()));
+                path
+            });
         self.report.reads.push(ClauseRead {
             location: location.clone(),
             path: path.clone(),
@@ -143,7 +178,7 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         receiver: &filament_exact::ObjectReference,
         field: &filament_semantic_value::declaration::FieldRef,
         _value: &Value,
-        _exec: &EvalContext<'_>,
+        exec: &EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
         if !self.visible(location) {
             return Ok(());
@@ -151,11 +186,12 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
         let path = RuntimeValuePath {
             observation: self.observation.clone(),
             subject: ValuePathSubject::Object(receiver.clone()),
-            steps: vec![ValuePathStep::Member(field.name().to_owned())],
+            steps: vec![ValuePathStep::Member(field.name.to_owned())],
         };
+        let read_path = copy_runtime_path(&path, exec)?;
         self.report.reads.push(ClauseRead {
             location: location.clone(),
-            path: Some(path.clone()),
+            path: Some(read_path),
         });
         self.last_path = Some(path);
         Ok(())
@@ -823,7 +859,6 @@ impl PreparedEntries for PreparedJit<'_> {
             &self.package,
             checked_clause,
             observation.clone(),
-            receiver_path.clone(),
         );
         let evaluation = self.run_entry(
             compiled,
@@ -1016,19 +1051,19 @@ impl<'p> PreparedJit<'p> {
     /// Run the translated `compiled` over `arguments` with the root frame
     /// recorded on the execution's frame stack, and release that frame when
     /// the run ends.
-    fn run_entry<'a>(
-        &'a self,
-        compiled: &'a Compiled,
-        arguments: &'a [&'a Value],
-        environment: Option<&'a ObjectEnvironment>,
+    fn run_entry<'call, 'e>(
+        &self,
+        compiled: &Compiled,
+        arguments: &[&Value],
+        environment: Option<&ObjectEnvironment>,
         (live, live_limit): (u64, u64),
         population_preflight: Option<(
             &filament_checked::model::state_clause::CheckedStateClause,
             &AdmittedObservations,
         )>,
         admit_root_after_binding: bool,
-        observer: Option<&'a mut dyn fsl_plan::ExecutorObserver>,
-        exec: &'a mut EvalContext<'_>,
+        observer: Option<&'call mut dyn fsl_plan::ExecutorObserver>,
+        exec: &mut EvalContext<'e>,
     ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
         exec.push_frame(FrameRecord {

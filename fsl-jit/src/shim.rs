@@ -30,6 +30,8 @@ pub(crate) enum FrameOp {
     },
     ContinuationRelease,
     FrameLeave,
+    /// Report an `if` condition without advancing the operation dispatch.
+    ObserveDecision,
 }
 
 pub(crate) use fsl_plan::executor_data::*;

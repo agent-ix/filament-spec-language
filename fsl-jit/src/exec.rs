@@ -126,7 +126,10 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
             initial_live_occurrences,
             live_occurrence_limit,
         );
-        let state = observer.map_or(state, |observer| state.with_observer(observer));
+        let state = match observer {
+            Some(observer) => state.with_observer(observer),
+            None => state,
+        };
         Self {
             failed: 0,
             arguments: std::ptr::null(),
@@ -661,6 +664,41 @@ typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
                                a,
                                b| state
     .run_implies(a, b, &record.meta.location));
+
+/// Observe an `if` selector without taking another execution dispatch.
+#[implements("FR-560-AC-7")]
+unsafe extern "C" fn observe_decision_shim(
+    frame: *mut c_void,
+    record: *const OperandRecord<()>,
+    value: i64,
+    _b: i64,
+) -> i64 {
+    // SAFETY: generated code passes the active, unique frame and a stable
+    // operand record retained by PreparedJit.
+    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+    if frame.failed != 0 {
+        return 0;
+    }
+    // SAFETY: the immutable operand record is retained for the entry's life.
+    let record = unsafe { &*record };
+    match frame
+        .state
+        .observe_decision(&record.meta.location, value != 0)
+    {
+        Ok(()) => 0,
+        Err(KernelHalt::Stop(stop)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, record.meta.location.clone(), stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(_) => {
+            frame.halt = Some(Halt::Fault("jit-clause-decision-observer-halt"));
+            frame.failed = 1;
+            0
+        }
+    }
+}
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
@@ -1002,6 +1040,7 @@ pub(crate) struct Shim {
     and: FuncId,
     or: FuncId,
     implies: FuncId,
+    observe_decision: FuncId,
     materialize: FuncId,
     unbox: FuncId,
     size: FuncId,
@@ -1087,6 +1126,7 @@ impl Shim {
             self.and,
             self.or,
             self.implies,
+            self.observe_decision,
             self.materialize,
             self.unbox,
             self.size,
@@ -1232,6 +1272,9 @@ impl Shim {
     }
     pub(crate) fn implies(&self) -> FuncId {
         self.implies
+    }
+    pub(crate) fn observe_decision(&self) -> FuncId {
+        self.observe_decision
     }
     pub(crate) fn materialize(&self) -> FuncId {
         self.materialize
@@ -1479,6 +1522,10 @@ impl Machine {
         builder.symbol("fsl_jit_and", and_shim as *const u8);
         builder.symbol("fsl_jit_or", or_shim as *const u8);
         builder.symbol("fsl_jit_implies", implies_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_observe_decision",
+            observe_decision_shim as *const u8,
+        );
         builder.symbol("fsl_jit_materialize", materialize_shim as *const u8);
         builder.symbol("fsl_jit_unbox", unbox_shim as *const u8);
         builder.symbol("fsl_jit_size", size_shim as *const u8);
@@ -1718,6 +1765,13 @@ impl Machine {
             .map_err(|_| MachineError::Unavailable)?;
         let implies = module
             .declare_function("fsl_jit_implies", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let observe_decision = module
+            .declare_function(
+                "fsl_jit_observe_decision",
+                Linkage::Import,
+                &literal_signature,
+            )
             .map_err(|_| MachineError::Unavailable)?;
         let materialize = module
             .declare_function("fsl_jit_materialize", Linkage::Import, &literal_signature)
@@ -1994,6 +2048,7 @@ impl Machine {
                 and,
                 or,
                 implies,
+                observe_decision,
                 materialize,
                 unbox,
                 size,

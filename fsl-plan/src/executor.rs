@@ -1336,9 +1336,8 @@ impl Executor<'_, '_> {
         &mut self,
         a: i64,
         b: i64,
-        location: &ExpressionLocation,
+        _location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
-        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
     }
 
@@ -1346,9 +1345,8 @@ impl Executor<'_, '_> {
         &mut self,
         a: i64,
         b: i64,
-        location: &ExpressionLocation,
+        _location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
-        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
     }
 
@@ -1356,13 +1354,16 @@ impl Executor<'_, '_> {
         &mut self,
         a: i64,
         b: i64,
-        location: &ExpressionLocation,
+        _location: &ExpressionLocation,
     ) -> Result<i64, Halt> {
-        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
     }
 
-    fn observe_decision(&mut self, location: &ExpressionLocation, value: bool) -> Result<(), Halt> {
+    pub fn observe_decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+    ) -> Result<(), Halt> {
         if let Some(observer) = self.observer.as_deref_mut() {
             observer
                 .decision(location, value)

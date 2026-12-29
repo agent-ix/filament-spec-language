@@ -542,15 +542,11 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     compare_clause("true");
 }
 
-#[trace("FR-294-AC-8")]
+#[trace("FR-560-AC-7")]
 #[test]
-fn jit_refuses_a_full_clause_report_before_dispatch() {
+fn jit_returns_a_clause_report_from_its_single_execution() {
     let (package, _) = reach_package();
     let name = crate::common::name("Reach");
-    let graph = package.checker_record().checked();
-    let checked = graph.state_clause("Reach").expect("Reach is checked");
-    let root = checked.body().root();
-    let key = graph.node_key(root).expect("the checked root has a key").clone();
     let input = reach_observations(&package, true);
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let prepared = Jit
@@ -565,7 +561,8 @@ fn jit_refuses_a_full_clause_report_before_dispatch() {
 
     let prepared: &dyn PreparedEntries = &prepared;
     crate::common::with_ctx(&bounds, None, |ctx| {
-        let result = prepared.evaluate_clause(
+        let actual = prepared
+            .evaluate_clause(
             &name,
             &input,
             &fsl_eval::execution::CallLimits {
@@ -573,18 +570,13 @@ fn jit_refuses_a_full_clause_report_before_dispatch() {
             },
             ctx,
             bounds.cancel(),
-        );
+        )
+            .expect("the clause report returns");
         assert!(matches!(
-            result,
-            Err(filament_eval::CallFailure::Unsupported(filament_eval::UnsupportedEntry {
-                backend: ExecutionBackendChoice::Jit,
-                cause: UnsupportedCause::Untranslatable {
-                    construct: UntranslatableConstruct::Operation(operation),
-                    location: filament_eval::UntranslatableLocation::Expression(location),
-                },
-            })) if operation == key && &location == root.location()
+            actual.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
         ));
-        assert_eq!(ctx.begin_dispatch().expect("the context remains active"), 1);
+        assert!(actual.receiver_path().is_some());
     });
 }
 
@@ -1229,7 +1221,7 @@ fn compare_population_rows(body: &str, complete: bool, rows: usize) {
     })
     .expect("the interpreter evaluates the clause");
     let actual = crate::common::with_ctx(&bounds, None, |ctx| {
-        prepared.evaluate(
+        prepared.evaluate_clause(
             &crate::common::name("TankLevel"),
             &observations,
             &fsl_eval::execution::CallLimits {
@@ -1395,16 +1387,36 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
             bounds.cancel(),
         )
     })
-    .expect("the JIT evaluates the navigation clause");
+    .expect("the JIT evaluates the navigation clause and retains its report");
     assert!(matches!(
-        (&actual.outcome, &expected.evaluation.outcome),
+        (&actual.evaluation.outcome, &expected.evaluation.outcome),
         (
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
         )
     ));
-    assert_eq!(actual.location, expected.evaluation.location);
-    assert_eq!(actual.losses, expected.evaluation.losses);
+    assert_eq!(actual.evaluation.location, expected.evaluation.location);
+    assert_eq!(actual.evaluation.losses, expected.evaluation.losses);
+    assert_eq!(actual.receiver_path(), expected.receiver_path());
+    assert_eq!(actual.reads().len(), expected.reads().len());
+    for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
+        assert_eq!(actual.location, expected.location);
+        assert_eq!(actual.path, expected.path);
+    }
+    let root = package
+        .checked()
+        .state_clause("TankLevel")
+        .expect("TankLevel is checked")
+        .body()
+        .root();
+    let location = root.location();
+    let actual_comparison = actual.comparison(location).expect("JIT reports comparison");
+    let expected_comparison = expected
+        .comparison(location)
+        .expect("interpreter reports comparison");
+    assert_eq!(actual_comparison.comparison, expected_comparison.comparison);
+    assert_eq!(actual_comparison.operands, expected_comparison.operands);
+    assert_eq!(actual_comparison.result, expected_comparison.result);
 }
 
 #[trace("TC-1381", "FR-560-AC-5")]

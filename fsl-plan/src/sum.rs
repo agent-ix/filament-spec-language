@@ -101,6 +101,7 @@ impl<'g> Plan<'g> {
             on,
             then,
             otherwise,
+            ..
         } = &head.end
         else {
             return None;

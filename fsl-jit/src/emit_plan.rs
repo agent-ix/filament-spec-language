@@ -129,6 +129,7 @@ pub(crate) fn emit<'g>(
             and_shim: shim.and(),
             or_shim: shim.or(),
             implies_shim: shim.implies(),
+            observe_decision_shim: shim.observe_decision(),
             materialize_shim: shim.materialize(),
             unbox_shim: shim.unbox(),
             size_shim: shim.size(),
@@ -1339,6 +1340,7 @@ struct Emit<'b, 'm, 'g> {
     and_shim: FuncId,
     or_shim: FuncId,
     implies_shim: FuncId,
+    observe_decision_shim: FuncId,
     materialize_shim: FuncId,
     unbox_shim: FuncId,
     size_shim: FuncId,
@@ -1563,10 +1565,21 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             }
             Terminator::Branch {
                 on,
+                decision,
                 then,
                 otherwise,
             } => {
                 let condition = self.value(*on)?;
+                if let Some(location) = decision {
+                    let zero = self.zero();
+                    self.frame(
+                        location,
+                        FrameOp::ObserveDecision,
+                        condition,
+                        zero,
+                        Repr::Boolean,
+                    )?;
+                }
                 let (then, yes) = self.edge(then)?;
                 let (otherwise, no) = self.edge(otherwise)?;
                 self.builder
@@ -2854,6 +2867,15 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 FrameOp::FrameAddress => {
                     self.typed_call(self.frame_address_shim, (), operands, location, sites, a, b)
                 }
+                FrameOp::ObserveDecision => self.typed_call(
+                    self.observe_decision_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
                 FrameOp::ContinuationStart => self.typed_call(
                     self.continuation_start_shim,
                     (),
