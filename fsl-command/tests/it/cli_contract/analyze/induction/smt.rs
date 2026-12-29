@@ -815,6 +815,22 @@ fn checked_induction_round_trips_from_source_and_package() {
             assert_eq!(item["checking"], "not-checked", "{item}");
             assert!(item.get("certificate").is_none(), "{item}");
         }
+        command::with_analyze_execution(
+            &case.json("analyze.json", &input),
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            vec![engine()],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let result = compute.execute().unwrap();
+                assert_eq!(result.exit_code, 0);
+                assert!(reader.encode(&result, LIMITS).is_err());
+            },
+        )
+        .unwrap();
 
         input["request"]["evidence"] = json!("checked");
         let document = prove(&case, &input, vec![engine()]);

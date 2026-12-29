@@ -283,6 +283,7 @@ the condition for a value-free vacuous proof in either mode.
 | Sound interval on the claim's side, its `lower` and `upper` documents accepted, or a `lower` proof found on a partial product with `exploration: Partial` and the objective's least upper bound, its one document accepted (FR-1042) | `proved` | `closed-scope` | `Proved{basis: ValueBounds{…}, certification: Certified}` | success |
 | `ValueBounds` whose claim-side document is accepted and whose counterpart is rejected (FR-1042) | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` with the counterpart's rule and locus | inconclusive |
 | `ValueBounds` that reaches settlement with no counterpart and without `exploration: Partial` (FR-1042) | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
+| The ordinary exact route establishes a strict violation with its concrete finding, including its initial binding, objective and required rejecting mass or undefined evaluation. | `refuted`, with the native finding and any original typed cause | `engine-finding` | `Refuted`, with no independent replay receipt | violation |
 | Bound fails, witness replays | `refuted` | `decisive-counterexample` | `Refuted` | violation |
 | Undefined evaluation at a state of positive probability, `Undefined` path replays | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
 | Interval straddles at the budget | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(PrecisionBudget{…})` | incomplete |
@@ -293,7 +294,7 @@ the condition for a value-free vacuous proof in either mode.
 | `NoInitialState` (FR-125) | `inconclusive`, cause `no-initial-state` | `unsettled` | `Inconclusive(NoInitialState)` | inconclusive |
 | `NoInstance` (FR-125) | `inconclusive`, cause `no-instance` | `unsettled` | `Inconclusive(NoInstance)` | inconclusive |
 
-- A `proved` record SHALL carry its accepted certificate (FR-201) and a
+- In the checked mode a `proved` record SHALL carry its accepted certificate (FR-201) and a
   `refuted` record its replayed witness (FR-202) as members of the item's
   result in the `fsl analyze` result document (FR-741), so the evidence that
   settled the item leaves the run with it and can be checked again later by
