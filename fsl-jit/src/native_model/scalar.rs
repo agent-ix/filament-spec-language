@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Lower total guarded assignments to a masked test and a simultaneous write.
+
+use super::provider::{bind_clause_locals, PreparedNativeModel};
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::{
+    model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
+    NativeFrameAction, NativeFrameObject, NativeLiteral, NativeObservation, NativeScalarAction,
+    NativeScalarPlan, NativeValueDomain as Domain,
+};
+use ix_trace_rs::implements;
+
+#[derive(Clone, Copy, Default)]
+struct Bits {
+    mask: u64,
+    value: u64,
+}
+
+impl Bits {
+    fn merge(&mut self, other: Self) -> Option<()> {
+        if (self.value ^ other.value) & self.mask & other.mask != 0 {
+            return None;
+        }
+        self.mask |= other.mask;
+        self.value |= other.value;
+        Some(())
+    }
+
+    // Union of two equal-width tests is a single test exactly when
+    // the alternatives differ in at most one constrained bit.
+    fn union(self, other: Self) -> Option<Self> {
+        let differing = self.value ^ other.value;
+        if self.mask != other.mask || differing.count_ones() > 1 {
+            return None;
+        }
+        Some(Self {
+            mask: self.mask & !differing,
+            value: self.value & !differing,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Action {
+    guard: Bits,
+    write: Bits,
+}
+
+struct Plan<'a> {
+    model: &'a PreparedNativeModel,
+    root: u64,
+    actions: Vec<Action>,
+    labels: Vec<NativeScalarAction>,
+    invariant: usize,
+    locals: Vec<u128>,
+}
+
+#[implements("FR-1070-AC-1")]
+impl NativeScalarPlan for Plan<'_> {
+    fn root(&self) -> u64 {
+        self.root
+    }
+
+    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) {
+        for (index, action) in self.actions.iter().enumerate() {
+            if parent & action.guard.mask != action.guard.value {
+                continue;
+            }
+            let successor = (parent & !action.write.mask) | action.write.value;
+            if !emit(index as u32, successor) {
+                break;
+            }
+        }
+    }
+
+    fn holds(&self, state: u64) -> Option<bool> {
+        let bytes = state.to_le_bytes();
+        self.model
+            .clauses
+            .evaluate(self.invariant, &bytes, &bytes, &self.locals, 0)
+            .ok()
+    }
+
+    fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+        self.labels.get(index as usize)
+    }
+}
+
+fn interval(domain: &Domain) -> Option<(i128, i128)> {
+    let Domain::Integer { lower, upper, .. } = domain else {
+        return None;
+    };
+    Some((lower.parse().ok()?, upper.parse().ok()?))
+}
+
+fn encode(field: &NativeFieldLayout, value: i128) -> Option<Bits> {
+    let (lower, upper) = interval(&field.domain)?;
+    if field.optional
+        || !(lower..=upper).contains(&value)
+        || field.bit_width == 0
+        || field.bit_offset + usize::from(field.bit_width) > 64
+    {
+        return None;
+    }
+    let mask = 1u64.checked_shl(field.bit_width.into())? - 1;
+    let rank = u64::try_from(value.checked_sub(lower)?).ok()?;
+    (rank <= mask).then_some(Bits {
+        mask: mask << field.bit_offset,
+        value: rank << field.bit_offset,
+    })
+}
+
+fn operand(clause: &NativeClause, mut index: usize) -> Option<(usize, bool)> {
+    let mut pre = false;
+    for _ in 0..clause.nodes.len() {
+        match clause.nodes.get(index)?.expression {
+            Expr::IntegerIdentity(child) => index = child,
+            Expr::Pre(child) => {
+                pre = true;
+                index = child;
+            }
+            _ => return Some((index, pre)),
+        }
+    }
+    None
+}
+
+fn equality(
+    clause: &NativeClause,
+    index: usize,
+    fields: &[NativeFieldLayout],
+) -> Option<(bool, Bits)> {
+    let Expr::Equal(a, b) = clause.nodes.get(index)?.expression else {
+        return None;
+    };
+    let mut left = operand(clause, a)?;
+    let mut right = operand(clause, b)?;
+    if matches!(clause.nodes[left.0].expression, Expr::Literal(_)) {
+        std::mem::swap(&mut left, &mut right);
+    }
+    let Expr::Field {
+        object,
+        field,
+        observation,
+    } = clause.nodes[left.0].expression
+    else {
+        return None;
+    };
+    if let Some(obj) = object {
+        let Expr::Local(slot) = clause.nodes.get(obj)?.expression else {
+            return None;
+        };
+        clause
+            .parameters
+            .iter()
+            .find(|p| p.slot == slot && p.name.as_deref() == Some("self"))?;
+    }
+    let pre = left.1 || observation == NativeObservation::Pre;
+    if !pre && observation != NativeObservation::Post {
+        return None;
+    }
+    let literal = &clause.nodes[right.0];
+    let Expr::Literal(NativeLiteral::Integer(rank)) = literal.expression else {
+        return None;
+    };
+    let value = interval(&literal.domain)?.0.checked_add(rank.into())?;
+    let field = fields.iter().find(|f| f.index == field)?;
+    Some((pre, encode(field, value)?))
+}
+
+fn lower(action: &mut Action, clause: &NativeClause, fields: &[NativeFieldLayout]) -> Option<()> {
+    let mut pending = vec![clause.root];
+    let mut remaining = clause.nodes.len();
+    while let Some(index) = pending.pop() {
+        remaining = remaining.checked_sub(1)?;
+        match clause.nodes.get(index)?.expression {
+            Expr::And(a, b) => pending.extend([b, a]),
+            Expr::Literal(NativeLiteral::Boolean(true)) => {}
+            Expr::Or(a, b) => {
+                let (true, x) = equality(clause, a, fields)? else {
+                    return None;
+                };
+                let (true, y) = equality(clause, b, fields)? else {
+                    return None;
+                };
+                action.guard.merge(x.union(y)?)?;
+            }
+            Expr::Equal(..) => {
+                let (pre, bits) = equality(clause, index, fields)?;
+                if pre {
+                    action.guard.merge(bits)?;
+                } else {
+                    action.write.merge(bits)?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+#[implements("FR-1070-AC-1")]
+pub(super) fn prepare<'a>(
+    model: &'a PreparedNativeModel,
+    system: &ModelSystem<'_>,
+    root: u64,
+    invariant: &str,
+    ctx: &EvalContext<'_>,
+) -> Option<Box<dyn NativeScalarPlan + 'a>> {
+    let ir = &model.ir;
+    let [object] = ir.layout.objects.as_slice() else {
+        return None;
+    };
+    let [variant] = object.variants.as_slice() else {
+        return None;
+    };
+    let [property] = ir.invariants.as_slice() else {
+        return None;
+    };
+    let effective = variant.effective.as_ref()?;
+    if ir.layout.bit_len > 64
+        || root & (1u64.checked_shl(object.presence_bit.try_into().ok()?)?) == 0
+        || property.name != invariant
+        || (variant.declaration != property.locus.declaration
+            && !variant.conforms_to.contains(&property.locus.declaration))
+    {
+        return None;
+    }
+    let mut largest = root;
+    for field in &variant.fields {
+        let (lo, hi) = interval(&field.domain)?;
+        let longest = if lo.to_string().len() > hi.to_string().len() {
+            lo
+        } else {
+            hi
+        };
+        let bits = encode(field, longest)?;
+        largest = (largest & !bits.mask) | bits.value;
+    }
+    if !system.native_scalar_key_fits(largest, ctx) {
+        return None;
+    }
+    u32::try_from(ir.operations.len()).ok()?;
+    let mut pairs = Vec::new();
+    for (index, op) in ir.operations.iter().enumerate() {
+        if !system.native_operation_applies(effective, &op.declaration)
+            || !op.preconditions.is_empty()
+        {
+            return None;
+        }
+        let mut frame = 0;
+        for item in &op.frame {
+            let NativeFrameAction::WriteField {
+                field,
+                object: NativeFrameObject::Receiver(0) | NativeFrameObject::Fixed(0),
+                ..
+            } = item
+            else {
+                return None;
+            };
+            let slot = variant.fields.iter().find(|f| f.index == *field)?;
+            let mask = encode(slot, interval(&slot.domain)?.0)?.mask;
+            if frame & mask != 0 {
+                return None;
+            }
+            frame |= mask;
+        }
+        let mut action = Action::default();
+        for clause in &op.postconditions {
+            lower(&mut action, clause, &variant.fields)?;
+        }
+        if action.write.mask != frame {
+            return None;
+        }
+        pairs.push((system.native_scalar_action(ir, index)?, action));
+    }
+    pairs.sort_unstable_by(|a, b| a.0.key.cmp(&b.0.key));
+    if pairs.windows(2).any(|p| p[0].0.key == p[1].0.key) {
+        return None;
+    }
+    let (labels, actions) = pairs.into_iter().unzip();
+    let locals = bind_clause_locals(property, None, &[], ir, 0).ok()?;
+    let invariant = *model.clauses.invariant_indices().first()?;
+    Some(Box::new(Plan {
+        model,
+        root,
+        actions,
+        labels,
+        invariant,
+        locals,
+    }))
+}

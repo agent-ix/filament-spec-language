@@ -6,6 +6,7 @@ mod frame_candidates;
 mod odometer;
 mod provider;
 mod relation;
+mod scalar;
 mod verifier;
 
 pub use provider::PreparedNativeModel;

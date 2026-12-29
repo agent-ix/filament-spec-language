@@ -97,6 +97,19 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
 }
 
 impl NativeSuccessorKernel for PreparedNativeModel {
+    fn scalar_plan<'a>(
+        &'a self,
+        system: &ModelSystem<'_>,
+        root: u64,
+        invariant: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Box<dyn fsl_eval::simulation::NativeScalarPlan + 'a>> {
+        if self.candidate_ceiling? > system.native_candidate_meter().limit() {
+            return None;
+        }
+        super::scalar::prepare(self, system, root, invariant, ctx)
+    }
+
     fn supports_candidate_cursor(&self) -> bool {
         true
     }

@@ -56,6 +56,8 @@ mod frames;
 mod initial_domain;
 mod input;
 mod native_expansion;
+mod native_scalar;
+pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;
@@ -1741,6 +1743,17 @@ impl std::ops::Deref for AdmittedModel {
 /// replay. Implementations must return provider failures separately from
 /// semantic expansion stops.
 pub trait NativeSuccessorKernel: Send + Sync {
+    /// Specialize a validated initial state for a pure invariant request.
+    fn scalar_plan<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _root: u64,
+        _invariant: &str,
+        _ctx: &EvalContext<'_>,
+    ) -> Option<Box<dyn NativeScalarPlan + 'a>> {
+        None
+    }
+
     /// Evaluate the model's ordered state invariants for one packed parent,
     /// before any operation candidate is enumerated.
     fn invariant_outcomes<'a>(

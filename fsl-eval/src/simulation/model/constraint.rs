@@ -267,7 +267,7 @@ impl ModelSystem<'_> {
     /// maximum therefore has to be enforced by the package route before the
     /// condition is evaluated. The separate clause population-bound table is
     /// intentionally limited to populations the condition reads.
-    fn check_package_context_population_bound(
+    pub(super) fn check_package_context_population_bound(
         &self,
         state: &ModelSimState,
         clause: &ClauseInfo,

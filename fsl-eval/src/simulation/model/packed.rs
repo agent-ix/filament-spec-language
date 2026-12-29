@@ -992,7 +992,7 @@ impl PackedLayout {
         }
     }
 
-    fn unpack_bytes(
+    pub(super) fn unpack_bytes(
         &self,
         bytes: &[u8],
         bounds: &Bounds,

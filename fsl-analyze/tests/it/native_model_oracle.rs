@@ -2672,6 +2672,60 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { (pre(self.v) = 0 or pre(self.v) = 1) and self.v = 3 }\n",
+        "invariant Safe using v on M::Cell at current { self.v != 3 }\n",
+    ).to_owned();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation, &mut ctx).unwrap();
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let initial = system
+        .initial_states(&ctx)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert!(system
+        .native_scalar_plan(&initial, "Unknown", &mut ctx)
+        .is_none());
+    let plan = system
+        .native_scalar_plan(&initial, "Safe", &mut ctx)
+        .expect("guarded assignment specializes");
+    assert_eq!(plan.holds(plan.root()), Some(true));
+    let mut successors = Vec::new();
+    plan.expand(plan.root(), &mut |action, row| {
+        successors.push((action, row));
+        true
+    });
+    assert_eq!(successors.len(), 1);
+    let (action, row) = successors[0];
+    let label = plan.action(action).unwrap();
+    assert_eq!(
+        label.key,
+        system.shared_transition_key(&label.transition).unwrap()
+    );
+    assert_eq!(plan.holds(row), Some(false));
+    plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing"));
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn named_invariant_preserves_counterexample() {
     use crate::state_space_catalogue::{Case, Family};
     let case = Case::catalogue()
