@@ -593,61 +593,15 @@ pub fn graphwalker_steps_to_95(
             &output.stdout,
             artifact_path,
         )?;
-        let reader = BufReader::new(output.stdout.as_slice());
-        let mut path_steps = 0;
-        let mut previous_edge: Option<usize> = None;
-        for line in reader.lines() {
-            if path_steps >= walk_horizon {
-                break;
-            }
-            let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
-            let record: Value = serde_json::from_str(&line)
-                .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
-            let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(index_text) = id.strip_prefix('e') else {
-                continue;
-            };
-            let index = index_text.parse::<usize>().map_err(|error| {
-                format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
-            })?;
-            let edge = graph.edges.get(index).ok_or_else(|| {
-                format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
-            })?;
-            let expected_source = if path_steps == 0 {
-                MutexState::initial()
-            } else {
-                let previous_id = previous_edge.ok_or_else(|| {
-                    format!("GraphWalker path {path_index} lost its previous edge")
-                })?;
-                graph
-                    .edges
-                    .get(previous_id)
-                    .ok_or_else(|| {
-                        format!("GraphWalker path {path_index} previous edge disappeared")
-                    })?
-                    .target
-                    .to_owned()
-            };
-            if edge.source != expected_source {
-                return Err(format!(
-                    "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
-                    edge.source
-                ));
-            }
-            previous_edge = Some(index);
-            path_steps += 1;
+        let path_edges =
+            parse_graphwalker_path(output.stdout.as_slice(), graph, path_index, walk_horizon)?;
+        let path_steps = path_edges.len();
+        for index in path_edges {
             steps += 1;
             visited.insert(index);
             if threshold_steps.is_none() && visited.len() >= threshold {
                 threshold_steps = Some(steps);
             }
-        }
-        if path_steps == 0 {
-            return Err(format!(
-                "GraphWalker path {path_index} emitted no transitions within the {walk_horizon}-step horizon"
-            ));
         }
         path_lengths.push(path_steps.to_string());
     }
@@ -665,6 +619,61 @@ pub fn graphwalker_steps_to_95(
             .to_string_lossy()
             .into_owned(),
     })
+}
+
+fn parse_graphwalker_path(
+    bytes: &[u8],
+    graph: &MutexGraph,
+    path_index: usize,
+    walk_horizon: usize,
+) -> Result<Vec<usize>, String> {
+    let reader = BufReader::new(bytes);
+    let mut edges = Vec::<usize>::with_capacity(walk_horizon);
+    for line in reader.lines() {
+        let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
+        let record: Value = serde_json::from_str(&line)
+            .map_err(|error| format!("parse GraphWalker path: {error}: {line}"))?;
+        let Some(id) = record.get("currentElementId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(index_text) = id.strip_prefix('e') else {
+            continue;
+        };
+        if edges.len() >= walk_horizon {
+            return Err(format!(
+                "GraphWalker path {path_index} exceeded the requested {walk_horizon}-transition horizon"
+            ));
+        }
+        let index = index_text.parse::<usize>().map_err(|error| {
+            format!("GraphWalker path {path_index} emitted invalid edge id {id:?}: {error}")
+        })?;
+        let edge = graph.edges.get(index).ok_or_else(|| {
+            format!("GraphWalker path {path_index} emitted unknown edge id {id:?}")
+        })?;
+        let expected_source = if let Some(previous_id) = edges.last() {
+            graph
+                .edges
+                .get(*previous_id)
+                .ok_or_else(|| format!("GraphWalker path {path_index} previous edge disappeared"))?
+                .target
+        } else {
+            MutexState::initial()
+        };
+        if edge.source != expected_source {
+            return Err(format!(
+                "GraphWalker path {path_index} is disconnected at {id}: expected source {expected_source:?}, got {:?}",
+                edge.source
+            ));
+        }
+        edges.push(index);
+    }
+    if edges.len() != walk_horizon {
+        return Err(format!(
+            "GraphWalker path {path_index} emitted {} transitions, expected {walk_horizon}",
+            edges.len()
+        ));
+    }
+    Ok(edges)
 }
 
 fn create_artifact_parent(path: &Path) -> Result<(), String> {
@@ -918,8 +927,8 @@ fn operation_number(operation: &str) -> u8 {
 #[cfg(test)]
 mod qsl_5090_tests {
     use super::{
-        graphwalker_model, mutex_graph, require_quint_initial_state, restarted_seed,
-        retain_tool_path, validate_restart_seed_grid,
+        graphwalker_model, mutex_graph, parse_graphwalker_path, require_quint_initial_state,
+        restarted_seed, retain_tool_path, validate_restart_seed_grid, MutexState,
     };
     use ix_trace_rs::trace;
     use std::fs::File;
@@ -970,6 +979,36 @@ mod qsl_5090_tests {
         let model = graphwalker_model(&graph, 17);
 
         assert_eq!(model["models"][0]["generator"], "random(length(35))");
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn graphwalker_path_parser_rejects_short_and_long_paths() {
+        let graph = mutex_graph();
+        let first = graph
+            .edges
+            .iter()
+            .position(|edge| edge.source == MutexState::initial())
+            .expect("the initial state has an outgoing edge");
+        let second = graph
+            .edges
+            .iter()
+            .position(|edge| edge.source == graph.edges[first].target)
+            .expect("the first target has an outgoing edge");
+        let short_path = format!("{{\"currentElementId\":\"e{first}\"}}\n");
+        let exact = parse_graphwalker_path(short_path.as_bytes(), &graph, 0, 1)
+            .expect("one transition meets a one-transition limit");
+        assert_eq!(exact, [first]);
+        let short = parse_graphwalker_path(short_path.as_bytes(), &graph, 0, 2)
+            .expect_err("a short GraphWalker path cannot stand in for the requested horizon");
+        assert!(short.contains("emitted 1 transitions, expected 2"));
+
+        let long_path = format!(
+            "{{\"currentElementId\":\"e{first}\"}}\n{{\"currentElementId\":\"e{second}\"}}\n"
+        );
+        let long = parse_graphwalker_path(long_path.as_bytes(), &graph, 0, 1)
+            .expect_err("extra GraphWalker transitions must not be silently truncated");
+        assert!(long.contains("exceeded the requested 1-transition horizon"));
     }
 
     #[test]
