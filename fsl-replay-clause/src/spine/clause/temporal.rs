@@ -622,6 +622,8 @@ struct LedgerCarry {
 struct LedgerCheckpoint {
     /// Number of canonical positions included in `entry`.
     ordinal: usize,
+    /// Number of live checkpoints in this branch through this row.
+    depth: usize,
     /// The ledger entry after admitting the prefix through `ordinal`.
     entry: LedgerEntry,
     /// The prefix's externally published view after its retention window.
@@ -743,18 +745,10 @@ impl CarriedAdmission {
                 cursor = previous;
             }
         }
-        let live = held.checkpoint_tail.map_or(0, |tail| {
-            let mut count = 0usize;
-            let mut index = Some(tail);
-            while let Some(at) = index {
-                let Some(row) = arena.get(at).and_then(Option::as_ref) else {
-                    break;
-                };
-                count = count.saturating_add(1);
-                index = row.previous;
-            }
-            count
-        });
+        let live = held
+            .checkpoint_tail
+            .and_then(|tail| arena.get(tail).and_then(Option::as_ref))
+            .map_or(0, |row| row.depth);
         if arena.len() > live.saturating_mul(2).max(16) {
             let mut indices = Vec::new();
             if indices.try_reserve_exact(live).is_ok() {
@@ -770,16 +764,11 @@ impl CarriedAdmission {
                 if compacted.try_reserve_exact(indices.len()).is_ok() {
                     let mut previous = None;
                     for at in indices.into_iter().rev() {
-                        let Some(row) = arena.get(at).and_then(Option::as_ref) else {
+                        let Some(Some(mut row)) = arena.get_mut(at).map(Option::take) else {
                             continue;
                         };
-                        compacted.push(Some(LedgerCheckpoint {
-                            ordinal: row.ordinal,
-                            entry: row.entry.clone(),
-                            output: row.output.clone(),
-                            last: row.last.clone(),
-                            previous,
-                        }));
+                        row.previous = previous;
+                        compacted.push(Some(row));
                         previous = Some(compacted.len().saturating_sub(1));
                     }
                     held.checkpoint_tail = previous;
@@ -1092,9 +1081,14 @@ fn admit_carried_progress(
         {
             let ordinal = from.saturating_add(offset).saturating_add(1);
             working = entry.clone();
+            let depth = checkpoint_tail
+                .and_then(|previous| arena.get(previous).and_then(Option::as_ref))
+                .map_or(0, |previous| previous.depth)
+                .saturating_add(1);
             let index = arena.len();
             arena.push(Some(LedgerCheckpoint {
                 ordinal,
+                depth,
                 entry,
                 output,
                 last: ordinal.checked_sub(1).and_then(position_at),

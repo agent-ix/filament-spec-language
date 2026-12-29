@@ -1127,11 +1127,38 @@ impl<'a> ClauseState<'a> {
             }
             _ => None,
         };
+        let total = self
+            .streamed_identities
+            .len()
+            .saturating_add(self.seen.len());
+        let policy = (floor, found);
+        let start = match self.snapshot_prune_policy {
+            Some((old_floor, old_found)) if old_found == found => {
+                let crossed_floor = (old_floor != floor).then(|| {
+                    old_floor
+                        .unwrap_or(0)
+                        .saturating_sub(self.identity_base)
+                        .try_into()
+                        .unwrap_or(usize::MAX)
+                });
+                crossed_floor.map_or(self.snapshot_prune_cursor.min(total), |at| {
+                    self.snapshot_prune_cursor.min(total).min(at)
+                })
+            }
+            Some(_) => 0,
+            None => 0,
+        };
+        let mut remove_slots = Vec::new();
+        let candidates = total.saturating_sub(start);
+        remove_slots.try_reserve_exact(candidates).map_err(|_| {
+            super::allocation_refusal(candidates.saturating_mul(std::mem::size_of::<u64>()))
+        })?;
         for (offset, seen) in self
             .streamed_identities
             .iter()
             .chain(self.seen.iter())
             .enumerate()
+            .skip(start)
         {
             let position = self
                 .identity_base
@@ -1145,11 +1172,17 @@ impl<'a> ClauseState<'a> {
                 && !matches!(entry, Some(TapeEntry::Object(_) | TapeEntry::ObjectSlot(_)))
                 && !readable
             {
-                self.objects
-                    .bytes
-                    .remove_journaled(bytes_journal, &seen.slot)?;
+                remove_slots.push(seen.slot);
             }
         }
+        remove_slots.sort_unstable();
+        self.objects
+            .bytes
+            .retain_journaled(bytes_journal, |slot, _| {
+                remove_slots.binary_search(slot).is_err()
+            })?;
+        self.snapshot_prune_cursor = total;
+        self.snapshot_prune_policy = Some(policy);
         Ok(())
     }
 

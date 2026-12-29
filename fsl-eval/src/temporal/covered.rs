@@ -201,6 +201,43 @@ fn split(mut link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
     (below, above)
 }
 
+#[implements("FR-643-AC-29")]
+fn try_split(
+    mut link: Option<&Arc<Node>>,
+    at: &ObservedPosition,
+    reserve: &mut impl FnMut(&mut Vec<(&Arc<Node>, Side)>, usize) -> Result<(), usize>,
+) -> Result<(Link, Link), usize> {
+    let mut depth = 0usize;
+    let mut scan = link;
+    while let Some(held) = scan {
+        depth = depth.saturating_add(1);
+        scan = if key(&held.position) < key(at) {
+            held.right.as_ref()
+        } else {
+            held.left.as_ref()
+        };
+    }
+    let mut path = Vec::new();
+    reserve(&mut path, depth)?;
+    while let Some(held) = link {
+        if key(&held.position) < key(at) {
+            path.push((held, Side::Right));
+            link = held.right.as_ref();
+        } else {
+            path.push((held, Side::Left));
+            link = held.left.as_ref();
+        }
+    }
+    let (mut below, mut above) = (None, None);
+    while let Some((held, side)) = path.pop() {
+        match side {
+            Side::Right => below = Some(try_relinked(held, Side::Right, below)?),
+            Side::Left => above = Some(try_relinked(held, Side::Left, above)?),
+        }
+    }
+    Ok((below, above))
+}
+
 /// `link` with `position`, which it does not hold, copying only the path to
 /// it. The path is recorded on the way down and copied on the way up.
 fn insert(
@@ -231,6 +268,52 @@ fn insert(
         inserted = relinked(held, side, Some(inserted));
     }
     inserted
+}
+
+#[implements("FR-643-AC-29")]
+fn try_insert(
+    mut link: Option<&Arc<Node>>,
+    position: ObservedPosition,
+    order: (u64, Option<Arc<OrderKey>>),
+    priority: u64,
+    reserve: &mut impl FnMut(&mut Vec<(&Arc<Node>, Side)>, usize) -> Result<(), usize>,
+) -> Result<Arc<Node>, usize> {
+    let mut depth = 0usize;
+    let mut scan = link;
+    while let Some(held) = scan {
+        if priority > held.priority {
+            break;
+        }
+        depth = depth.saturating_add(1);
+        scan = if key(&position) < key(&held.position) {
+            held.left.as_ref()
+        } else {
+            held.right.as_ref()
+        };
+    }
+    let mut path = Vec::new();
+    reserve(&mut path, depth)?;
+    let mut inserted = loop {
+        match link {
+            None => break node(position, order, priority, None, None),
+            Some(held) if priority > held.priority => {
+                let (left, right) = try_split(Some(held), &position, reserve)?;
+                break node(position, order, priority, left, right);
+            }
+            Some(held) if key(&position) < key(&held.position) => {
+                path.push((held, Side::Left));
+                link = held.left.as_ref();
+            }
+            Some(held) => {
+                path.push((held, Side::Right));
+                link = held.right.as_ref();
+            }
+        }
+    };
+    while let Some((held, side)) = path.pop() {
+        inserted = try_relinked(held, side, Some(inserted))?;
+    }
+    Ok(inserted)
 }
 
 /// Join two arms after removing the node that used to separate their keys.
@@ -452,6 +535,44 @@ impl CoveredList {
         true
     }
 
+    /// Fallible insertion used while publishing a bounded monitor window.
+    #[implements("FR-643-AC-29")]
+    pub(crate) fn try_insert_at(
+        &mut self,
+        position: &ObservedPosition,
+        ordinal: u64,
+        order_key: Option<Arc<OrderKey>>,
+    ) -> Result<bool, usize> {
+        self.try_insert_at_with_reserve(position, ordinal, order_key, |path, depth| {
+            path.try_reserve_exact(depth)
+                .map_err(|_| depth.saturating_mul(std::mem::size_of::<(&Arc<Node>, Side)>()))
+        })
+    }
+
+    #[implements("FR-643-AC-29")]
+    fn try_insert_at_with_reserve(
+        &mut self,
+        position: &ObservedPosition,
+        ordinal: u64,
+        order_key: Option<Arc<OrderKey>>,
+        mut reserve: impl FnMut(&mut Vec<(&Arc<Node>, Side)>, usize) -> Result<(), usize>,
+    ) -> Result<bool, usize> {
+        if self.contains(position) {
+            return Ok(false);
+        }
+        let priority = priority_of(position);
+        let owned = try_clone_position(position)?;
+        self.root = Some(try_insert(
+            self.root.as_ref(),
+            owned,
+            (ordinal, order_key),
+            priority,
+            &mut reserve,
+        )?);
+        self.len += 1;
+        Ok(true)
+    }
+
     /// Whether `self` and `other` are one version of one set: the same
     /// shared structure, so neither holds a position the other lacks.
     pub fn shares(&self, other: &Self) -> bool {
@@ -575,6 +696,19 @@ mod tests {
         assert_eq!(result, Err(usize::MAX));
         assert!(list.shares(&before), "failed eviction keeps the old root");
         assert_eq!(list.len(), 3);
+    }
+
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn monitor_publication_insert_reservation_failure_keeps_the_prior_root() {
+        let mut list: CoveredList = [at("a", 0), at("c", 2)].into_iter().collect();
+        let before = list.clone();
+        let result = list.try_insert_at_with_reserve(&at("b", 1), 1, None, |path, _| {
+            path.try_reserve_exact(usize::MAX).map_err(|_| usize::MAX)
+        });
+        assert_eq!(result, Err(usize::MAX));
+        assert!(list.shares(&before), "failed insertion keeps the old root");
+        assert_eq!(list.len(), 2);
     }
 
     #[trace("FR-502-AC-7", "FR-820-AC-1")]

@@ -353,6 +353,13 @@ impl ProgressLedger {
                     .map(|entry| entry.covered.clone())
                     .unwrap_or_default()
             });
+        let mut initial_publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
+        initial_publication.monitor_boundary = published_boundary;
+        initial_publication
+            .try_limit_monitor_coverage(limit)
+            .map_err(LedgerRefusal::Allocation)?;
+        published_boundary = initial_publication.monitor_boundary;
+        published = initial_publication.covered;
         if let Some(retained) = retained {
             if let (Some(boundary), ProgressCompleteness::Complete { through }) =
                 (authoritative_boundary, retained.completeness)
@@ -386,8 +393,13 @@ impl ProgressLedger {
         for (offset, position) in positions.iter().enumerate() {
             if covered.get_by_identity(&position.identity).is_none() {
                 let ordinal = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-                covered.insert_at(position.clone(), ordinal, order_key_at(offset));
-                published.insert_at(position.clone(), ordinal, order_key_at(offset));
+                let order_key = order_key_at(offset).map(std::sync::Arc::new);
+                covered
+                    .try_insert_at(position, ordinal, order_key.clone())
+                    .map_err(LedgerRefusal::Allocation)?;
+                published
+                    .try_insert_at(position, ordinal, order_key)
+                    .map_err(LedgerRefusal::Allocation)?;
                 let mut publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
                 publication.monitor_boundary = published_boundary;
                 publication

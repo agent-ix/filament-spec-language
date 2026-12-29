@@ -600,6 +600,10 @@ pub struct ClauseState<'a> {
             Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
         )>,
     >,
+    /// First seen position whose snapshot bytes may need a policy update.
+    snapshot_prune_cursor: usize,
+    /// The floor/decisive-position policy used by the prior byte-prune pass.
+    snapshot_prune_policy: Option<(Option<u64>, Option<Option<u64>>)>,
     /// FR-820: what the report's runs admitted of the trace and the ledger.
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
@@ -686,6 +690,8 @@ pub struct ClauseMark {
         u64,
         Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
     )>,
+    snapshot_prune_cursor: usize,
+    snapshot_prune_policy: Option<(Option<u64>, Option<Option<u64>>)>,
     #[cfg(feature = "test-support")]
     fail_snapshot_environment_reservation: bool,
     #[cfg(feature = "test-support")]
@@ -1203,6 +1209,8 @@ impl<'a> ClauseState<'a> {
             monitor_window: RefCell::new(None),
             objects: snapshot::SnapshotRead::default(),
             snapshot_cache: RefCell::new(None),
+            snapshot_prune_cursor: 0,
+            snapshot_prune_policy: None,
             admission: RefCell::new(CarriedAdmission::default()),
             open_admission: RefCell::new(CarriedAdmission::default()),
             timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
@@ -1314,6 +1322,8 @@ impl<'a> ClauseState<'a> {
             prepared_snapshot: None,
             prepared_position_failure: None,
             snapshot_cache: *self.snapshot_cache.borrow(),
+            snapshot_prune_cursor: self.snapshot_prune_cursor,
+            snapshot_prune_policy: self.snapshot_prune_policy,
             #[cfg(feature = "test-support")]
             fail_snapshot_environment_reservation: false,
             #[cfg(feature = "test-support")]
@@ -1410,6 +1420,8 @@ impl<'a> ClauseState<'a> {
         }
         self.objects.stop = mark.objects_stop;
         self.snapshot_cache.replace(mark.snapshot_cache);
+        self.snapshot_prune_cursor = mark.snapshot_prune_cursor;
+        self.snapshot_prune_policy = mark.snapshot_prune_policy;
         if preserve_provisional_cache {
             let keep = self.provisional_trace.borrow().as_ref().map_or(0, |cache| {
                 usize::try_from(self.identity_base)
@@ -1756,6 +1768,14 @@ impl<'a> ClauseState<'a> {
                 self.pending_dirty_from
                     .map_or(dirty, |previous| previous.min(dirty)),
             );
+            if self.reading == Reading::Snapshot {
+                let dirty = self
+                    .streamed_identities
+                    .len()
+                    .saturating_add(from)
+                    .saturating_add(insertion);
+                self.snapshot_prune_cursor = self.snapshot_prune_cursor.min(dirty);
+            }
             if self.identity_base == 0
                 && from == 0
                 && insertion == 0
@@ -4822,6 +4842,8 @@ impl<'a> ClauseState<'a> {
                 for position in self.seen.iter().take(drop) {
                     self.texts.remove(&position.slot);
                 }
+                self.snapshot_prune_cursor = 0;
+                self.snapshot_prune_policy = None;
                 self.seen.drain(..drop);
                 self.identity_base = base;
                 self.trace.replace(None);
@@ -4915,6 +4937,8 @@ impl<'a> ClauseState<'a> {
                 self.texts.remove(&position.slot);
             }
         }
+        self.snapshot_prune_cursor = 0;
+        self.snapshot_prune_policy = None;
         self.streamed_identities.drain(..drop);
         self.identity_base = base;
         self.evaluated = Some((self.streamed_identities.len(), None));
@@ -4940,6 +4964,8 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
+        self.snapshot_prune_cursor = 0;
+        self.snapshot_prune_policy = None;
         self.seen.drain(..drop);
         self.timed_stamps.drain(..drop);
         self.tape
@@ -5073,6 +5099,8 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
+        self.snapshot_prune_cursor = 0;
+        self.snapshot_prune_policy = None;
         self.seen.drain(..drop);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
@@ -5152,6 +5180,8 @@ impl<'a> ClauseState<'a> {
             self.objects.bytes.remove(&position.slot);
             self.objects.environments.remove(&position.slot);
         }
+        self.snapshot_prune_cursor = 0;
+        self.snapshot_prune_policy = None;
         self.seen.drain(..drop);
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
@@ -5733,6 +5763,9 @@ impl<'a> ClauseState<'a> {
             if !state.timed_searching || !state.timed.get_mut().reads_breaches() {
                 return Err(mismatch());
             }
+            if state.reading == Reading::Snapshot {
+                state.validate_retained_snapshot_reads(state.seen.len(), ctx)?;
+            }
             let read = state.seen.len();
             let report = {
                 let trace = state.trace_of(read, Self::open_assertion(), ctx)?;
@@ -5832,9 +5865,6 @@ impl<'a> ClauseState<'a> {
             };
             state.report = Arc::new(verdict);
             state.evaluated = Some((read, None));
-            if state.reading == Reading::Snapshot {
-                state.validate_retained_snapshot_reads(read, ctx)?;
-            }
             cancelled(ctx)?;
             return Ok(state);
         }
@@ -5852,10 +5882,10 @@ impl<'a> ClauseState<'a> {
             {
                 return Err(mismatch());
             }
-            state.evaluated = Some((state.seen.len(), None));
             if state.reading == Reading::Snapshot {
                 state.validate_retained_snapshot_reads(state.seen.len(), ctx)?;
             }
+            state.evaluated = Some((state.seen.len(), None));
             cancelled(ctx)?;
             return Ok(state);
         }

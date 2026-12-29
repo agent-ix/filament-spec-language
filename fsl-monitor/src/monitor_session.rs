@@ -1425,9 +1425,20 @@ impl<'a> MonitorSession<'a> {
                 return Err(failure);
             }
         };
+        let previous_newest = self.newest;
+        let previous_seen = self.seen;
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
-        let step = self.commit(priors, ledger)?;
+        let step = match self.commit(priors, ledger) {
+            Ok(step) => step,
+            Err(failure) => {
+                self.seen = previous_seen;
+                self.newest = previous_newest;
+                self.timed_newest = previous;
+                self.through = previous_through;
+                return Err(failure);
+            }
+        };
         if !observation.missing.is_empty() {
             self.gaps = self.gaps.saturating_add(1);
         }
@@ -1505,7 +1516,13 @@ impl<'a> MonitorSession<'a> {
             checkpoint,
             |_, state, _, _, context| state.assert_through(through, context),
         ) {
-            Ok((priors, ledger)) => self.commit(priors, ledger),
+            Ok((priors, ledger)) => match self.commit(priors, ledger) {
+                Ok(step) => Ok(step),
+                Err(failure) => {
+                    self.through = previous;
+                    Err(failure)
+                }
+            },
             Err(failure) => {
                 self.through = previous;
                 Err(failure)
@@ -1546,6 +1563,7 @@ impl<'a> MonitorSession<'a> {
                 Box::new(ProgressRefusal::from(contradiction)),
             )));
         }
+        let previous_assertion = self.assertion;
         let (priors, ledger) = self.advance(
             self.seen,
             Some(progress),
@@ -1557,7 +1575,13 @@ impl<'a> MonitorSession<'a> {
             |_, state, mark, _, context| state.assert_progress_marked(&progress, context, mark),
         )?;
         self.assertion = Some(progress);
-        self.commit(priors, ledger)
+        match self.commit(priors, ledger) {
+            Ok(step) => Ok(step),
+            Err(failure) => {
+                self.assertion = previous_assertion;
+                Err(failure)
+            }
+        }
     }
 
     /// Advance every unsettled clause's state by `call`, settling each clause
@@ -2187,26 +2211,36 @@ impl<'a> MonitorSession<'a> {
         priors: Vec<Prior<'a>>,
         ledger: Option<ProgressLedger>,
     ) -> Result<MonitorStep, Failure> {
-        let mut changed = Vec::new();
-        for (index, slot) in self.slots.iter().enumerate() {
-            let before_record = priors
-                .get(index)
-                .and_then(|before| before.record.as_ref())
-                .unwrap_or(&slot.record);
-            let same = match priors.get(index) {
-                Some(before)
-                    if slot.announced
-                        && slot.later.is_empty()
-                        && before.settlement == slot.settlement =>
-                {
-                    same_disposition(before_record.report(), slot.record.report())?
+        let comparison = (|| {
+            let mut changed = Vec::new();
+            for (index, slot) in self.slots.iter().enumerate() {
+                let before_record = priors
+                    .get(index)
+                    .and_then(|before| before.record.as_ref())
+                    .unwrap_or(&slot.record);
+                let same = match priors.get(index) {
+                    Some(before)
+                        if slot.announced
+                            && slot.later.is_empty()
+                            && before.settlement == slot.settlement =>
+                    {
+                        same_disposition(before_record.report(), slot.record.report())?
+                    }
+                    _ => false,
+                };
+                if !same {
+                    changed.push(slot.record.clause.clone());
                 }
-                _ => false,
-            };
-            if !same {
-                changed.push(slot.record.clause.clone());
             }
-        }
+            Ok::<_, Failure>(changed)
+        })();
+        let changed = match comparison {
+            Ok(changed) => changed,
+            Err(failure) => {
+                self.rollback(priors);
+                return Err(failure);
+            }
+        };
         drop(priors);
         if ledger.is_some() {
             self.ledger = ledger;
