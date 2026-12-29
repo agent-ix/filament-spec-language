@@ -299,18 +299,21 @@ pub(super) fn prepared_item<'a>(
         {
             Ok(selected) => selected?,
             Err(original) => {
-                return Some(AnalyzeItem::new_with_output_admission(
-                    index,
-                    Capability::Schedulability,
-                    Some(DeclarationFamily::RealTime),
-                    Mode::Bounded,
-                    crate::zone_check::manifest::BACKEND_ID,
-                    move |_, _, _, _, _| {
-                        Ok(EngineReport::Refused(super::items::preparation_refusal(
-                            &original,
-                        )))
-                    },
-                ))
+                return Some(
+                    AnalyzeItem::new_with_output_admission(
+                        index,
+                        Capability::Schedulability,
+                        Some(DeclarationFamily::RealTime),
+                        Mode::Bounded,
+                        crate::zone_check::manifest::BACKEND_ID,
+                        move |_, _, _, _, _| {
+                            Ok(EngineReport::Refused(super::items::preparation_refusal(
+                                &original,
+                            )))
+                        },
+                    )
+                    .report_only(),
+                )
             }
         }
     };

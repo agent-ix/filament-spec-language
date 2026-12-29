@@ -119,6 +119,8 @@ receipt retains the original request index and backend identity. A callback
 means native item work was entered; it does not establish a returned native
 result or provider/tool execution. Provider execution, total executed items,
 and non-Engine request executions remain unobserved by this callback.
+Prebuilt refusal-only closures that never enter native item dispatch emit no
+native invocation callback; their absence is not evidence that a provider ran.
 
 ## Interpretation
 
@@ -227,10 +229,12 @@ measured. The remaining work is ranked by what blocks a defensible comparison:
    common candidate/edge/duplicate/width/materialization view, allocation
    profiles, or stored-state accounting. RSS and logical charges remain
    separate.
-5. **Paired collection and summaries:** no new runner in this slice writes
-   paired raw observations, medians/IQRs, session noise, or censored-negative
-   summaries. Those must be collected from alternating same-host runs before
-   this plan can claim an NFR-147 comparison.
+5. **Paired collection and summaries:** `fsl-bench::run_record::paired`
+   summarizes complete-request wall observations. It requires at least five
+   attested exact-compatible, counter-free pairs; retains censored raw pairs
+   while excluding incomplete or fallback pairs from timing statistics; and
+   reports median, IQR, and relative MAD session noise. No comparative
+   observations have been collected, so this plan makes no performance claim.
 
 ## Collection method
 

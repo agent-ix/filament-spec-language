@@ -4438,6 +4438,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 super::super::EngineReport::Refused(super::super::items::kernel_stop_refusal(stop))
             },
         )
+        .report_only()
     }
 
     fn model_item_inputs(&self) -> PackageItemInputs<'a> {
@@ -4556,6 +4557,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     )
                 },
             )
+            .report_only()
         };
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
             if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
@@ -4663,6 +4665,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 )
                             },
                         )
+                        .report_only()
                     }
                 };
                 crate::protocol_analysis::package_finite_replay_item(
@@ -4945,7 +4948,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                     crate::analyze::items::kernel_stop_refusal(stop),
                                 )
                             },
-                        ),
+                        )
+                        .report_only(),
                     },
                 }
             }
@@ -5061,7 +5065,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         {
             if candidate.id().as_str() != expected {
                 built.diagnostic_grant_required = false;
-                built.work = Some(super::super::ItemWork::Engine(Box::new(
+                built.work = Some(super::super::ItemWork::ReportOnly(Box::new(
                     move |_, _, _, _, _| {
                         Ok(super::super::EngineReport::Refused(
                             super::super::Refusal::Unsupported(
@@ -5095,7 +5099,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             &negotiated.disposition,
         );
         if let Err(stop) = unbounded_name {
-            built.work = Some(super::super::ItemWork::Engine(Box::new(
+            built.work = Some(super::super::ItemWork::ReportOnly(Box::new(
                 move |_, _, _, _, _| {
                     Ok(super::super::EngineReport::Refused(
                         super::super::items::kernel_stop_refusal(stop),

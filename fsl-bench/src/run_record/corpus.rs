@@ -84,17 +84,18 @@ fn control(
     )
 }
 
-fn example(
-    system: &'static str,
-    case_id: &'static str,
-    selection_source: &'static str,
-) -> SourceCorpusRow {
+fn example(case: external_examples::Case) -> SourceCorpusRow {
+    let external_examples::Case {
+        system,
+        id: case_id,
+        ..
+    } = case;
     row(
         &format!("example/{system}/{case_id}"),
         CorpusFamily::Example,
-        "the public FSL command resolves the original case request and returns the exact integer expect_exit from the same pinned example manifest",
+        "The public FSL command executes the case resolved by the campaign and returns the exact integer expect_exit from the same pinned example manifest.",
         Fixture::PublishedExample {
-            selection_source,
+            selection_source: "fsl-bench/src/external_examples.rs",
             repository: "filament-examples",
             manifest: format!("examples/{system}/example.toml"),
             case_id,
@@ -150,13 +151,10 @@ pub fn source_and_controls_census() -> SourceCorpus {
     ];
     rows.extend(
         external_examples::CASES
-            .map(|case| example(case.system, case.id, "fsl-bench/src/external_examples.rs")),
+            .into_iter()
+            .chain([external_examples::ROVER_TUTORIAL])
+            .map(example),
     );
-    rows.push(example(
-        "rover",
-        "safe-stop-in-time",
-        "fsl-bench/benches/performance_cases.rs",
-    ));
 
     SourceCorpus {
         denominator: "source-and-controls",

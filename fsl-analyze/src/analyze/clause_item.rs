@@ -2227,6 +2227,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
                 en1::BACKEND_ID,
                 move |_| EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
             )
+            .report_only()
         }
     };
     PackageProtocolWork {

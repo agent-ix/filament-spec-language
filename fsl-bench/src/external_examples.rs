@@ -46,6 +46,13 @@ pub const CASES: [Case; 4] = [
     },
 ];
 
+/// Rover tutorial request included in the examples performance campaign.
+pub const ROVER_TUTORIAL: Case = Case {
+    axis: "examples",
+    system: "rover",
+    id: "safe-stop-in-time",
+};
+
 /// A command from one example manifest.
 #[derive(Debug)]
 pub struct ResolvedCase {

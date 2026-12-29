@@ -4645,6 +4645,8 @@ type Work<'a> = Box<
 pub(crate) enum ItemWork<'a> {
     /// The work an in-process engine runs.
     Engine(Work<'a>),
+    /// Reports a refusal already determined while preparing the item.
+    ReportOnly(Work<'a>),
     /// The members a provider request is built from.
     Provider(Box<crate::provider::ProviderWork<'a>>),
 }
@@ -4679,6 +4681,15 @@ pub struct AnalyzeItem<'a> {
 }
 
 impl<'a> AnalyzeItem<'a> {
+    /// Keep the existing settlement for a report determined before dispatch.
+    pub(crate) fn report_only(mut self) -> Self {
+        self.work = self.work.map(|work| match work {
+            ItemWork::Engine(work) => ItemWork::ReportOnly(work),
+            work => work,
+        });
+        self
+    }
+
     /// Mark only the actual native work built for the selected protocol.
     #[implements("FSpec-FR-520-AC-11")]
     pub(crate) fn with_diagnostic_grant_requirement(mut self, required: bool) -> Self {
@@ -4693,7 +4704,10 @@ impl<'a> AnalyzeItem<'a> {
             && self
                 .family
                 .is_some_and(|family| capability_applies_to_declaration(self.kind, family))
-            && matches!(&self.work, Some(ItemWork::Engine(_)))
+            && matches!(
+                &self.work,
+                Some(ItemWork::Engine(_) | ItemWork::ReportOnly(_))
+            )
             && match &self.disposition {
                 RouteDisposition::Supported(candidate) => engines
                     .get(candidate.id())
@@ -6272,10 +6286,11 @@ pub fn analyze_items(
     )
 }
 
-/// Entry into the native work for one admitted Analyze item.
+/// Entry into the native adapter for one admitted Analyze item.
 ///
 /// This event records invocation, including work that subsequently refuses.
-/// It carries no result or execution controls.
+/// Static reports do not invoke an adapter. The event carries no result
+/// or execution controls.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeAnalyzeInvocation<'a> {
     /// Position in the original request.
@@ -6917,9 +6932,10 @@ fn run(
         }
         return Ok(interrupted);
     }
+    let invokes_native = matches!(&work, ItemWork::Engine(_));
     let report = match work {
-        ItemWork::Engine(work) => {
-            if let Some(observe) = observer {
+        ItemWork::Engine(work) | ItemWork::ReportOnly(work) => {
+            if let Some(observe) = observer.as_mut().filter(|_| invokes_native) {
                 observe(NativeAnalyzeInvocation {
                     request_index: index,
                     backend: &backend,

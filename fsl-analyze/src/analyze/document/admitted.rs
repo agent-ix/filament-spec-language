@@ -124,7 +124,7 @@ mod retained_authority_tests {
                 admitted_owner: None,
                 certification: CertificationPolicy::RequireCertified,
             },
-            Box::new(|_| {
+            Box::new(|_, _| {
                 calls.set(calls.get() + 1);
                 Err(())
             }),

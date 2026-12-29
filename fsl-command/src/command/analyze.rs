@@ -2168,9 +2168,10 @@ impl<'a> AnalyzeExecution<'a> {
         self.execute_with_observer(None)
     }
 
-    /// Execute once and observe entry into native Analyze item work.
+    /// Execute once and observe entry into native Analyze item adapters.
     ///
-    /// An invocation may return a refusal. Provider tool execution is not observed.
+    /// An invocation may return a refusal before performing backend computation.
+    /// Prepared refusal reports and provider tool execution are not observed.
     /// The callback must leave execution controls unchanged.
     ///
     /// # Errors

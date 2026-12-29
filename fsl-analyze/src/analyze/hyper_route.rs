@@ -806,6 +806,7 @@ pub(super) fn relation_item<'a>(
                     manifest::BACKEND_ID,
                     move |_| EngineReport::Refused(refusal),
                 )
+                .report_only()
                 .claimed(key.clone()),
             )
         }
