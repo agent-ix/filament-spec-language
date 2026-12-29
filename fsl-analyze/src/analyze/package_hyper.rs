@@ -124,48 +124,44 @@ impl<'a> PackageHyperSubject<'a> {
                 self.source_clause.form(),
                 Some(filament_checked::model::hyper::HyperForm::SingleExistential)
             );
-            let checking = evidence_mode.is_checked() || single_existential;
-            let mut subjects = Vec::new();
-            for _ in self.source_clause.identity().aliases() {
-                let proof_bounds = if checking {
+            let Some(occurrence) = self.source.occurrence() else {
+                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+            };
+            let prepare_check = |exec: &EvalContext<'_>| {
+                let mut subjects = Vec::new();
+                for _ in self.source_clause.identity().aliases() {
                     match form
                         .proof_bounds
                         .iter()
                         .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
                         .collect::<Result<Vec<_>, _>>()
                     {
-                        Ok(bounds) => bounds,
+                        Ok(proof_bounds) => subjects.push(ModelSubject {
+                            simulation: simulation.clone(),
+                            proof_bounds,
+                        }),
                         Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
+                            return Err(Box::new(EngineReport::Refused(
+                                super::items::kernel_stop_refusal(stop),
                             )))
                         }
                     }
-                } else {
-                    Vec::new()
-                };
-                subjects.push(ModelSubject {
-                    simulation: simulation.clone(),
-                    proof_bounds,
-                });
-            }
-            let Some(occurrence) = self.source.occurrence() else {
-                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-            };
-            let certificate = if checking {
-                Some(fsl_replay::PackageHyperClosureRequest {
+                }
+                Ok(fsl_replay::PackageHyperClosureRequest {
                     subject: fsl_replay::CheckedProductSubject {
-                        subjects: match super::hyper_route::checked_hyper_subjects(&subjects, &exec)
+                        subjects: match super::hyper_route::checked_hyper_subjects(&subjects, exec)
                         {
                             Ok(subjects) => subjects,
-                            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                            Err(_) => {
+                                return Err(Box::new(EngineReport::Refused(Refusal::Failed(
+                                    BROKEN,
+                                ))))
+                            }
                         },
                         claim: occurrence.clone(),
                         position_limit: crate::plan::MODEL_BASED_POSITIONS,
                     },
                 })
-            } else {
-                None
             };
             let source_clause = &self.source_clause;
             let evaluator_clause = &self.source_clause;
@@ -205,16 +201,14 @@ impl<'a> PackageHyperSubject<'a> {
             };
             if single_existential {
                 return self.single_existential(
-                    certificate
-                        .as_ref()
-                        .expect("the single existential route retains its original proof subject"),
+                    &prepare_check,
                     source_clause,
                     evaluator_clause,
-                    simulation,
+                    simulation.clone(),
                     &systems,
                     form,
                     limits,
-                    cancel,
+                    evidence_mode,
                     &mut exec,
                     &mut accounting,
                     output_admission,
@@ -246,6 +240,15 @@ impl<'a> PackageHyperSubject<'a> {
             );
             let used_reductions = std::cell::Cell::new(false);
             let search = self.limits.effective_model_check_search();
+            let subjects = evaluator_clause
+                .identity()
+                .aliases()
+                .iter()
+                .map(|_| ModelSubject {
+                    simulation: simulation.clone(),
+                    proof_bounds: Vec::new(),
+                })
+                .collect();
             let outcome = match check_hyper_capturing_reductions(
                 HyperCheckRequest {
                     fingerprint: search.fingerprint,
@@ -268,7 +271,13 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(outcome) => outcome,
                 Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
             };
-            let settled = if let Some(certificate) = certificate {
+            let confirm_finding = search.fingerprint.is_some()
+                && matches!(&outcome, fsl_replay::HyperOutcome::Violated { .. });
+            let settled = if evidence_mode.is_checked() || confirm_finding {
+                let certificate = match prepare_check(&exec) {
+                    Ok(certificate) => certificate,
+                    Err(report) => return Ok(*report),
+                };
                 let selected_instance = match &outcome {
                     fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
                         counterexample.instance.clone()
@@ -358,16 +367,19 @@ impl<'a> PackageHyperSubject<'a> {
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-621-AC-37")]
     #[implements("FR-255-AC-49")]
-    fn single_existential(
+    fn single_existential<'p>(
         &self,
-        certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
+        prepare_check: &impl Fn(
+            &EvalContext<'_>,
+        )
+            -> Result<fsl_replay::PackageHyperClosureRequest<'p>, Box<EngineReport>>,
         source_clause: &filament_checked::model::hyper::CheckedHyperClause,
         evaluator_clause: &CheckedHyperClause,
         simulation: ModelSimulationRequest<'_>,
         systems: &[&ModelSystem<'_>],
         form: &TemporalItem,
         limits: AnalyzeLimits,
-        cancel: &Cancel,
+        evidence_mode: EvidenceMode,
         exec: &mut EvalContext<'_>,
         accounting: &mut AccountingCapture,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -386,22 +398,9 @@ impl<'a> PackageHyperSubject<'a> {
         if let Some(samples) = form.witness_samples {
             budgets.witness_samples = samples;
         }
-        let proof_bounds = match form
-            .proof_bounds
-            .iter()
-            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(bounds) => bounds,
-            Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                    stop,
-                )))
-            }
-        };
         let subject = ModelSubject {
             simulation: simulation.clone(),
-            proof_bounds,
+            proof_bounds: Vec::new(),
         };
         let letters = match CheckedHyperLetters::for_evaluator(
             self.input.evaluator,
@@ -431,6 +430,7 @@ impl<'a> PackageHyperSubject<'a> {
                 max_depth: form.max_depth,
                 seed: form.seed,
             },
+            evidence_mode,
             Some(accounting),
             &mut *exec,
         ) {
@@ -442,23 +442,23 @@ impl<'a> PackageHyperSubject<'a> {
             Ok(None) => {}
             Err(()) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         }
-        let proof_bounds = match form
-            .proof_bounds
-            .iter()
-            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-            .collect::<Result<Vec<_>, _>>()
+        let needs_confirmation = search.fingerprint.is_some()
+            && source_clause.profile()
+                != filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
+        let certificate = if evidence_mode.is_checked()
+            || (needs_confirmation
+                && run
+                    .instances
+                    .iter()
+                    .any(super::hyper_route::hp5_confirmation))
         {
-            Ok(bounds) => bounds,
-            Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                    stop,
-                )))
+            match prepare_check(exec) {
+                Ok(certificate) => Some(certificate),
+                Err(report) => return Ok(*report),
             }
+        } else {
+            None
         };
-        let subjects = [ModelSubject {
-            simulation,
-            proof_bounds,
-        }];
         let max_depth = match form.max_depth.map(u64::try_from).transpose() {
             Ok(depth) => depth,
             Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
@@ -472,13 +472,26 @@ impl<'a> PackageHyperSubject<'a> {
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in run.instances {
             let exploration = instance.stats;
-            let settled = match fsl_replay::settle_package_existential(
-                &certificate,
-                instance,
-                &method,
-                output_owner,
-                &mut *exec,
-            ) {
+            let settled = if let Some(certificate) = certificate.as_ref().filter(|_| {
+                evidence_mode.is_checked() || super::hyper_route::hp5_confirmation(&instance)
+            }) {
+                fsl_replay::settle_package_existential(
+                    certificate,
+                    instance,
+                    &method,
+                    output_owner,
+                    exec,
+                )
+            } else {
+                fsl_replay::settle_existential_unchecked(
+                    system,
+                    source_clause,
+                    instance,
+                    &method,
+                    exec,
+                )
+            };
+            let settled = match settled {
                 Ok(settled) => settled,
                 Err(refusal) => {
                     let refusal = match refusal {
@@ -558,14 +571,15 @@ impl<'a> PackageHyperSubject<'a> {
                 counterexample: if refuted { wire.clone() } else { None },
                 evidence: if !refuted { wire } else { None },
                 certificate_document: None,
-                checker: proved.then_some(fsl_replay::CertificateChecker::ProductClosure),
+                checker: (proved && evidence_mode.is_checked())
+                    .then_some(fsl_replay::CertificateChecker::ProductClosure),
             });
             if refuted {
                 break;
             }
         }
         if reports.is_empty() {
-            let cause = if subjects[0].simulation.initial.is_empty() {
+            let cause = if simulation.initial.is_empty() {
                 fsl_replay::InconclusiveCause::NoInitialState
             } else {
                 fsl_replay::InconclusiveCause::NoInstance

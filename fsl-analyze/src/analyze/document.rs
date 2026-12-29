@@ -8991,7 +8991,6 @@ fn item_document(
             item.insert("certificate".to_owned(), certificate);
         }
     }
-    let mut spelled = None;
     let refinement_replay = detail
         .as_ref()
         .and_then(|detail| detail.refinement_replay.as_ref());
@@ -9008,7 +9007,6 @@ fn item_document(
         );
     }
     if let Some(counterexample) = counterexample {
-        spelled = Some(counterexample.clone());
         if let Some(target) = target.filter(|_| {
             refinement_replay.is_none()
                 && detail.as_ref().is_some_and(|detail| detail.replay_completed)
@@ -9124,7 +9122,7 @@ fn item_document(
             let wire = wire.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
             let disposition = match fsl_replay::temporal_disposition_json(
                 evaluation,
-                spelled.clone(),
+                item.get("counterexample").cloned(),
                 owner,
                 wire,
             ) {

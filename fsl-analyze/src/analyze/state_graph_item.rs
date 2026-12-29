@@ -330,16 +330,6 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let checked_proof_bounds = if read.evidence_mode.is_checked() {
-        match copy_proof_bounds(&request.subject.proof_bounds, exec) {
-            Ok(bounds) => Some(bounds),
-            Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)));
-            }
-        }
-    } else {
-        None
-    };
     #[expect(
         clippy::result_large_err,
         reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
@@ -350,13 +340,6 @@ fn run_with_accounting(
             .map(u64::try_from)
             .transpose()
             .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
-        let checked = checked_proof_bounds.map(|bounds| {
-            let subject = fsl_replay::checked_subject(&request.subject.simulation, bounds)
-                .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
-            Ok::<_, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>(
-                (subject, request.temporal_clock_selections.clone()),
-            )
-        }).transpose()?;
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
         let initial = request.subject.simulation.initial.len();
@@ -374,11 +357,29 @@ fn run_with_accounting(
             seed: run.seed,
             state_constraint,
         };
-        let Some((subject, clocks)) = checked else {
+        let confirm_finding = search.fingerprint.is_some()
+            && run.items.iter().flatten().any(|instance| {
+                matches!(
+                    instance.outcome,
+                    StateGraphOutcome::Trapped { .. }
+                        | StateGraphOutcome::PathPair { .. }
+                        | StateGraphOutcome::Undefined { .. }
+                )
+            });
+        if !read.evidence_mode.is_checked() && !confirm_finding {
             return crate::model_check::settle_state_graph_run_unchecked(
                 run, &method, initial, owner, exec, Some(accounting),
             );
-        };
+        }
+        let checked_proof_bounds = copy_proof_bounds(&form.proof_bounds, exec)
+            .map_err(|stop| StateGraphPipelineRefusal::Engine(
+                crate::model_check::refusal::ModelCheckRefusal::Admission(Box::new(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                )),
+            ))?;
+        let simulation = read.simulation();
+        let subject = fsl_replay::checked_subject(&simulation, checked_proof_bounds)
+            .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
         let mut replay = Vec::new();
         for instances in &run.items {
             let mut acquired = Vec::new();
@@ -406,7 +407,7 @@ fn run_with_accounting(
                 method,
                 subject,
                 claims: vec![claim],
-                clocks,
+                clocks: Vec::new(),
                 replay,
             },
             owner,

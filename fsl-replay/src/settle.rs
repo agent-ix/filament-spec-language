@@ -28,7 +28,7 @@ pub mod model_check {
     /// Native state-graph completion and refutation settlement.
     pub mod graph_settle {
         pub use fsl_replay_settle::model_check::graph_settle::{
-            settle_graph_refutation, settle_timed_graph_completion,
+            settle_graph_refutation, settle_timed_graph_completion, settle_timed_graph_unchecked,
         };
     }
 

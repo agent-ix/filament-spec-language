@@ -23,7 +23,7 @@ use fsl_replay::{
     ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
-    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
+    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest,
     SubjectIdentity, SubjectPackage,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -334,6 +334,7 @@ fn settle_model_item_inner(
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
+    let fingerprinted = request.fingerprint.is_some();
     let checked = if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
@@ -361,7 +362,15 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let record = if !evidence_mode.is_checked() {
+                let (outcome, confirm_finding) = match outcome {
+                    ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
+                        if fingerprinted => (
+                            ModelCheckOutcome::Violated { counterexample, stats },
+                            true,
+                        ),
+                    outcome => (outcome, false),
+                };
+                let record = if !evidence_mode.is_checked() && !confirm_finding {
                     fsl_replay::settle_model_check_unchecked(
                         outcome,
                         &limits,
@@ -412,7 +421,9 @@ fn settle_model_item_inner(
                         settlement,
                         owner,
                         &mut exec,
-                        phases.map(|_| &observe as &dyn Fn(std::time::Duration)),
+                        phases
+                            .filter(|_| evidence_mode.is_checked())
+                            .map(|_| &observe as &dyn Fn(std::time::Duration)),
                     )
                 };
                 let record = match record {

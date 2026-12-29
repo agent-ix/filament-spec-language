@@ -38,8 +38,7 @@
 //! path are all at its end and repeat the terminal state, so dropping them
 //! leaves the same infinite behaviour.
 //!
-//! A witnessed instance carries its retained product's closure certificate;
-//! the core checks closure and replays witnesses during settlement.
+//! Checked witnessed instances carry the retained product's closure certificate.
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::RefCell;
@@ -63,6 +62,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -196,13 +196,14 @@ pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_capturing(request, None, ctx)
+    check_single_existential_capturing(request, EvidenceMode::Checked, None, ctx)
 }
 
 #[implements("FR-621-AC-37", "FR-173-AC-6")]
 #[doc(hidden)]
 pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
+    evidence_mode: EvidenceMode,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
@@ -278,6 +279,7 @@ pub fn check_single_existential_capturing(
     }
     let mut run = Run {
         request: &request,
+        evidence_mode,
         system,
         budgets,
         seed,
@@ -379,6 +381,7 @@ struct Decision<'d, 'r, 'x, 'a, 'capture> {
 
 struct Run<'r, 'a, 'capture> {
     request: &'r SingleExistentialRequest<'a>,
+    evidence_mode: EvidenceMode,
     system: ModelSystem<'a>,
     budgets: Budgets,
     seed: u64,
@@ -477,7 +480,11 @@ impl<'a> Run<'_, 'a, '_> {
                 }
                 .decide(&sampled.witnesses, ctx)?,
             };
-            let certificate = if matches!(outcome, ExistentialOutcome::Witnessed { .. }) {
+            // An inexact product still needs closure confirmation before
+            // its lassos can establish a well-defined positive result.
+            let confirm = self.evidence_mode.is_checked() || self.request.fingerprint.is_some();
+            let certificate = if confirm && matches!(outcome, ExistentialOutcome::Witnessed { .. })
+            {
                 let Explored::Product(product, _) = &explored else {
                     return Err(fault("a-witnessed-instance-has-a-product"));
                 };

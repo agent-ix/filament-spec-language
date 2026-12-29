@@ -348,7 +348,12 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 };
-                let certificate = if evidence_mode.is_checked() {
+                let search = subject.limits.effective_model_check_search();
+                // An inexact search may propose a counterexample that needs validation.
+                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+                let certificate_claim =
+                    prepare_replay.then(|| fsl_replay::node_occurrence(subject.node));
+                let certificate = if let Some(certificate_claim) = certificate_claim.as_ref() {
                     let mut certificate_subject =
                         match super::checked_model_subject(&model_subject, &exec) {
                             Ok(Some(subject)) => subject,
@@ -363,13 +368,12 @@ impl<'a> ClauseSubject<'a> {
                         };
                     certificate_subject.binding.universe_selectors =
                         subject.binding.universe_selectors.clone();
-                    let certificate_claim = fsl_replay::node_occurrence(subject.node);
                     Some(CertificateRequest {
                         temporal_clock_selections: &subject.selections,
                         subject: certificate_subject,
                         package_provision: Ok(None),
                         item: fsl_replay::CheckItem::Clause {
-                            claim: &certificate_claim,
+                            claim: certificate_claim,
                         },
                         smt_encoding: subject
                             .temporal
@@ -380,7 +384,6 @@ impl<'a> ClauseSubject<'a> {
                 } else {
                     None
                 };
-                let search = subject.limits.effective_model_check_search();
                 let report = settle_model_item(
                     index,
                     ModelItem {
@@ -422,7 +425,7 @@ impl<'a> ClauseSubject<'a> {
                         certificate,
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: evidence_mode.is_checked().then(|| {
+                        replay: prepare_replay.then(|| {
                             subject.settlement_replay_data(
                                 en1::BACKEND_ID,
                                 exec.bounds(),
@@ -1901,7 +1904,9 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 };
-                let certificate = if evidence_mode.is_checked() {
+                let search = subject.limits.effective_model_check_search();
+                let prepare_replay = evidence_mode.is_checked() || search.fingerprint.is_some();
+                let certificate = if prepare_replay {
                     let mut certificate_subject =
                         match super::checked_model_subject(&model_subject, &exec) {
                             Ok(Some(subject)) => subject,
@@ -1932,7 +1937,6 @@ impl<'a> PackageClauseSubject<'a> {
                 } else {
                     None
                 };
-                let search = subject.limits.effective_model_check_search();
                 let report = settle_model_item(
                     index,
                     ModelItem {
@@ -1974,7 +1978,7 @@ impl<'a> PackageClauseSubject<'a> {
                         certificate,
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: evidence_mode.is_checked().then(|| {
+                        replay: prepare_replay.then(|| {
                             subject.settlement_replay_data(None, exec.bounds(), exec.builder())
                         }),
                     },
