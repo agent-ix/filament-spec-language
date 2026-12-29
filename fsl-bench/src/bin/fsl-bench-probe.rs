@@ -68,7 +68,6 @@ fn usage() -> ExitCode {
     eprintln!(
         "       fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>"
     );
-    );
     ExitCode::from(2)
 }
 
