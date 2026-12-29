@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::exact_probabilistic::{
-    build_stationary_layer, BudgetedProductError, ProbEdge, ProbStateId, StationaryBuild, Q,
+    build_stationary_recurrence, stationary_accounting, BudgetedProductError, ProbEdge,
+    ProbStateId, StationaryBuild, Q,
 };
 use filament_exact::{Integer, IntegerArithmetic};
 
@@ -12,7 +13,6 @@ use filament_exact::{Integer, IntegerArithmetic};
 thread_local! {
     static COUNTS: std::cell::Cell<StationaryCounts> = std::cell::Cell::new(StationaryCounts::default());
     static ANSWER: std::cell::Cell<Option<Option<Q>>> = const { std::cell::Cell::new(None) };
-    static UNQUALIFIED_EXPERIMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Work actually consumed by the stationary candidate on the calling thread.
@@ -46,20 +46,10 @@ impl StationaryCounts {
     /// Observe the actual producer root without selecting a different route.
     /// An ordered calculation is never a stationary answer.
     pub fn observe_public_root<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
-        Self::capture(run, false)
-    }
-
-    /// Explicitly run the unqualified one-layer experiment instead of the
-    /// ordered accounting control. Never available to the public command.
-    pub fn with_unqualified_experiment<T>(run: impl FnOnce() -> T) -> (T, Option<Q>) {
-        Self::capture(run, true)
-    }
-
-    fn capture<T>(run: impl FnOnce() -> T, experiment: bool) -> (T, Option<Q>) {
+        // Capturing a result never changes the selected construction.
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                UNQUALIFIED_EXPERIMENT.set(false);
                 ANSWER.set(None);
             }
         }
@@ -67,12 +57,11 @@ impl StationaryCounts {
             let active = answer.take();
             if active.is_some() {
                 answer.set(active);
-                panic!("an experiment cannot override an active observation");
+                panic!("nested observation of a stationary root");
             }
             answer.set(Some(None));
         });
         let _reset = Reset;
-        UNQUALIFIED_EXPERIMENT.set(experiment);
         let result = run();
         (result, ANSWER.take().flatten())
     }
@@ -115,6 +104,7 @@ fn horizon(claim: fsl_replay::ClaimRef<'_>) -> Option<u64> {
 
 /// A conservative screen cannot issue a limit stop. Where a logical
 /// resource can bind, the original route determines the first denial.
+#[implements("FR-741-AC-13", "FR-741-AC-18")]
 pub(super) fn can_summarize(cx: &ProductCx<'_>) -> bool {
     let Some(n) = horizon(cx.claim) else {
         return false;
@@ -128,10 +118,15 @@ pub(super) fn can_summarize(cx: &ProductCx<'_>) -> bool {
     // the initial observation is read. No overflow may count as admission.
     let states = n.checked_add(if n == 0 { 1 } else { 2 });
     let edges = n.checked_mul(4);
-    // Each accepted half-action denominator has at most 64 bits. A
-    // workload-weighted prefix may need one bit beyond the reduced power.
-    let width = n.checked_mul(64).and_then(|bits| bits.checked_add(2));
-    let reason = if states
+    // The two 25-bit half shares yield a prefix one bit wider than the
+    // root. Allow double-width arithmetic and a 64-bit comparison operand.
+    let width = n.checked_mul(64).and_then(|bits| bits.checked_add(128));
+    let reason = if n > 1000
+        || !matches!(cx.claim.form(),
+        ProbForm::Probability { bound: Bound::AtLeast(bound), .. } if bound.max_part_bits() <= 64)
+    {
+        Some("template")
+    } else if states
         .and_then(|v| usize::try_from(v).ok())
         .is_none_or(|v| v > limits.model.limits.max_states)
     {
@@ -253,6 +248,7 @@ fn power(base: &Rational, n: u64, exec: &ItemExec<'_>) -> Result<Q, Fail> {
     exec.ratio(&numerator, &denominator)
 }
 
+#[implements("FR-741-AC-12", "FR-741-AC-18")]
 pub(super) fn build<'a>(
     cx: &ProductCx<'a>,
     request: ProductRequest<'a>,
@@ -264,16 +260,7 @@ pub(super) fn build<'a>(
         return stop(unsupported(cx.claim));
     };
     let request = accounting::product(accounting, request);
-    let build = build_stationary_layer::<candidate::NativeProbabilityOperations>;
-    #[cfg(feature = "test-support")]
-    let build = if UNQUALIFIED_EXPERIMENT.get() {
-        crate::exact_probabilistic::build_stationary_experiment::<
-            candidate::NativeProbabilityOperations,
-        >
-    } else {
-        build
-    };
-    match build(
+    match build_stationary_recurrence(
         request,
         candidate.identity,
         exec,
@@ -299,6 +286,7 @@ pub(super) fn build<'a>(
     }
 }
 
+#[implements("FR-741-AC-12", "FR-741-AC-18")]
 pub(super) fn run<'a>(
     cx: &ProductCx<'a>,
     layer: StationaryBuild,
@@ -311,20 +299,13 @@ pub(super) fn run<'a>(
         return unsupported(cx.claim);
     };
     let failure = |error| document_failure_at_claim(error, cx.subject(), cx.claim, exec);
-    let base = match layer {
+    let (edges, fault, retained_bytes) = match layer {
         StationaryBuild::Layer {
-            fault: Some((id, _)),
+            fault,
             edges,
+            retained_bytes,
             ..
-        } if n > 0 => match transfer(&edges, id, exec) {
-            Ok(Some(base)) => base,
-            Ok(None) => return unsupported(cx.claim),
-            Err(error) => return failure(candidate::arithmetic_error(error)),
-        },
-        StationaryBuild::Layer { fault: None, .. } if n == 0 => match exec.one() {
-            Ok(one) => one,
-            Err(error) => return failure(candidate::arithmetic_error(error)),
-        },
+        } => (edges, fault.map(|(id, _)| id), retained_bytes),
         StationaryBuild::Undefined(path, monitor) => {
             return undefined::run(
                 cx.simulation.clone(),
@@ -341,6 +322,22 @@ pub(super) fn run<'a>(
         }
         _ => return unsupported(cx.claim),
     };
+    let _retained = match exec.kernel(exec.storage().reserve(retained_bytes)) {
+        Ok(lease) => lease,
+        Err(error) => return failure(candidate::arithmetic_error(error)),
+    };
+    let base = match fault {
+        Some(id) if n > 0 => match transfer(&edges, id, exec) {
+            Ok(Some(base)) => base,
+            Ok(None) => return unsupported(cx.claim),
+            Err(error) => return failure(candidate::arithmetic_error(error)),
+        },
+        None if n == 0 => match exec.one() {
+            Ok(one) => one,
+            Err(error) => return failure(candidate::arithmetic_error(error)),
+        },
+        _ => return unsupported(cx.claim),
+    };
     drop(construction);
     #[cfg(feature = "test-support")]
     StationaryCounts::observe(|counts| {
@@ -350,10 +347,17 @@ pub(super) fn run<'a>(
     });
     accounting::bounded_solver(accounting, &cx.limits);
     let solving = super::super::AnalyzePhase::ExactRationalSolve.begin(cx.phases);
+    let accounted = match stationary_accounting(&edges, fault, n, exec) {
+        Ok(values) => values,
+        Err(error) => return bounded_solve_failure(error, &cx.limits, cx.subject(), exec),
+    };
     let value = match power(&base, n, exec) {
         Ok(value) => value,
         Err(error) => return failure(candidate::arithmetic_error(error)),
     };
+    if accounted.first() != Some(&value) {
+        return broken();
+    }
     drop(solving);
     let ProbForm::Probability {
         bound: Bound::AtLeast(bound),

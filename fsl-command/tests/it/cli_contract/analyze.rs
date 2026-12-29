@@ -797,7 +797,7 @@ fn exact_probability_stationary_checks_only_guards_within_the_horizon() {
         item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
         let path = case.json("endpoint.json", &request);
         let ((outcome, counts, source), value) =
-            fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
+            fsl_analyze::analyze::StationaryCounts::observe_public_root(|| {
                 run_stationary_case(&path)
             });
         assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
@@ -832,6 +832,9 @@ fn exact_probability_stationary_ordered_completion_never_publishes() {
     let item = &mut request["request"]["items"][0];
     item["backend"] = json!("en-5");
     item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
+    // The root needs 233 bits but the conservative admission envelope
+    // needs more than this cap. Ordered accounting must still complete.
+    item["probabilistic"]["limits"] = json!({"max_rational_bits": 512});
     let path = case.json("ordered.json", &request);
     let started = std::time::Instant::now();
     let ((outcome, counts, source), root) =
@@ -858,14 +861,14 @@ fn exact_probability_stationary_ordered_completion_never_publishes() {
     assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
     assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
     assert_eq!((counts.ordered, counts.answers, counts.admitted), (1, 0, 0));
-    assert_eq!(counts.ordered_reason, Some("ordered-funding"));
+    assert_eq!(counts.ordered_reason, Some("scalar"));
     assert_eq!(
         (
             source.stationary_layers,
             source.stationary_ordered,
             source.builds
         ),
-        (1, 1, 0)
+        (0, 0, 1)
     );
     assert_eq!((source.bounded_passes, source.prefix_rows), (1, 10));
 }
@@ -888,9 +891,7 @@ fn exact_probability_stationary_rejects_a_changed_draw_distribution() {
     item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
     let path = case.json("unequal.json", &request);
     let ((outcome, counts, source), observed) =
-        fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
-            run_stationary_case(&path)
-        });
+        fsl_analyze::analyze::StationaryCounts::observe_public_root(|| run_stationary_case(&path));
     assert!(observed.is_none());
     assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
     assert_no_exact_publication(&outcome.value.as_value()["items"][0]);
@@ -932,8 +933,8 @@ fn exact_probability_stationary_preserves_first_transition_denial() {
 }
 
 #[test]
-#[trace("FR-741-AC-19")]
-fn exact_probability_stationary_experiment_uses_one_source_layer() {
+#[trace("FR-741-AC-12")]
+fn exact_probability_stationary_public_route_uses_one_source_layer() {
     for (horizon, products) in [(0, 0), (1, 0), (10, 8), (1000, 28)] {
         let (case, path) = no_fault_probability_case(horizon);
         let mut request: Value =
@@ -942,10 +943,25 @@ fn exact_probability_stationary_experiment_uses_one_source_layer() {
         item["backend"] = json!("en-5");
         item["options"] = json!({"exact_probability_route":"stationary-survival/v1"});
         let path = case.json("stationary.json", &request);
+        let started = std::time::Instant::now();
         let ((outcome, counts, source), value) =
-            fsl_analyze::analyze::StationaryCounts::with_unqualified_experiment(|| {
+            fsl_analyze::analyze::StationaryCounts::observe_public_root(|| {
                 run_stationary_case(&path)
             });
+        let writer = std::time::Instant::now();
+        let mut output = tempfile::tempfile().expect("result destination");
+        outcome
+            .value
+            .write_to(&mut output)
+            .expect("publish native result");
+        let done = std::time::Instant::now();
+        use std::io::{Read, Seek};
+        output.rewind().unwrap();
+        let mut bytes = Vec::new();
+        output.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, outcome.value.to_bytes().unwrap());
+        eprintln!("QSL-5088 public candidate n={horizon} wall_ns={} writer_ns={} counts={counts:?} source={source:?}",
+            done.duration_since(started).as_nanos(), done.duration_since(writer).as_nanos());
         let value = value.expect("a funded stationary root from the actual source");
         let bounds = fsl_analyze::exact_probabilistic::ItemBounds::new(
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -984,8 +1000,9 @@ fn exact_probability_stationary_experiment_uses_one_source_layer() {
                 source.prefix_rows,
                 source.interval_retries
             ),
-            (0, 0, 0)
+            (0, horizon as usize, 0)
         );
+        assert_eq!(source.prefix_edges, 4 * horizon as usize);
         // An exact producer number cannot settle without the independent profile.
         assert_eq!(results(outcome.value.as_value()), ["unsupported"]);
         assert_no_exact_publication(&outcome.value.as_value()["items"][0]);

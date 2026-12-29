@@ -294,12 +294,12 @@ pub use build::BudgetedProductError;
 pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
-    build_stationary_layer, stationary_guard_admissible, StationaryBuild,
+    build_stationary_layer, build_stationary_recurrence, stationary_guard_admissible,
+    StationaryBuild,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_region_route, build_stationary_experiment,
-    BudgetedProductError,
+    build_product_with_key_budget, build_product_with_region_route, BudgetedProductError,
 };
 #[doc(hidden)]
 pub use digital::elapsed_region;
@@ -321,7 +321,6 @@ pub use fair::{
     FairUnboundedResult, SchedulerChoice,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
-pub use finite_horizon::decide_bounded_event_observing_sparse_work;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;
@@ -332,6 +331,7 @@ pub use finite_horizon::{
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
 };
+pub use finite_horizon::{decide_bounded_event_observing_sparse_work, stationary_accounting};
 
 /// Build FR-196's activated reset process for focused integration tests.
 #[cfg(feature = "test-support")]

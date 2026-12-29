@@ -2045,6 +2045,95 @@ fn weighted_value(
     Ok(sum)
 }
 
+/// Account the unsummarized Exact sites of one fixed Boolean workload.
+/// The only edge slice is the original source row. Keep every result alive
+/// through the caller's comparison without constructing time-product keys.
+///
+/// # Errors
+/// Returns the first cancellation, arithmetic or storage stop in row order.
+#[doc(hidden)]
+#[implements("FR-741-AC-12", "FR-741-AC-18", "FR-203-AC-13")]
+pub fn stationary_accounting(
+    edges: &[ProbEdge],
+    fault: Option<ProbStateId>,
+    horizon: u64,
+    item: &ItemExec<'_>,
+) -> Result<Vec<Q>, FhError> {
+    let n = usize::try_from(horizon).map_err(|_| FhError::InvalidState)?;
+    if n > 1000 {
+        return Err(FhError::InvalidState);
+    }
+    let (states, row, failed) = match (n, edges, fault) {
+        (0, [], None) => (1, None, 0),
+        (1.., [a, b, c, d], Some(f)) if matches!(f.index(), 1 | 2) => {
+            (n + 2, Some([a, b, c, d]), f.index())
+        }
+        _ => return Err(FhError::InvalidState),
+    };
+    // Terminal slots are funded in discovery order, which at n=1 may
+    // discover the healthy endpoint before the failed endpoint.
+    let (one, zero) = match (n, failed) {
+        (0, _) => (item.one()?, None),
+        (1, 2) => (item.one()?, Some(item.zero()?)),
+        _ => {
+            let zero = item.zero()?;
+            (item.one()?, Some(zero))
+        }
+    };
+    // Graph::with_terminals checks each row before refining zero-time
+    // components. These additions are polled, with no edge visit here.
+    for _ in 0..n {
+        let mut mass = item.zero()?;
+        for edge in edges {
+            mass = item.add(&mass, &edge.probability)?;
+        }
+        if !is_one(&mass) {
+            return Err(FhError::InvalidProbability);
+        }
+    }
+    // First scan drops terminal states. The remaining n rows each have a
+    // failed draw, so the second scan drops all of them. Each scan charges
+    // a state, a choice and its four edges for each nonterminal row.
+    let visit = |count: usize| -> Result<(), FhError> {
+        for _ in 0..count {
+            item.visit()?;
+        }
+        Ok(())
+    };
+    visit(1 + states + 5 * n + 6 * n)?;
+    let mut topology = reserve(
+        item,
+        states * (std::mem::size_of::<usize>() + 2 * std::mem::size_of::<ProbStateId>()),
+    )?;
+    visit(2 * states + 8 * n)?;
+    item.kernel(topology.resize((states * std::mem::size_of::<ProbStateId>()) as u64))?;
+    let _workspace = reserve(
+        item,
+        states * (std::mem::size_of::<Q>() + std::mem::size_of::<Option<usize>>()),
+    )?;
+    let mut retained = vec![item.zero()?; states];
+    visit(states - n)?;
+    let (Some(row), Some(zero)) = (row, zero) else {
+        retained[0] = one;
+        return Ok(retained);
+    };
+    let healthy = 3 - failed;
+    retained[failed] = zero;
+    retained[healthy] = one;
+    // Reuse the two destination indices of the only source row. Old
+    // powers move into the unused tail so their leases stay live.
+    for remaining in (0..n).rev() {
+        item.visit()?;
+        let next = weighted_value(&row, &retained, item, RowWork::BoundedEvent(None))?;
+        if remaining == 0 {
+            retained[0] = next;
+        } else {
+            retained[remaining + 2] = std::mem::replace(&mut retained[healthy], next);
+        }
+    }
+    Ok(retained)
+}
+
 fn weighted_interval(
     edges: &[&ProbEdge],
     lower: &[Dyadic],

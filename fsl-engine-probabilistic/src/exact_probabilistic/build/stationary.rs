@@ -8,6 +8,7 @@ use filament_checked::{CheckedNode, NodeKind};
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::temporal::StateClauseKind;
+use ix_trace_rs::implements;
 
 fn attribute(node: CheckedNode<'_>) -> Option<&FieldRef> {
     let NodeKind::Attribute {
@@ -57,7 +58,7 @@ fn guard(node: CheckedNode<'_>) -> Option<(&FieldRef, &FieldRef, &Integer)> {
 
 /// Reject unknown guards before even an ordered limit check can expand them.
 #[doc(hidden)]
-#[ix_trace_rs::implements("FR-741-AC-17", "FR-741-AC-18")]
+#[implements("FR-741-AC-17", "FR-741-AC-18")]
 pub fn stationary_guard_admissible(request: &ProductRequest<'_>) -> bool {
     checked(request).is_some()
 }
@@ -95,7 +96,20 @@ fn checked(request: &ProductRequest<'_>) -> Option<()> {
     }
     let flag = negated(formula.conditions().values().next()?.body()?.root())?;
     let object = input.types.object_type_ref(&flag.owner)?;
-    if !object.supertypes().is_empty() || input.types.object_types().count() != 1 {
+    if !object.supertypes().is_empty()
+        || input.types.object_types().count() != 1
+        || object.attributes().len() != 2
+        || object
+            .attributes()
+            .iter()
+            .any(|field| match field.value_type() {
+                ValueType::Boolean => false,
+                ValueType::Int(range) => {
+                    range.lower().magnitude_bits() > 63 || range.upper().magnitude_bits() > 63
+                }
+                _ => true,
+            })
+    {
         return None;
     }
     let operations = input.operations.declared_by(flag.owner.clone());
@@ -134,4 +148,85 @@ fn checked(request: &ProductRequest<'_>) -> Option<()> {
         expected = Some(parts);
     }
     guards.next().is_none().then_some(())
+}
+
+/// Additional live storage retained on behalf of omitted source layers.
+/// Returning None preserves the queue. This screen never issues a stop.
+#[implements("FR-741-AC-15", "FR-741-AC-18")]
+pub(super) fn funding(
+    horizon: u64,
+    before: u64,
+    owner: &filament_exact::StorageBudget,
+    root_bytes: usize,
+    fault_bytes: usize,
+) -> Option<u64> {
+    use std::mem::size_of;
+    if horizon > 1_000 || fault_bytes > root_bytes {
+        return None;
+    }
+    // The first expansion retains four edge labels, two new model keys
+    // and both readings. A repetition of that exact source and those
+    // same draws adds just one new monitor key and no new reading.
+    let retained = owner
+        .live()
+        .checked_sub(before)?
+        .checked_mul(horizon.saturating_sub(1))?;
+    let high = owner.peak_live();
+    let sweep = if horizon >= 2 {
+        // The sole receiver has the same two direct scalar fields. Both
+        // disabled guards are prefixes of the healthy guard walk. The
+        // healthy relation also funded two actions, their postconditions,
+        // probabilities and rewards. Allow its entire peak again for the
+        // disabled walk, stutter and zero rewards, plus both sweep keys.
+        let copies = fault_bytes
+            .checked_mul(2)?
+            .checked_add(size_of::<Vec<u8>>())?
+            .checked_add(size_of::<super::Swept>())?;
+        high.checked_add(u64::try_from(copies).ok()?)?
+    } else {
+        0
+    };
+    #[cfg(feature = "test-support")]
+    let sweep = sweep.checked_add(super::super::SWEEP_WORKSPACE.get())?;
+    // Each fixed half coefficient is at most 25 bits. The unreduced
+    // double-width operation and the final small threshold fit in this
+    // many 64-bit words, including two carry words. One stored rational
+    // per state has two parts. Allow two further parts for capacity
+    // rounding, plus its box, topology, policy and terminal slots.
+    let words = horizon.checked_mul(50)?.checked_add(128)?.div_ceil(64) + 2;
+    let block = words.checked_mul(8)?;
+    let slots = size_of::<filament_exact::Rational>()
+        + size_of::<Option<filament_exact::StorageLease>>()
+        + size_of::<super::Q>()
+        + size_of::<Option<usize>>()
+        + 8 * size_of::<usize>();
+    let values = block
+        .checked_mul(4)?
+        .checked_add(u64::try_from(slots).ok()?)?
+        .checked_mul(horizon + 2)?;
+    // Only one Exact operation is active. Cross-cancellation uses the
+    // short-coefficient path. A nonzero prefix either copies or doubles
+    // the identical half term. Leave separate space for operand copies,
+    // both cross pairs, gcd/division, multiply scratch and final reduction.
+    // Per call, two cross pairs each need a gcd and up to two
+    // divisions. The product needs two multiplies, doubling one divide
+    // and a copy. Normalization needs a gcd and two divisions. Allow an
+    // additional operation per input/output part and one spare group per
+    // operand for conversion. Each group can fit two input blocks, three
+    // normalized-division blocks, a result, two carry blocks and eight
+    // multiplication scratch blocks (mul_scratch halves both lengths or
+    // recurses on the shorter one). This is an admission ceiling, not a
+    // synthetic charge or authority to report a stop.
+    let cross_pairs = 2 * (1 + 2);
+    let product_and_double = 2 + 2;
+    let normalization = 1 + 2;
+    let copies_and_conversion = 2 * 6 + 6;
+    let groups = cross_pairs + product_and_double + normalization + copies_and_conversion;
+    let scratch = block.checked_mul(groups * 16)?;
+    let total = high
+        .checked_add(retained)?
+        .checked_add(sweep)?
+        .checked_add(values)?
+        .checked_add(scratch)?;
+    (total <= owner.bound()).then_some(retained)
 }

@@ -7615,7 +7615,8 @@ fn stationary_failed_letter_has_a_unit_stutter_and_rejects() {
 fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
     use filament_checked::model::probabilistic::ProbForm;
     use fsl_analyze::exact_probabilistic::{
-        build_stationary_layer, decide_bounded_event_observing_sparse_work, FhError, ItemBounds,
+        build_stationary_layer, build_stationary_recurrence,
+        decide_bounded_event_observing_sparse_work, stationary_accounting, FhError, ItemBounds,
         StationaryBuild,
     };
     let world = stationary_source();
@@ -7639,9 +7640,40 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
     };
     assert_eq!(ordered.states.len(), 12);
     assert_eq!(ordered.edges.len(), 40);
+    let compact_owner = bounds.exec();
+    let StationaryBuild::Layer {
+        edges,
+        fault: Some((fault, _)),
+        retained_bytes,
+        ..
+    } = build_stationary_recurrence(
+        world.request("Survive", ModelCheckLimits::default()),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &compact_owner,
+        &cancel,
+        crate::prob_world::native_operations::NativeProbabilityOperations,
+    )
+    .expect("compact source")
+    else {
+        panic!("one-layer source")
+    };
+    assert_eq!(edges.len(), 4);
+    assert!(retained_bytes > 0);
+    let observed_visits = |item: &ItemExec<'_>| {
+        let denial = item
+            .route()
+            .visit("exact_prob.max_state_edge_visits", 0)
+            .unwrap_err();
+        let filament_exact::Needed::Exact(next) = denial.needed.unwrap().amount else {
+            panic!("representable visit count")
+        };
+        next - 1
+    };
+    assert_eq!(observed_visits(&builder), 102);
+    assert_eq!(observed_visits(&compact_owner), observed_visits(&builder));
     // Hold the actual products outside the solve owner so builder high water
     // cannot mask an arithmetic scratch denial. Both owners start identical.
-    let run = |product: &ProbProduct, storage, visits, interrupted, bits| {
+    let run = |product: Option<&ProbProduct>, storage, visits, interrupted, bits| {
         let cancel = Cancel::new();
         let mut limits = ExactProbLimits::default();
         limits.document.storage_bytes = storage;
@@ -7653,8 +7685,17 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
         if interrupted {
             cancel.cancel(CancelCause::Requested);
         }
-        let result =
-            decide_bounded_event_observing_sparse_work(product, bound, &limits, &item, None);
+        let result = match product {
+            Some(product) => {
+                decide_bounded_event_observing_sparse_work(product, bound, &limits, &item, None)
+            }
+            None => stationary_accounting(&edges, Some(fault), 10, &item).map(|values| {
+                FhResult::Exact {
+                    values,
+                    policy: Vec::new(),
+                }
+            }),
+        };
         let held = item.storage().live() - start;
         let peak = item.storage().peak_live();
         let answer = match result {
@@ -7679,7 +7720,7 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
     };
     let full = crate::route::STORAGE_BYTES;
     let generous = ExactProbLimits::default().max_rational_bits;
-    let (answer, held, peak, visits) = run(&explicit, full, u64::MAX, false, generous);
+    let (answer, held, peak, visits) = run(Some(&explicit), full, u64::MAX, false, generous);
     let q = ratio(9_999_999, 10_000_000);
     assert_eq!(
         answer.as_ref().unwrap(),
@@ -7725,9 +7766,14 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
         (full, visits, false, root_bits),
         (full, visits, false, root_bits + 1),
     ] {
-        let expected = run(&explicit, storage, limit, interrupted, bits);
-        let actual = run(&ordered, storage, limit, interrupted, bits);
+        let expected = run(Some(&explicit), storage, limit, interrupted, bits);
+        let actual = run(Some(&ordered), storage, limit, interrupted, bits);
         assert_eq!(actual, expected);
+        let compact = run(None, storage, limit, interrupted, bits);
+        assert_eq!(
+            compact, expected,
+            "accounting must preserve result, live bytes, peak and admitted visits"
+        );
         assert_eq!(
             actual.0.is_ok(),
             storage >= peak && limit == visits && !interrupted && bits > root_bits
@@ -7748,7 +7794,7 @@ fn stationary_ordered_solver_preserves_storage_visits_and_cancellation() {
 #[trace("FR-741-AC-15", "FR-196-AC-9")]
 fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
     use fsl_analyze::exact_probabilistic::{
-        build_product_with_key_budget, build_stationary_layer, product_construction_counts,
+        build_product_with_key_budget, build_stationary_recurrence, product_construction_counts,
         reset_product_construction_counts, ItemBounds, StationaryBuild,
     };
     let mut model = prob_world::link(
@@ -7766,7 +7812,8 @@ fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
             "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
             "self.attempts = pre(self.attempts) and self.delivered = (pre(self.delivered) or lost)",
         )
-        .replace("false: 4 }", "false: 9 }");
+        .replace("false: 4 }", "false: 9999999 }")
+        .replace("false: 9 }", "false: 9999999 }");
     let world = World::new(&model);
     let run = |bound, required| {
         let cancel = Cancel::new();
@@ -7779,13 +7826,13 @@ fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
         let operations = crate::prob_world::native_operations::NativeProbabilityOperations;
         reset_product_construction_counts();
         let result = if required {
-            build_stationary_layer(request, identity, &item, &cancel, operations).map(|built| {
-                match built {
+            build_stationary_recurrence(request, identity, &item, &cancel, operations).map(
+                |built| match built {
                     StationaryBuild::Ordered(ProbBuild::Built(product), _) => product.states.len(),
                     StationaryBuild::Layer { .. } => 0,
                     _ => panic!("expected a closed source or ordered completion"),
-                }
-            })
+                },
+            )
         } else {
             build_product_with_key_budget(request, identity, &item, &cancel, operations).map(
                 |built| match built {
@@ -7804,7 +7851,7 @@ fn stationary_storage_preserves_ordered_first_denial_for_wide_keys() {
     };
     let (full, peak, _) = run(crate::route::STORAGE_BYTES, false);
     assert_eq!(full, Ok(102));
-    assert_eq!(run(crate::route::STORAGE_BYTES, true).0, full);
+    assert_eq!(run(crate::route::STORAGE_BYTES, true).0, Ok(0));
     fsl_analyze::exact_probabilistic::with_sweep_workspace(1 << 20, || {
         let (reference, fault_peak, _) = run(crate::route::STORAGE_BYTES, false);
         assert_eq!(reference, full);

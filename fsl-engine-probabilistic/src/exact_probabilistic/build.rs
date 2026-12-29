@@ -156,10 +156,10 @@ struct KeyPolicy {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LayerDisposition {
-    Examine,
+    Recurrence,
     Preserve,
     Unsupported,
-    Closed,
+    Closed(u64),
     ContinueOrdered,
 }
 
@@ -186,6 +186,8 @@ pub enum StationaryBuild {
     /// Closed healthy and fault successors in the source's original order.
     Layer {
         root: ProbKey,
+        /// Same-owner allowance for retained labels of omitted repetitions.
+        retained_bytes: u64,
         fault: Option<(ProbStateId, ProbKey)>,
         edges: Vec<ProbEdge>,
     },
@@ -197,7 +199,7 @@ pub enum StationaryBuild {
     Unsupported,
 }
 
-/// Preserve all ordered work until accounting equivalence is established.
+/// Ordered reference entry for the stationary funding comparison.
 ///
 /// # Errors
 /// Preserve key, cancellation, visit and expansion stops from the first pass.
@@ -219,9 +221,13 @@ pub fn build_stationary_layer<'i, N: ProbabilityOperations>(
     )
 }
 
-/// Observe the candidate alone. Never used to authorize a public result.
-#[cfg(feature = "test-support")]
-pub fn build_stationary_experiment<'i, N: ProbabilityOperations>(
+/// Admit a single stationary layer only when omitted work is funded.
+///
+/// # Errors
+/// Returns the original ordered build's first key, model or budget stop.
+#[doc(hidden)]
+#[implements("FR-741-AC-12", "FR-741-AC-18")]
+pub fn build_stationary_recurrence<'i, N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     identity: IdentityLimits,
     item: &'i ItemExec<'i>,
@@ -234,7 +240,7 @@ pub fn build_stationary_experiment<'i, N: ProbabilityOperations>(
         item,
         cancel,
         operations,
-        LayerDisposition::Examine,
+        LayerDisposition::Recurrence,
     )
 }
 
@@ -261,7 +267,10 @@ fn stationary_build<'i, N: ProbabilityOperations>(
     }
     Ok(match built {
         ProbBuild::Undefined(path) => StationaryBuild::Undefined(path, monitor),
-        ProbBuild::Built(product) if disposition == Some(LayerDisposition::Closed) => {
+        ProbBuild::Built(product) => {
+            let Some(LayerDisposition::Closed(retained_bytes)) = disposition else {
+                return Ok(StationaryBuild::Unsupported);
+            };
             let mut states = product.states.into_iter();
             let Some(root) = states.next() else {
                 return Ok(StationaryBuild::Unsupported);
@@ -272,6 +281,7 @@ fn stationary_build<'i, N: ProbabilityOperations>(
                 .map(|(offset, state)| (ProbStateId(offset + 1), state));
             StationaryBuild::Layer {
                 root,
+                retained_bytes,
                 fault,
                 edges: product.edges,
             }
@@ -1030,14 +1040,45 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(starts);
             }
             let mode = disposition.replace(LayerDisposition::Unsupported);
-            if self.stationary_layer()? || (self.partial && mode == LayerDisposition::Preserve) {
-                // A numerical identity cannot stand in for the Exact owner's
-                // live leases, ordered visits, or intermediate denial sites.
-                disposition.set(if mode == LayerDisposition::Examine {
-                    LayerDisposition::Closed
-                } else {
-                    LayerDisposition::ContinueOrdered
-                });
+            let before = self.item.storage().live();
+            if self.stationary_layer()? {
+                let horizon = self.event_horizon.expect("checked layer horizon");
+                if mode == LayerDisposition::Recurrence && horizon > 0 && !self.fixed_even_draws() {
+                    return Ok(starts);
+                }
+                let root = &self.nodes[0].key.model;
+                let fault_len = self
+                    .nodes
+                    .iter()
+                    .find(|node| node.key.model != *root)
+                    .map_or(0, |node| node.key.model.len());
+                let funding = (mode == LayerDisposition::Recurrence)
+                    .then(|| {
+                        stationary::funding(
+                            horizon,
+                            before,
+                            self.item.storage(),
+                            root.len(),
+                            fault_len,
+                        )
+                    })
+                    .flatten();
+                match funding {
+                    Some(retained_bytes) => {
+                        // expand visits once before the relation and twice
+                        // per draw (planning, target). The repeated fault
+                        // is already interned, so only one new state visits.
+                        for _ in 1..horizon {
+                            for _ in 0..10 {
+                                self.visit()?;
+                            }
+                        }
+                        disposition.set(LayerDisposition::Closed(retained_bytes));
+                    }
+                    None => disposition.set(LayerDisposition::ContinueOrdered),
+                }
+            } else if self.partial {
+                disposition.set(LayerDisposition::ContinueOrdered);
             }
             if disposition.get() != LayerDisposition::ContinueOrdered {
                 return Ok(starts);
@@ -1055,6 +1096,55 @@ impl Builder<'_, '_, '_, '_> {
         }
         self.sweep()?;
         Ok(starts)
+    }
+
+    // Read the actual retained edges before counting any skipped work.
+    // Reject other coefficients, non-Boolean draws and duplicate draws.
+    #[implements("FR-741-AC-12", "FR-741-AC-14")]
+    fn fixed_even_draws(&self) -> bool {
+        let graph = &self.nodes.0;
+        let Some(first) = graph
+            .transitions()
+            .first()
+            .and_then(|edge| edge.action.as_ref())
+        else {
+            return false;
+        };
+        let mut second = None;
+        let mut seen = [false; 4];
+        for edge in graph.edges() {
+            let Some(label) = graph.transition(edge) else {
+                return false;
+            };
+            let Some(action) = &label.action else {
+                return false;
+            };
+            let Some([Value::Boolean(lost)]) = label.draw.as_ref().map(|draw| draw.as_slice())
+            else {
+                return false;
+            };
+            let failed = self.nodes[edge.target.index()].truths.as_slice() == [false];
+            if failed != *lost
+                || label.probability.numerator().to_u64()
+                    != Some(if failed { 1 } else { 9_999_999 })
+                || label.probability.denominator().to_u64() != Some(20_000_000)
+            {
+                return false;
+            }
+            let other = action != first;
+            if other
+                && second
+                    .replace(action)
+                    .is_some_and(|previous| previous != action)
+            {
+                return false;
+            }
+            let slot = 2 * usize::from(other) + usize::from(failed);
+            if std::mem::replace(&mut seen[slot], true) {
+                return false;
+            }
+        }
+        seen == [true; 4]
     }
 
     // The caller has checked the [0,n] always shape. Model equality includes
@@ -1084,8 +1174,6 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(false);
         }
         self.poll()?;
-        let storage = self.item.storage();
-        let before = storage.live();
         self.expand(0)?;
         if self.partial || self.nodes.len() != 3 || self.nodes.edge_count() != 4 {
             return Ok(false);
