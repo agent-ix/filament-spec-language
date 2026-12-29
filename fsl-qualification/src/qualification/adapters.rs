@@ -1374,7 +1374,7 @@ fn admission_failure(
                     "fields": record
                         .fields
                         .into_iter()
-                        .map(|(name, value)| (name, Value::String(value)))
+                        .map(|(name, value)| (name.to_owned(), Value::String(value)))
                         .collect::<serde_json::Map<String, Value>>(),
                     "path": record
                         .path
