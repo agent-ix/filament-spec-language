@@ -2318,7 +2318,7 @@ pub struct NativeCandidatePhaseStop {
 ///
 /// CPU phase evaluation and enumeration report their own stops separately.
 ///
-/// Trace: FR-1070-AC-14
+/// Trace: FR-1070-AC-16
 ///
 /// ```compile_fail,E0599
 /// use fsl_eval::simulation::{
@@ -2326,7 +2326,9 @@ pub struct NativeCandidatePhaseStop {
 ///     NativeCandidateVerifierError, NativeParentOrdinal, NativeRowOrdinal,
 /// };
 ///
-/// fn report_device_oom() -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<()>> {
+/// fn report_device_oom()
+///     -> Result<NativeCandidatePhaseReply, NativeCandidateVerifierError<NativeCandidatePhaseStop>>
+/// {
 ///     let stop = NativeCandidatePhaseStop::enumeration_at(
 ///         NativeParentOrdinal(0),
 ///         NativeRowOrdinal(0),
@@ -2335,7 +2337,25 @@ pub struct NativeCandidatePhaseStop {
 ///     Err(NativeCandidateVerifierError::SemanticStop(stop))
 /// }
 /// ```
-#[implements("FR-1070-AC-14")]
+///
+/// The same payload can only leave through the operational branch:
+///
+/// ```
+/// use fsl_eval::simulation::{
+///     ExpansionFailure, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
+///     NativeCandidateVerifierError, NativeParentOrdinal, NativeRowOrdinal,
+/// };
+///
+/// let fault = NativeCandidatePhaseStop::enumeration_at(
+///     NativeParentOrdinal(0),
+///     NativeRowOrdinal(0),
+///     ExpansionFailure::allocation(4096),
+/// );
+/// let reply: Result<NativeCandidatePhaseReply, _> =
+///     Err(NativeCandidateVerifierError::Provider(fault));
+/// assert!(matches!(reply, Err(NativeCandidateVerifierError::Provider(_))));
+/// ```
+#[implements("FR-1070-AC-16")]
 #[derive(Debug)]
 pub enum NativeCandidateVerifierError<E> {
     /// The optional provider could not return a result. The whole provider
