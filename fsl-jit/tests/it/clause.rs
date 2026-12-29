@@ -1831,11 +1831,11 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
             prepared.unsupported()
         );
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&clause_name, &observations, ctx)
         })
         .expect("the interpreter evaluates the witness clause");
-        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
             prepared.evaluate_clause(
                 &clause_name,
                 &observations,
@@ -1999,11 +1999,11 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
             session: filament_eval::SessionLimits::default(),
         };
         let bounds = crate::common::bounds(crate::common::ROOMY);
-        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&clause_name, &observations, ctx)
         })
         .expect("the interpreter returns the complete report");
-        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        let mut actual = crate::common::with_ctx(&bounds, None, |ctx| {
             prepared.evaluate_clause(&clause_name, &observations, &limits, ctx, bounds.cancel())
         })
         .expect("the JIT returns the complete report");
