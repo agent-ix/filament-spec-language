@@ -702,6 +702,34 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-644-AC-37")]
+    fn monitor_stream_windows_isolate_committed_expiry() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use std::sync::{mpsc::channel, Arc};
+
+        let cancel = Cancel::new();
+        let (timer, messages) = channel();
+        let committed = Arc::new(AtomicU8::new(super::FINISHED));
+        let next = Arc::new(AtomicU8::new(super::ACTIVE));
+        let window = |limit, state| super::TimerMessage::Arm(super::TimerWindow {
+            clock: super::MonotonicClock::start(),
+            limit,
+            state,
+        });
+        // Process the mailbox after the first call has already committed.
+        assert!(timer.send(super::TimerMessage::ReuseForStream).is_ok());
+        assert!(timer.send(window(Duration::ZERO, committed)).is_ok());
+        assert!(timer.send(super::TimerMessage::Finished).is_ok());
+        assert!(timer
+            .send(window(Duration::from_secs(3_600), Arc::clone(&next)))
+            .is_ok());
+        assert!(timer.send(super::TimerMessage::Shutdown).is_ok());
+        super::run_timer(messages, cancel.clone());
+        assert_eq!(cancel.cause(), None);
+        assert_eq!(next.load(Ordering::Acquire), super::ACTIVE);
+    }
+
     struct NoNegotiation;
 
     impl fsl_analyze::analyze::document::Negotiate for NoNegotiation {
