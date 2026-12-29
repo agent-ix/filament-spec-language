@@ -323,17 +323,29 @@ the earlier `vmmap` reader as a separate series.
 
 ### QSL-1907: two-phase commit and mutex comparison
 
-`fsl-bench-tlc-compare matrix` runs the two-phase commit and
-mutex fixtures at `n = 3, 5, 7`. The Rust harness builds and checks one QSL
-world for each row, then runs the equivalent TLA+ model with TLC. Each QSL row
-runs in a fresh child process so its peak RSS is not contaminated by an earlier
-case. Both tools use one worker. The harness prints CSV rows with distinct
-states, rates, peak RSS in KiB, worker count, TLC version, expected state count,
-and whether the two tools agree. `qsl_end_to_end_states_s` includes fixture
-generation, world setup and QSL checking. `tlc_java_process_states_s` measures
-the Java process, including JVM startup and TLC model loading. The timing
-boundaries differ, so these rates are not a direct speedup comparison; compare
-the distinct-state counts for semantic agreement.
+`fsl-bench-tlc-compare matrix` runs the two-phase commit, mutex, Hanoi and
+mod-four ring fixtures at `n = 3, 5, 7`. The Rust harness checks the QSL
+graph, byte-vector breadth-first oracle, Stateright and the equivalent TLA+
+model with ordinary and C1 TLC. Each tool uses one worker. QSL, the byte
+oracle and Stateright run in separate child processes to isolate peak RSS.
+The CSV records distinct states, labeled edge counts, wall times, rates,
+RSS in KiB, worker count, tool versions, options and parity. The byte oracle
+and QSL also compare breadth-first levels and projected labeled edge
+multiplicities. QSL reports explicit no-op edges separately. TLC's generated
+count includes the initial state, which the harness subtracts for successor
+counts.
+
+Build the release binary in a separate admitted job before running any case.
+The matrix records parent-wall columns for QSL, the byte-vector oracle,
+Stateright, ordinary TLC and C1 TLC. The large graph output also reports
+parent wall for each engine. These measurements use the same Rust monotonic
+clock from before each arm's child or input preparation through receipt of
+its parsed result. Shared jar acquisition and JVM validation happen before
+timing. The QSL child wall includes fixture generation, world setup and
+checking. GNU `time` reports the TLC Java process wall, including JVM startup
+and TLC model loading. Compare the parent-wall measurements only after
+semantic parity, and keep the narrower child rates labelled with their own
+boundaries.
 
 The models use these reachable-state counts as a cross-check: two-phase commit
 has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.
@@ -343,28 +355,51 @@ finishes the decision. The mutex model has idle, waiting and critical sections,
 with one shared owner. The TLA+ model inputs and the safety invariants TLC is
 configured to check are in `models/qsl-1907/`.
 
-TLC uses the official `tlaplus/tlaplus` v1.8.0 release jar from
-`https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar`.
-The Rust harness downloads it into a temporary directory, verifies SHA256
-`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`, then
-removes it when the invocation exits. TLC runs without network access in the
-official Eclipse Temurin JRE image
-`eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7`
-(Java 21.0.13.1+2). The harness requires Docker and curl; it installs nothing
-on the host. GNU `time` from `/usr/bin/time` is mounted read-only into
-the container to capture TLC's peak RSS. The recorded TLC command uses
-`-workers 1` and a generated config with `SPECIFICATION Spec`, `TypeOK`, and the
-model's safety invariant. Model and config files are mounted read-only at
-`/spec`; TLC runs with `/tmp` as its writable working directory and uses
-`-metadir /tmp/states -cleanup` so generated state metadata stays in writable
-container scratch and is removed after each run.
+TLC runs as a local user-space Java process. For the pinned Linux x86-64
+setup, extract the [Temurin 21.0.9+10 HotSpot JRE archive][qsl1907-jre] in a
+user-owned tools directory after verifying SHA256
+`aeab55d064a1a27a3744b0880b9b414077b4ed2b1790817eea3df60aec946431`.
+Set `QSL_TLC_JAVA` to its `bin/java`. The harness reports the Java runtime
+version during shared tool setup before timing either engine. The version
+probe has a 10-second deadline and a two-second kill grace. Without that
+variable the harness uses the Java on `PATH`.
 
-The TLA+ files are the requested model inputs; all harness and measurement
-logic remains Rust. Compare only fresh live runs of the two tools; stored state
-counts above are consistency formulas, not timing thresholds.
+Set `QSL_TLC_JAR` to the official [TLA+ Tools v1.8.0 jar][qsl1907-tlc] for
+offline runs. Without that variable, the harness downloads the same jar
+with curl into a temporary directory. Both paths verify SHA256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`.
 
-The paired matrix was measured on titan at branch head `4c2d470b91` on
-2026-12-28. Every tool used one worker. TLC reported `TLC2 Version
+GNU `time` at `/usr/bin/time` measures TLC's elapsed time and peak RSS.
+GNU `timeout` at `/usr/bin/timeout` caps each TLC process at 600 seconds
+with a five-second kill grace. Each case runs in a fresh temporary working
+directory with a 4 GiB maximum Java heap, one visible processor, and one TLC
+worker. Both tiers pin fingerprint index zero and disable TLC deadlock
+checking because terminal states are expected. C1 adds
+`-XX:TieredStopAtLevel=1`. The runtime removes ambient Java option variables
+and records the options used. Graph runs use `INIT Init` and `NEXT Next`.
+Safety runs supply their own invariants.
+
+Use `case <family> <3|5|7> [split|full-frame|no-op]` to inspect a single
+graph or action shape, `large-commit <11|13>` for the bounded large graph,
+and `safety-controls` for the small invariant and counterexample controls.
+`safety-qsl two-phase-commit <12|14>` and
+`tlc-safety two-phase-commit <12|14>` isolate the two large safety phases.
+The QSL safety invocation applies a 600-second evaluator deadline and a
+605-second process fallback with a five-second kill grace. Let the evaluator
+report its typed stop before the process fallback can intervene. Record each
+termination independently and exclude unfinished runs from matched rates.
+
+[qsl1907-jre]: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.9%2B10/OpenJDK21U-jre_x64_linux_hotspot_21.0.9_10.tar.gz
+[qsl1907-tlc]: https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+The TLA+ files are the requested model inputs. All harness and measurement
+logic remains Rust. The field-kit paired CSVs are unavailable in this
+repository and in the QSL-1907 ticket artifacts. The current observations
+come from fresh live runs. CSV reproduction remains unavailable. Use the
+stored state-count formulas only for consistency checks.
+
+The historical Docker-based paired matrix was measured on titan at branch
+head `4c2d470b91` on 2026-12-28. Every tool used one worker. TLC reported `TLC2 Version
 2026.12.27.014309 (rev: 52a6ba2)` in every row. QSL's action-edge count removes
 one explicit no-op self-edge per reachable state. TLC's successor count is its
 generated-state count minus the initial state; its stuttering closure is not
@@ -402,10 +437,9 @@ safety runs at n=12 and n=14 each reached the 600 s cap, while independent
 TLC-only runs completed at both sizes. Those large rows are not matched
 comparisons; their measurements are recorded on QSL-1907.
 
-This comparison includes the independent Stateright byte-vector BFS, projected
-labeled-level and multigraph comparisons, and the C1 JVM control beside
-ordinary TLC. Planted-false safety controls remain missing. The CSV rows do not
-claim those controls or fingerprint-based equivalence.
+The historical graph rows do not cover planted-false safety controls. The
+user-space harness records those controls separately, and its graph rows do
+not claim fingerprint-based equivalence.
 
 ### Workload counters
 

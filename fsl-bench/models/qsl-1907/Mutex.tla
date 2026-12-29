@@ -40,6 +40,10 @@ TypeOK ==
 MutualExclusion ==
     \A i, j \in Participants : i # j => ~(pc[i] = "critical" /\ pc[j] = "critical")
 
+OwnerAgreement == \A i \in Participants : pc[i] = "critical" => owner = i
+ThreeFieldSafety == pc[1] = "critical" => (owner = 1 /\ pc[2] # "critical")
+NeverOwnerOne == owner # 1
+
 Spec == Init /\ [][Next]_vars
 
 =============================================================================

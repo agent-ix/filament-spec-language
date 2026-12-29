@@ -61,6 +61,22 @@ DecisionSafety ==
     /\ \A i \in Participants : participants[i] = "committed" => coordinator = "committed"
     /\ \A i \in Participants : participants[i] = "aborted" => coordinator = "aborted"
 
+ThreeFieldSafety ==
+    (participants[1] = "committed" /\ participants[2] = "committed")
+        => coordinator = "committed"
+
+CommittedTerminal ==
+    /\ coordinator = "committed"
+    /\ \A i \in Participants : participants[i] = "committed"
+
+AbortedTerminal ==
+    /\ coordinator = "aborted"
+    /\ \A i \in Participants : participants[i] = "aborted"
+
+TerminalIsClosed == (CommittedTerminal \/ AbortedTerminal) => ~(ENABLED Next)
+NeverCommittedTerminal == ~CommittedTerminal
+NeverAbortedTerminal == ~AbortedTerminal
+
 Spec == Init /\ [][Next]_vars
 
 =============================================================================
