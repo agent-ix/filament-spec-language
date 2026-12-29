@@ -475,12 +475,6 @@ fn aot_reader_child_round_trips_located_multibyte_malformed_text() {
         .location()
         .try_clone()
         .expect("checked conversion location");
-    let (node, origin, _) = graph
-        .occurrences(&value_bounds, &storage)
-        .expect("checked occurrences")
-        .find(|(_, _, occurrence)| **occurrence == location)
-        .expect("conversion body occurrence");
-    let occurrence = OccurrenceKey::new(node, origin);
     let identities = fsl_package::identity_rows(read.emission(), admitted, &value_bounds, &storage)
         .expect("admitted package identities");
     let equality =
@@ -500,6 +494,19 @@ fn aot_reader_child_round_trips_located_multibyte_malformed_text() {
         .world_with_source_objects(&value_bounds, &storage)
         .expect("admitted package world");
     let function = bare.value_function("parse").expect("selected function");
+    let node = bare
+        .node_key(&function.node, &value_bounds, &storage)
+        .expect("function node key")
+        .expect("function is a checked node");
+    let role = Role::construct(
+        function.declaration.role.as_wire().to_owned(),
+        &value_bounds,
+        &storage,
+    )
+    .expect("function declaration role");
+    let origin = Origin::construct(role, function.declaration.ordinal, &value_bounds, &storage)
+        .expect("function declaration origin");
+    let occurrence = OccurrenceKey::new(node, origin);
     let input = ReaderInput::new(
         read.canonical_binding(),
         &bare,

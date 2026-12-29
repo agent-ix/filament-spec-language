@@ -64,10 +64,38 @@ fn standalone_manifest(workspace: &str, checkout: &Path) -> String {
 }
 
 fn has_direct_dependency(manifest: &str, dependency: &str) -> bool {
-    let prefix = format!("{dependency} =");
-    manifest
-        .lines()
-        .any(|line| line.trim_start().starts_with(&prefix))
+    let document: toml::Value = manifest
+        .parse()
+        .expect("Cargo manifest fixture is valid TOML");
+    document
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|dependencies| {
+            dependencies.iter().any(|(dependency_key, declaration)| {
+                let package = declaration
+                    .as_table()
+                    .and_then(|table| table.get("package"))
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(dependency_key);
+                package == dependency
+            })
+        })
+}
+
+#[cfg(test)]
+mod dependency_inspection_tests {
+    use super::has_direct_dependency;
+
+    #[test]
+    #[trace("FR-1059-AC-4")]
+    fn direct_dependency_inspection_checks_renamed_packages() {
+        let manifest = "[dependencies]\nmodel_alias = { package = 'filament-contract-model', version = '1' }\n";
+        assert!(has_direct_dependency(manifest, "filament-contract-model"));
+        assert!(!has_direct_dependency(manifest, "filament-contract-ir"));
+
+        let table_form = "[dependencies.filament-contract-model]\nversion = '1'\n";
+        assert!(has_direct_dependency(table_form, "filament-contract-model"));
+    }
 }
 
 pub(super) fn write_if_selected(

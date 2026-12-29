@@ -165,8 +165,11 @@ reproducibility to the admitted inputs.
 - FSL qualification SHALL inject only fsl-conformance's test fixture
   generator. The Driver host SHALL compose FSL typed-plan lowering and CG
   crate rendering for production runs and own real-generator AOT parity.
-  FSL SHALL keep both AOT routes free of Driver, CG and IR dependencies,
-  including subprocess fallback.
+  The AOT launcher and emitted runtime SHALL have no direct Driver, CG or IR
+  dependencies, including when using subprocess fallback. The existing checked
+  package reader edge through `fsl-package-read` to
+  `filament-contract-model` is permitted; both routes use that admitted reader
+  rather than implementing another IR walker.
 
 ## Acceptance Criteria
 
