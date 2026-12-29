@@ -346,7 +346,11 @@
     "sourceUseStopRecord": {
       "allOf": [
         {"$ref": "#/$defs/stopRecord"},
-        {"properties": {"cause": {"const": "storage-limit"}, "setting": {"const": "emit.use_location_storage"}}}
+        {"properties": {
+          "cause": {"const": "storage-limit"},
+          "setting": {"const": "emit.use_location_storage"},
+          "needed": {"type": "object", "required": ["unit"], "properties": {"unit": {"const": "bytes"}}}
+        }}
       ]
     },
     "sourceUseCause": {

@@ -12622,6 +12622,15 @@ mod source_use_readback_tests {
             "published schema accepts a source locus with a non-storage stop cause"
         );
 
+        let mut wrong_unit =
+            source_use_item("emit.use_location_storage", "source_declaration", true);
+        wrong_unit["cause"]["stop"]["needed"]["unit"] = json!("count");
+        assert!(validate_producer_stop_item(&wrong_unit, 0).is_err());
+        assert!(
+            !schema.is_valid(&wrong_unit),
+            "published schema accepts a storage stop with a non-byte needed unit"
+        );
+
         let mut missing_cause = source_declaration.clone();
         missing_cause.as_object_mut().unwrap().remove("cause");
         missing_cause["record"]
