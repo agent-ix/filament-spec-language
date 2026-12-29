@@ -657,7 +657,7 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
         if draw_failed {
             continue;
         }
-        if let Some(ordinal) = draw_stop {
+        if let Some(ordinal) = draw_stop.filter(|ordinal| *ordinal > 0) {
             paired = Some((stop_step, ordinal));
             break;
         }
@@ -684,7 +684,7 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
         }
     }
     assert!(
-        paired.is_some(),
+        paired.is_some_and(|(_, pruned_stage)| pruned_stage > 0),
         "the same StopAtStep must distinguish eager candidate-0 replay from draw-then-winner-only settlement"
     );
 }
