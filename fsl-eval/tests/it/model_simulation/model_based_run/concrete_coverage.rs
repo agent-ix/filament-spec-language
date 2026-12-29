@@ -634,6 +634,7 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
         }
         let mut draw_stop = None;
         let mut draw_failed = false;
+        let mut completed_draws = 0_u64;
         for ordinal in 0..4_u64 {
             match sample_model_walk(
                 &system,
@@ -647,7 +648,20 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
                 |_| false,
                 &mut pruned_ctx,
             ) {
-                Ok(_) => {}
+                Ok(trace) => match trace.provenance.map(|provenance| provenance.stopped) {
+                    Some(fsl_eval::simulation::StopReason::StepLimit)
+                    | Some(fsl_eval::simulation::StopReason::NoSuccessors) => {
+                        completed_draws += 1;
+                    }
+                    Some(fsl_eval::simulation::StopReason::Stopped(_)) => {
+                        draw_stop = Some(ordinal);
+                        break;
+                    }
+                    Some(fsl_eval::simulation::StopReason::Reached) | None => {
+                        draw_failed = true;
+                        break;
+                    }
+                },
                 Err(fsl_eval::simulation::NotSimulated::Stopped(_)) => {
                     draw_stop = Some(ordinal);
                     break;
@@ -661,9 +675,15 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
         if draw_failed {
             continue;
         }
-        if let Some(ordinal) = draw_stop.filter(|ordinal| *ordinal > 0) {
-            paired = Some((stop_step, ordinal));
-            break;
+        if let Some(ordinal) = draw_stop {
+            if ordinal > 0 && completed_draws == ordinal {
+                paired = Some((stop_step, ordinal));
+                break;
+            }
+            continue;
+        }
+        if completed_draws != 4 {
+            continue;
         }
         match assess_bounded_model_coverage(&system, &replay_paths, coverage, &mut pruned_ctx) {
             Err(BoundedCoverageError::Replay { cause, .. })
@@ -680,7 +700,11 @@ fn guided_eager_and_pruned_controls_preserve_first_stop_and_winner_replay() {
             Ok(report) if report.closure == BoundedCoverageClosure::ClosedWithinBound => {
                 assert_eq!(report.feasible_edges, denominator.feasible_edges);
                 assert_eq!(report.feasible_pairs, denominator.feasible_pairs);
-                assert!(report.observed_edges.contains(&winner_steps[0]));
+                assert_eq!(
+                    report.observed_edges,
+                    winner_steps.iter().cloned().collect(),
+                    "the deferred winner must replay to the complete expected edge set"
+                );
                 paired = Some((stop_step, 4));
                 break;
             }
