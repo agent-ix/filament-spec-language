@@ -460,13 +460,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
 
-    let packed_active_parent = || {
+    let packed_parent = |keys: &[&[u8]]| {
         let mut bytes = vec![0; layout.bit_len.div_ceil(8)];
-        for key in [b"x".as_slice(), b"y".as_slice()] {
+        for key in keys {
             let object = layout
                 .objects
                 .iter()
-                .find(|object| object.identity.key == key)
+                .find(|object| object.identity.key == *key)
                 .expect("the parent object is in the model");
             bytes[object.presence_bit / 8] |= 1 << (object.presence_bit % 8);
         }
@@ -475,7 +475,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
     let parents = fsl_eval::simulation::NativeParentRange::new(vec![
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(31),
-            packed_state: packed_active_parent(),
+            packed_state: packed_parent(&[b"x"]),
         },
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(32),
@@ -483,7 +483,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         },
         fsl_eval::simulation::NativePackedParentRow {
             ordinal: NativeParentOrdinal(33),
-            packed_state: packed_active_parent(),
+            packed_state: packed_parent(&[b"x", b"y"]),
         },
     ])
     .expect("parent ordinals are strictly increasing");
@@ -527,14 +527,11 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
             .expect("the parent range global ordinal fits");
     }
 
-    assert!(
-        parent_counts[0] >= 2,
-        "the first parent has multiple candidates for the later shared-budget stop"
-    );
+    assert_eq!(parent_counts[0], 1, "the first parent emits one candidate");
     assert_eq!(parent_counts[1], 0, "the absent parent emits no candidates");
     assert!(
         parent_counts[2] >= 2,
-        "the next parent has multiple candidates for the shared-budget stop"
+        "the final parent has multiple candidates for its local limit stop"
     );
     assert_eq!(
         next_global,
@@ -594,8 +591,7 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .input
         .clone()
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
-    let limit = u64::try_from(parent_counts[0] + 1).expect("the candidate limit fits u64");
-    limited_subject.simulation.limits.expansion.max_candidates = limit;
+    limited_subject.simulation.limits.expansion.max_candidates = 1;
     let mut limited_setup_ctx = root.exec();
     let limited_system = fsl_eval::simulation::model::ModelSystem::new(
         limited_subject.simulation,
@@ -630,26 +626,23 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent_and_limit() 
         .expect("the limited provider supports ordered parent ranges");
     let range_stop = match limited_range_result {
         Err(fsl_eval::simulation::NativeExpansionRangeError::Stop(stop)) => stop,
-        other => panic!("the shared range budget stops at the expected parent: {other:?}"),
+        other => panic!("the final parent reaches its candidate limit: {other:?}"),
     };
     let expected_prefix = expected
         .iter()
-        .take(limit as usize)
+        .take(parent_counts[0] + 1)
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(limited_actual, expected_prefix);
     assert_eq!(range_stop.parent, NativeParentOrdinal(33));
     assert_eq!(range_stop.ordinal.0, 1);
-    assert_eq!(
-        range_stop.global_ordinal,
-        Some(NativeRowOrdinal(parent_counts[0] as u128 + 1))
-    );
+    assert_eq!(range_stop.global_ordinal, Some(NativeRowOrdinal(2)));
     match range_stop.error {
         fsl_eval::simulation::NativeExpansionError::Semantic(stop) => assert_eq!(
             stop.failure.limit(),
             Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
         ),
-        other => panic!("the shared candidate limit remains semantic: {other:?}"),
+        other => panic!("the candidate limit remains semantic: {other:?}"),
     }
 }
 
