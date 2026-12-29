@@ -677,8 +677,7 @@ fn packed_row_dimensions(
     let logical_byte_len = (bit_len / 8)
         .checked_add(usize::from(bit_len % 8 != 0))
         .ok_or(NativePackedLayoutViewError::InvalidDimensions)?;
-    let word_count = (bit_len / 64)
-        .checked_add(usize::from(bit_len % 64 != 0))
+    let word_count = super::packed::packed_word_count(bit_len)
         .ok_or(NativePackedLayoutViewError::InvalidDimensions)?;
     let row_stride_bytes = word_count
         .checked_mul(8)
@@ -3432,6 +3431,7 @@ mod packed_view_tests {
         assert_eq!(layout.validate_padded_row(&padded), Ok(()));
     }
 
+    #[trace("FR-101-AC-21")]
     #[test]
     fn public_packed_dimensions_reject_overflow_and_inconsistent_owner_metadata() {
         let layout = NativeStateLayout {

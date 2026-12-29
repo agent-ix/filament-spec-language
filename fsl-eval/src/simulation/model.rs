@@ -4038,6 +4038,7 @@ impl<'a> ModelSystem<'a> {
             packed::PackedLayoutProjectionError::Model(stop) => {
                 Error::Model(ExpansionFailure::from_stop(stop))
             }
+            packed::PackedLayoutProjectionError::InvalidDimensions => Error::UnrepresentableLayout,
             packed::PackedLayoutProjectionError::Unsupported { field, kind } => {
                 Error::Unsupported {
                     kind,

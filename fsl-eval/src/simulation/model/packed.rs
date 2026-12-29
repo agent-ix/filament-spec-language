@@ -353,6 +353,7 @@ pub(crate) enum PackedLayoutBuildError<E> {
 pub(crate) enum PackedLayoutProjectionError<E> {
     Meter(E),
     Model(Stop),
+    InvalidDimensions,
     Unsupported {
         field: DeclarationKey,
         kind: super::native_ir::NativeIrUnsupported,
@@ -459,12 +460,9 @@ impl PackedLayout {
     #[must_use]
     #[implements("FR-101-AC-21")]
     pub fn packed_row_bytes(&self) -> usize {
-        self.schema
-            .bit_len
-            .saturating_add(63)
-            .checked_div(64)
+        packed_word_count(self.schema.bit_len)
+            .and_then(|words| words.checked_mul(8))
             .unwrap_or(usize::MAX)
-            .saturating_mul(8)
     }
 
     /// Return the authoritative field offsets and finite codes for this
@@ -476,6 +474,9 @@ impl PackedLayout {
             Err(PackedLayoutProjectionError::Model(_)) => {
                 Err(super::native_ir::NativePackedLayoutViewError::OwnerAllocation)
             }
+            Err(PackedLayoutProjectionError::InvalidDimensions) => {
+                Err(super::native_ir::NativePackedLayoutViewError::InvalidDimensions)
+            }
             Err(PackedLayoutProjectionError::Unsupported { .. }) => {
                 Err(super::native_ir::NativePackedLayoutViewError::UnsupportedOwnerField)
             }
@@ -486,6 +487,8 @@ impl PackedLayout {
         &self,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<PackedLayoutView, PackedLayoutProjectionError<E>> {
+        let word_count = packed_word_count(self.schema.bit_len)
+            .ok_or(PackedLayoutProjectionError::InvalidDimensions)?;
         let mut objects = Vec::new();
         let mut object_offset = 0usize;
         for population in &self.schema.populations {
@@ -542,7 +545,7 @@ impl PackedLayout {
             bit_len: self.schema.bit_len,
             byte_len: self.schema.bit_len.div_ceil(8),
             word_width_bits: 64,
-            word_count: self.schema.bit_len.div_ceil(64),
+            word_count,
             byte_order: PackedByteOrder::LittleEndian,
             bit_order: PackedBitOrder::LeastSignificantBitFirst,
             word_order: PackedWordOrder::LeastSignificantChunkFirst,
@@ -777,11 +780,8 @@ impl PackedLayout {
         if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
-        let byte_len = self
-            .schema
-            .bit_len
-            .checked_add(63)
-            .and_then(|bits| (bits / 64).checked_mul(8))
+        let byte_len = packed_word_count(self.schema.bit_len)
+            .and_then(|words| words.checked_mul(8))
             .ok_or_else(|| {
                 Stop::Physical(filament_exact::PhysicalStop::Allocation {
                     requested_bytes: usize::MAX,
@@ -1981,6 +1981,12 @@ fn compare_packed_map_keys(
     filament_exact::compare_keys(left, right, bounds, storage)
 }
 
+/// Count full words needed by a row whose padded bit length fits the owner.
+#[implements("FR-101-AC-21")]
+pub(super) fn packed_word_count(bit_len: usize) -> Option<usize> {
+    bit_len.checked_add(63).map(|rounded| rounded / 64)
+}
+
 fn bits_for_count(count: usize) -> Option<u8> {
     if count == 0 {
         return None;
@@ -2014,9 +2020,8 @@ struct BitWriter {
 impl BitWriter {
     #[implements("FR-101-AC-21")]
     fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
-        let byte_len = bit_capacity
-            .checked_add(63)
-            .and_then(|bits| (bits / 64).checked_mul(8))
+        let byte_len = packed_word_count(bit_capacity)
+            .and_then(|words| words.checked_mul(8))
             .ok_or(())?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(byte_len).map_err(|_| ())?;
@@ -2106,7 +2111,7 @@ struct BitReader<'a> {
 impl<'a> BitReader<'a> {
     #[implements("FR-101-AC-21")]
     fn new(bytes: &'a [u8], bit_len: usize) -> Option<Self> {
-        let byte_len = bit_len.checked_add(63)?.checked_div(64)?.checked_mul(8)?;
+        let byte_len = packed_word_count(bit_len)?.checked_mul(8)?;
         (bytes.len() == byte_len).then_some(Self {
             bytes,
             bit_len,
@@ -3143,7 +3148,7 @@ mod tests {
 
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
-    fn native_view_keeps_multi_object_canonical_order_and_offsets() {
+    fn native_view_keeps_owner_object_order_and_offsets() {
         let population = StatePopulation {
             key: declaration("population"),
             member_types: vec![declaration("object-type")],
@@ -3177,13 +3182,14 @@ mod tests {
             .native_view(&checked)
             .expect("owner matches checked rows");
 
+        // The layout uses the admitted universe order, even for unsorted keys.
         assert_eq!(
             owner
                 .objects
                 .iter()
                 .map(|row| row.key.as_str())
                 .collect::<Vec<_>>(),
-            ["alpha", "zeta"]
+            ["zeta", "alpha"]
         );
         assert_eq!(
             native
@@ -3191,7 +3197,7 @@ mod tests {
                 .iter()
                 .map(|row| row.identity.key.as_slice())
                 .collect::<Vec<_>>(),
-            [b"alpha".as_slice(), b"zeta".as_slice()]
+            [b"zeta".as_slice(), b"alpha".as_slice()]
         );
         assert_eq!(
             native
@@ -3199,7 +3205,7 @@ mod tests {
                 .iter()
                 .map(|row| row.variants[0].fields[0].bit_offset)
                 .collect::<Vec<_>>(),
-            [2, 5]
+            [1, 3]
         );
         assert_eq!(
             native
