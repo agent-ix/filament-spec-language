@@ -7389,7 +7389,10 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let mut observed = Vec::new();
     let mut missing = Vec::new();
     let mut inputs = Vec::new();
-    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (3, 7)].into_iter().enumerate() {
+    for (index, (stamp, value)) in [(2_u64, 6), (1, 1), (2, 7), (3, 4)]
+        .into_iter()
+        .enumerate()
+    {
         let text = qsl_2750_response(value);
         let entries = if index == 0 {
             vec![spine::TimestampedMissingValuation { position: 0, atom }]
@@ -7470,7 +7473,7 @@ fn qsl_2750_uncovered_reordering(world: &World) {
     let batch = qsl_2750_batch_over(
         world,
         "MissingQuantile",
-        &qsl_2750_trace(observed, missing, covered),
+        &qsl_2750_trace(observed.clone(), missing.clone(), covered),
     );
     assert_eq!(
         qsl_2750_report_fields(step.statuses[0].1.record().report()),
@@ -7482,6 +7485,144 @@ fn qsl_2750_uncovered_reordering(world: &World) {
         qsl_2750_report_fields(finished.records[0].report()),
         qsl_2750_report_fields(&batch)
     );
+
+    // Correct the late tied breach from seven to four. The incremental and
+    // batch reports first agree in full; then the same native correction
+    // chain is applied to the batch result and checked for its predecessor,
+    // lineage and ledger.
+    let mut corrected = inputs.clone();
+    corrected[2].1 = qsl_2750_response(4);
+    qsl_2750_correction_chain(world, inputs, missing, corrected, covered, &cancel);
+}
+
+fn qsl_2750_correction_chain(
+    world: &World,
+    original: Vec<(u64, String)>,
+    missing: Vec<spine::TimestampedMissingValuation>,
+    corrected: Vec<(u64, String)>,
+    assertion: ProgressAssertion,
+    cancel: &Cancel,
+) {
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay::spine::{settle_correction, RunRelation};
+
+    let observations = |inputs: &[(u64, String)]| {
+        inputs
+            .iter()
+            .map(|(stamp, text)| TimestampedObservation {
+                document: spine::sample_position(text),
+                stamp: *stamp,
+                order_key: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let original_trace = qsl_2750_trace(observations(&original), missing.clone(), assertion);
+    let mut prior = qsl_2750_batch_over(world, "MissingQuantile", &original_trace);
+    let wire = WireLimits::new(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    );
+    settle_correction(&mut prior, RunRelation::Original, None, false, &wire)
+        .expect("the original result starts the correction chain");
+    let prior_record = prior
+        .finite_window
+        .as_ref()
+        .and_then(|window| window.correction())
+        .expect("finite-window result records the original correction");
+    let predecessor = prior_record.result_identity.clone();
+    let ledger = fsl_replay::spine::read_evidence_ledger(
+        &serde_json::to_vec(&prior_record.ledger).expect("serializes the original ledger"),
+    )
+    .expect("reads the original correction ledger");
+
+    let corrected_trace = qsl_2750_trace(observations(&corrected), missing.clone(), assertion);
+    let mut batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
+    let mut incremental = MonitorSession::open(
+        world.unit.package(),
+        qsl_2750_open(world),
+        &limits(100),
+        cancel,
+    )
+    .unwrap();
+    for (index, (stamp, text)) in corrected.iter().enumerate() {
+        let entries = missing
+            .iter()
+            .filter(|entry| entry.position == index as u64)
+            .cloned()
+            .collect::<Vec<_>>();
+        let step = incremental
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(text),
+                    stamp: Some(MonitorStamp::Tick(*stamp)),
+                    order_key: None,
+                    missing: &entries,
+                },
+                cancel,
+            )
+            .unwrap();
+        let prefix_missing = missing
+            .iter()
+            .filter(|entry| entry.position <= index as u64)
+            .cloned()
+            .collect();
+        let prefix = qsl_2750_batch_over(
+            world,
+            "MissingQuantile",
+            &qsl_2750_trace(
+                observations(&corrected[..=index]),
+                prefix_missing,
+                ProgressAssertion {
+                    watermark: 0,
+                    completeness: ProgressCompleteness::Incomplete,
+                    scope: ProgressClosure::Open,
+                    execution: ProgressClosure::Open,
+                },
+            ),
+        );
+        assert_eq!(
+            qsl_2750_report_fields(step.statuses[0].1.record().report()),
+            qsl_2750_report_fields(&prefix),
+            "corrected prefix {index} matches batch"
+        );
+    }
+    let step = incremental.assert_progress(assertion, cancel).unwrap();
+    let final_batch = qsl_2750_batch_over(world, "MissingQuantile", &corrected_trace);
+    assert_eq!(
+        qsl_2750_report_fields(step.statuses[0].1.record().report()),
+        qsl_2750_report_fields(&final_batch),
+        "corrected complete report preserves full events and first witness"
+    );
+    let outcome = incremental.finish(cancel).unwrap();
+    assert_eq!(
+        qsl_2750_report_fields(outcome.records[0].report()),
+        qsl_2750_report_fields(&final_batch),
+        "corrected finish matches batch"
+    );
+    assert_eq!(outcome.settlements.len(), 1);
+    assert_eq!(
+        outcome.settlements[0].trigger,
+        fsl_analyze::monitor::SettleTrigger::Finish
+    );
+
+    settle_correction(
+        &mut batch,
+        RunRelation::Superseding(predecessor.clone()),
+        Some(ledger),
+        false,
+        &wire,
+    )
+    .expect("corrected result supersedes the original");
+    let correction = batch
+        .finite_window
+        .as_ref()
+        .and_then(|window| window.correction())
+        .expect("corrected result records its correction");
+    assert_eq!(correction.relation, RunRelation::Superseding(predecessor));
+    assert_eq!(correction.lineage, 1);
+    assert!(correction.ledger["results"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty()));
 }
 
 /// Every ClauseRunReport field except usage, which FR-643 explicitly excludes
