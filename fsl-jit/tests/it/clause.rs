@@ -2241,7 +2241,7 @@ fn jit_reference_binder_paths_match_the_interpreter() {
 #[test]
 fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
     let package = orders_package_with_population_bound(
-        "let refs: Sequence<M::Pump>[2, 2] = sequence[self.home, self.home] in forall(c in refs: c.level < 1)",
+        "let refs: Sequence<M::Tank>[2, 2] = sequence[self.home, self.home] in forall(c in refs: c.level < 1)",
         &["Pump", "Tank"],
         2,
     )
@@ -2295,6 +2295,27 @@ fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
             _ => panic!("stored collection binder read path presence differs"),
         }
     }
+    let (actual_basis, actual_witness) = derive_clause_basis(&package, &clause, &mut actual);
+    let (expected_basis, expected_witness) = derive_clause_basis(&package, &clause, &mut expected);
+    assert_eq!(actual_basis, expected_basis);
+    let (Some(actual_witness), Some(expected_witness)) = (actual_witness, expected_witness) else {
+        panic!("the failing quantified reference retains its witness");
+    };
+    assert_witness_records_match(&actual_witness, &expected_witness);
+    assert_eq!(actual_witness.index, Some(0));
+    assert!(matches!(
+        actual_witness.deciding_element,
+        fsl_replay_base::result::DecidingElement::Value(Value::Reference(_))
+    ));
+    assert!(matches!(
+        &actual_witness.value_path.subject,
+        fsl_eval::value::ValuePathSubject::Built(_)
+    ));
+    assert!(actual_witness
+        .value_path
+        .steps
+        .iter()
+        .any(|step| matches!(step, fsl_eval::value::ValuePathStep::Index(0))));
 }
 
 #[trace("FR-560-AC-7", "FR-265-AC-1")]

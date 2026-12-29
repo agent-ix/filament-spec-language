@@ -136,6 +136,9 @@ impl ClauseLocations {
                         }
                     }
                 }
+                filament_checked::node::NodeKind::Collection { .. } => {
+                    built_collection_sources.insert(node.location().clone());
+                }
                 filament_checked::node::NodeKind::Query { source, .. } => {
                     let source_node = node.at(*source);
                     let mut source_kind = source_node;
@@ -143,10 +146,6 @@ impl ClauseLocations {
                         match source_kind.kind() {
                             filament_checked::node::NodeKind::Navigate { .. } => {
                                 navigated_sources.insert(source_node.location().clone());
-                                break;
-                            }
-                            filament_checked::node::NodeKind::Collection { .. } => {
-                                built_collection_sources.insert(source_node.location().clone());
                                 break;
                             }
                             filament_checked::node::NodeKind::Value(operand)
@@ -536,8 +535,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
                     return Ok(());
                 }
                 let Some(occurrence) = self
-                    .occurrence(source)
+                    .occurrence(indexed_source)
                     .or_else(|| self.occurrence(source_origin))
+                    .or_else(|| self.occurrence(source))
                 else {
                     self.active_binders.remove(&binder);
                     return Ok(());
