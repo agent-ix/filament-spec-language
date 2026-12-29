@@ -73,8 +73,7 @@ impl ClauseLocations {
         let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             calls.insert(node.location().clone());
-            if matches!(node.kind(), filament_checked::node::NodeKind::Local(slot) if slot.index() == 0)
-            {
+            if matches!(node.kind(), filament_checked::node::NodeKind::Local(slot) if *slot == 0) {
                 receiver_operands.insert(node.location().clone());
             }
             pending.extend(node.children());
