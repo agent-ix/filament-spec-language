@@ -1611,7 +1611,7 @@ fn shared_verdicts(
         ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
         PreparationLimits, PreparedPlan,
     };
-    let owned_values = values
+    let mut owned_values = values
         .iter()
         .map(|row| {
             (0..atoms)
@@ -1623,6 +1623,42 @@ fn shared_verdicts(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
+    if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
+        let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
+        let loop_len = owned_values
+            .len()
+            .checked_sub(prefix)
+            .filter(|length| *length > 0)
+            .ok_or(TlLoweringError::TraceTooLong)?;
+        let required = match anchors.iter().copied().max() {
+            Some(position) => usize::try_from(position)
+                .map_err(|_| TlLoweringError::TraceTooLong)?
+                .checked_add(1)
+                .ok_or(TlLoweringError::TraceTooLong)?,
+            None => owned_values.len(),
+        };
+        if required > owned_values.len() {
+            owned_values
+                .try_reserve(required - owned_values.len())
+                .map_err(|_| TlLoweringError::TraceTooLong)?;
+            for cursor in owned_values.len()..required {
+                let source = prefix
+                    .checked_add((cursor - prefix) % loop_len)
+                    .ok_or(TlLoweringError::TraceTooLong)?;
+                let source_values = values.get(source).ok_or(TlLoweringError::TraceTooLong)?;
+                let mut row = Vec::new();
+                row.try_reserve_exact(atoms)
+                    .map_err(|_| TlLoweringError::TraceTooLong)?;
+                for atom in 0..atoms {
+                    let proposition = u32::try_from(atom)
+                        .map(PropositionId)
+                        .map_err(|_| TlLoweringError::TooManyAtoms)?;
+                    row.push(source_values.contains(&proposition));
+                }
+                owned_values.push(row);
+            }
+        }
+    }
     let mut host = CrossEvaluationHost {
         values: &owned_values,
     };
@@ -1756,13 +1792,11 @@ fn shared_verdicts(
         LoweredFormula::Bounded(formula) => u64::from(formula.root().0),
         LoweredFormula::Unbounded(formula) => u64::from(formula.root().0),
     };
-    let last =
-        u64::try_from(values.len().saturating_sub(1)).map_err(|_| TlLoweringError::TraceTooLong)?;
+    let last = u64::try_from(owned_values.len().saturating_sub(1))
+        .map_err(|_| TlLoweringError::TraceTooLong)?;
     let extent = match target {
-        TlTarget::OnlinePrefix => DiscreteExtent::Open { origin: 0 },
-        TlTarget::ClosedTrace | TlTarget::OriginCompleteHistory | TlTarget::InfiniteTrace => {
-            DiscreteExtent::Closed { last }
-        }
+        TlTarget::OnlinePrefix | TlTarget::InfiniteTrace => DiscreteExtent::Open { origin: 0 },
+        TlTarget::ClosedTrace | TlTarget::OriginCompleteHistory => DiscreteExtent::Closed { last },
     };
     let graph = DiscreteGraphInput {
         edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
@@ -1797,6 +1831,7 @@ fn shared_verdicts(
             .checked_add(1)
             .ok_or(TlLoweringError::FormulaTooLarge)?,
     };
+    let required_carry = last.checked_add(2).ok_or(TlLoweringError::TraceTooLong)?;
     let property = plan.property();
     let stream = ExecutionStream {
         extent,
@@ -1809,13 +1844,13 @@ fn shared_verdicts(
         ExecutionBindingIdentity::new(1),
         stream,
         ExecutionLimits {
-            max_carried_positions: last.saturating_add(1).max(minimum_past_carry),
+            max_carried_positions: required_carry.max(minimum_past_carry),
             max_storage_bytes: CROSS_EVALUATION_MAX_BYTES,
         },
         &mut host,
     )
     .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete state: {error:?}")))?;
-    for (cursor, _) in values.iter().enumerate() {
+    for (cursor, _) in owned_values.iter().enumerate() {
         let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
         state
             .advance(
