@@ -183,6 +183,12 @@ pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<fi
         stage: &str,
         invariant: &str,
     ) -> Option<filament_eval::result_wire::FaultIdentity>;
+
+    /// Resolve an exact operation name to the receiver's static operation catalog.
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        let _ = operation;
+        None
+    }
 }
 
 /// The single `ResultOwners` adapter shared by native call encoding and decoding.
@@ -279,6 +285,10 @@ impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
         invariant: &str,
     ) -> Option<filament_eval::result_wire::FaultIdentity> {
         self.leaves.fault_identity(stage, invariant)
+    }
+
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        self.leaves.operation_identity(operation)
     }
 }
 

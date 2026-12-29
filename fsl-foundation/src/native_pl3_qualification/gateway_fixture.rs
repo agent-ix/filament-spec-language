@@ -100,6 +100,10 @@ impl NativeResultLeafAuthorities for LeafOwners {
     fn fault_identity(&self, _: &str, _: &str) -> Option<FaultIdentity> {
         None
     }
+
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        (operation == "filament.op.string.to_integer").then_some("filament.op.string.to_integer")
+    }
 }
 
 pub(super) fn owners<'a>(
