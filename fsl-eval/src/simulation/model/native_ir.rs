@@ -2975,7 +2975,7 @@ mod packed_view_tests {
     }
 
     fn verifier_batch(
-        identity: NativeFrameValueIdentity,
+        identities: Vec<NativeFrameValueIdentity>,
         frame_values: Vec<NativeCandidateValue>,
     ) -> NativePreparedCandidateBatch {
         NativePreparedCandidateBatch::new(
@@ -2988,7 +2988,7 @@ mod packed_view_tests {
                 receiver: 0,
                 parameters: Vec::new(),
                 frame_values,
-                frame_value_identities: vec![identity],
+                frame_value_identities: identities,
                 bound_locals: Vec::new(),
                 postcondition: None,
                 predecessor_state: vec![0],
