@@ -2702,6 +2702,9 @@ fn model_refusal_borrowed(
             fsl_eval::simulation::NativeKernelProviderFailure::Allocation => {
                 Refusal::Incomplete(IncompleteCause::ResourceExhausted)
             }
+            fsl_eval::simulation::NativeKernelProviderFailure::ScratchBoundUnknown => {
+                Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+            }
             fsl_eval::simulation::NativeKernelProviderFailure::Backend
             | fsl_eval::simulation::NativeKernelProviderFailure::MalformedOutput => {
                 Refusal::Failed(BROKEN)

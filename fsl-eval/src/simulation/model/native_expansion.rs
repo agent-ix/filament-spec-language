@@ -2390,6 +2390,8 @@ mod range_tests {
         let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
         let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let page_scratch_bound =
+            scratch_bound.saturating_add(std::mem::size_of::<NativeExpansionPageEvent>() as u64);
         let cursor = NativeExpansionCursor::new(
             Box::new(CandidateSequence {
                 rows: vec![row],
@@ -2411,7 +2413,7 @@ mod range_tests {
             scratch_bytes: 0,
         };
         let mut session = NativeExpansionSession::new(cursor, preflight).unwrap();
-        let paused = session.next_page(1, output_bound - 1, scratch_bound);
+        let paused = session.next_page(1, output_bound - 1, page_scratch_bound);
         assert!(matches!(
             paused.state,
             NativeExpansionPageState::Paused { .. }
@@ -2419,13 +2421,13 @@ mod range_tests {
         assert!(paused.events.is_empty());
         assert_eq!(paused.next_global_ordinal, NativeRowOrdinal(19));
 
-        let page = session.next_page(1, output_bound, scratch_bound);
+        let page = session.next_page(1, output_bound, page_scratch_bound);
         assert_eq!(page.events.len(), 1);
         assert_eq!(page.next_local_ordinal, NativeExpansionOrdinal(1));
         assert_eq!(page.next_global_ordinal, NativeRowOrdinal(20));
         assert!(matches!(page.state, NativeExpansionPageState::More));
 
-        let complete = session.next_page(1, output_bound, scratch_bound);
+        let complete = session.next_page(1, output_bound, page_scratch_bound);
         assert!(complete.events.is_empty());
         assert!(matches!(complete.state, NativeExpansionPageState::Complete));
     }
@@ -2485,6 +2487,8 @@ mod range_tests {
         let row = candidate(0, NativeExpansionCandidateDisposition::PreconditionRejected);
         let output_bound = candidate_output_bound(&row);
         let scratch_bound = candidate_scratch_bound(&row, output_bound);
+        let page_scratch_bound =
+            scratch_bound.saturating_add(std::mem::size_of::<NativeExpansionPageEvent>() as u64);
         let charges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let cursor = NativeExpansionCursor::new(
             Box::new(ChargedPendingCursor {
@@ -2511,13 +2515,13 @@ mod range_tests {
             },
         )
         .unwrap();
-        let paused = session.next_page(1, output_bound - 1, scratch_bound);
+        let paused = session.next_page(1, output_bound - 1, page_scratch_bound);
         assert!(matches!(
             paused.state,
             NativeExpansionPageState::Paused { .. }
         ));
         assert_eq!(charges.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let resumed = session.next_page(1, output_bound, scratch_bound);
+        let resumed = session.next_page(1, output_bound, page_scratch_bound);
         assert_eq!(resumed.events.len(), 1);
         assert_eq!(charges.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

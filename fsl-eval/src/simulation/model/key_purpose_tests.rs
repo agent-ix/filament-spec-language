@@ -381,6 +381,16 @@ impl NativeSuccessorKernel for RangeFixtureKernel {
         Some((0, 0))
     }
 
+    fn candidate_cursor_setup_scratch_bytes(&self, parent_bytes: u64) -> Option<u64> {
+        let cursor = u64::try_from(std::mem::size_of::<RangeFixtureCursor>()).ok()?;
+        let candidate = u64::try_from(std::mem::size_of::<NativeExpansionCandidate>()).ok()?;
+        let arc_header = u64::try_from(3 * std::mem::size_of::<usize>()).ok()?;
+        parent_bytes
+            .checked_add(cursor)?
+            .checked_add(candidate)?
+            .checked_add(arc_header)
+    }
+
     fn supports_candidate_cursor(&self) -> bool {
         true
     }
@@ -458,7 +468,7 @@ fn range_session_runs_active_empty_active_parents_with_global_continuity() {
             let mut observed = Vec::new();
             loop {
                 let start = range
-                    .start_next_parent(&system, ctx, 0, 0)
+                    .start_next_parent(&system, ctx, 1 << 20, 1 << 20)
                     .expect("parent preflight succeeds");
                 let super::NativeExpansionSessionStart::Ready(mut session) = start else {
                     break;
