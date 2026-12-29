@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use filament_exact::{Cancel, Integer, NodeKey, Value};
+use filament_exact::{Cancel, CancelCause, Integer, NodeKey, Value};
 use fsl_bench::mc::ring;
 use fsl_bench::route;
 use fsl_bench::world::{World, AMPLE};
@@ -17,19 +17,22 @@ use fsl_eval::simulation::{
     NativePostconditionIdentity, NativePreparedCandidateBatch, NativePreparedCandidateRow,
     NativeRowOrdinal,
 };
+use fsl_gpu::U32_BLOCK_THREADS;
 use fsl_gpu_plan::{NativeCandidateGpuVerifier, NativeCandidateGpuVerifierError};
 use ix_trace_rs::trace;
 
 fn bound_model(
     postcondition: &str,
+    lower: i64,
+    upper: i64,
     ctx: &mut EvalContext<'_>,
 ) -> (World, NativeCandidateVerifierBinding, Vec<u8>) {
     let mut source = ring(1, 1, false, "");
     source
         .profiles
         .push_str("profile val = \"filament.value.complete/v1\";\n");
-    source.integers[0] = ("Level".to_owned(), 5, 8);
-    source.objects[0].1[0].1 = 5;
+    source.integers[0] = ("Level".to_owned(), lower, upper);
+    source.objects[0].1[0].1 = lower;
     source.operations[0]
         .parameters
         .push(("amount".to_owned(), "ix://bench/ring/Level".to_owned()));
@@ -68,6 +71,7 @@ fn prepared_batch(
     ranks: &[u128],
     phase: NativeCandidatePhase,
     state_bytes: &[u8],
+    receiver: u32,
 ) -> NativePreparedCandidateBatch {
     let clause = &binding.operation().postconditions[0];
     let amount_parameter = clause
@@ -96,7 +100,7 @@ fn prepared_batch(
                 parent: NativeParentOrdinal(9),
                 ordinal: NativeRowOrdinal((1_u128 << 64) + index as u128),
                 operation: 0,
-                receiver: 0,
+                receiver,
                 // The provider observer supplies bound locals and may omit
                 // already-consumed operation parameters.
                 parameters: Vec::new(),
@@ -124,11 +128,21 @@ fn verifier(
     binding: NativeCandidateVerifierBinding,
     max_device_bytes: usize,
 ) -> NativeCandidateGpuVerifier {
-    NativeCandidateGpuVerifier::new(
+    verifier_with_limits(
         binding,
         NonZeroUsize::new(8).expect("nonzero row ceiling"),
         max_device_bytes,
+        Cancel::new(),
     )
+}
+
+fn verifier_with_limits(
+    binding: NativeCandidateVerifierBinding,
+    max_rows: NonZeroUsize,
+    max_device_bytes: usize,
+    cancel: Cancel,
+) -> NativeCandidateGpuVerifier {
+    NativeCandidateGpuVerifier::new(binding, max_rows, max_device_bytes, cancel)
 }
 
 #[test]
@@ -136,12 +150,13 @@ fn verifier(
 fn unsupported_phase_is_an_operational_provider_error() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
-    let (_, binding, state_bytes) = bound_model("amount < 7", &mut ctx);
+    let (_, binding, state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
     let batch = prepared_batch(
         &binding,
         &[0, 1],
         NativeCandidatePhase::Precondition,
         &state_bytes,
+        0,
     );
     let error = verifier(binding, usize::MAX)
         .verify(&batch)
@@ -159,12 +174,13 @@ fn unsupported_phase_is_an_operational_provider_error() {
 fn unsupported_expression_is_an_operational_provider_error() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
-    let (_, binding, state_bytes) = bound_model("amount < 7 and amount > 5", &mut ctx);
+    let (_, binding, state_bytes) = bound_model("amount < 7 and amount > 5", 5, 8, &mut ctx);
     let batch = prepared_batch(
         &binding,
         &[0, 1],
         NativeCandidatePhase::Postcondition,
         &state_bytes,
+        0,
     );
     let error = verifier(binding, usize::MAX)
         .verify(&batch)
@@ -182,12 +198,13 @@ fn unsupported_expression_is_an_operational_provider_error() {
 fn device_memory_refusal_is_an_operational_provider_error() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
-    let (_, binding, state_bytes) = bound_model("amount < 7", &mut ctx);
+    let (_, binding, state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
     let batch = prepared_batch(
         &binding,
         &[1],
         NativeCandidatePhase::Postcondition,
         &state_bytes,
+        u32::MAX,
     );
     let error = verifier(binding, 7)
         .verify(&batch)
@@ -205,15 +222,75 @@ fn device_memory_refusal_is_an_operational_provider_error() {
 
 #[test]
 #[trace("FR-1070-AC-16")]
+fn row_limit_precedes_deep_binding_validation() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let batch = prepared_batch(
+        &binding,
+        &[0, 1],
+        NativeCandidatePhase::Postcondition,
+        &state_bytes,
+        u32::MAX,
+    );
+    let error = verifier_with_limits(
+        binding,
+        NonZeroUsize::new(1).expect("nonzero row limit"),
+        usize::MAX,
+        Cancel::new(),
+    )
+    .verify(&batch)
+    .expect_err("the row cap is checked before deep row validation");
+    assert!(matches!(
+        error,
+        NativeCandidateVerifierError::Provider(NativeCandidateGpuVerifierError::RowLimit)
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
+fn original_cancellation_authority_reaches_provider_preflight() {
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let (_, binding, state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
+    let batch = prepared_batch(
+        &binding,
+        &[1],
+        NativeCandidatePhase::Postcondition,
+        &state_bytes,
+        0,
+    );
+    let cancel = Cancel::new();
+    let verifier = verifier_with_limits(
+        binding,
+        NonZeroUsize::new(8).expect("nonzero row limit"),
+        usize::MAX,
+        cancel.clone(),
+    );
+    cancel.cancel(CancelCause::Requested);
+    let error = verifier
+        .verify(&batch)
+        .expect_err("the provider polls the caller's cancellation authority");
+    assert!(matches!(
+        error,
+        NativeCandidateVerifierError::Provider(NativeCandidateGpuVerifierError::Device(
+            fsl_gpu::GpuError::Cancelled(CancelCause::Requested)
+        ))
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-16")]
 fn rank_over_u32_is_an_operational_provider_error() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
-    let (_, binding, state_bytes) = bound_model("amount < 7", &mut ctx);
+    let (_, binding, state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
     let batch = prepared_batch(
         &binding,
         &[u128::from(u32::MAX) + 1],
         NativeCandidatePhase::Postcondition,
         &state_bytes,
+        0,
     );
     let error = verifier(binding, usize::MAX)
         .verify(&batch)
@@ -231,7 +308,7 @@ fn rank_over_u32_is_an_operational_provider_error() {
 fn invalid_packed_padding_is_an_operational_provider_error() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
-    let (_, binding, mut state_bytes) = bound_model("amount < 7", &mut ctx);
+    let (_, binding, mut state_bytes) = bound_model("amount < 7", 5, 8, &mut ctx);
     let padding_bits = binding.layout().trailing_byte_padding_bits;
     assert!(padding_bits > 0);
     *state_bytes
@@ -242,6 +319,7 @@ fn invalid_packed_padding_is_an_operational_provider_error() {
         &[1],
         NativeCandidatePhase::Postcondition,
         &state_bytes,
+        0,
     );
     let error = verifier(binding, usize::MAX)
         .verify(&batch)
@@ -259,85 +337,95 @@ fn invalid_packed_padding_is_an_operational_provider_error() {
 #[ignore = "requires a qualified CUDA device"]
 #[trace("FR-1070-AC-16")]
 fn postcondition_gpu_results_match_cpu_reference_in_global_row_order() {
-    let bounds = route::bounds(AMPLE);
-    let mut ctx = route::root(&bounds);
-    let (world, binding, state_bytes) = bound_model("amount < 7", &mut ctx);
-    let ranks = [1_u128, 2, 0, 3];
-    let batch = prepared_batch(
-        &binding,
-        &ranks,
-        NativeCandidatePhase::Postcondition,
-        &state_bytes,
-    );
-    assert!(binding.operation().postconditions[0]
-        .nodes
-        .iter()
-        .any(|node| matches!(
-            (&node.expression, &node.domain),
-            (
-                fsl_eval::simulation::NativeExpression::Literal(
-                    fsl_eval::simulation::NativeLiteral::Integer(0)
-                ),
-                fsl_eval::simulation::NativeValueDomain::Integer { lower, upper, .. }
-            ) if lower == "7" && upper == "7"
-        )));
-    let system = ModelSystem::new(world.simulation(), &mut ctx).expect("the model admits");
-    let state = system
-        .initial_states(&ctx)
-        .expect("the model has an admitted initial state")[0]
-        .clone();
-    let object_type = system
-        .type_identity(&world.key("Cell"))
-        .expect("the checked Cell type is available");
-    let selected_clause = binding.operation().postconditions[0].identity.clone();
-    let cases = system
-        .operation_cases(
-            &state,
-            object_type.clone(),
-            "step",
-            object_type,
-            &|identity: NodeKey| identity == selected_clause,
-            &mut ctx,
-        )
-        .expect("the checked CPU operation evaluates the selected clause");
-    assert_eq!(cases.enabled, 4);
-    assert!(cases.undecided.is_empty());
-    assert_eq!(cases.steps.len(), 2);
-    let cpu = ranks.map(|rank| {
-        let argument = Integer::from(5 + rank as i64);
-        cases
-            .steps
+    let cases = [
+        ("7 > amount", 5, 8, vec![0_u128, 1, 2, 3]),
+        ("amount < 1", -3, 4, (0_u32..8).map(u128::from).collect()),
+        ("amount = 2", -3, 4, (0_u32..8).map(u128::from).collect()),
+        ("amount <= 1", -3, 4, (0_u32..8).map(u128::from).collect()),
+        (
+            "amount >= 1",
+            -3,
+            4,
+            (0..=U32_BLOCK_THREADS)
+                .map(|rank| u128::from(rank % 8))
+                .collect(),
+        ),
+    ];
+    for (expression, lower, upper, ranks) in cases {
+        let bounds = route::bounds(AMPLE);
+        let mut ctx = route::root(&bounds);
+        let (world, binding, state_bytes) = bound_model(expression, lower, upper, &mut ctx);
+        let batch = prepared_batch(
+            &binding,
+            &ranks,
+            NativeCandidatePhase::Postcondition,
+            &state_bytes,
+            0,
+        );
+        let system = ModelSystem::new(world.simulation(), &mut ctx).expect("the model admits");
+        let state = system
+            .initial_states(&ctx)
+            .expect("the model has an admitted initial state")[0]
+            .clone();
+        let object_type = system
+            .type_identity(&world.key("Cell"))
+            .expect("the checked Cell type is available");
+        let selected_clause = binding.operation().postconditions[0].identity.clone();
+        let evaluated = system
+            .operation_cases(
+                &state,
+                object_type.clone(),
+                "step",
+                object_type,
+                &|identity: NodeKey| identity == selected_clause,
+                &mut ctx,
+            )
+            .expect("the checked CPU operation evaluates the selected clause");
+        assert_eq!(evaluated.enabled, (upper - lower + 1) as usize);
+        assert!(evaluated.undecided.is_empty());
+        let cpu = ranks
             .iter()
-            .any(|step| {
-                matches!(step.arguments.first(), Some(Value::Integer(actual)) if actual == &argument)
+            .map(|rank| {
+                let argument = Integer::from(lower + *rank as i64);
+                evaluated.steps.iter().any(|step| {
+                    matches!(step.arguments.first(), Some(Value::Integer(actual)) if actual == &argument)
+                })
             })
-    });
-    let reply = verifier(binding, 1024)
+            .collect::<Vec<_>>();
+        let clause_dump = format!("{:#?}", binding.operation().postconditions[0].nodes);
+        if ranks.len() > U32_BLOCK_THREADS as usize {
+            assert_eq!(ranks.len(), U32_BLOCK_THREADS as usize + 1);
+        }
+        let reply = verifier_with_limits(
+            binding,
+            NonZeroUsize::new(ranks.len()).expect("nonzero row limit"),
+            ranks.len() * 8,
+            Cancel::new(),
+        )
         .verify(&batch)
-        .expect("the qualified CUDA provider verifies the page");
-    batch
-        .validate_reply(&reply)
-        .expect("the verifier returns every row in exact ordinal order");
-    let actual: Vec<_> = reply
-        .outcomes
-        .iter()
-        .map(|outcome| outcome.disposition == NativeCandidatePhaseDisposition::Accepted)
-        .collect();
-    assert_eq!(actual, cpu);
-    assert_eq!(
-        reply
+        .unwrap_or_else(|error| {
+            panic!("the CUDA provider verifies {expression}: {error:?}; nodes={clause_dump}")
+        });
+        batch
+            .validate_reply(&reply)
+            .expect("the verifier returns every row in exact ordinal order");
+        let actual: Vec<_> = reply
             .outcomes
             .iter()
-            .map(|outcome| outcome.ordinal)
-            .collect::<Vec<_>>(),
-        batch
-            .rows()
-            .iter()
-            .map(|row| row.ordinal)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        reply.outcomes[1].disposition,
-        NativeCandidatePhaseDisposition::Rejected
-    );
+            .map(|outcome| outcome.disposition == NativeCandidatePhaseDisposition::Accepted)
+            .collect();
+        assert_eq!(actual, cpu, "CPU/GPU parity for {expression}");
+        assert_eq!(
+            reply
+                .outcomes
+                .iter()
+                .map(|outcome| outcome.ordinal)
+                .collect::<Vec<_>>(),
+            batch
+                .rows()
+                .iter()
+                .map(|row| row.ordinal)
+                .collect::<Vec<_>>()
+        );
+    }
 }

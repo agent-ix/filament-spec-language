@@ -2405,11 +2405,20 @@ impl NativeCandidateVerifierBinding {
         model: std::sync::Arc<NativeModelIr>,
         operation: u32,
     ) -> Result<Self, NativeCandidateBindingError> {
+        let operation_index = usize::try_from(operation)
+            .map_err(|_| NativeCandidateBindingError::UnknownOperation)?;
+        if model.operations.get(operation_index).is_none() {
+            return Err(NativeCandidateBindingError::UnknownOperation);
+        }
         let layout = model
             .layout
             .packed_view()
             .map_err(|_| NativeCandidateBindingError::LayoutMismatch)?;
-        Self::new(model, layout, operation)
+        Ok(Self {
+            model,
+            layout,
+            operation,
+        })
     }
 
     /// Bind a verifier to one immutable model, its exact owner-projected

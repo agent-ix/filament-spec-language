@@ -108,6 +108,7 @@ pub struct NativeCandidateGpuVerifier {
     binding: NativeCandidateVerifierBinding,
     max_rows: NonZeroUsize,
     max_device_bytes: usize,
+    cancel: Cancel,
 }
 
 impl NativeCandidateGpuVerifier {
@@ -118,11 +119,13 @@ impl NativeCandidateGpuVerifier {
         binding: NativeCandidateVerifierBinding,
         max_rows: NonZeroUsize,
         max_device_bytes: usize,
+        cancel: Cancel,
     ) -> Self {
         Self {
             binding,
             max_rows,
             max_device_bytes,
+            cancel,
         }
     }
 
@@ -192,18 +195,57 @@ impl NativeCandidateGpuVerifier {
         {
             return Err(NativeCandidateGpuVerifierError::UnsupportedExpression);
         }
-        let (local_slot, literal_ordinal, comparator, local_node, literal_node) =
+        let (local_slot, literal_node, coercion, comparator, local_node) =
             match (&left.expression, &right.expression) {
                 (
                     NativeExpression::Local(slot),
-                    NativeExpression::Literal(NativeLiteral::Integer(rank)),
-                ) => (*slot, *rank, comparator, left, right),
+                    NativeExpression::Literal(NativeLiteral::Integer(_)),
+                ) => (*slot, right, None, comparator, left),
                 (
-                    NativeExpression::Literal(NativeLiteral::Integer(rank)),
                     NativeExpression::Local(slot),
-                ) => (*slot, *rank, comparator.reverse(), right, left),
+                    NativeExpression::Coerce {
+                        value,
+                        lower,
+                        upper,
+                    },
+                ) => (
+                    *slot,
+                    clause
+                        .nodes
+                        .get(*value)
+                        .ok_or(NativeCandidateGpuVerifierError::UnsupportedExpression)?,
+                    Some((lower.as_str(), upper.as_str())),
+                    comparator,
+                    left,
+                ),
+                (
+                    NativeExpression::Literal(NativeLiteral::Integer(_)),
+                    NativeExpression::Local(slot),
+                ) => (*slot, left, None, comparator.reverse(), right),
+                (
+                    NativeExpression::Coerce {
+                        value,
+                        lower,
+                        upper,
+                    },
+                    NativeExpression::Local(slot),
+                ) => (
+                    *slot,
+                    clause
+                        .nodes
+                        .get(*value)
+                        .ok_or(NativeCandidateGpuVerifierError::UnsupportedExpression)?,
+                    Some((lower.as_str(), upper.as_str())),
+                    comparator.reverse(),
+                    right,
+                ),
                 _ => return Err(NativeCandidateGpuVerifierError::UnsupportedExpression),
             };
+        let NativeExpression::Literal(NativeLiteral::Integer(literal_ordinal)) =
+            &literal_node.expression
+        else {
+            return Err(NativeCandidateGpuVerifierError::UnsupportedExpression);
+        };
         let local_parameter = clause
             .parameters
             .iter()
@@ -215,6 +257,11 @@ impl NativeCandidateGpuVerifier {
         let NativeValueDomain::Integer { lower, upper, .. } = &local_parameter.domain else {
             return Err(NativeCandidateGpuVerifierError::UnsupportedExpression);
         };
+        if let Some((coerced_lower, coerced_upper)) = coercion {
+            if coerced_lower != lower || coerced_upper != upper {
+                return Err(NativeCandidateGpuVerifierError::UnsupportedExpression);
+            }
+        }
         let lower = lower
             .parse::<i128>()
             .map_err(|_| NativeCandidateGpuVerifierError::UnsupportedExpression)?;
@@ -241,7 +288,7 @@ impl NativeCandidateGpuVerifier {
             .parse::<i128>()
             .map_err(|_| NativeCandidateGpuVerifierError::UnsupportedExpression)?;
         let literal_value = literal_lower
-            .checked_add(i128::from(literal_ordinal))
+            .checked_add(i128::from(*literal_ordinal))
             .filter(|value| *value <= literal_upper)
             .ok_or(NativeCandidateGpuVerifierError::UnsupportedExpression)?;
         // Native literals retain a rank in their own checked domain. Map that
@@ -298,9 +345,10 @@ impl NativeCandidateGpuVerifier {
         &self,
         batch: &NativePreparedCandidateBatch,
     ) -> Result<NativeCandidatePhaseReply, NativeCandidateGpuVerifierError> {
-        self.binding
-            .validate_batch(batch)
-            .map_err(NativeCandidateGpuVerifierError::Binding)?;
+        self.cancel.poll();
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(GpuError::Cancelled(cause).into());
+        }
         if batch.phase() != NativeCandidatePhase::Postcondition {
             return Err(NativeCandidateGpuVerifierError::UnsupportedPhase(
                 batch.phase(),
@@ -319,6 +367,17 @@ impl NativeCandidateGpuVerifier {
                 .map_err(NativeCandidateGpuVerifierError::InvalidReply)?;
             return Ok(reply);
         }
+        let count = u32::try_from(batch.rows().len())
+            .map_err(|_| NativeCandidateGpuVerifierError::RowLimit)?;
+        let launch = U32Launch {
+            items: count,
+            output_words: batch.rows().len(),
+            parameter: 0,
+        };
+        launch.check_device_bytes(batch.rows().len(), self.max_device_bytes)?;
+        self.binding
+            .validate_batch(batch)
+            .map_err(NativeCandidateGpuVerifierError::Binding)?;
         for row in batch.rows() {
             self.binding
                 .layout()
@@ -340,8 +399,6 @@ impl NativeCandidateGpuVerifier {
             }
         }
         let predicate = self.program(batch)?;
-        let count = u32::try_from(batch.rows().len())
-            .map_err(|_| NativeCandidateGpuVerifierError::RowLimit)?;
         let mut ranks = Vec::new();
         ranks.try_reserve_exact(batch.rows().len()).map_err(|_| {
             NativeCandidateGpuVerifierError::HostAllocation {
@@ -373,18 +430,15 @@ impl NativeCandidateGpuVerifier {
         // same input/output accounting used by dispatch and is still reported
         // as an operational provider failure.
         let launch = U32Launch {
-            items: count,
-            output_words: ranks.len(),
             parameter: predicate.literal_rank,
+            ..launch
         };
-        launch.check_device_bytes(ranks.len(), self.max_device_bytes)?;
 
         let ptx = emit_predicate(predicate)
             .map_err(|_| NativeCandidateGpuVerifierError::InvalidModule)?;
         let device = GpuDevice::probe()?;
-        let cancel = Cancel::new();
-        let mut kernel = prepare_kernel(&device, &ptx, &cancel)?;
-        let output = kernel.dispatch(&ranks, launch, self.max_device_bytes, &cancel)?;
+        let mut kernel = prepare_kernel(&device, &ptx, &self.cancel)?;
+        let output = kernel.dispatch(&ranks, launch, self.max_device_bytes, &self.cancel)?;
         if output.len() != batch.rows().len() {
             return Err(NativeCandidateGpuVerifierError::InvalidOutput(output.len()));
         }
