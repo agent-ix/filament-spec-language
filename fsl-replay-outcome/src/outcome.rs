@@ -6205,7 +6205,7 @@ fn validate_producer_stop_item(
             "producer locus is malformed",
         )
     })?;
-    if locus.into_source_use().is_none() {
+    if locus.clone().into_source_use().is_none() {
         return Err(fail(
             "/record/cause/producer_locus/index",
             "producer locus index is not canonical",
@@ -12495,71 +12495,44 @@ mod source_use_readback_tests {
     use fsl_foundation::{Code, Setting};
     use fsl_replay_base::proof_result::TerminalRecord;
     use fsl_semantics::check::SourceUseLocus;
+    use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
     fn source_use_item(setting: &str, locus_type: &str, producer_marker: bool) -> Value {
-        let (stop_cause, unit, bound, needed) = match setting {
-            "emit.use_location_steps" => ("search-limit", "count", 3, 4),
-            "emit.use_location_storage" => ("storage-limit", "bytes", 63, 64),
-            other => panic!("unexpected fixture setting {other}"),
+        let locus = match locus_type {
+            "source_declaration" => SourceUseLocus::SourceDeclaration(0),
+            "composite_alias" => SourceUseLocus::CompositeAlias(0),
+            other => panic!("unexpected fixture locus {other}"),
         };
-        let setting_kind = if stop_cause == "storage-limit" {
-            "storage-limit-exceeded"
-        } else {
-            "search-limit-exceeded"
-        };
-        let limit = fsl_foundation::diagnostic::LimitExceeded::new(
-            fsl_foundation::Setting::from_name(setting).expect("registered source-use setting"),
-            bound,
-            u128::from(needed),
-        );
-        let mut record = json!({
-            "settled_by": "disposition",
-            "result": "incomplete",
-            "diagnostic": {
-                "code": "stage_limit_exceeded",
-                "cause": setting_kind,
-                "detail": {
-                    "reason": format!("{limit} was reached"),
-                    "kind": setting_kind,
-                    "bound": bound.to_string(),
-                    "actual": needed.to_string(),
-                    "setting": setting,
-                }
-            }
-        });
-        if producer_marker {
-            record["producer_stop"] = json!("source-use");
+        let setting = Setting::from_name(setting).expect("registered source-use setting");
+        let mut item = typed_source_use_item(setting, locus);
+        if !producer_marker {
+            item["record"]
+                .as_object_mut()
+                .unwrap()
+                .remove("producer_stop");
         }
-        json!({
-            "request_index": 0,
-            "category": "incomplete",
-            "record": record,
-            "cause": {
-                "kind": "stopped",
-                "stop": {
-                    "cause": stop_cause,
-                    "setting": setting,
-                    "bound": bound,
-                    "needed": {"kind":"exact", "amount": needed, "unit": unit},
-                    "location": null,
-                    "call_stack": null,
-                    "position": null
-                },
-                "producer_locus": {"type": locus_type, "index": "0"}
-            }
-        })
+        item
     }
 
     fn real_source_use_item(locus: SourceUseLocus) -> Value {
         let setting = Setting::EmitUseLocationStorage;
-        let needed = 64_u64;
-        let limit = fsl_foundation::diagnostic::LimitExceeded::new(setting, 63, needed);
+        typed_source_use_item(setting, locus)
+    }
+
+    fn typed_source_use_item(setting: Setting, locus: SourceUseLocus) -> Value {
+        let (bound, needed, cause, unit) = match setting {
+            Setting::EmitUseLocationStorage => (63, 64, StopCause::StorageLimit, StopUnit::Bytes),
+            Setting::EmitUseLocationSteps => (3, 4, StopCause::SearchLimit, StopUnit::Count),
+            other => panic!("unexpected setting {other:?}"),
+        };
+        let limit =
+            fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, u128::from(needed));
         let detail = serde_json::Map::from_iter([
             ("reason".to_owned(), json!(format!("{limit} was reached"))),
             ("kind".to_owned(), json!(setting.kind().catalog_cause())),
-            ("bound".to_owned(), json!("63")),
-            ("actual".to_owned(), json!("64")),
+            ("bound".to_owned(), json!(bound.to_string())),
+            ("actual".to_owned(), json!(needed.to_string())),
             ("setting".to_owned(), json!(setting.name())),
         ]);
         let mut terminal = TerminalRecord::disposition_unavailable_graph_stopped_at_producer(
@@ -12571,12 +12544,12 @@ mod source_use_readback_tests {
             ),
             detail,
             StopRecord {
-                cause: StopCause::StorageLimit,
+                cause,
                 setting: Some(setting.name()),
-                bound: Some(63),
+                bound: Some(bound),
                 needed: Some(StopNeeded {
                     amount: filament_exact::Needed::Exact(needed),
-                    unit: StopUnit::Bytes,
+                    unit,
                 }),
                 location: None,
                 call_stack: Vec::new(),
@@ -12592,7 +12565,7 @@ mod source_use_readback_tests {
     /// FR-621-AC-52: the reader pairs storage-denial loci with the exact
     /// source-use stop and detects missing causes by typed producer identity.
     #[test]
-    #[ix_trace_rs::trace("FR-621-AC-52")]
+    #[trace("FR-621-AC-52")]
     fn source_use_stop_readback_checks_typed_locus_and_cause_identity() {
         let source_declaration =
             source_use_item("emit.use_location_storage", "source_declaration", true);
@@ -12602,8 +12575,19 @@ mod source_use_readback_tests {
         validate_producer_stop_item(&composite_alias, 0)
             .expect("a composite-alias storage denial reads back");
 
+        let mut schema: Value =
+            serde_json::from_str(super::OUTCOME_SCHEMA_1).expect("published outcome schema parses");
+        schema["$ref"] = json!("#/$defs/item");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("published item schema compiles");
+        assert!(schema.is_valid(&source_declaration), "{source_declaration}");
+        assert!(schema.is_valid(&composite_alias), "{composite_alias}");
+
         let mut wrong_pair = source_use_item("emit.use_location_steps", "source_declaration", true);
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
+        assert!(!schema.is_valid(&wrong_pair));
         wrong_pair["cause"]["producer_locus"]["index"] = json!("00");
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
 
@@ -12624,22 +12608,18 @@ mod source_use_readback_tests {
             .remove("cause");
         assert!(validate_producer_stop_item(&missing_cause_with_marker, 0).is_err());
 
-        let mut schema: Value =
-            serde_json::from_str(super::OUTCOME_SCHEMA_1).expect("published outcome schema parses");
-        schema["$ref"] = json!("#/$defs/item");
-        let schema = jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .expect("published item schema compiles");
-        assert!(schema.is_valid(&source_use_item(
-            "emit.use_location_storage",
-            "source_declaration",
-            true
-        )));
+        let mut markerless =
+            source_use_item("emit.use_location_storage", "source_declaration", false);
+        assert!(
+            schema.is_valid(&markerless),
+            "legacy cause positions remain admitted"
+        );
         let mut malformed =
             source_use_item("emit.use_location_storage", "source_declaration", true);
         malformed["cause"]["producer_locus"]["index"] = json!(7);
         assert!(!schema.is_valid(&malformed));
+        markerless["cause"]["producer_locus"]["index"] = json!(7);
+        assert!(!schema.is_valid(&markerless));
 
         for locus in [
             SourceUseLocus::SourceDeclaration(0),

@@ -8885,6 +8885,9 @@ fn item_document(
     let record_diagnostic = terminal_record
         .as_ref()
         .and_then(|record| record.get("diagnostic").cloned());
+    let producer_stop = terminal_record
+        .as_ref()
+        .and_then(|record| record.get("producer_stop").cloned());
     if let Some(Value::Object(terminal_record)) = terminal_record {
         for (name, value) in terminal_record {
             if matches!(name.as_str(), "seed" | "witness_samples") {
@@ -9185,6 +9188,9 @@ fn item_document(
     if let Some(diagnostic) = record_diagnostic {
         record.insert("diagnostic".to_owned(), diagnostic);
     }
+    if let Some(producer_stop) = producer_stop {
+        record.insert("producer_stop".to_owned(), producer_stop);
+    }
     if let Some(backend) = producer {
         record.insert("backend".to_owned(), json!(backend));
     }
@@ -9379,6 +9385,146 @@ mod funded_projection_error_tests {
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
             AnalyzeDocumentError::Fault
         ));
+    }
+}
+
+#[cfg(test)]
+mod producer_use_readback_tests {
+    use super::*;
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    fn checked_source_package(source: &str, identity: &str) -> fsl_package::CheckedPackage {
+        let documents = crate::shared_world::ModelDocuments::without_models();
+        let graph = crate::shared_world::declarations(
+            source,
+            &crate::shared_world::UnitSource {
+                authority: "test",
+                identity,
+                path: "source-use-emission.native",
+            },
+            identity,
+            &documents.packages,
+            crate::shared_world::OperationClauses::Unparsed,
+            Vec::new(),
+        )
+        .expect("source package declarations assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|error| panic!("source package checks: {error:?}"));
+        fsl_package::CheckedPackage::link(graph)
+    }
+
+    fn package_with_source_declaration() -> fsl_package::CheckedPackage {
+        checked_source_package(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile P = \"filament.model.complete/v1\";\n\
+             record W { payload: Text[0, 8; nfc]; }\n\
+             object Order { w: W; }\n",
+            "source-use-declaration",
+        )
+    }
+
+    fn package_with_composite_aliases() -> fsl_package::CheckedPackage {
+        checked_source_package(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile P = \"filament.model.complete/v1\";\n\
+             tuple Pair(Integer, Boolean);\n\
+             tuple Triple(Pair, Option<Integer>, Boolean);\n\
+             object Order { pair: Pair; triple: Triple; }\n",
+            "source-use-composites",
+        )
+    }
+
+    fn read_emitter_refusal(refusal: fsl_package::EmitRefusal) {
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(refusal));
+        let mut terminal = unavailable_graph_terminal(RequestIndex::new(0), &cause);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 64,
+        });
+        let item = unavailable_graph_item(&mut terminal, Value::Null, &exec, &mut output)
+            .expect("the analyzer writes the producer stop to its item");
+        assert_eq!(item["record"]["producer_stop"], "source-use");
+        let document = json!({
+            "format": fsl_replay::OUTCOME_FORMAT,
+            "operation": "analyze",
+            "last_stage": "S4",
+            "category": "incomplete",
+            "items": [item],
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
+        fsl_replay::outcome::read_outcome_document_owned(document)
+            .expect("the final analyzer item reads with its producer stop");
+    }
+
+    #[test]
+    #[trace("FR-621-AC-52")]
+    fn source_storage_emitter_denials_keep_the_locus_through_analyze_readback() {
+        let package = package_with_source_declaration();
+        let source_refusal = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture().with_use_location_limits(u64::MAX, 63),
+            ),
+        )
+        .expect_err("the 63-byte source-use storage ceiling denies the first 64-byte item");
+        let fsl_package::EmitRefusal::UseLocationLimit { limit, locus } = source_refusal else {
+            panic!("expected an emitter source-use denial, got {source_refusal:?}");
+        };
+        assert_eq!(
+            limit.setting(),
+            fsl_foundation::Setting::EmitUseLocationStorage
+        );
+        assert_eq!(limit.configured_bound(), 63);
+        assert_eq!(limit.actual(), 64);
+        assert!(matches!(
+            &locus,
+            fsl_semantics::check::SourceUseLocus::SourceDeclaration(_)
+        ));
+        read_emitter_refusal(fsl_package::EmitRefusal::UseLocationLimit { limit, locus });
+
+        let composite_refusal = (64..1024)
+            .find_map(|bound| {
+                let package = package_with_composite_aliases();
+                match fsl_package::emit(
+                    &package,
+                    &fsl_package::EmitRequest::new(
+                        fsl_package::EmitLimits::fixture()
+                            .with_use_location_limits(u64::MAX, bound),
+                    ),
+                ) {
+                    Err(
+                        refusal @ fsl_package::EmitRefusal::UseLocationLimit {
+                            locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(_),
+                            ..
+                        },
+                    ) => Some(refusal),
+                    _ => None,
+                }
+            })
+            .expect("a bounded storage ceiling reaches the composite-alias producer");
+        let fsl_package::EmitRefusal::UseLocationLimit { limit, locus } = composite_refusal else {
+            unreachable!();
+        };
+        assert_eq!(
+            limit.setting(),
+            fsl_foundation::Setting::EmitUseLocationStorage
+        );
+        assert!(matches!(
+            &locus,
+            fsl_semantics::check::SourceUseLocus::CompositeAlias(_)
+        ));
+        read_emitter_refusal(fsl_package::EmitRefusal::UseLocationLimit { limit, locus });
     }
 }
 
