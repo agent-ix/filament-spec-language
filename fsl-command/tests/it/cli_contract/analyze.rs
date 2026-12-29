@@ -275,16 +275,6 @@ fn results(document: &Value) -> Vec<String> {
         .collect()
 }
 
-fn certificate_has_value(item: &Value, numerator: &str, denominator: &str) -> bool {
-    item["certificate"]["document"]["values"]
-        .as_array()
-        .is_some_and(|values| {
-            values.iter().any(|row| {
-                row["value"] == json!({"numerator": numerator, "denominator": denominator})
-            })
-        })
-}
-
 fn initial_exact_value_is(item: &Value, numerator: &str, denominator: &str) -> bool {
     item["record"]["basis"]["type"] == "exact-value"
         && item["record"]["basis"]["entries"]
@@ -512,7 +502,7 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
         ordinary.exit_code, 0,
         "the exact probability fixture must settle proved"
     );
-    assert!(certificate_has_value(
+    assert!(initial_exact_value_is(
         &observed.value.as_value()["items"][0],
         "391",
         "400"
@@ -576,12 +566,12 @@ fn exact_probability_deliver_scheduler_extrema_match_the_field() {
     )
     .expect("analyze Deliver scheduler extrema");
     assert_eq!(results(outcome.value.as_value()), ["proved", "proved"]);
-    assert!(certificate_has_value(
+    assert!(initial_exact_value_is(
         &outcome.value.as_value()["items"][0],
         "24",
         "25"
     ));
-    assert!(certificate_has_value(
+    assert!(initial_exact_value_is(
         &outcome.value.as_value()["items"][1],
         "99",
         "100"
@@ -617,7 +607,7 @@ fn exact_probability_observer_reports_large_sparse_control() {
         "QSL-5088 row=LargeSparse end_to_end_ns={}",
         started.elapsed().as_nanos()
     );
-    assert!(certificate_has_value(
+    assert!(initial_exact_value_is(
         &observed.value.as_value()["items"][0],
         "1",
         "1"
