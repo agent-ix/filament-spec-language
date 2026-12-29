@@ -496,7 +496,8 @@ impl<'a> NativeExpansionSession<'a> {
             }
             if let Some(outcome) = self.preflight.outcomes.get(self.preflight_index) {
                 let invariant_bytes = std::mem::size_of::<NativeInvariantOutcome>() as u64;
-                let required_page_capacity = page_capacity_bytes(&events, 1);
+                let required_page_capacity =
+                    page_capacity_bytes(events.capacity(), events.len(), 1);
                 let required_scratch = self
                     .preflight
                     .scratch_bytes
@@ -538,7 +539,7 @@ impl<'a> NativeExpansionSession<'a> {
             let next_page_base = self
                 .preflight
                 .scratch_bytes
-                .saturating_add(page_capacity_bytes(&events, 1));
+                .saturating_add(page_capacity_bytes(events.capacity(), events.len(), 1));
             let advance = if let Some(candidate) = self.pending.take() {
                 let required_output_bytes = self.pending_output_bytes;
                 let required_scratch_bytes = self.pending_scratch_bytes;
@@ -585,7 +586,7 @@ impl<'a> NativeExpansionSession<'a> {
                             }),
                         ));
                     };
-                    let page_capacity = page_capacity_bytes(&events, 1);
+                    let page_capacity = page_capacity_bytes(events.capacity(), events.len(), 1);
                     let required_scratch = self
                         .preflight
                         .scratch_bytes
@@ -1862,9 +1863,9 @@ pub(super) fn range_stop(
     }
 }
 
-fn page_capacity_bytes(events: &[NativeExpansionPageEvent], additional: usize) -> u64 {
-    let required_len = events.len().saturating_add(additional);
-    let capacity = events.capacity().max(required_len);
+fn page_capacity_bytes(capacity: usize, len: usize, additional: usize) -> u64 {
+    let required_len = len.saturating_add(additional);
+    let capacity = capacity.max(required_len);
     capacity
         .saturating_mul(std::mem::size_of::<NativeExpansionPageEvent>())
         .try_into()

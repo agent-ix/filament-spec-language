@@ -66,9 +66,9 @@ pub use native_expansion::{
     NativeExpansionProviderStop, NativeExpansionRangeError, NativeExpansionRangeSession,
     NativeExpansionRangeStop, NativeExpansionRangeSummary, NativeExpansionSession,
     NativeExpansionSessionPage, NativeExpansionSessionStart, NativeExpansionStop,
-    NativeExpansionVisitor, NativeParentFindings, NativeParentPreflight,
-    NativeParentPreflightResult, NativeTransitionDescriptor, NativeTransitionKeyError,
-    NativeTransitionKeyOutcome,
+    NativeExpansionVisitor, NativeKernelProviderFailure, NativeParentFindings,
+    NativeParentPreflight, NativeParentPreflightResult, NativeTransitionDescriptor,
+    NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 mod nested_shape;
 mod plan_native;
@@ -2986,8 +2986,8 @@ impl<'a> ModelSystem<'a> {
     /// matching parent session.
     pub fn native_parent_preflight(
         &self,
-        parent_ordinal: NativeParentOrdinal,
-        global_base: NativeRowOrdinal,
+        parent_ordinal: native_ir::NativeParentOrdinal,
+        global_base: native_ir::NativeRowOrdinal,
         parent: NativeExpansionParent<'_>,
         ctx: &mut EvalContext<'_>,
         max_output_bytes: u64,
@@ -3108,12 +3108,12 @@ impl<'a> ModelSystem<'a> {
         let output_bytes = (findings
             .outcomes
             .len()
-            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>()))
+            .saturating_mul(std::mem::size_of::<native_ir::NativeInvariantOutcome>()))
             as u64;
         let scratch_bytes = (findings
             .outcomes
             .capacity()
-            .saturating_mul(std::mem::size_of::<NativeInvariantOutcome>())
+            .saturating_mul(std::mem::size_of::<native_ir::NativeInvariantOutcome>())
             as u64)
             .saturating_add(owner_row_bytes)
             .saturating_add(logical_parent_bytes)
