@@ -9483,14 +9483,14 @@ mod producer_use_readback_tests {
 
     fn read_emitter_refusal(refusal: fsl_package::EmitRefusal) {
         let expected_locus = match &refusal {
-            fsl_package::EmitRefusal::UseLocationLimit { locus, .. } => {
-                serde_json::to_value(
-                    fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
-                        *locus,
-                    ),
-                )
-                .expect("producer locus has a portable wire form")
-            }
+            fsl_package::EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::SourceDeclaration(index),
+                ..
+            } => json!({"type": "source_declaration", "index": index.to_string()}),
+            fsl_package::EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(index),
+                ..
+            } => json!({"type": "composite_alias", "index": index.to_string()}),
             other => panic!("expected a source-use refusal, got {other:?}"),
         };
         let cause = super::super::GraphUnavailable::EmitRefused(Box::new(refusal));
