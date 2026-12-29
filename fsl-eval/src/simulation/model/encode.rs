@@ -798,6 +798,7 @@ fn value_enc_with_decimal_mode(
 /// members are compared by variant and rank, which is what an enum's form
 /// names; options and collections, which may hold any of these, element by
 /// element.
+#[implements("FR-338-AC-32")]
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     if let (Value::Integer(left), Value::Integer(right)) = (left, right)
     {
