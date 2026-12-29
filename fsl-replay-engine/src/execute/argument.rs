@@ -967,7 +967,7 @@ impl<'a> Converter<'a, '_> {
                     });
                 let decimal = self.built(parameter, decimal)?;
                 let inside =
-                    decimal_type.try_contains(&decimal, self.run.bounds(), self.run.storage());
+                    decimal_type.try_contains(&decimal, self.run.bounds());
                 if !self.built(parameter, inside)? {
                     return Err(self.wrong(parameter));
                 }

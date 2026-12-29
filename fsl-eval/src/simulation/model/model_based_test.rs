@@ -4408,7 +4408,7 @@ fn value_partition_refusal(
         let Some(profile) = partition.text_profile else {
             return Ok(None);
         };
-        let length = profile.length(text, ctx.bounds(), ctx.builder())?;
+        let length = profile.length(text, ctx.bounds())?;
         let Ok(widened) = filament_exact::TextType::new(0, length.max(1), profile) else {
             return Ok(None);
         };

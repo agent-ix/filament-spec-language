@@ -886,11 +886,11 @@ impl Term {
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
         if let Self::Int(factor) = &mut self {
-            let factor = factor.value.checked_copy(bounds, storage)?;
+            let factor = factor.value.checked_copy(bounds)?;
             return Self::scaled(factor, other, bounds, storage).map(Some);
         }
         if let Self::Int(factor) = &mut other {
-            let factor = factor.value.checked_copy(bounds, storage)?;
+            let factor = factor.value.checked_copy(bounds)?;
             return Self::scaled(factor, self, bounds, storage).map(Some);
         }
         Ok(None)
@@ -1326,7 +1326,7 @@ impl Term {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
             Self::Int(value) => {
-                Self::integer(value.value.checked_copy(bounds, storage)?, bounds, storage)?
+                Self::integer(value.value.checked_copy(bounds)?, bounds, storage)?
             }
             Self::Real(value) => {
                 Self::real(value.value.checked_copy(bounds, storage)?, bounds, storage)?
@@ -1337,13 +1337,13 @@ impl Term {
             Self::Negate(_) => Self::Negate(Self::boxed(next, bounds, storage)?),
             Self::ToReal(_) => Self::ToReal(Self::boxed(next, bounds, storage)?),
             Self::Scale(factor, _) => Self::scaled(
-                factor.value.checked_copy(bounds, storage)?,
+                factor.value.checked_copy(bounds)?,
                 next.next().unwrap_or(Self::Cond(false)),
                 bounds,
                 storage,
             )?,
             Self::Modulo(_, divisor) => next.next().unwrap_or(Self::Cond(false)).modulo(
-                divisor.value.checked_copy(bounds, storage)?,
+                divisor.value.checked_copy(bounds)?,
                 bounds,
                 storage,
             )?,

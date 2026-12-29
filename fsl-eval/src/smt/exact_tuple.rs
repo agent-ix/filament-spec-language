@@ -221,7 +221,7 @@ impl ExactBindings {
             return Err(self.script_refusal());
         }
 
-        let count = domain.raw_candidate_count(bounds, storage)?;
+        let count = domain.raw_candidate_count(bounds)?;
         let limit = self.limits.max_candidates;
         let total = count.and_then(|count| self.candidates.checked_add(count));
         let Some(total) = total.filter(|total| *total <= limit) else {
@@ -237,7 +237,7 @@ impl ExactBindings {
         let mut first = None;
         let mut disjunction = false;
         if !self.script.exceeded() {
-            domain.visit_exact(bounds, storage, |member| {
+            domain.visit_exact(bounds, |member| {
                 let literal = match member {
                     ExactValue::Rational(value) => rational_term(&value, bounds, storage)?,
                     ExactValue::Decimal(value) => decimal_term(&value, bounds, storage)?,

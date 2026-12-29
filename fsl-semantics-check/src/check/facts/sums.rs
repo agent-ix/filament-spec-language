@@ -221,7 +221,7 @@ pub(super) fn decimal_sum_prefixes(
     let zero_admitted = |scale: u32| {
         let zero =
             Decimal::from_coefficient(Integer::zero(), scale, exact.bounds())?;
-        result.try_contains(&zero, exact.bounds(), exact.storage())
+        result.try_contains(&zero, exact.bounds())
     };
     if maximum.is_zero() {
         return if zero_admitted(result.min_scale())? {

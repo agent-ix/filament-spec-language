@@ -4953,7 +4953,7 @@ impl<'a> Typer<'a> {
         let coefficient = coefficient.to_integer(bounds, storage).map_err(stopped)?;
         let value =
             Decimal::from_coefficient(coefficient, scale, bounds).map_err(stopped)?;
-        if !domain.try_contains(&value, bounds, storage).map_err(stopped)? {
+        if !domain.try_contains(&value, bounds).map_err(stopped)? {
             return Err(mismatch(location));
         }
         Ok(node(

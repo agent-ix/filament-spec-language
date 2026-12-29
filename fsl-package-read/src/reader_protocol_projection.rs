@@ -8309,7 +8309,7 @@ fn literal_value_using(
             else {
                 return None;
             };
-            match domain.try_contains(&decimal, bounds, storage) {
+            match domain.try_contains(&decimal, bounds) {
                 Ok(true) => {}
                 Ok(false) => return None,
                 Err(stop) => return Some(Err(stop)),

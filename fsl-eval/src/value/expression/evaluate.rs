@@ -4730,7 +4730,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                                 .take()
                                 .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                             self.ctx.bounds(),
-                            self.ctx.builder(),
                         )
                     }
                     IntegerDivisionOperator::Mod => integer_modulo(
@@ -4740,7 +4739,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             .take()
                             .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                         self.ctx.bounds(),
-                        self.ctx.builder(),
                     ),
                 };
                 Value::Integer(into_stop(outcome)?)

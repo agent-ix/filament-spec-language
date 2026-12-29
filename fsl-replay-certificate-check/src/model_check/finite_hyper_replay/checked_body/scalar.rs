@@ -112,7 +112,6 @@ impl<'a> Scalar<'a, '_> {
                                 .transpose()?
                                 .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                             self.exec.bounds(),
-                            self.exec.builder(),
                         )
                     }
                     IntegerDivisionOperator::Mod => integer_modulo(
@@ -126,7 +125,6 @@ impl<'a> Scalar<'a, '_> {
                             .transpose()?
                             .map_or(IntegerDomain::Mathematical, IntegerDomain::Bounded),
                         self.exec.bounds(),
-                        self.exec.builder(),
                     ),
                 };
                 Value::Integer(outcome_into_stop(outcome)?)

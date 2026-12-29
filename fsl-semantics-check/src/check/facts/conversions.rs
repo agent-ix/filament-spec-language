@@ -77,7 +77,7 @@ impl Definedness<'_> {
         {
             if Self::completed(
                 node,
-                target.try_contains(value, exact.bounds(), exact.storage()),
+                target.try_contains(value, exact.bounds()),
             )? {
                 return Ok(());
             }

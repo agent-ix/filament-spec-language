@@ -167,10 +167,10 @@ impl Fold for Normalizing<'_> {
             Term::Subtract(..) => Rewrite::Subtract,
             Term::Negate(_) => Rewrite::Negate,
             Term::Scale(factor, _) => {
-                Rewrite::Scale(factor.checked_copy(self.bounds, self.storage)?)
+                Rewrite::Scale(factor.checked_copy(self.bounds)?)
             }
             Term::Modulo(_, divisor) => {
-                Rewrite::Modulo(divisor.checked_copy(self.bounds, self.storage)?)
+                Rewrite::Modulo(divisor.checked_copy(self.bounds)?)
             }
             Term::If(..) => Rewrite::If,
         };

@@ -280,7 +280,7 @@ fn decimal_refusals_name_the_declared_target() {
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let refused = refusal(Outcome::<()>::Stopped(
         target
-            .place(&third, &bounds(), &storage())
+            .place(&third, &bounds())
             .expect_err("a third does not place exactly"),
     ));
     assert_record(

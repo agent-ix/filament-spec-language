@@ -7683,7 +7683,7 @@ fn text_normalization_specs(
             spelling, &unbounded, bounds, storage,
         ))?;
         let retained = text.retained().to_owned();
-        let length = profile.length(&retained, bounds, storage)?;
+        let length = profile.length(&retained, bounds)?;
         if !(text_type.min()..=text_type.max()).contains(&length) || !seen.insert(retained.clone())
         {
             continue;

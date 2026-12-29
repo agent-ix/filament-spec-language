@@ -157,7 +157,7 @@ impl Typer<'_> {
                         let retained = admit_text(&payload, &unbounded, bounds, storage);
                         let retained = self.completed(retained, location)?;
                         let retained_length = profile
-                            .length(retained.retained(), bounds, storage)
+                            .length(retained.retained(), bounds)
                             .map_err(|stop| self.stopped(location, &stop))?;
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),

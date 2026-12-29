@@ -299,7 +299,7 @@ mod tests {
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
-            loss.exact(exec.bounds(), fixture.storage())
+            loss.exact(exec.bounds())
                 .expect("exact loss"),
             rational("1.555", &exec)
         );

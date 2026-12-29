@@ -223,8 +223,8 @@ fn sort_of_inner(
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
         ValueType::Int(interval) => Ok(FieldSort::Int(Some((
-            held(interval.lower().checked_copy(bounds, storage)?)?,
-            held(interval.upper().checked_copy(bounds, storage)?)?,
+            held(interval.lower().checked_copy(bounds)?)?,
+            held(interval.upper().checked_copy(bounds)?)?,
         )))),
         ValueType::Enum(shape) => {
             let count = shape.variants().count();
@@ -783,7 +783,7 @@ fn recover_induction_value<'m>(
     let recovered = match (sort, value_type) {
         (FieldSort::Bool, ValueType::Boolean) => boolean("").map(|value| Value::Boolean(*value)),
         (FieldSort::Int(_), ValueType::Integer | ValueType::Int(_)) => match integer("") {
-            Some(value) => Some(Value::Integer(value.checked_copy(bounds, storage)?)),
+            Some(value) => Some(Value::Integer(value.checked_copy(bounds)?)),
             None => None,
         },
         (FieldSort::Int(_), ValueType::Enum(shape)) => {
