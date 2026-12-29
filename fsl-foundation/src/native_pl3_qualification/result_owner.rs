@@ -194,6 +194,139 @@ pub trait NativeResultLeafAuthorities {
 
 }
 
+/// Immutable static names admitted by a native PL-3 result endpoint.
+///
+/// The codecs own each result leaf. This registry supplies only the stable
+/// identities that the semantic types intentionally represent as `&'static
+/// str`; one instance is shared by both directions of the codec.
+pub struct StaticNativeResultLeafAuthorities<'a> {
+    faults: &'a [filament_eval::result_wire::FaultIdentity],
+    operations: &'a [&'static str],
+    admission_catalogs: &'a [CatalogCode],
+    admission_fields: &'a [&'static str],
+}
+
+/// A static result authority registry has an empty or ambiguous identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NativeAuthorityRegistryError {
+    /// A stage, invariant, operation, catalog identity or field is empty.
+    #[error("native result authority identity is empty")]
+    EmptyIdentity,
+    /// A stage/invariant, operation, catalog or field was registered twice.
+    #[error("native result authority identity is duplicated")]
+    DuplicateIdentity,
+    /// A fault field list contains an empty or repeated field.
+    #[error("native result authority field set is invalid")]
+    InvalidFields,
+}
+
+impl<'a> StaticNativeResultLeafAuthorities<'a> {
+    /// Validate the identities that may be written and resolved by one result
+    /// endpoint. The same value serves the encoder and child decoder.
+    pub fn new(
+        faults: &'a [filament_eval::result_wire::FaultIdentity],
+        operations: &'a [&'static str],
+        admission_catalogs: &'a [CatalogCode],
+        admission_fields: &'a [&'static str],
+    ) -> Result<Self, NativeAuthorityRegistryError> {
+        for (index, fault) in faults.iter().enumerate() {
+            if fault.stage.is_empty() || fault.invariant.is_empty() {
+                return Err(NativeAuthorityRegistryError::EmptyIdentity);
+            }
+            if faults[..index].iter().any(|prior| {
+                prior.stage == fault.stage && prior.invariant == fault.invariant
+            }) {
+                return Err(NativeAuthorityRegistryError::DuplicateIdentity);
+            }
+            for (field_index, field) in fault.fields.iter().enumerate() {
+                if field.is_empty() {
+                    return Err(NativeAuthorityRegistryError::EmptyIdentity);
+                }
+                if fault.fields[..field_index].contains(field) {
+                    return Err(NativeAuthorityRegistryError::InvalidFields);
+                }
+            }
+        }
+        for (index, operation) in operations.iter().enumerate() {
+            if operation.is_empty() {
+                return Err(NativeAuthorityRegistryError::EmptyIdentity);
+            }
+            if operations[..index].contains(operation) {
+                return Err(NativeAuthorityRegistryError::DuplicateIdentity);
+            }
+        }
+        for (index, catalog) in admission_catalogs.iter().enumerate() {
+            if catalog.code().is_empty() || catalog.cause().is_empty() {
+                return Err(NativeAuthorityRegistryError::EmptyIdentity);
+            }
+            if admission_catalogs[..index].iter().any(|prior| {
+                prior.code() == catalog.code()
+                    && prior.cause() == catalog.cause()
+                    && prior.prefix() == catalog.prefix()
+            }) {
+                return Err(NativeAuthorityRegistryError::DuplicateIdentity);
+            }
+        }
+        for (index, field) in admission_fields.iter().enumerate() {
+            if field.is_empty() {
+                return Err(NativeAuthorityRegistryError::EmptyIdentity);
+            }
+            if admission_fields[..index].contains(field) {
+                return Err(NativeAuthorityRegistryError::DuplicateIdentity);
+            }
+        }
+        Ok(Self {
+            faults,
+            operations,
+            admission_catalogs,
+            admission_fields,
+        })
+    }
+}
+
+impl NativeResultLeafAuthorities for StaticNativeResultLeafAuthorities<'_> {
+    fn fault_identity(
+        &self,
+        stage: &str,
+        invariant: &str,
+    ) -> Option<filament_eval::result_wire::FaultIdentity> {
+        self.faults
+            .iter()
+            .find(|fault| fault.stage == stage && fault.invariant == invariant)
+            .map(|fault| filament_eval::result_wire::FaultIdentity {
+                stage: fault.stage,
+                invariant: fault.invariant,
+                fields: fault.fields,
+                kernel_cause: fault.kernel_cause,
+            })
+    }
+
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        self.operations.iter().copied().find(|name| *name == operation)
+    }
+
+    fn admission_catalog_identity(
+        &self,
+        code: &str,
+        cause: &str,
+        prefix: Option<&str>,
+    ) -> Option<CatalogCode> {
+        self.admission_catalogs
+            .iter()
+            .copied()
+            .find(|catalog| {
+                catalog.code() == code && catalog.cause() == cause && catalog.prefix() == prefix
+            })
+    }
+
+    fn admission_field_identity(&self, field: &str) -> Option<&'static str> {
+        self.admission_fields
+            .iter()
+            .copied()
+            .find(|identity| *identity == field)
+    }
+}
+
 /// The single `ResultOwners` adapter shared by native call encoding and decoding.
 pub struct NativeResultOwners<'a, L> {
     leaves: L,
@@ -236,30 +369,6 @@ impl<L: NativeResultLeafAuthorities>
     ) -> Result<filament_eval::FamilyResult, filament_eval::result_wire::ResultWireError> {
         filament_eval::result_wire::ResultLeaf::read(&self.family, value, scope)
     }
-}
-
-macro_rules! forward_leaf {
-    ($($leaf:ty),+ $(,)?) => {
-        $(impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<$leaf>
-            for NativeResultOwners<'_, L>
-        {
-            fn write<S: Sink + ?Sized>(
-                &self,
-                value: &$leaf,
-                writer: &mut Writer<'_, S>,
-            ) -> Result<(), filament_eval::result_wire::ResultWireError> {
-                filament_eval::result_wire::ResultLeaf::write(&self.leaves, value, writer)
-            }
-
-            fn read(
-                &self,
-                value: NodeRef<'_>,
-                scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
-            ) -> Result<$leaf, filament_eval::result_wire::ResultWireError> {
-                filament_eval::result_wire::ResultLeaf::read(&self.leaves, value, scope)
-            }
-        })+
-    };
 }
 
 impl<L: NativeResultLeafAuthorities>
@@ -1532,6 +1641,14 @@ fn write_admission_record<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
     owners: &NativeResultOwners<'_, L>,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    if owners.leaves.admission_catalog_identity(
+        record.record.catalog.code(),
+        record.record.catalog.cause(),
+        record.record.catalog.prefix(),
+    ) != Some(record.record.catalog)
+    {
+        return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner);
+    }
     writer.begin_array()?;
     writer.string(record.record.catalog.code())?;
     writer.string(record.record.catalog.cause())?;
@@ -1809,7 +1926,7 @@ fn read_declaration_cause<L: NativeResultLeafAuthorities>(
 ) -> Result<filament_semantic_value::declaration::DeclarationCause, filament_eval::result_wire::ResultWireError>
 {
     use filament_eval::result_wire::{ResultLeaf, ResultWireError};
-    use filament_semantic_value::declaration::{DeclarationCause, FieldRef, RecursionEdges};
+    use filament_semantic_value::declaration::DeclarationCause;
     let Node::Array(mut fields) = value.node() else {
         return Err(ResultWireError::Invalid);
     };
@@ -1826,13 +1943,13 @@ fn read_declaration_cause<L: NativeResultLeafAuthorities>(
             Ok(DeclarationCause::DuplicateMember(retain_text(scope, node_text(name)?)?))
         }
         ("redefinition-target", Some(field)) => {
-            Ok(DeclarationCause::RedefinitionTarget(read_field_ref(field, owners, scope)?))
+            Ok(DeclarationCause::RedefinitionTarget(read_field_ref(field, scope)?))
         }
         ("redefinition-conflict", Some(field)) => {
-            Ok(DeclarationCause::RedefinitionConflict(read_field_ref(field, owners, scope)?))
+            Ok(DeclarationCause::RedefinitionConflict(read_field_ref(field, scope)?))
         }
         ("redefinition-widens", Some(field)) => {
-            Ok(DeclarationCause::RedefinitionWidens(read_field_ref(field, owners, scope)?))
+            Ok(DeclarationCause::RedefinitionWidens(read_field_ref(field, scope)?))
         }
         ("unknown-declaration", Some(node)) => {
             Ok(DeclarationCause::UnknownDeclaration(ResultLeaf::read(owners, node, scope)?))
@@ -1869,9 +1986,8 @@ fn write_field_ref<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
     Ok(())
 }
 
-fn read_field_ref<L: NativeResultLeafAuthorities>(
+fn read_field_ref(
     value: NodeRef<'_>,
-    owners: &NativeResultOwners<'_, L>,
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
 ) -> Result<filament_semantic_value::declaration::FieldRef, filament_eval::result_wire::ResultWireError>
 {
