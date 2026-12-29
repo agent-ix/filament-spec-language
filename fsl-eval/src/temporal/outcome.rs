@@ -138,6 +138,10 @@ impl TemporalOutcome {
 /// Why a trace cannot be read at all.
 #[derive(Debug, thiserror::Error)]
 pub enum TemporalRefusal {
+    /// A consuming package evaluation was dispatched through another admitted
+    /// package instance than the one that owns its claim.
+    #[error("the package claim belongs to a different admitted package instance")]
+    PackageInstanceMismatch,
     /// Native construction failed before the requested reading completed.
     #[error("native construction failed: {0:?} ")]
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
@@ -326,6 +330,9 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
+            Self::PackageInstanceMismatch => {
+                CatalogCode::new("runtime_invariant", "established-invariant-broken")
+            }
             Self::PopulationRefused { .. } => {
                 CatalogCode::new("cardinality_out_of_bound", "above-maximum")
             }
@@ -348,9 +355,9 @@ impl TemporalRefusal {
 #[cfg(test)]
 mod retained_family_tests {
     use super::*;
+    use filament_exact::{PhysicalStop, StorageClass};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
-    use filament_exact::{PhysicalStop, StorageClass};
     use fsl_foundation::semantic_incomplete::IncompleteFields;
     use ix_trace_rs::trace;
     use std::sync::Arc;

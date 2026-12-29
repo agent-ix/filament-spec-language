@@ -369,7 +369,19 @@ impl<'a> ModelSystem<'a> {
         node: &'s CheckedTemporalClauseNode,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
-        self.prepare_clause_letters_with_context(node, ctx)
+        self.clause_source_letters_with_context(ClauseSource::Source(node), ctx)
+    }
+
+    /// Prepare source or package letters through the caller's execution context.
+    ///
+    /// # Errors
+    /// The original clause admission, bound, cancellation or storage refusal.
+    pub fn clause_source_letters_with_context<'s>(
+        &'s self,
+        source: ClauseSource<'s>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
+        self.prepare_plan_clause_letters(source, ctx)
             .map(|prepared| ClauseLetters::from_preparation(Preparation::Owned(Box::new(prepared))))
     }
 

@@ -3045,6 +3045,10 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Whether this evaluator reads from the exact admitted package instance.
+    fn matches_package_instance(&self, package: &filament_contract_model::CheckedPackageV2)
+        -> bool;
+
     /// Build exact shared-read classes for the checked `holds` nodes of one
     /// package temporal clause. Formula position remains the class for every
     /// non-`holds` node and every distinct checked condition.
@@ -4182,6 +4186,13 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    fn matches_package_instance(
+        &self,
+        _package: &filament_contract_model::CheckedPackageV2,
+    ) -> bool {
+        false
+    }
+
     fn temporal_atom_classes(
         &self,
         clause: &CheckedTemporalClause,
@@ -5200,6 +5211,13 @@ fn collect_bare_temporal_literals(
 }
 
 impl ModelEvaluator for BarePackage<'_> {
+    fn matches_package_instance(
+        &self,
+        package: &filament_contract_model::CheckedPackageV2,
+    ) -> bool {
+        std::ptr::eq(self.package(), package)
+    }
+
     fn temporal_atom_classes(
         &self,
         clause: &CheckedTemporalClause,
@@ -5219,6 +5237,27 @@ impl ModelEvaluator for BarePackage<'_> {
         }
         let node = match self.temporal_clause_node(key, ctx.bounds(), ctx.builder()) {
             Ok(node) => node,
+            Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => {
+                let stop = match crate::temporal::portable(ctx, stop) {
+                    Ok(record) => crate::temporal::LetterStop::Incomplete(record),
+                    Err(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation { requested_bytes },
+                    )) => crate::temporal::LetterStop::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: requested_bytes,
+                        },
+                    ),
+                    Err(_) => crate::temporal::LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "package-temporal-node-stop",
+                    )),
+                };
+                return crate::temporal::AtomClasses {
+                    values: Vec::new(),
+                    lease: None,
+                    stop: Some(stop),
+                };
+            }
             Err(_) => {
                 return crate::temporal::AtomClasses {
                     values: Vec::new(),

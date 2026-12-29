@@ -1563,10 +1563,15 @@ fn formula_reads_with<'p, W: FormulaWork>(
             };
             let leaf = reference_target(operand).ok_or(ViewRefusal::UnresolvedClause)?;
             work.node(leaf)?;
+            let leaf_position = graph.position(leaf).ok_or(ViewRefusal::UnresolvedClause)?;
+            let canonical_leaf = &graph
+                .node(leaf_position)
+                .ok_or(ViewRefusal::UnresolvedClause)?
+                .node_id;
             work.room(&mut leaves)?;
             work.room(&mut leaf_refs)?;
             leaves.push(leaf.clone());
-            leaf_refs.push(leaf);
+            leaf_refs.push(canonical_leaf);
         } else if aggregate.is_none() {
             for operand in arguments.iter().rev() {
                 work.visit()?;

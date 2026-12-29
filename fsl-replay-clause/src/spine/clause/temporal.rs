@@ -1824,7 +1824,10 @@ fn evaluate_sampled(
                     Err(stop) => return early(carried_stop(ctx, stop)),
                 },
                 ctx,
-                &context.claim,
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
+                    package: context.package.package(),
+                },
             )
         } else {
             fsl_eval::temporal::evaluate_package_positions_for_use(
@@ -1838,6 +1841,7 @@ fn evaluate_sampled(
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
+                    package: context.package.package(),
                 },
             )
         }

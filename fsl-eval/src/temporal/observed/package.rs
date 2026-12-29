@@ -30,7 +30,7 @@ pub fn evaluate_package_timed_for_use(
     positions: PackagePositions<'_>,
     timing: (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     ctx: &mut EvalContext<'_>,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    context: PackageUseContext<'_>,
 ) -> ObservedRun {
     evaluate_package_timed_with_context(
         evaluator,
@@ -39,7 +39,7 @@ pub fn evaluate_package_timed_for_use(
         positions,
         timing,
         ctx,
-        Some(PackageUseContext { claim }),
+        Some(context),
     )
 }
 
@@ -52,6 +52,16 @@ fn evaluate_package_timed_with_context(
     ctx: &mut EvalContext<'_>,
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
+    if context.is_some_and(|context| !evaluator.matches_package_instance(context.package)) {
+        return ObservedRun {
+            inactive: false,
+            result: Err(TemporalRefusal::PackageInstanceMismatch),
+            stopped: None,
+            undefined: None,
+            decisive: None,
+            captures: Vec::new(),
+        };
+    }
     let shape = timed_shape(stamps.len(), loop_start.as_ref());
     let classes = super::package_atom_classes(
         evaluator,
@@ -109,11 +119,6 @@ fn evaluate_package_timed_with_context(
 /// The `holds` atoms and `on each` guard of a clause a checked package
 /// carries, read at the positions of an observed trace through the package's
 /// own evaluator.
-#[derive(Clone, Copy)]
-struct PackageUseContext<'a> {
-    claim: &'a filament_semantic_value::provenance::OccurrenceKey,
-}
-
 fn package_reading(
     ctx: &EvalContext<'_>,
     stopped: &mut Option<HoldsStop>,
