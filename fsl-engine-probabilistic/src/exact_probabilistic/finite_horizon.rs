@@ -142,6 +142,21 @@ pub fn decide_bounded_event(
     limits: &ExactProbLimits,
     item: &ItemExec<'_>,
 ) -> Result<FhResult, FhError> {
+    decide_bounded_event_observing_sparse_work(product, bound, limits, item, None)
+}
+
+/// Decide a bounded event and optionally report time spent in repeated sparse
+/// row-times-vector expectation work. Each reported duration covers one action
+/// row and its exact or interval weighted sum; the observer does not affect the
+/// solver's budgets or control flow.
+#[implements("FR-203-AC-42")]
+pub fn decide_bounded_event_observing_sparse_work(
+    product: &ProbProduct,
+    bound: &Bound,
+    limits: &ExactProbLimits,
+    item: &ItemExec<'_>,
+    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
+) -> Result<FhResult, FhError> {
     let mut terminal = vec![None; product.states.len()];
     for (state, verdict) in &product.decided {
         let value = match verdict {
@@ -167,6 +182,7 @@ pub fn decide_bounded_event(
         limits.max_policy_iterations,
         Dense::new(limits),
         item,
+        observe_sparse_work,
     )
 }
 
@@ -200,6 +216,7 @@ pub fn decide_terminal_values(
         limits.max_policy_iterations,
         Dense::new(limits),
         item,
+        None,
     )
 }
 
@@ -244,6 +261,7 @@ pub fn backward_induction(
         u64::MAX,
         Dense::unlimited(),
         item,
+        None,
     )
 }
 
@@ -251,7 +269,7 @@ pub fn backward_induction(
     clippy::too_many_arguments,
     reason = "backward induction carries independent rational, precision, and policy iteration bounds"
 )]
-#[implements("FR-197-AC-4", "FR-203-AC-23")]
+#[implements("FR-197-AC-4", "FR-203-AC-23", "FR-203-AC-42")]
 fn backward_induction_with_policy_limit(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -263,6 +281,7 @@ fn backward_induction_with_policy_limit(
     max_policy_iterations: u64,
     dense: Dense,
     item: &ItemExec<'_>,
+    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<FhResult, FhError> {
     if terminal.len() != product.states.len()
         || precision_bits == 0
@@ -294,6 +313,7 @@ fn backward_induction_with_policy_limit(
         max_rational_bits,
         (precision_bits, max_precision_bits),
         item,
+        observe_sparse_work,
     )?;
     Ok(match result {
         FhResult::Exact { values, policy } => FhResult::Exact {
@@ -1520,6 +1540,7 @@ pub fn decide_measure_exact(
         &order,
         max_rational_bits,
         item,
+        None,
     )?;
     Ok(FhResult::Exact {
         values: exact.values,
@@ -1527,7 +1548,7 @@ pub fn decide_measure_exact(
     })
 }
 
-#[implements("FR-197-AC-4", "FR-203-AC-23")]
+#[implements("FR-197-AC-4", "FR-203-AC-23", "FR-203-AC-42")]
 fn induction(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -1536,6 +1557,7 @@ fn induction(
     max_rational_bits: u64,
     (precision_bits, max_precision_bits): (u32, u32),
     item: &ItemExec<'_>,
+    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<FhResult, FhError> {
     let (order, _lease) = topological_order(product, item)?;
     // An exact value over the rational size bound is not an error here: the
@@ -1547,6 +1569,7 @@ fn induction(
         &order,
         max_rational_bits,
         item,
+        observe_sparse_work,
     ) {
         Ok(exact) => {
             return Ok(FhResult::Exact {
@@ -1560,7 +1583,15 @@ fn induction(
 
     let mut bits = precision_bits;
     loop {
-        let intervals = interval_pass(product, terminal, objective, &order, bits, item)?;
+        let intervals = interval_pass(
+            product,
+            terminal,
+            objective,
+            &order,
+            bits,
+            item,
+            observe_sparse_work,
+        )?;
         let mut ambiguous = false;
         for (_, _, initial) in &product.initial {
             let index = initial.index();
@@ -1603,6 +1634,7 @@ struct IntervalValues {
     policy: Vec<Option<usize>>,
 }
 
+#[implements("FR-203-AC-42")]
 fn exact_pass(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -1610,6 +1642,7 @@ fn exact_pass(
     order: &[ProbStateId],
     max_rational_bits: u64,
     item: &ItemExec<'_>,
+    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<ExactValues, FhError> {
     // The vectors are leased while the pass fills them; each stored value is
     // its own lease, held until its last owner drops.
@@ -1636,7 +1669,12 @@ fn exact_pass(
         }
         let mut selected: Option<(usize, Q)> = None;
         for (choice_index, edges) in choices.iter().enumerate() {
-            let value = weighted_value(edges, &values, item)?;
+            let started = observe_sparse_work.map(|_| std::time::Instant::now());
+            let value = weighted_value(edges, &values, item);
+            if let (Some(observe), Some(started)) = (observe_sparse_work, started) {
+                observe(started.elapsed());
+            }
+            let value = value?;
             let replace = match selected.as_ref() {
                 None => true,
                 Some((_, current)) => prefer(objective, &value, current, item)?,
@@ -1686,6 +1724,7 @@ fn reserve(item: &ItemExec<'_>, bytes: usize) -> Result<StorageLease, FhError> {
     Ok(item.kernel(item.storage().reserve(bytes))?)
 }
 
+#[implements("FR-203-AC-42")]
 fn interval_pass(
     product: &ProbProduct,
     terminal: &[Option<Q>],
@@ -1693,6 +1732,7 @@ fn interval_pass(
     order: &[ProbStateId],
     bits: u32,
     item: &ItemExec<'_>,
+    observe_sparse_work: Option<&dyn Fn(std::time::Duration)>,
 ) -> Result<IntervalValues, FhError> {
     // Every endpoint of one pass has the exponent `bits`, so endpoints order
     // exactly as their mantissas do.
@@ -1716,8 +1756,12 @@ fn interval_pass(
         }
         let mut action_values = Vec::with_capacity(choices.len());
         for edges in &choices {
-            let (choice_lower, choice_upper) =
-                weighted_interval(edges, &lower, &upper, bits, item)?;
+            let started = observe_sparse_work.map(|_| std::time::Instant::now());
+            let value = weighted_interval(edges, &lower, &upper, bits, item);
+            if let (Some(observe), Some(started)) = (observe_sparse_work, started) {
+                observe(started.elapsed());
+            }
+            let (choice_lower, choice_upper) = value?;
             action_values.push((choice_lower, choice_upper));
         }
         let (first_lower, first_upper) = action_values.first().ok_or(FhError::MissingAction)?;
@@ -2388,6 +2432,7 @@ mod tests {
             0,
             Dense::unlimited(),
             kit.item,
+            None,
         );
         assert_eq!(result.err(), Some(FhError::PolicyIterationLimit));
     }
@@ -2527,6 +2572,7 @@ mod tests {
             10_000,
             Dense::unlimited(),
             kit.item,
+            None,
         );
         match result {
             Ok(FhResult::Exact { values, policy }) => (values, policy),
