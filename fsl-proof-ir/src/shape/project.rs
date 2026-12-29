@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admit the children of each Exact type in the existing program arena.
 
+use std::borrow::Cow;
+
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, CheckedTerm,
     ExactTypeProjectionBoundedError, SelectedExactIdentities, SelectedExactIdentity,
@@ -12,7 +14,6 @@ use filament_exact::{
 };
 use fsl_package_base::unit_world::AdmittedUnitWorld;
 use ix_trace_rs::implements;
-
 use super::{
     Field, FieldInput, Order, PopulationObject, PopulationObservation, PopulationRelationship,
     Presence, ProductDeclaration, ReferenceDomain, RelationshipDeclaration, RelationshipLink,
@@ -20,8 +21,8 @@ use super::{
 };
 use crate::term::storage::push;
 use crate::term::{
-    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadBinding, ReadSite,
-    ShapeId,
+    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadBinding, ReadDomain,
+    ReadSite, ShapeId,
 };
 
 mod model_union;
@@ -52,10 +53,10 @@ pub struct DeclaredField<'a> {
 }
 
 /// One original sum alternative, in declaration order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct DeclaredArm<'a> {
     /// The original ordered payload.
-    pub fields: &'a [DeclaredField<'a>],
+    pub fields: Cow<'a, [DeclaredField<'a>]>,
 }
 
 /// The declaration owner's view of one resolved nominal type.
@@ -98,7 +99,7 @@ struct DomainPosition<'a> {
 #[derive(Clone, Copy)]
 pub struct DomainSite<'path, 'a> {
     read: ReadSite<'a>,
-    domain: &'a ValueType,
+    domain: ReadDomain<'a>,
     positions: &'path [DomainPosition<'a>],
     position: Option<usize>,
 }
@@ -110,7 +111,7 @@ impl<'path, 'a> DomainSite<'path, 'a> {
     }
 
     /// The original Exact domain at this precise nested position.
-    pub const fn domain(self) -> &'a ValueType {
+    pub const fn domain(self) -> ReadDomain<'a> {
         self.domain
     }
 
@@ -165,7 +166,7 @@ pub trait Declarations<'a> {
             .map(QueryBinders::Element)
     }
     /// The original declaration of a named type, if it is available.
-    fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
+    fn nominal(&'a self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// Visit proper record descendants from the original declaration
     /// owner's conformance table, in that table's original order.
     /// Return true after visiting the complete table, including an empty
@@ -243,7 +244,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     pub fn project_shape(
         &mut self,
         read: ReadSite<'a>,
-        declarations: &impl Declarations<'a>,
+        declarations: &'a impl Declarations<'a>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<'a, ShapeId> {
@@ -253,7 +254,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     pub(crate) fn project_shape_with_reference(
         &mut self,
         read: ReadSite<'a>,
-        declarations: &impl Declarations<'a>,
+        declarations: &'a impl Declarations<'a>,
         bounds: &Bounds,
         storage: &StorageBudget,
         reference_source: Option<ReferenceDomain<'a>>,
@@ -272,7 +273,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             scratch: storage.reserve(0)?,
             retained: storage.reserve(0)?,
         };
-        let root = work.enqueue(read.domain(), None)?;
+        let root = work.enqueue(read.read_domain(), None)?;
         while let Some((id, ty, position)) = work.pending.pop() {
             work.bounds.poll()?;
             work.position = position;
@@ -292,17 +293,24 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
 struct Projection<'work, 'a, J, S, A, D> {
     builder: &'work mut ProgramBuilder<'a, J, S, A>,
-    declarations: &'work D,
+    declarations: &'a D,
     bounds: &'work Bounds,
     storage: &'work StorageBudget,
     read: ReadSite<'a>,
-    pending: Vec<(ShapeId, &'a ValueType, Option<usize>)>,
+    pending: Vec<(ShapeId, ReadDomain<'a>, Option<usize>)>,
     nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>, bool)>,
     positions: Vec<DomainPosition<'a>>,
     position: Option<usize>,
     reference_source: Option<ReferenceDomain<'a>>,
     scratch: StorageLease,
     retained: StorageLease,
+}
+
+fn shape_input(domain: ReadDomain<'_>) -> ShapeInput<'_> {
+    match domain {
+        ReadDomain::Exact(domain) => ShapeInput::from_exact(domain),
+        ReadDomain::Population(capacity) => ShapeInput::Population(Some(capacity)),
+    }
 }
 
 enum NominalOrigin<'id> {
@@ -313,9 +321,9 @@ enum NominalOrigin<'id> {
 }
 
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
-    fn enqueue(&mut self, ty: &'a ValueType, position: Option<usize>) -> Result<'a, ShapeId> {
+    fn enqueue(&mut self, ty: ReadDomain<'a>, position: Option<usize>) -> Result<'a, ShapeId> {
         let exact = self.exact_map_slot(position);
-        let nominal = match ShapeInput::from_exact(ty) {
+        let nominal = match shape_input(ty) {
             ShapeInput::Composite(key) => Some(key),
             _ => None,
         };
@@ -381,10 +389,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
 
     fn child(&mut self, ty: &'a ValueType, step: DomainStep<'a>) -> Result<'a, ShapeId> {
         let position = self.position(step, self.position)?;
-        self.enqueue(ty, Some(position))
+        self.enqueue(ReadDomain::Exact(ty), Some(position))
     }
 
-    fn site(&self, domain: &'a ValueType) -> DomainSite<'_, 'a> {
+    fn site(&self, domain: ReadDomain<'a>) -> DomainSite<'_, 'a> {
         DomainSite {
             read: self.read,
             domain,
@@ -416,13 +424,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
     fn field(&mut self, field: DeclaredField<'a>, parent: Option<usize>) -> Result<'a, Field> {
         self.bounds.poll()?;
         let position = self.position(DomainStep::Field(field.identity), parent)?;
-        let shape = self.enqueue(field.ty, Some(position))?;
+        let shape = self.enqueue(ReadDomain::Exact(field.ty), Some(position))?;
         Ok(self.builder.field(field.identity, shape, field.presence)?)
     }
 
-    fn shape(&mut self, id: ShapeId, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
+    fn shape(&mut self, id: ShapeId, ty: ReadDomain<'a>) -> Result<'a, Shape<'a>> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
-        Ok(match ShapeInput::from_exact(ty) {
+        Ok(match shape_input(ty) {
             ShapeInput::Bool => Shape::Bool,
             ShapeInput::Scalar(scalar) => Shape::Scalar(scalar),
             ShapeInput::Tag(declaration) => Shape::Tag(declaration),

@@ -187,7 +187,7 @@ fn with_conversion_goal(
     let member = OriginalMember {
         occurrence: original,
         selected,
-        types: &types,
+        types,
         rule: RuleKind::Function,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![

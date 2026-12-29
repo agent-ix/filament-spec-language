@@ -15,7 +15,8 @@ use super::control::{self, Conditional, Demand};
 use super::storage as memory;
 use super::{
     BlockId, Child, Constant, Diagnostic, DiagnosticCode, Instruction, InstructionInput,
-    Occurrence, Op, ProgramBuilder, ProofRefusal, ReadBinding, ReadSite, ShapeId, SiteId, Slot,
+    Occurrence, Op, ProgramBuilder, ProofRefusal, ReadBinding, ReadDomain, ReadSite, ShapeId,
+    SiteId, Slot,
     TypedSlot, Value, ValueType,
 };
 
@@ -51,7 +52,7 @@ pub(super) struct Input<'a> {
 #[derive(Clone, Copy)]
 struct Operand<'a> {
     slot: Slot,
-    domain: &'a ValueType,
+    domain: ReadDomain<'a>,
 }
 
 type Target<'a> = (SiteId, ShapeId, &'a ValueType);
@@ -176,7 +177,7 @@ enum Step<'a> {
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 pub(super) fn condition<'a, J, S, A>(
     builder: &mut ProgramBuilder<'a, J, S, A>,
-    declarations: &impl Declarations<'a>,
+    declarations: &'a impl Declarations<'a>,
     (bounds, storage, retained): (&Bounds, &StorageBudget, &mut StorageLease),
     original: ReadSite<'a>,
     target: (SiteId, ShapeId),
@@ -327,7 +328,7 @@ pub(super) fn condition<'a, J, S, A>(
 
 struct Compiler<'a, 'work, J, S, A, D> {
     builder: &'work mut ProgramBuilder<'a, J, S, A>,
-    declarations: &'work D,
+    declarations: &'a D,
     bounds: &'work Bounds,
     storage: &'work StorageBudget,
     retained: &'work mut StorageLease,
@@ -361,8 +362,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             self.bounds.poll()?;
             if let Some(operand) = self.parameter(location, target)? {
                 let required = match placement {
-                    Placement::Root => Some(self.original.domain()),
-                    Placement::Arm((_, _, domain)) => Some(domain),
+                    Placement::Root => Some(self.original.read_domain()),
+                    Placement::Arm((_, _, domain)) => Some(ReadDomain::Exact(domain)),
                     Placement::Inferred => None,
                 };
                 if let Some(domain) = required {
@@ -568,7 +569,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
                 return Ok(Some(Operand {
                     slot: self.captured(position, input.slot),
-                    domain: input.read.domain(),
+                    domain: input.read.read_domain(),
                 }));
             }
         }
@@ -654,24 +655,40 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         // In isolation, a declared type node can project only its carrier.
         let projected = self.project_type(subject)?;
         let expected = match placement {
-            Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
-            Placement::Arm(target) => Some(target),
+            Placement::Root => Some((
+                self.target.0,
+                self.target.1,
+                self.original.read_domain().exact().ok_or_else(|| self.missing())?,
+            )),
+            Placement::Arm(target) => Some((
+                target.0,
+                target.1,
+                target.2,
+            )),
             Placement::Inferred => None,
         };
         if let Some(target) = expected {
-            if !projected
-                .value_type()
-                .try_eq_bounded(target.2, self.bounds, self.storage)?
+            if !target
+                .2
+                .try_eq_bounded(projected.value_type(), self.bounds, self.storage)?
             {
                 return Err(self.invalid());
             }
-            return Ok(target);
+            return Ok((
+                target.0,
+                target.1,
+                target.2,
+            ));
         }
         let projected = projected.value_type();
         let original = self.original.occurrence();
         let domain =
-            if projected.try_eq_bounded(self.original.domain(), self.bounds, self.storage)? {
-                self.original.domain()
+            if self
+                .original
+                .read_domain()
+                .try_eq_value(projected, self.bounds, self.storage)?
+            {
+                self.original.read_domain().exact().ok_or_else(|| self.missing())?
             } else if let Some(domain) = canonical_scalar_domain(projected) {
                 domain
             } else {
@@ -774,8 +791,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     ) -> Result<(), ProofRefusal<'a>> {
         let operands = &self.operands[first..];
         let exact = law.exact_application().ok_or_else(|| self.missing())?;
+        if operands.iter().any(|operand| operand.domain.exact().is_none()) {
+            return Err(self.invalid());
+        }
         if !exact.admits_domains(
-            operands.iter().map(|operand| operand.domain),
+            operands
+                .iter()
+                .map(|operand| operand.domain.exact().expect("checked above")),
             target.2,
             self.bounds,
             self.storage,
@@ -814,7 +836,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 )
                 .into());
             }
-            law.bind_quantity(operand.domain, scope);
+            law.bind_quantity(operand.domain.exact().ok_or_else(|| self.missing())?, scope);
         }
         let CheckedTerm::Application {
             operation,
@@ -900,7 +922,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         }
         Ok(memory::push(
             &mut self.operands,
-            Operand { slot, domain },
+            Operand {
+                slot,
+                domain: ReadDomain::Exact(domain),
+            },
             &mut self.scratch,
             self.storage,
         )?)

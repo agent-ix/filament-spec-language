@@ -2608,7 +2608,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
             self.identities
         }
 
-        fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+        fn nominal(&'a self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
             (key == self.key).then_some(Nominal::Sum(SumDeclaration::Union(self.union), self.arms))
         }
 
@@ -2675,7 +2675,12 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
             presence: Presence::Required,
         }).collect())
         .collect();
-    let arms: Vec<_> = fields.iter().map(|fields| DeclaredArm { fields }).collect();
+    let arms: Vec<_> = fields
+        .iter()
+        .map(|fields| DeclaredArm {
+            fields: std::borrow::Cow::Borrowed(fields),
+        })
+        .collect();
     let domain = package
         .project_exact_type_bounded(union_declaration.node(), &identities, &bounds, &storage)
         .unwrap();

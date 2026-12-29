@@ -688,7 +688,7 @@ fn check_observed_member(uses_named_population: bool) {
         fn exact_identities(&self) -> &SelectedExactIdentities {
             self.0
         }
-        fn nominal(&self, _: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+        fn nominal(&'a self, _: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
             None
         }
         fn reference(
@@ -1312,7 +1312,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
 
     impl<'a> Declarations<'a> for Records<'a> {
         fn exact_identities(&self) -> &SelectedExactIdentities { self.identities }
-        fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
+        fn nominal(&'a self, key: &NodeKey) -> Option<Nominal<'a>> {
             let record = self.records.iter().find(|record| record.key == key)?;
             Some(Nominal::Product(ProductDeclaration::Record(record.declaration), &record.fields))
         }

@@ -264,7 +264,9 @@ impl<'a> ProofObservation<'a> {
         let requirement = match source {
             MemberOrigin::Requirement(requirement) => requirement,
             MemberOrigin::Invariant(member) => member.requirement(),
-            MemberOrigin::Function(_) => return Err(missing().into()),
+            MemberOrigin::Function(_) | MemberOrigin::FunctionValueValidity { .. } => {
+                return Err(missing().into())
+            }
         };
         Ok(ObservedProofMember {
             original,
@@ -689,7 +691,7 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         crate::original_query_binders(original, query, bounds, storage)
     }
 
-    fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
         self.declarations.nominal(key)
     }
 
@@ -709,7 +711,7 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         &self,
         site: DomainSite<'_, 'a>,
     ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
-        let ValueType::Reference(target) = site.domain() else {
+        let Some(ValueType::Reference(target)) = site.domain().exact() else {
             return Ok(None);
         };
         self.original
@@ -783,7 +785,11 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
             return Ok(None);
         };
         if site.steps().next().is_some()
-            || !matches!(site.domain(), ValueType::Population(Some(maximum)) if *maximum == population.maximum)
+            || !matches!(
+                site.domain(),
+                fsl_proof_ir::term::ReadDomain::Population(maximum)
+                    if maximum == population.maximum
+            )
         {
             return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, selected).into());
         }

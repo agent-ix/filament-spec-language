@@ -33,7 +33,7 @@ impl<'a> Declarations<'a> for ConversionDomains<'a> {
             .then_some(self.loan)
     }
 
-    fn nominal(&self, _: &NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, _: &NodeKey) -> Option<Nominal<'a>> {
         None
     }
 

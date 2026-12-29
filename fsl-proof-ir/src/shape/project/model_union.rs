@@ -29,7 +29,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             let ordinal =
                 u32::try_from(position).map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
             let position = self.position(DomainStep::Alternative(ordinal), self.position)?;
-            let fields = self.fields(arm.fields, Some(position))?;
+            let fields = self.fields(arm.fields.as_ref(), Some(position))?;
             let mut arm = self.builder.arm(ordinal, fields)?;
             let original = &original.members[ordinal as usize];
             arm.member = Some(copy_member(&original.member, self.bounds, self.storage)?);
@@ -150,11 +150,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         for (position, (member, original)) in members.iter().zip(order).enumerate() {
             self.bounds.poll()?;
             let original = original.ok_or_else(invalid)?;
-            self.check_model_payload(declaration, member.fields, original)?;
+            self.check_model_payload(declaration, member.fields.as_ref(), original)?;
             let ordinal = u32::try_from(position)
                 .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, declaration))?;
             let position = self.position(DomainStep::Alternative(ordinal), self.position)?;
-            let fields = self.fields(member.fields, Some(position))?;
+            let fields = self.fields(member.fields.as_ref(), Some(position))?;
             let mut arm = self.builder.arm(ordinal, fields)?;
             arm.member = Some(copy_member(&original.member, self.bounds, self.storage)?);
             if matches!(original.payload, SelectedModelUnionPayload::Clock { .. }) {

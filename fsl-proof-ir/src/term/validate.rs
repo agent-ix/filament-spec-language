@@ -192,11 +192,11 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         if read_count != self.reads.len() {
             return Err(missing.into());
         }
-        let mut expected = self
-            .expected_reads
-            .iter()
-            .copied()
-            .filter(|read| self.computed_goal.is_none_or(|goal| !goal.same(*read)));
+        let mut expected = self.expected_reads.iter().cloned().filter(|read| {
+            self.computed_goal
+                .as_ref()
+                .is_none_or(|goal| !goal.same(read))
+        });
         for site in &self.reads {
             bounds.poll()?;
             if !reads[site.index as usize] {
@@ -205,7 +205,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             if !expected.next().is_some_and(|original| {
                 self.sites[site.index as usize]
                     .value()
-                    .is_some_and(|site| site.read().same(original))
+                    .is_some_and(|site| site.read().same(&original))
             }) {
                 return Err(invalid.into());
             }

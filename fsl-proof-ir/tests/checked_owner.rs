@@ -86,7 +86,7 @@ impl<'a> Declarations<'a> for CheckedTypes {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         &self.0
     }
-    fn nominal(&self, _key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, _key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
         None
     }
     fn reference(

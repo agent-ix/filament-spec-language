@@ -287,7 +287,7 @@ impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
         IDENTITIES.get_or_init(Default::default)
     }
 
-    fn nominal(&self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
+    fn nominal(&'a self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
         None
     }
 
@@ -352,7 +352,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         &occurrence.original().body
     ));
     assert!(std::ptr::eq(
-        prepared.reads().next().unwrap().read().domain(),
+        prepared.reads().next().unwrap().read().read_domain().exact().unwrap(),
         &domain
     ));
     let mut two_reads = Member::inputs(occurrence, &domain);
@@ -750,7 +750,7 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let boolean_shape = draft.boolean;
     draft.builder.define_projected_shape(
         root,
-        &domain,
+        ReadDomain::Exact(&domain),
         Shape::Sum {
             declaration: SumDeclaration::RecordFamily(owner),
             arms: Box::new([base_arm, child_arm]),

@@ -370,7 +370,76 @@ pub struct ReadSite<'a> {
     phase: Phase,
     lane: u32,
     path: &'a CheckedTerm,
-    domain: &'a ValueType,
+    domain: ReadDomain<'a>,
+}
+
+/// The Exact type borrowed by an original read, including census-owned
+/// population bounds that have no standalone package type node.
+#[derive(Clone, Copy, Debug)]
+pub enum ReadDomain<'a> {
+    /// A checked Exact type borrowed from the admitted package.
+    Exact(&'a ValueType),
+    /// A cardinality limit carried by the original checked clause census.
+    Population(u64),
+}
+
+impl<'a> ReadDomain<'a> {
+    /// Borrow the package-owned type, when this read is not a census domain.
+    pub fn exact(self) -> Option<&'a ValueType> {
+        match self {
+            Self::Exact(domain) => Some(domain),
+            Self::Population(_) => None,
+        }
+    }
+
+    /// Visit the exact value type, materializing a population bound only for
+    /// the duration of the call.
+    pub fn with_type<R>(self, use_type: impl FnOnce(&ValueType) -> R) -> R {
+        match self {
+            Self::Exact(domain) => use_type(domain),
+            Self::Population(maximum) => {
+                let domain = ValueType::Population(Some(maximum));
+                use_type(&domain)
+            }
+        }
+    }
+
+    pub(crate) fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Exact(left), Self::Exact(right)) => std::ptr::eq(left, right),
+            (Self::Population(left), Self::Population(right)) => left == right,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn try_eq_bounded(
+        self,
+        other: Self,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.with_type(|left| {
+            other.with_type(|right| left.try_eq_bounded(right, bounds, storage))
+        })
+    }
+
+    pub(crate) fn try_eq_value(
+        self,
+        other: &ValueType,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.with_type(|domain| domain.try_eq_bounded(other, bounds, storage))
+    }
+
+    pub(crate) fn admits(
+        self,
+        value: &Value,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.with_type(|domain| domain.admits(value, bounds, storage))
+    }
 }
 
 impl<'a> ReadSite<'a> {
@@ -389,7 +458,7 @@ impl<'a> ReadSite<'a> {
             phase,
             lane,
             path,
-            domain,
+            domain: ReadDomain::Exact(domain),
         }
     }
 
@@ -401,8 +470,24 @@ impl<'a> ReadSite<'a> {
             phase: Phase::Entry,
             lane: 0,
             path,
-            domain,
+            domain: ReadDomain::Exact(domain),
         }
+    }
+
+    /// Retain an input's exact census-owned population domain.
+    pub(super) fn for_population_binding(
+        binding: ReadBinding<'a>,
+        path: &'a CheckedTerm,
+    ) -> Option<Self> {
+        Some(Self {
+            occurrence: binding.original(),
+            binding: Some(binding),
+            call_result: None,
+            phase: Phase::Entry,
+            lane: 0,
+            path,
+            domain: ReadDomain::Population(binding.population_cap()?),
+        })
     }
 
     fn for_call_result(result: CallResult<'a>, domain: &'a ValueType) -> Self {
@@ -413,7 +498,7 @@ impl<'a> ReadSite<'a> {
             phase: Phase::Result,
             lane: 0,
             path: result.path(),
-            domain,
+            domain: ReadDomain::Exact(domain),
         }
     }
 
@@ -441,17 +526,31 @@ impl<'a> ReadSite<'a> {
     pub const fn path(&self) -> &'a CheckedTerm {
         self.path
     }
-    /// The checked domain at the site.
-    pub const fn domain(&self) -> &'a ValueType {
+    /// The checked Exact type at the site.
+    ///
+    /// Population reads have no standalone package-owned type. Use
+    /// [`Self::read_domain`] for those reads.
+    pub fn domain(&self) -> &'a ValueType {
+        match self.domain {
+            ReadDomain::Exact(domain) => domain,
+            ReadDomain::Population(_) => {
+                panic!("population reads do not have a package-owned exact type")
+            }
+        }
+    }
+
+    /// The original read's domain, including census-owned populations.
+    pub const fn read_domain(&self) -> ReadDomain<'a> {
         self.domain
     }
 
-    fn same(self, other: Self) -> bool {
+    fn same(&self, other: &Self) -> bool {
         let same_binding = match (self.binding, other.binding) {
             (None, None) => true,
             (Some(left), Some(right)) => left.same(right),
             _ => false,
         };
+        let same_domain = self.domain.same(other.domain);
         self.occurrence.same(other.occurrence)
             && same_binding
             && match (self.call_result, other.call_result) {
@@ -462,7 +561,7 @@ impl<'a> ReadSite<'a> {
             && self.phase == other.phase
             && self.lane == other.lane
             && std::ptr::eq(self.path, other.path)
-            && std::ptr::eq(self.domain, other.domain)
+            && same_domain
     }
 }
 
@@ -1611,11 +1710,11 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     pub(crate) fn define_projected_shape(
         &mut self,
         id: ShapeId,
-        domain: &'a ValueType,
+        domain: ReadDomain<'a>,
         shape: Shape<'a>,
     ) -> Result<(), Diagnostic<'a>> {
         self.define_shape(id, shape)?;
-        self.shape_domains[id.index as usize] = Some(domain);
+        self.shape_domains[id.index as usize] = domain.exact();
         Ok(())
     }
 

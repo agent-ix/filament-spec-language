@@ -21,7 +21,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let [selector] = &self.operands[first..] else {
             return Err(self.invalid());
         };
-        if selector.domain != &BOOLEAN_DOMAIN {
+        if selector.domain.exact() != Some(&BOOLEAN_DOMAIN) {
             return Err(self.invalid());
         }
         let selector = selector.slot;
@@ -165,7 +165,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         if !output
             .domain
-            .try_eq_bounded(arm.result.2, self.bounds, self.storage)?
+            .try_eq_bounded(ReadDomain::Exact(arm.result.2), self.bounds, self.storage)?
         {
             return Err(self.invalid());
         }

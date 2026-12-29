@@ -186,7 +186,12 @@ fn with_union_goal(
                 .collect()
         })
         .collect();
-    let arms: Vec<_> = fields.iter().map(|fields| DeclaredArm { fields }).collect();
+    let arms: Vec<_> = fields
+        .iter()
+        .map(|fields| DeclaredArm {
+            fields: std::borrow::Cow::Borrowed(fields),
+        })
+        .collect();
     let probe = removal_probe_type_subject(package);
     let probe_domain = probe.map(|subject| {
         package

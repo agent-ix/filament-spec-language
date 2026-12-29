@@ -166,7 +166,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     Some(parameter),
                     Operand {
                         slot: *slot,
-                        domain,
+                        domain: ReadDomain::Exact(domain),
                     },
                 ),
                 &mut self.scratch,

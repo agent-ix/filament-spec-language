@@ -408,7 +408,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     };
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let domain = target.read().domain();
+                    let domain = target.read().read_domain();
                     let borrow = |slot: &Slot| {
                         value_at(&slots, *slot, bounds, invalid()).map(|(_, value)| value)
                     };
@@ -440,23 +440,24 @@ impl<'program, 'source> Goal<'program, 'source> {
                             }
                         }
                     }
-                    let value = match instruction.inputs() {
-                        [] => evaluator.evaluate(&[], domain, bounds, storage),
-                        [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),
-                        [left, right] => evaluator.evaluate(
-                            &[borrow(left)?, borrow(right)?],
-                            domain,
-                            bounds,
-                            storage,
-                        ),
-                        inputs => {
+                    let inputs = instruction.inputs();
+                    let evaluate = |operands: &[&Value]| {
+                        domain.with_type(|domain| {
+                            evaluator.evaluate(operands, domain, bounds, storage)
+                        })
+                    };
+                    let value = match inputs {
+                        [] => evaluate(&[]),
+                        [one] => evaluate(&[borrow(one)?]),
+                        [one, two] => evaluate(&[borrow(one)?, borrow(two)?]),
+                        _ => {
                             let mut held = storage.reserve(0)?;
                             let mut operands = Vec::new();
                             memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
                             for input in inputs {
                                 operands.push(borrow(input)?);
                             }
-                            evaluator.evaluate(&operands, domain, bounds, storage)
+                            evaluate(&operands)
                         }
                     };
                     let cause = |reason| match (law.operation().recipe(), law.operation()) {
@@ -602,7 +603,11 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Err(invalid().into());
                     }
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let spec = Spec::new(shape, target.read().domain());
+                    let read_domain = target.read().read_domain();
+                    let Some(domain) = read_domain.exact() else {
+                        return Err(invalid().into());
+                    };
+                    let spec = Spec::new(shape, domain);
                     let flat_map = if catalog.operation() == OperationId::CollectionFlatMap {
                         let domain = |slot| {
                             program

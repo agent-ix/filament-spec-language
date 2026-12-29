@@ -85,7 +85,7 @@ struct OriginalMember<'a> {
     occurrence: Occurrence<'a>,
     rule: RuleKind,
     selected: MemberOrigin<'a>,
-    types: &'a OriginalTypes<'a>,
+    types: OriginalTypes<'a>,
     bounds: Bounds,
     reads: Vec<ReadSite<'a>>,
     invocation: Invocation<'a, &'a str, Abi>,
@@ -95,7 +95,7 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
     type Declarations = OriginalTypes<'a>;
 
     fn declarations(&self) -> &Self::Declarations {
-        self.types
+        &self.types
     }
 
     fn selection(&self) -> Option<MemberOrigin<'a>> {
@@ -119,6 +119,7 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 struct OriginalTypes<'a> {
     identities: &'a SelectedExactIdentities,
     nominal: Option<(&'a NodeKey, Nominal<'a>, Option<FixtureTypeLoan<'a>>)>,
@@ -147,7 +148,7 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     ) -> Result<fsl_proof_ir::shape::QueryBinders<'a>, ProofRefusal<'a>> {
         fsl_package::original_query_binders(original, query, bounds, storage)
     }
-    fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
             .as_ref()
             .and_then(|(original, nominal, _)| (key == *original).then_some(*nominal))
@@ -415,7 +416,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         occurrence,
         rule: RuleKind::Postcondition,
         selected: MemberOrigin::Requirement(requirement),
-        types: &types,
+        types,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![ReadSite::project(
             occurrence,
@@ -499,7 +500,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         occurrence: function,
         rule: RuleKind::Function,
         selected: nested_origin,
-        types: &types,
+        types,
         bounds: Bounds::admit(
             Box::new([]),
             Box::new([Size::Finite(cardinality), Size::Finite(sequence_length)]),
@@ -1020,7 +1021,7 @@ fn try_with_function_goal(
     let generated = OriginalMember {
         occurrence: original,
         selected,
-        types: &types,
+        types,
         rule,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads,
