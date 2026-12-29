@@ -1358,12 +1358,12 @@ pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_global_conformance,
     settle_model_check, settle_model_check_observing, settle_model_check_over_stutter_closure,
-    settle_protocol_check,
-    settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
-    smt_query_digest, try_map_model_diagnostics, GlobalConformanceRequest,
-    ModelCheckTerminalRetentionError, ModelSettlementRequest, ModelTraceReplaySelection,
-    ProtocolSettlementRequest, SmtProofSettlement, TraceReplayData, TraceReplayRoute, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
+    settle_smt_proof_with_evidence, settle_supplied_model_closure, smt_query_digest,
+    try_map_model_diagnostics, GlobalConformanceRequest, ModelCheckTerminalRetentionError,
+    ModelSettlementRequest, ModelTraceReplaySelection, ProtocolSettlementRequest,
+    SmtProofSettlement, TraceReplayData, TraceReplayRoute, Truth, EXPLICIT_STATE, K_INDUCTION,
+    SUPPLIED_CLOSURE_CHECK,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

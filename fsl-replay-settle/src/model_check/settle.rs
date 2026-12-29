@@ -62,8 +62,8 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
-    check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
-    ProtocolCertificateRequest, TemporalCertificateCheck,
+    check_protocol_components, check_supplied_native_closure, CertificateRejection,
+    CertificateRequest, ClosureRefusal, ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::certificate::smt::{
@@ -895,12 +895,9 @@ pub fn settle_model_check_observing(
 /// Settle an independently supplied closure certificate against the selected
 /// checked request without running a model-check producer.
 ///
-/// The certificate is only input to the ordinary closure checker. A terminal
-/// proof is marked certified only when that checker returns its actual
-/// accepted result; rejected and stopped checks use the same settlement row
-/// mapping as the ordinary model-check path. The checker must also perform
-/// native admission of every supplied model-state key, including unreachable
-/// keys, before this entry can serve untrusted supplied certificates.
+/// The ordinary checker admits every supplied model-state key, including
+/// unreachable keys. Acceptance marks the terminal proof certified.
+/// Rejections and stops use the existing model-check settlement row mapping.
 #[implements("FR-621-AC-54")]
 pub fn settle_supplied_model_closure(
     certificate: &CertificateRequest<'_>,
@@ -957,7 +954,9 @@ fn check_supplied_model_closure_row(
     let prepared = prepare_model_certificate(request, clocks, ctx)?;
     let selected = prepared.as_ref().unwrap_or(request);
     row_of_check(
-        observe_check(observe, || check_closure(selected, closure, limits, ctx)),
+        observe_check(observe, || {
+            check_supplied_native_closure(selected, closure, limits, ctx)
+        }),
         || {
             Ok(row_proved(
                 ProofBasis::Exhaustive,

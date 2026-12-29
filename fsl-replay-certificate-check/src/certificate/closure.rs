@@ -102,8 +102,9 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
 use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::Setting;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
@@ -129,6 +130,7 @@ pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::CauseCodecError;
 use ix_trace_rs::implements;
 
 mod captures;
@@ -166,6 +168,9 @@ pub enum ClosureRefusal {
     /// The item has no instance (FR-125), so there is nothing to certify.
     #[error("the item has no instance")]
     NoInstance,
+    /// The supplied-native route requires one ordinary state invariant instance.
+    #[error("a supplied native closure requires one ordinary state invariant instance")]
+    UnsupportedSuppliedNativeClosure,
     /// A component certificate was offered for an item that is not a TP-4
     /// clause, which has no components (FR-339).
     #[error("the item is not a TP-4 clause, so it has no component certificate")]
@@ -262,6 +267,7 @@ impl From<EncodingRefusal> for ClosureRefusal {
 struct Proof<'c> {
     closure: &'c ClosureCertificate,
     components: Option<&'c [Component]>,
+    strict_native_supplied: bool,
 }
 
 impl<'c> Proof<'c> {
@@ -269,6 +275,14 @@ impl<'c> Proof<'c> {
         Self {
             closure,
             components: None,
+            strict_native_supplied: false,
+        }
+    }
+
+    const fn supplied_native_closure(closure: &'c ClosureCertificate) -> Self {
+        Self {
+            strict_native_supplied: true,
+            ..Self::closure(closure)
         }
     }
 
@@ -276,6 +290,7 @@ impl<'c> Proof<'c> {
         Self {
             closure: &certificate.closure,
             components: Some(certificate.components.as_slice()),
+            strict_native_supplied: false,
         }
     }
 }
@@ -297,6 +312,33 @@ pub fn check_closure(
     exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_model(request, Proof::closure(certificate), limits, exec, false)
+}
+
+/// Check a supplied native ordinary state invariant closure. The native
+/// closure request boundary admits the source backing and exact provider.
+/// Every carried model key is admitted within the caller's execution bounds
+/// before it participates in closure membership.
+///
+/// # Errors
+/// Refuses items outside this fragment and propagates the refusals of
+/// [`check_closure`].
+#[implements("FR-621-AC-54")]
+pub fn check_supplied_native_closure(
+    request: &CertificateRequest<'_>,
+    certificate: &ClosureCertificate,
+    limits: &ModelCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    if !matches!(request.item, CheckItem::Invariant { .. }) {
+        return Err(ClosureRefusal::UnsupportedSuppliedNativeClosure);
+    }
+    check_model(
+        request,
+        Proof::supplied_native_closure(certificate),
+        limits,
+        exec,
+        false,
+    )
 }
 
 /// FR-339: check `certificate`, a liveness (TP-4) proof's component
@@ -952,6 +994,11 @@ fn check_system<S: ClauseConstraints>(
     if instances.is_empty() {
         return Err(ClosureRefusal::NoInstance);
     }
+    if proof.strict_native_supplied
+        && !matches!(instances.as_slice(), [(_, Translation::Safety(_))])
+    {
+        return Err(ClosureRefusal::UnsupportedSuppliedNativeClosure);
+    }
     let liveness = |instance: &Instance| matches!(instance.1, Translation::Liveness(_));
     if proof.components.is_some() && !instances.iter().all(liveness) {
         return Err(ClosureRefusal::NotLiveness);
@@ -1001,17 +1048,22 @@ fn check_system<S: ClauseConstraints>(
                 Err(_) => {}
             }
         }
+        if proof.strict_native_supplied {
+            match admit_supplied_model_state(state.model_state.as_bytes(), limits, exec) {
+                Ok(model_admitted) => admitted &= model_admitted,
+                Err(halt) => return finish(Err(halt), &*exec),
+            }
+        }
         if !admitted {
-            let order = |state: &ProductStateRef| {
+            if refused.as_ref().is_none_or(|least| {
                 (
-                    state.model_state.as_bytes().to_vec(),
-                    state.automaton_state.as_bytes().to_vec(),
+                    state.model_state.as_bytes(),
+                    state.automaton_state.as_bytes(),
+                ) < (
+                    least.model_state.as_bytes(),
+                    least.automaton_state.as_bytes(),
                 )
-            };
-            if refused
-                .as_ref()
-                .is_none_or(|least: &ProductStateRef| order(state) < order(least))
-            {
+            }) {
                 refused = Some(state.clone());
             }
             continue;
@@ -1106,6 +1158,37 @@ fn partition_of_no_state(components: &[Component]) -> TemporalCertificateCheck {
         },
     );
     TemporalCertificateCheck::Rejected(CertificateRejection { rule, at })
+}
+
+fn admit_supplied_model_state(
+    bytes: &[u8],
+    limits: &ModelCheckLimits,
+    exec: &EvalContext<'_>,
+) -> Step<bool> {
+    let ceiling = limits.identity.input_bytes;
+    let required = u128::from(widen(bytes.len()));
+    if required > u128::from(ceiling) {
+        return Err(EncodingRefusal::Limit(LimitExceeded::new(
+            Setting::IdentityInputBytes,
+            ceiling,
+            required,
+        ))
+        .into());
+    }
+    match crate::state_key::is_ordinary_model_state_key(bytes, exec.bounds(), exec.builder()) {
+        Ok(admitted) => Ok(admitted),
+        Err(CauseCodecError::Stopped(stop)) => Err(stop.into()),
+        Err(CauseCodecError::Read(filament_canonical::ReadError::Allocation { requested }))
+        | Err(CauseCodecError::Canonical(filament_canonical::Error::Allocation { requested })) => {
+            Err(
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: requested,
+                })
+                .into(),
+            )
+        }
+        Err(_) => Ok(false),
+    }
 }
 
 fn rejected(rule: CertificateRule, at: ProductStateRef) -> TemporalCertificateCheck {

@@ -31,6 +31,52 @@ pub(crate) fn is_model_state_key(bytes: &[u8]) -> Result<bool, filament_canonica
     Ok(canonical == bytes)
 }
 
+/// Validate a strict ordinary model-state key under the original caller's
+/// bounds and storage, retaining no decoded producer state.
+pub(crate) fn is_ordinary_model_state_key(
+    bytes: &[u8],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, fsl_replay_base::result::CauseCodecError> {
+    fsl_replay_base::result::identity_admission::with_canonical_identity_root(
+        bytes,
+        bounds,
+        storage,
+        |root| matches!(root.node(), Node::Object(_)) && model_form(root),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ordinary_model_state_key;
+    use filament_exact::{Bounds, StorageBudget, StorageClass};
+    use fsl_replay_base::result::CauseCodecError;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-54")]
+    fn supplied_ordinary_model_key_requires_canonical_form_and_caller_storage() {
+        let bounds = Bounds::default();
+        let storage = StorageBudget::new(StorageClass::Builder, 65536);
+        let canonical = br#"{"bounds":[],"control":[],"memory":[],"observations":[],"queues":[],"roles":[],"semantic":[],"type":"simulation-state"}"#;
+        assert!(is_ordinary_model_state_key(canonical, &bounds, &storage).unwrap());
+        assert!(
+            !is_ordinary_model_state_key(br#"{"type":"simulation-state"}"#, &bounds, &storage)
+                .unwrap()
+        );
+        let padded = [b" ".as_slice(), canonical].concat();
+        assert!(matches!(
+            is_ordinary_model_state_key(&padded, &bounds, &storage),
+            Err(CauseCodecError::Value("canonical_identity")),
+        ));
+        let denied = StorageBudget::new(StorageClass::Builder, 0);
+        assert!(matches!(
+            is_ordinary_model_state_key(canonical, &bounds, &denied),
+            Err(CauseCodecError::Stopped(_)),
+        ));
+    }
+}
+
 // This is only the owner-defined outer model envelope. Typed state content and
 // actual state membership are independently rederived from ModelSystem.
 pub(super) fn model_form(node: NodeRef<'_>) -> bool {

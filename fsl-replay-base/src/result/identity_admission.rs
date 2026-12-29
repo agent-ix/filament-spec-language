@@ -94,11 +94,19 @@ pub(crate) fn identity_document(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<IdentityDocument, CauseCodecError> {
+    identity_octet_document(text.as_bytes(), canonical, bounds, storage)
+}
+
+fn identity_octet_document(
+    bytes: &[u8],
+    canonical: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<IdentityDocument, CauseCodecError> {
     let bound =
-        u64::try_from(text.len()).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?;
+        u64::try_from(bytes.len()).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?;
     let mut admission = IdentityAdmission::new(bounds, storage)?;
-    let document =
-        filament_canonical::read_with_reservation(text.as_bytes(), bound, &mut admission);
+    let document = filament_canonical::read_with_reservation(bytes, bound, &mut admission);
     admission.stopped()?;
     let document = document?;
     if canonical {
@@ -117,7 +125,7 @@ pub(crate) fn identity_document(
             }
         }
         let mut comparison = Compare {
-            input: text.as_bytes(),
+            input: bytes,
             offset: 0,
             equal: true,
         };
@@ -129,11 +137,31 @@ pub(crate) fn identity_document(
         );
         admission.stopped()?;
         encoded?;
-        if !comparison.equal || comparison.offset != text.len() {
+        if !comparison.equal || comparison.offset != bytes.len() {
             return Err(CauseCodecError::Value("canonical_identity"));
         }
     }
-    Ok(IdentityDocument { document, _held: admission.held })
+    Ok(IdentityDocument {
+        document,
+        _held: admission.held,
+    })
+}
+
+/// Visit the root of one bounded, canonical identity while its parse/storage
+/// lease remains live.
+///
+/// # Errors
+/// Propagates a malformed or noncanonical identity, or a refusal from the
+/// caller's bounds, storage owner, or native allocator.
+#[doc(hidden)]
+pub fn with_canonical_identity_root<T>(
+    bytes: &[u8],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    visit: impl FnOnce(NodeRef<'_>) -> T,
+) -> Result<T, CauseCodecError> {
+    let document = identity_octet_document(bytes, true, bounds, storage)?;
+    Ok(visit(document.root()))
 }
 
 /// The existing owner-chain JSON grammar, decoded as borrowed components.
