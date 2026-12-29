@@ -418,6 +418,7 @@ fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
         .selected
         .first()
         .expect("the guided suite selected one closed-denominator path");
+    assert!(selected.steps.len() > coverage.horizon);
     let replay_steps = selected
         .steps
         .iter()
@@ -438,6 +439,14 @@ fn guided_candidate_walks_can_exceed_a_complete_exact_closure_bound() {
         &mut route::root(&route::bounds()),
     )
     .expect("a longer replay path is independent from the closure horizon");
+    assert_eq!(replayed.feasible_edges, suite.coverage.feasible_edges);
+    assert_eq!(replayed.feasible_pairs, suite.coverage.feasible_pairs);
+    let selected_edges = selected
+        .steps
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(selected_edges.is_subset(&replayed.observed_edges));
     assert!(replayed.observed_edges.is_subset(&replayed.feasible_edges));
 }
 
@@ -472,4 +481,62 @@ fn guided_candidate_items_outside_the_exact_closure_receive_no_credit() {
     assert!(suite.coverage.observed_edges.is_empty());
     assert!(suite.coverage.observed_pairs.is_empty());
     assert!(suite.selected.is_empty());
+}
+
+#[trace("FR-1074-AC-4")]
+#[test]
+fn guided_replay_stop_precedes_candidate_score_refusal() {
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    let mut fixture = scalar_counter(&["inc"], INC);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let request = |window_cases| GuidedSuiteRequest {
+        sampler: &profile,
+        seed: 31,
+        candidate_cases: 1,
+        window_cases,
+        walk_horizon: 3,
+        coverage: limits(),
+        proposals: None,
+    };
+    let baseline = run_guided_model_suite(
+        &system,
+        request(NonZeroUsize::new(1).unwrap()),
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+    assert!(matches!(
+        baseline.stopped,
+        Some(GuidedSuiteStop::InconsistentCase(0))
+    ));
+
+    let mut observed = None;
+    for stop_step in 1..=256 {
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
+            step: NonZeroU64::new(stop_step).unwrap(),
+            cause: CancelCause::Requested,
+        });
+        let suite =
+            run_guided_model_suite(&system, request(NonZeroUsize::new(1).unwrap()), &mut ctx)
+                .unwrap();
+        if let Some(GuidedSuiteStop::Replay { ordinal, cause }) = suite.stopped {
+            if matches!(
+                cause.as_ref(),
+                fsl_eval::simulation::model::ModelSampleError::Replay(
+                    fsl_eval::simulation::ReplayError::Stopped { .. }
+                )
+            ) {
+                observed = Some((stop_step, ordinal));
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        observed.map(|(_, ordinal)| ordinal),
+        Some(0),
+        "the replay's typed stop must precede the score's inconsistent-case refusal"
+    );
 }

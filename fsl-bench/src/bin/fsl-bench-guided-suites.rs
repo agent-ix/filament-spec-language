@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-5090 mutex(3)+reset guided-suite and competitor measurements.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_bench::guided_suites::{
     graphwalker_model, graphwalker_steps_to_95, mutex_graph, mutex_world, quint_steps_to_95,
-    run_native,
+    run_native, validate_restart_seed_grid,
 };
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
@@ -23,6 +23,10 @@ const SEEDS: [u64; 30] = [
 const GRAPHWALKER_DEFAULT: &str = "graphwalker";
 const QUINT_DEFAULT: &str = "quint";
 const QUINT_SOURCE: &str = include_str!("../../models/qsl-5090/Mutex.qnt");
+const WALK_HORIZON: usize = 17;
+const COVERAGE_HORIZON: usize = 7;
+const MAIN_CANDIDATES: usize = 129;
+const MAIN_WINDOW: usize = 8;
 
 #[implements("FR-1074-AC-4")]
 fn main() -> ExitCode {
@@ -45,6 +49,7 @@ fn measure() -> Result<(), String> {
             graph.edges.len()
         ));
     }
+    validate_restart_seed_grid(&SEEDS, 129)?;
     let parser = ParserContext::default();
     let world = mutex_world(&parser).map_err(|error| format!("build FSL world: {error}"))?;
     let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
@@ -108,18 +113,78 @@ fn measure() -> Result<(), String> {
                 .join(":")
         })
         .unwrap_or_else(|| "unavailable".to_owned());
+    let graphwalker_model_path = artifact_dir.join("Mutex.graphwalker.json");
+    let graphwalker_model_bytes = serde_json::to_vec(&graph_json)
+        .map_err(|error| format!("encode retained GraphWalker model: {error}"))?;
+    std::fs::write(&graphwalker_model_path, &graphwalker_model_bytes).map_err(|error| {
+        format!(
+            "write retained GraphWalker model {}: {error}",
+            graphwalker_model_path.display()
+        )
+    })?;
+    let quint_model_path = artifact_dir.join("Mutex.qnt");
+    std::fs::write(&quint_model_path, QUINT_SOURCE).map_err(|error| {
+        format!(
+            "write retained Quint model {}: {error}",
+            quint_model_path.display()
+        )
+    })?;
+    let graphwalker_model_sha256 = sha256_file(&graphwalker_model_path)?;
+    let quint_model_sha256 = sha256_file(&quint_model_path)?;
+    let manifest_path = artifact_dir.join("manifest.json");
+    let manifest = serde_json::to_vec_pretty(&serde_json::json!({
+        "model": "qsl-5090-mutex3-reset-v1",
+        "states": graph.states.len(),
+        "edges": graph.edges.len(),
+        "coverage_horizon": COVERAGE_HORIZON,
+        "candidate_walk_horizon": WALK_HORIZON,
+        "main_candidates": MAIN_CANDIDATES,
+        "main_window": MAIN_WINDOW,
+        "native_artifact_path_pattern": "mutex3-reset-{seed}-{candidate_count}x{window}.json",
+        "mutation_artifact": "mutex3-reset-double-entry-shrunk.json",
+        "seeds": SEEDS,
+        "restart_seed_mapping": "checked(base_seed * path_count + zero_based_path_index)",
+        "restart_path_count": 129,
+        "source_files_sha256_order": [
+            "fsl-bench/src/guided_suites.rs",
+            "fsl-bench/src/bin/fsl-bench-guided-suites.rs",
+            "fsl-bench/models/qsl-5090/Mutex.qnt",
+            "fsl-bench/models/qsl-5090/Mutex.tla",
+        ],
+        "graphwalker_tool": "1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8",
+        "graphwalker_executable": graphwalker.file_name().unwrap_or_default().to_string_lossy(),
+        "graphwalker_options": ["offline", "-g", "model", "-s", "restart_seed"],
+        "graphwalker_model_sha256": graphwalker_model_sha256,
+        "quint_tool": "0.35.1",
+        "quint_executable": quint.file_name().unwrap_or_default().to_string_lossy(),
+        "quint_options": ["run", "--seed", "restart_seed", "--max-samples", "1", "--max-steps", WALK_HORIZON, "--out-itf", "--no-invariant", "--verbosity", "0"],
+        "quint_model_sha256": quint_model_sha256,
+        "graphwalker_model": graphwalker_model_path.file_name().unwrap_or_default().to_string_lossy(),
+        "quint_model": quint_model_path.file_name().unwrap_or_default().to_string_lossy(),
+        "graphwalker_artifact_path_pattern": "graphwalker-{run_kind}-seed-{base_seed}-paths-{path_count}-window-{window}.jsonl",
+        "quint_artifact_path_pattern": "quint-{run_kind}-seed-{base_seed}-paths-{path_count}-window-{window}.jsonl",
+        "tool_artifact_record_format": "JSONL; output field is exact UTF-8 GraphWalker stdout or Quint ITF text",
+        "fsl_revision": &source_revision,
+        "source_file_sha256_ordered": &source_hashes,
+    }))
+    .map_err(|error| format!("encode retained run manifest: {error}"))?;
+    std::fs::write(&manifest_path, &manifest).map_err(|error| {
+        format!(
+            "write retained run manifest {}: {error}",
+            manifest_path.display()
+        )
+    })?;
     println!(
-        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_dir={},fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator=random-length-17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=base*100+zero_based_path_index",
+        "meta,model={},states={},edges={},reset=guarded-to-initial,main_candidates=129,main_walk_horizon=17,main_window=8,coverage_horizon=7,seed_count={},artifact_root=QSL5090_ARTIFACT_DIR,manifest=manifest.json,fsl_revision={},source_file_sha256_ordered={},graphwalker=1.0.4@be3810ea0577f44fe36b9c209d9db7cb70e0e8c8,graphwalker_generator=random-length-17,graphwalker_start=n0,quint=0.35.1,quint_options=run,--seed,--max-samples=1,--max-steps=17,--out-itf,--no-invariant,--verbosity=0,rust_backend=true,competitor_restart=one-initial-state-trace-per-qsl-candidate,competitor_seed=checked(base*path_count+zero_based_path_index)",
         "qsl-5090-mutex3-reset-v1",
         graph.states.len(),
         graph.edges.len(),
         SEEDS.len(),
-        artifact_dir.display(),
         source_revision,
         source_hashes,
     );
     measure_mutation_shrink(&sampler, &artifact_dir)?;
-    println!("kind,seed,candidates,window,qsl_walk_horizon,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_path_lengths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_guided_total_seconds,qsl_selection_seconds,qsl_replay_seconds,qsl_effects_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_paths,graphwalker_walk_horizon,graphwalker_path_lengths,graphwalker_total_steps,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_paths,quint_walk_horizon,quint_path_lengths,quint_total_steps,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps,restart_policy");
+    println!("kind,seed,candidates,window,qsl_walk_horizon,qsl_edges,qsl_reachable,qsl_pairs,qsl_paths,qsl_path_lengths,qsl_steps,qsl_effects,qsl_steps95,qsl_artifact_bytes,qsl_guided_total_seconds,qsl_selection_seconds,qsl_replay_seconds,qsl_effects_seconds,qsl_output_seconds,qsl_total_seconds,qsl_peak_rss_process_highwater_kib,qsl_artifact_path,graphwalker_steps95,graphwalker_paths,graphwalker_walk_horizon,graphwalker_path_lengths,graphwalker_total_steps,graphwalker_artifact_bytes,graphwalker_seconds,quint_steps95,quint_paths,quint_walk_horizon,quint_path_lengths,quint_total_steps,quint_artifact_bytes,quint_seconds,ratio_to_fastest_competitor_steps,graphwalker_artifact_path,quint_artifact_path,restart_policy");
 
     if let Some(window_text) = std::env::var("QSL5090_EXPERIMENT_WINDOW").ok() {
         let window = window_text
@@ -161,6 +226,14 @@ fn measure() -> Result<(), String> {
                 );
                 continue;
             }
+            let graphwalker_artifact = competitor_artifact_path(
+                &artifact_dir,
+                "graphwalker",
+                experiment_kind,
+                seed,
+                qsl.candidates,
+                window,
+            );
             let graphwalker_run = graphwalker_steps_to_95(
                 &graphwalker,
                 &graph_path,
@@ -169,8 +242,17 @@ fn measure() -> Result<(), String> {
                 graph.edges.len(),
                 qsl.candidates,
                 qsl.walk_horizon,
+                &graphwalker_artifact,
             )?;
             let quint_output = temp.path().join(format!("quint-{seed}.itf.json"));
+            let quint_artifact = competitor_artifact_path(
+                &artifact_dir,
+                "quint",
+                experiment_kind,
+                seed,
+                qsl.candidates,
+                window,
+            );
             let quint_run = quint_steps_to_95(
                 &quint,
                 &quint_path,
@@ -179,6 +261,7 @@ fn measure() -> Result<(), String> {
                 &graph,
                 qsl.candidates,
                 qsl.walk_horizon,
+                &quint_artifact,
             )?;
             validate_restart_alignment(&qsl, &graphwalker_run, &quint_run)?;
             let ratio = match (
@@ -292,6 +375,14 @@ fn measure() -> Result<(), String> {
         let qsl_steps95 = qsl
             .steps_to_95
             .ok_or_else(|| format!("QSL seed {seed} emitted no 95% prefix"))?;
+        let graphwalker_artifact = competitor_artifact_path(
+            &artifact_dir,
+            "graphwalker",
+            "main-129x8",
+            seed,
+            qsl.candidates,
+            qsl.window,
+        );
         let graphwalker_run = graphwalker_steps_to_95(
             &graphwalker,
             &graph_path,
@@ -300,8 +391,17 @@ fn measure() -> Result<(), String> {
             graph.edges.len(),
             qsl.candidates,
             qsl.walk_horizon,
+            &graphwalker_artifact,
         )?;
         let quint_output = temp.path().join(format!("quint-{seed}.itf.json"));
+        let quint_artifact = competitor_artifact_path(
+            &artifact_dir,
+            "quint",
+            "main-129x8",
+            seed,
+            qsl.candidates,
+            qsl.window,
+        );
         let quint_run = quint_steps_to_95(
             &quint,
             &quint_path,
@@ -310,6 +410,7 @@ fn measure() -> Result<(), String> {
             &graph,
             qsl.candidates,
             qsl.walk_horizon,
+            &quint_artifact,
         )?;
         validate_restart_alignment(&qsl, &graphwalker_run, &quint_run)?;
         let graphwalker_steps = graphwalker_run
@@ -494,6 +595,31 @@ fn executable(variable: &str, default: &str) -> PathBuf {
     std::env::var_os(variable).map_or_else(|| PathBuf::from(default), PathBuf::from)
 }
 
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let output = std::process::Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .map_err(|error| format!("hash retained artifact {}: {error}", path.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "hash retained artifact {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "hash retained artifact {} emitted no digest",
+                path.display()
+            )
+        })
+}
+
 fn median(values: &mut [f64]) -> f64 {
     values.sort_by(f64::total_cmp);
     if values.is_empty() {
@@ -505,6 +631,19 @@ fn median(values: &mut [f64]) -> f64 {
     } else {
         values[middle]
     }
+}
+
+fn competitor_artifact_path(
+    artifact_dir: &Path,
+    tool: &str,
+    run_kind: &str,
+    seed: u64,
+    path_count: usize,
+    window: usize,
+) -> PathBuf {
+    artifact_dir.join(format!(
+        "{tool}-{run_kind}-seed-{seed}-paths-{path_count}-window-{window}.jsonl"
+    ))
 }
 
 fn print_row(
@@ -521,7 +660,7 @@ fn print_row(
     quint: Option<&fsl_bench::guided_suites::CompetitorMeasure>,
 ) {
     println!(
-        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},one-initial-state-trace-per-qsl-candidate",
+        "{kind},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{},{},{},{},{:.6},{},{},{},{},{},{},{:.6},{ratio:.4},{},{},one-initial-state-trace-per-qsl-candidate",
         qsl.seed,
         qsl.candidates,
         qsl.window,
@@ -559,6 +698,8 @@ fn print_row(
         quint.map_or(0, |value| value.total_steps),
         quint_bytes,
         quint_seconds,
+        graphwalker.map_or_else(String::new, |value| value.artifact_path.clone()),
+        quint.map_or_else(String::new, |value| value.artifact_path.clone()),
     );
 }
 

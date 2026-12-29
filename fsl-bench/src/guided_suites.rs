@@ -2,8 +2,8 @@
 //! Frozen mutex(3) fixture and guided-suite measurements for QSL-5090.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs;
-use std::io::{BufRead, BufReader};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -313,6 +313,8 @@ pub struct CompetitorMeasure {
     pub elapsed_seconds: f64,
     /// Bytes returned by the competitor as its complete observed path artifact.
     pub artifact_bytes: usize,
+    /// Durable JSONL path containing each exact external path output.
+    pub artifact_path: String,
 }
 
 /// Run one native guided suite and serialize its admitted paths for accounting.
@@ -482,7 +484,11 @@ pub fn run_native(
         path_lengths,
         steps_to_95,
         artifact_bytes,
-        artifact_path: artifact_path.display().to_string(),
+        artifact_path: artifact_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
         guided_total_seconds,
         selection_seconds: timings.selection.as_secs_f64(),
         replay_seconds: timings.replay.as_secs_f64(),
@@ -542,8 +548,16 @@ pub fn graphwalker_steps_to_95(
     edge_count: usize,
     path_count: usize,
     walk_horizon: usize,
+    artifact_path: &Path,
 ) -> Result<CompetitorMeasure, String> {
     let started = Instant::now();
+    create_artifact_parent(artifact_path)?;
+    let mut artifact_file = File::create(artifact_path).map_err(|error| {
+        format!(
+            "create GraphWalker artifact {}: {error}",
+            artifact_path.display()
+        )
+    })?;
     let mut visited = BTreeSet::<usize>::new();
     let threshold = edge_count.saturating_mul(95).div_ceil(100);
     let mut steps = 0;
@@ -551,7 +565,7 @@ pub fn graphwalker_steps_to_95(
     let mut threshold_steps = None;
     let mut artifact_bytes = 0;
     for path_index in 0..path_count {
-        let path_seed = restarted_seed(seed, path_index);
+        let path_seed = restarted_seed(seed, path_index, path_count)?;
         let output = Command::new(executable)
             .arg("offline")
             .arg("-g")
@@ -567,6 +581,15 @@ pub fn graphwalker_steps_to_95(
             ));
         }
         artifact_bytes += output.stdout.len();
+        retain_tool_path(
+            &mut artifact_file,
+            "graphwalker",
+            seed,
+            path_index,
+            path_seed,
+            &output.stdout,
+            artifact_path,
+        )?;
         let reader = BufReader::new(output.stdout.as_slice());
         let mut path_steps = 0;
         let mut previous_edge: Option<usize> = None;
@@ -633,11 +656,90 @@ pub fn graphwalker_steps_to_95(
         path_lengths: path_lengths.join("|"),
         elapsed_seconds: started.elapsed().as_secs_f64(),
         artifact_bytes,
+        artifact_path: artifact_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
     })
 }
 
-fn restarted_seed(base: u64, path_index: usize) -> u64 {
-    base.saturating_mul(100).saturating_add(path_index as u64)
+fn create_artifact_parent(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create artifact directory {}: {error}", parent.display()))?;
+    }
+    Ok(())
+}
+
+fn retain_tool_path(
+    file: &mut File,
+    tool: &str,
+    base_seed: u64,
+    path_index: usize,
+    path_seed: u64,
+    output: &[u8],
+    artifact_path: &Path,
+) -> Result<(), String> {
+    let output = std::str::from_utf8(output).map_err(|error| {
+        format!("{tool} output for base seed {base_seed} path {path_index} is not UTF-8: {error}")
+    })?;
+    let record = json!({
+        "tool": tool,
+        "base_seed": base_seed,
+        "path_index": path_index,
+        "path_seed": path_seed,
+        "output": output,
+    });
+    let encoded = serde_json::to_vec(&record)
+        .map_err(|error| format!("encode {tool} retained path: {error}"))?;
+    file.write_all(&encoded)
+        .and_then(|()| file.write_all(b"\n"))
+        .map_err(|error| {
+            format!(
+                "append {tool} artifact {}: {error}",
+                artifact_path.display()
+            )
+        })
+}
+
+/// Map one benchmark row/path coordinate to a distinct external-tool seed.
+/// Each base seed owns a disjoint interval of `path_count` seeds.
+#[implements("FR-1074-AC-4")]
+pub fn restarted_seed(base: u64, path_index: usize, path_count: usize) -> Result<u64, String> {
+    let path_count =
+        u64::try_from(path_count).map_err(|error| format!("convert path count to u64: {error}"))?;
+    let path_index =
+        u64::try_from(path_index).map_err(|error| format!("convert path index to u64: {error}"))?;
+    if path_count == 0 || path_index >= path_count {
+        return Err(format!(
+            "restart path coordinate {path_index} is outside path count {path_count}"
+        ));
+    }
+    base.checked_mul(path_count)
+        .and_then(|first| first.checked_add(path_index))
+        .ok_or_else(|| format!("restart seed overflow for base {base}, path {path_index}"))
+}
+
+/// Reject any restart-seed collision in the complete seed/path grid.
+#[implements("FR-1074-AC-4")]
+pub fn validate_restart_seed_grid(seeds: &[u64], path_count: usize) -> Result<(), String> {
+    if path_count == 0 {
+        return Err("restart path count must be positive".to_owned());
+    }
+    let mut coordinates = BTreeMap::<u64, (u64, usize)>::new();
+    for base in seeds {
+        for path_index in 0..path_count {
+            let restart = restarted_seed(*base, path_index, path_count)?;
+            if let Some((prior_base, prior_path)) = coordinates.insert(restart, (*base, path_index))
+            {
+                return Err(format!(
+                    "restart seed {restart} collides between ({prior_base}, {prior_path}) and ({base}, {path_index})"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Run Quint's seeded Rust simulation and count exact state-to-state edges.
@@ -650,8 +752,12 @@ pub fn quint_steps_to_95(
     graph: &MutexGraph,
     path_count: usize,
     walk_horizon: usize,
+    artifact_path: &Path,
 ) -> Result<CompetitorMeasure, String> {
     let started = Instant::now();
+    create_artifact_parent(artifact_path)?;
+    let mut artifact_file = File::create(artifact_path)
+        .map_err(|error| format!("create Quint artifact {}: {error}", artifact_path.display()))?;
     let edge_indexes: BTreeMap<_, _> = graph
         .edges
         .iter()
@@ -670,7 +776,7 @@ pub fn quint_steps_to_95(
     let mut threshold_steps = None;
     let mut artifact_bytes = 0;
     for path_index in 0..path_count {
-        let path_seed = restarted_seed(seed, path_index);
+        let path_seed = restarted_seed(seed, path_index, path_count)?;
         let path_output = output_path.with_file_name(format!(
             "{}-path-{path_index}.itf.json",
             output_path
@@ -711,6 +817,15 @@ pub fn quint_steps_to_95(
         let itf_bytes =
             std::fs::read(&path_output).map_err(|error| format!("read Quint ITF: {error}"))?;
         artifact_bytes += itf_bytes.len();
+        retain_tool_path(
+            &mut artifact_file,
+            "quint",
+            seed,
+            path_index,
+            path_seed,
+            &itf_bytes,
+            artifact_path,
+        )?;
         let itf: Value = serde_json::from_slice(&itf_bytes)
             .map_err(|error| format!("parse Quint ITF: {error}"))?;
         let states = itf
@@ -726,6 +841,7 @@ pub fn quint_steps_to_95(
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| "Quint ITF has an unsupported state value".to_owned())?;
+        require_quint_initial_state(&states, path_index)?;
         let path_steps = states.len().saturating_sub(1).min(walk_horizon);
         if path_steps == 0 {
             return Err(format!(
@@ -756,7 +872,28 @@ pub fn quint_steps_to_95(
         path_lengths: path_lengths.join("|"),
         elapsed_seconds: started.elapsed().as_secs_f64(),
         artifact_bytes,
+        artifact_path: artifact_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
     })
+}
+
+#[implements("FR-1074-AC-4")]
+fn require_quint_initial_state(
+    states: &[(MutexState, u8)],
+    path_index: usize,
+) -> Result<(), String> {
+    let Some((first_state, _)) = states.first() else {
+        return Err(format!("Quint path {path_index} emitted no initial state"));
+    };
+    if *first_state != MutexState::initial() {
+        return Err(format!(
+            "Quint path {path_index} starts outside the frozen initial state: {first_state:?}"
+        ));
+    }
+    Ok(())
 }
 
 fn operation_number(operation: &str) -> u8 {
@@ -772,5 +909,74 @@ fn operation_number(operation: &str) -> u8 {
         "exit3" => 9,
         "reset" => 10,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod qsl_5090_tests {
+    use super::{
+        mutex_graph, require_quint_initial_state, restarted_seed, retain_tool_path,
+        validate_restart_seed_grid,
+    };
+    use ix_trace_rs::trace;
+    use std::fs::File;
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn restart_seed_grid_is_collision_free_for_full_campaign() {
+        let seeds = (1..=30).collect::<Vec<u64>>();
+        let path_count = 129;
+        validate_restart_seed_grid(&seeds, path_count)
+            .expect("the complete 30 by 129 grid has unique seeds");
+
+        let mut coordinates = std::collections::BTreeSet::new();
+        for base in &seeds {
+            for path_index in 0..path_count {
+                let seed = restarted_seed(*base, path_index, path_count)
+                    .expect("each in-range coordinate maps without overflow");
+                assert!(coordinates.insert(seed), "duplicate restart seed {seed}");
+            }
+        }
+        assert_eq!(coordinates.len(), 30 * path_count);
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn restart_seed_mapping_refuses_overflow_and_out_of_range_paths() {
+        assert!(restarted_seed(u64::MAX, 0, 129).is_err());
+        assert!(restarted_seed(1, 129, 129).is_err());
+        assert!(restarted_seed(1, 0, 0).is_err());
+        assert!(validate_restart_seed_grid(&[1, 1], 129).is_err());
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn quint_path_refuses_noninitial_root_before_counting_edges() {
+        let graph = mutex_graph();
+        let noninitial = graph.edges[0].target;
+        let states = [(noninitial, 0)];
+        let refusal = require_quint_initial_state(&states, 4)
+            .expect_err("a path from an arbitrary frozen state must not count");
+        assert!(refusal.contains("starts outside the frozen initial state"));
+    }
+
+    #[test]
+    #[trace("FR-1074-AC-4")]
+    fn retained_tool_path_keeps_exact_output_and_restart_coordinates() {
+        let temp = tempfile::tempdir().expect("temporary artifact directory");
+        let path = temp.path().join("graphwalker.jsonl");
+        let mut file = File::create(&path).expect("artifact file");
+        let output = b"{\"currentElementId\":\"e3\"}\n";
+        retain_tool_path(&mut file, "graphwalker", 2, 4, 262, output, &path)
+            .expect("retain exact tool output");
+        drop(file);
+
+        let retained = std::fs::read_to_string(&path).expect("read retained artifact");
+        let record: serde_json::Value =
+            serde_json::from_str(retained.trim()).expect("artifact record is valid JSON");
+        assert_eq!(record["base_seed"], 2);
+        assert_eq!(record["path_index"], 4);
+        assert_eq!(record["path_seed"], 262);
+        assert_eq!(record["output"], "{\"currentElementId\":\"e3\"}\n");
     }
 }
