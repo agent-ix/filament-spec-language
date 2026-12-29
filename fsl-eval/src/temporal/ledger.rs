@@ -430,12 +430,17 @@ impl ProgressLedger {
                 let order_key = order_key_at(offset)
                     .map_err(LedgerRefusal::Allocation)?
                     .map(std::sync::Arc::new);
+                let shared_prefix = covered.shares(&published);
                 covered
                     .try_insert_at(position, ordinal, order_key.clone())
                     .map_err(LedgerRefusal::Allocation)?;
-                published
-                    .try_insert_at(position, ordinal, order_key)
-                    .map_err(LedgerRefusal::Allocation)?;
+                if shared_prefix {
+                    published = covered.clone();
+                } else {
+                    published
+                        .try_insert_at(position, ordinal, order_key)
+                        .map_err(LedgerRefusal::Allocation)?;
+                }
                 let mut publication = LedgerEntry::new(assertion, std::mem::take(&mut published));
                 publication.monitor_boundary = published_boundary;
                 publication
