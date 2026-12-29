@@ -26,6 +26,7 @@
 //! fsl-bench-probe example-campaign <examples-root> --expected-examples-revision <full-sha> [--pairs <N>] [--case <system>/<case>]... [--refusal-root <root>]
 //! fsl-bench-probe example-phases <system> <case> <examples-root>
 //! fsl-bench-probe example-edit-replay <examples-root> <full-examples-revision>
+//! fsl-bench-probe mc-identity-probe <axis> <objects> <values> [--json]
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -1224,10 +1225,43 @@ fn main() -> ExitCode {
             size(arguments.get(2)),
             size(arguments.get(3)),
         ) {
-            (Some(axis), Some(objects), Some(values)) => {
+            (Some(axis), Some(objects), Some(values))
+                if arguments.len() == 4 || (arguments.len() == 5 && arguments[4] == "--json") =>
+            {
                 #[cfg(feature = "engine-probe")]
                 {
                     match mc::run_identity_probe(axis, objects, values, parser.context()) {
+                        Ok((work, counts)) if arguments.len() == 5 => {
+                            use fsl_bench::run_record::{Metric, WorkCounters};
+
+                            let mut counters = WorkCounters::from_explicit_engine_probe(counts);
+                            let graph_edges =
+                                matches!(axis, "state_graph" | "state_graph_symmetric");
+                            let candidate_edge_counts = if graph_edges {
+                                counters.distinct_states = Metric::Observed { value: work.states };
+                                counters.edges = Metric::Observed { value: work.edges };
+                                Metric::Observed {
+                                    value: serde_json::json!({
+                                        "emitted_successors": counts.generated_successors,
+                                        "retained_graph_edges": work.edges,
+                                    }),
+                                }
+                            } else {
+                                Metric::NotApplicable {
+                                    reason: "this axis has no directly comparable retained graph edge count".to_owned(),
+                                }
+                            };
+                            write_census(&serde_json::json!({
+                                "schema": "fsl-bench/prepared-identity-work",
+                                "version": 1,
+                                "axis": axis,
+                                "objects": objects,
+                                "values": values,
+                                "candidate_edge_counts": candidate_edge_counts,
+                                "work": counters,
+                                "width_overflow_at": 16,
+                            }))
+                        }
                         Ok((work, counts)) => {
                             println!("mc_identity axis={axis} objects={objects} values={values} states={} edges={} key_bytes={} counts={counts:?}", work.states, work.edges, work.key_bytes);
                             ExitCode::SUCCESS
