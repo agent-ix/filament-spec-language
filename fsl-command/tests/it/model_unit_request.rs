@@ -788,6 +788,8 @@ fn program(identity: &str) -> String {
 #[test]
 #[trace("FR-620-AC-24", "FR-621-AC-53", "FR-621-AC-54")]
 fn source_invariant_closure_round_trips_through_native_analyze() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     let model = r#"language "ix:native" edition "1-draft";
@@ -868,7 +870,25 @@ population orders: Order;
     assert_eq!(item["record"]["result"], "incomplete", "{item}");
     assert_ne!(item["certificate"]["accepted"], true, "{item}");
 
-    let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut carried: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut added = carried["states"][0].clone();
+    let key = URL_SAFE_NO_PAD.decode(added["model_state"].as_str().unwrap()).unwrap();
+    let mut model_key: Value = serde_json::from_slice(&key).unwrap();
+    model_key["control"]["entries"] = json!([{
+        "key": {"type": "text", "value": "fabricated"},
+        "value": {"type": "integer", "value": "1"},
+    }]);
+    added["model_state"] = json!(URL_SAFE_NO_PAD.encode(
+        fsl_foundation::canonical_json::encode(&model_key).unwrap()
+    ));
+    carried["states"].as_array_mut().unwrap().push(added);
+    std::fs::write(&artifact, fsl_foundation::canonical_json::encode(&carried).unwrap()).unwrap();
+    let rejected = analyze("check", None, &live).unwrap();
+    let item = &rejected.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert!(item.to_string().contains("shape-mismatch"), "{item}");
+
+    let mut missing = carried;
     missing["states"] = json!([]);
     std::fs::write(
         &artifact,

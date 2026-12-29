@@ -102,9 +102,8 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
-use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::StopRecord;
-use fsl_foundation::Setting;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
@@ -130,7 +129,6 @@ pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::result::CauseCodecError;
 use ix_trace_rs::implements;
 
 mod captures;
@@ -1048,8 +1046,8 @@ fn check_system<S: ClauseConstraints>(
                 Err(_) => {}
             }
         }
-        if proof.strict_native_supplied {
-            match admit_supplied_model_state(state.model_state.as_bytes(), limits, exec) {
+        if proof.strict_native_supplied && !models.contains(&state.model_state) {
+            match admit_supplied_model_state(model, state.model_state.as_bytes(), limits, exec) {
                 Ok(model_admitted) => admitted &= model_admitted,
                 Err(halt) => return finish(Err(halt), &*exec),
             }
@@ -1161,33 +1159,23 @@ fn partition_of_no_state(components: &[Component]) -> TemporalCertificateCheck {
 }
 
 fn admit_supplied_model_state(
+    model: &ModelSystem<'_>,
     bytes: &[u8],
     limits: &ModelCheckLimits,
     exec: &EvalContext<'_>,
 ) -> Step<bool> {
-    let ceiling = limits.identity.input_bytes;
-    let required = u128::from(widen(bytes.len()));
-    if required > u128::from(ceiling) {
-        return Err(EncodingRefusal::Limit(LimitExceeded::new(
-            Setting::IdentityInputBytes,
-            ceiling,
-            required,
-        ))
-        .into());
-    }
-    match crate::state_key::is_ordinary_model_state_key(bytes, exec.bounds(), exec.builder()) {
-        Ok(admitted) => Ok(admitted),
-        Err(CauseCodecError::Stopped(stop)) => Err(stop.into()),
-        Err(CauseCodecError::Read(filament_canonical::ReadError::Allocation { requested }))
-        | Err(CauseCodecError::Canonical(filament_canonical::Error::Allocation { requested })) => {
-            Err(
-                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: requested,
-                })
-                .into(),
-            )
+    use fsl_eval::simulation::model::ModelRestoreError;
+    match model.admit_supplied_state_key(bytes, limits.identity, exec) {
+        Ok(()) => Ok(true),
+        Err(ModelRestoreError::Malformed(_)) => Ok(false),
+        Err(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
+            Err(record_halt(Box::new(stop)))
         }
-        Err(_) => Ok(false),
+        Err(ModelRestoreError::Key(ModelKeyError::Encoding(refusal))) => Err(refusal.into()),
+        Err(ModelRestoreError::Key(ModelKeyError::KernelFailure(failure))) => {
+            Err(Halt::Kernel(failure.0))
+        }
+        Err(ModelRestoreError::Key(error)) => Err(ClosureRefusal::KeyConstruction(error).into()),
     }
 }
 
