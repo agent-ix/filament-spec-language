@@ -837,7 +837,6 @@ where
                             max_live_instances: on_each.then_some(max_live_instances),
                         })
                     });
-                });
                 EngineReport::Protocol(Box::new(record), subject)
             }
             Err(refusal) => EngineReport::Refused(protocol_refusal(refusal, ctx)),

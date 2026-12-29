@@ -123,6 +123,7 @@ fn ordinary_analyze_skips_independent_checking_until_requested() {
     assert_eq!(item["record"]["result"], "refuted", "{item}");
     assert_eq!(item["checking"], "not-checked", "{item}");
     assert_eq!(item["counterexample"]["kind"], "formula", "{item}");
+    assert_eq!(item["axes"]["settlement"], "engine-finding", "{item}");
     assert!(item.get("replay").is_none());
 
     request["format"] = json!("native-prove/1");
