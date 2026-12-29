@@ -481,7 +481,7 @@ fn navigation_observations_with_levels_and_parent(
             vec![
                 (
                     "level",
-                    FieldValue::Present(Value::Integer(Integer::from(0))),
+                    FieldValue::Present(Value::Integer(Integer::from(0_i64))),
                 ),
                 (
                     "levels",
@@ -1932,7 +1932,7 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
     assert!(mutation_control_checked);
 }
 
-#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[trace("FR-560-AC-7")]
 #[test]
 fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     let package = orders_package_with_population_bound(
@@ -2017,7 +2017,7 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
     }
 }
 
-#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[trace("FR-560-AC-7")]
 #[test]
 fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_projection() {
     for (name, domain, expected_index, context_receiver, context_invocation) in [
@@ -2236,7 +2236,7 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
     }
 }
 
-#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[trace("FR-560-AC-7")]
 #[test]
 fn jit_reference_binder_paths_match_the_interpreter() {
     let package = orders_package_with_population_bound(
@@ -2296,7 +2296,7 @@ fn jit_reference_binder_paths_match_the_interpreter() {
     );
 }
 
-#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[trace("FR-560-AC-7")]
 #[test]
 fn jit_built_reference_collection_binder_paths_match_the_interpreter() {
     let package = orders_package_with_population_bound(
@@ -2450,7 +2450,7 @@ fn jit_reference_guarded_all_and_missing_parent_match_the_interpreter() {
     }
 }
 
-#[trace("FR-560-AC-7", "FR-265-AC-1")]
+#[trace("FR-560-AC-7")]
 #[test]
 fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_paths() {
     for (name, body) in [

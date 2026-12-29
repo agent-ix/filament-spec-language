@@ -39,7 +39,6 @@ fn median(mut samples: Vec<Duration>) -> Duration {
 /// Paired payback probe for QSL-5064. It reports each prepared entry
 /// separately so an aggregate speedup cannot hide a workload that never
 /// repays its JIT preparation cost.
-#[trace("FR-294-AC-3", "FR-560-AC-7")]
 #[test]
 #[ignore = "51-pair release measurement for QSL-5064"]
 fn qsl_5064_prepared_entry_reuse_measurement() {
