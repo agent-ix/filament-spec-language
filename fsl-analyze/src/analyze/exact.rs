@@ -3860,6 +3860,22 @@ fn run_accounted_with_evidence(
     let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+    let observe_primary = |mut event: super::AnalyzePhaseObservation| {
+        if matches!(
+            event.phase,
+            super::AnalyzePhase::ExactEvidence | super::AnalyzePhase::IndependentChecking
+        ) {
+            event.phase = super::AnalyzePhase::ExactValidation;
+        }
+        if let Some(observer) = phases {
+            observer(event);
+        }
+    };
+    let observed_phases = if evidence_mode.is_checked() {
+        phases
+    } else {
+        phases.map(|_| &observe_primary as super::AnalyzePhaseObserver<'_>)
+    };
     let report = run_with_evidence(
         request,
         cancel,
@@ -3868,7 +3884,7 @@ fn run_accounted_with_evidence(
         tamper_witness,
         tamper_chain,
         &mut accounting,
-        phases,
+        observed_phases,
         evidence_mode,
     );
     let report = settle_proof_report(

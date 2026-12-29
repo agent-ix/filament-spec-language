@@ -521,28 +521,22 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         assert!(
             phases.iter().any(|event| event.phase == phase),
             "missing elapsed-time event for {phase:?}: {phases:?}"
         );
     }
-    assert_eq!(
-        phases
-            .iter()
-            .filter(|event| event.phase == AnalyzePhase::IndependentChecking)
-            .count(),
-        1,
-        "the positive certificate reaches one checker boundary: {phases:?}"
-    );
+    assert!(phases.iter().all(|event| !matches!(
+        event.phase,
+        AnalyzePhase::ExactEvidence | AnalyzePhase::IndependentChecking
+    )));
     for phase in [
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         let elapsed = phases
             .iter()
@@ -625,8 +619,7 @@ fn exact_probability_observer_reports_large_sparse_control() {
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         let elapsed = phases
             .iter()
@@ -692,8 +685,7 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
             AnalyzePhase::ExactProductConstruction,
             AnalyzePhase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve,
-            AnalyzePhase::ExactEvidence,
-            AnalyzePhase::IndependentChecking,
+            AnalyzePhase::ExactValidation,
         ] {
             let elapsed = phases
                 .iter()

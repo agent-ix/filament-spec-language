@@ -187,6 +187,8 @@ pub enum Phase {
     ExactRationalSolve,
     /// Produce the EN-5 probability certificate or witness evidence.
     ExactEvidence,
+    /// Establish an ordinary EN-5 answer through candidate construction or validation.
+    ExactValidation,
     /// Build exact identities and deterministic ordering.
     IdentityOrder,
     /// Deduplicate and merge candidate or edge results.

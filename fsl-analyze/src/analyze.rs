@@ -6506,6 +6506,8 @@ pub enum AnalyzePhase {
     ExactRationalSolve,
     /// Produce the EN-5 probabilistic certificate or witness evidence.
     ExactEvidence,
+    /// Construct or validate the candidate used to establish an ordinary EN-5 answer.
+    ExactValidation,
     /// Settle an item or assemble and validate the outcome.
     Settlement,
     /// Independently check a certificate or replay a returned witness.
