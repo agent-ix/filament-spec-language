@@ -26,6 +26,9 @@ reference integrity and collection semantics. Represent bounded columns with
 a canonical row-to-object map and typed target slots. Keep missing values
 and unknown membership separate from explicit absence. Validate offsets,
 collection capacities, reference tags and arithmetic bounds before dispatch.
+On CPU, batch workers fill caller-admitted slots associated with that view.
+The assessment owner validates completeness and folds in the authorized order
+before publishing a result.
 
 The kernel evaluates eligible per-object work and reduces only results for
 the same view and rule. For fixed-width integer or scaled exact arithmetic,
