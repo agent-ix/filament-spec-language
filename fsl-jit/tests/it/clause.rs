@@ -1684,7 +1684,12 @@ fn jit_filtered_and_mapped_quantifier_witnesses_preserve_source_indices_and_proj
         assert_eq!(actual_stop.index, expected_stop.index, "{name} source index");
         assert_eq!(actual_stop.index, expected_index, "{name} expected source index");
         assert!(crate::common::same_value(&actual_stop.element, &expected_stop.element));
-        assert!(same_runtime_path(&actual_stop.value_path, &expected_stop.value_path));
+        assert!(
+            same_runtime_path(&actual_stop.value_path, &expected_stop.value_path),
+            "{name} JIT path {:?}, interpreter path {:?}",
+            actual_stop.value_path,
+            expected_stop.value_path
+        );
     }
 }
 
