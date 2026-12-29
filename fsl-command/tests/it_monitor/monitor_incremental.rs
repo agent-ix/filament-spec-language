@@ -1000,7 +1000,12 @@ fn timestamped_adjacent_inversions_keep_carried_work_flat() {
         let step = session
             .step(stamped(&observed, stamp), &cancel)
             .expect("an adjacent inversion is admitted");
-        let usage = step.statuses[0].1.record().usage();
+        let usage = step.statuses[0]
+            .1
+            .record()
+            .usage()
+            .expect("an open clause has step usage")
+            .step;
         work.push(usage.temporal_visits.saturating_add(usage.trace_positions));
     }
     let early = work[1..11].iter().max().copied().unwrap_or(0);
