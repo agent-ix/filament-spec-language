@@ -628,7 +628,7 @@ fn parse_graphwalker_path(
     walk_horizon: usize,
 ) -> Result<Vec<usize>, String> {
     let reader = BufReader::new(bytes);
-    let mut edges = Vec::with_capacity(walk_horizon);
+    let mut edges = Vec::<usize>::with_capacity(walk_horizon);
     for line in reader.lines() {
         let line = line.map_err(|error| format!("read GraphWalker path: {error}"))?;
         let record: Value = serde_json::from_str(&line)
