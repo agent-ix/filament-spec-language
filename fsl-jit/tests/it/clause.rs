@@ -22,7 +22,9 @@ use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
 };
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_eval::value::{evaluate_clause_with_session_limits, CheckedPackageEvaluation};
+use fsl_eval::value::{
+    evaluate_clause_with_session_limits, CheckedPackageEvaluation, ComparisonReport,
+};
 use fsl_jit::Jit;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{
@@ -1121,6 +1123,39 @@ fn compare_clause(body: &str) {
     compare_population_clause(body, true);
 }
 
+fn same_runtime_path(
+    left: &filament_semantic_value::value_path::RuntimeValuePath,
+    right: &filament_semantic_value::value_path::RuntimeValuePath,
+) -> bool {
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: 1_000_000,
+        },
+    );
+    matches!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal(
+            left,
+            right,
+            &bounds,
+            crate::common::fixture_storage(),
+            &mut output,
+        ),
+        Ok(true)
+    )
+}
+
+fn comparison_matches(
+    actual: &ComparisonReport,
+    expected: &ComparisonReport,
+    actual_result: bool,
+) -> bool {
+    actual.comparison == expected.comparison
+        && crate::common::same_value(&actual.operands[0], &expected.operands[0])
+        && crate::common::same_value(&actual.operands[1], &expected.operands[1])
+        && actual_result == expected.result
+}
+
 fn compare_population_clause(body: &str, complete: bool) {
     compare_population_rows(body, complete, 1);
 }
@@ -1397,11 +1432,19 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
     ));
     assert_eq!(actual.evaluation.location, expected.evaluation.location);
     assert_eq!(actual.evaluation.losses, expected.evaluation.losses);
-    assert_eq!(actual.receiver_path(), expected.receiver_path());
+    match (actual.receiver_path(), expected.receiver_path()) {
+        (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+        (None, None) => {}
+        _ => panic!("the JIT and interpreter receiver paths differ"),
+    }
     assert_eq!(actual.reads().len(), expected.reads().len());
     for (actual, expected) in actual.reads().iter().zip(expected.reads()) {
         assert_eq!(actual.location, expected.location);
-        assert_eq!(actual.path, expected.path);
+        match (&actual.path, &expected.path) {
+            (Some(actual), Some(expected)) => assert!(same_runtime_path(actual, expected)),
+            (None, None) => {}
+            _ => panic!("the JIT and interpreter read paths differ"),
+        }
     }
     let root = package
         .checked()
@@ -1414,9 +1457,19 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
     let expected_comparison = expected
         .comparison(location)
         .expect("interpreter reports comparison");
-    assert_eq!(actual_comparison.comparison, expected_comparison.comparison);
-    assert_eq!(actual_comparison.operands, expected_comparison.operands);
-    assert_eq!(actual_comparison.result, expected_comparison.result);
+    assert!(comparison_matches(
+        actual_comparison,
+        expected_comparison,
+        actual_comparison.result
+    ));
+    assert!(
+        !comparison_matches(
+            actual_comparison,
+            expected_comparison,
+            !actual_comparison.result
+        ),
+        "a deliberate comparison-detail mutation must fail parity"
+    );
 }
 
 #[trace("TC-1381", "FR-560-AC-5")]
