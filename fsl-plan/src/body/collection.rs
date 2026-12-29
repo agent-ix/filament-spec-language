@@ -316,7 +316,7 @@ impl<'g> Lower<'g, '_, '_> {
             dst: available,
             item,
         });
-        self.branch(available, visit, finish)?;
+        self.branch(available, visit, finish, None)?;
         self.builder.switch(visit);
         self.work
             .push(Work::Collection(CollectionWork::LoopBack(Loop {
@@ -378,7 +378,7 @@ impl<'g> Lower<'g, '_, '_> {
             } else {
                 (early, head)
             };
-            self.branch(value, then, otherwise)?;
+            self.branch(value, then, otherwise, None)?;
             self.builder.switch(early);
             self.jump(join, vec![value])?;
             self.builder.switch(finish);

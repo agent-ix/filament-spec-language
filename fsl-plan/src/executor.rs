@@ -2382,7 +2382,6 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
-            iteration_sources,
             values,
             exec,
             ..

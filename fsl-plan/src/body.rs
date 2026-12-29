@@ -279,7 +279,7 @@ impl<'g> Lower<'g, '_, '_> {
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
                 let otherwise = self.builder.block();
-                self.branch(on, then, otherwise, owner.location().cloned())?;
+                self.branch(on, then, otherwise, Some(owner.location().clone()))?;
                 self.builder.switch(then);
                 self.work.push(Work::SelectOtherwise {
                     owner,
@@ -1092,7 +1092,7 @@ impl<'g> Lower<'g, '_, '_> {
         } else {
             (take, skip)
         };
-        self.branch(left, then, otherwise, owner.location().cloned())?;
+        self.branch(left, then, otherwise, Some(owner.location().clone()))?;
         self.builder.switch(skip);
         let known = self.constant(i64::from(connective != Connective::And), Rep::Boolean);
         self.jump(merge, vec![known])?;
