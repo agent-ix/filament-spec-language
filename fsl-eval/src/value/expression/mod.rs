@@ -4128,7 +4128,9 @@ pub(crate) fn evaluate_source_clause_with_observation(
     )
 }
 
-pub use evaluate::{NamedSumObserver, NamedSumSite, PreparedNamedPopulation};
+pub use evaluate::{NamedSumObserver, NamedSumSite};
+#[cfg(feature = "test-support")]
+pub use evaluate::PreparedNamedPopulation;
 
 struct ClauseObservationOptions<'a> {
     consequents: Option<ConsequentObservationLimits>,
@@ -4168,10 +4170,11 @@ pub fn evaluate_clause_observing_named_sum(
     )
 }
 
-/// Prepare a bounded lookup projection for a checked current-view integer sum.
+/// Prepare an experimental lookup projection for a checked current-view sum.
 ///
 /// The byte ceiling funds an isolated workspace. An ineligible view or
 /// declined workspace leaves the original source evaluator available.
+#[cfg(feature = "test-support")]
 pub fn prepare_named_population<'a>(
     package: &'a CheckedPackage,
     clause: &QualifiedName,
@@ -4198,11 +4201,11 @@ pub fn prepare_named_population<'a>(
     )
 }
 
-/// Execute the ordinary source clause with a prepared lookup projection.
+/// Exercise the experimental prepared lookup projection in a test.
 ///
-/// The value and evidence are settled by the ordinary evaluator. The second
-/// component counts only reached attribute lookups that consumed a cached
-/// slot. An unmatched occurrence or view has no cache hits.
+/// The second component counts reached reads that used a cached slot. This
+/// test entry can differ from native evaluation at cancellation boundaries.
+#[cfg(feature = "test-support")]
 pub fn evaluate_clause_with_prepared_named_population(
     package: &CheckedPackage,
     clause: &QualifiedName,

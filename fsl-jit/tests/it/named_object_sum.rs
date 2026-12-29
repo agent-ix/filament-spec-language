@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use filament_eval::{CallFailure, FamilyOutcome, StopAtStep, StopRecord};
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, LimitKind, Outcome, Refusal, SemanticStop, Stop,
-    ValueLimits, ValueType,
+    StorageBudget, StorageClass, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{PrepareLimits, PrepareSteps};
@@ -39,6 +39,8 @@ use crate::common::{
 mod fixture;
 #[path = "named_object_sum/prepared_campaign.rs"]
 mod prepared_campaign;
+#[path = "named_object_sum/population_coverage.rs"]
+mod population_coverage;
 
 struct Assessment {
     package: CheckedPackage,
@@ -59,10 +61,15 @@ impl Assessment {
     }
 
     fn with_expression(expression: &str) -> Self {
+        Self::with_population_bound(expression, 4096, "Counter")
+    }
+
+    fn with_population_bound(expression: &str, maximum: usize, receiver_type: &str) -> Self {
+        let maximum_total = maximum.checked_mul(2).unwrap();
         let declaration = format!(
-            "bound B on M::counters [4096]\n\
-             type Total = Int[0, 8192];\n\
-             invariant TotalIs4096 using v on M::Counter at current {{ {expression} }}"
+            "bound B on M::counters [{maximum}]\n\
+             type Total = Int[0, {maximum_total}];\n\
+             invariant TotalIs4096 using v on M::{receiver_type} at current {{ {expression} }}"
         );
         let checked =
             fixture::check_with_checker(false, "", &declaration, |declarations, evaluator| {
@@ -90,10 +97,27 @@ impl Assessment {
         clause_name: &str,
         snapshot: &Snapshot,
     ) -> Result<AdmittedObservations, AdmissionFailure> {
+        self.admit_snapshot_under(
+            clause_name,
+            snapshot,
+            ("counters", "r000000"),
+            ObservationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+    }
+
+    fn admit_snapshot_under(
+        &self,
+        clause_name: &str,
+        snapshot: &Snapshot,
+        receiver: (&str, &str),
+        limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<AdmittedObservations, AdmissionFailure> {
         let graph = self.package.checker_record();
         let clause = graph.checked().state_clause(clause_name).unwrap();
-        let bounds = fixture_bounds();
-        let storage = fixture_storage();
         admit_observations(
             graph.checked().model_selections(),
             graph.scope().types(),
@@ -125,12 +149,12 @@ impl Assessment {
                         name: "validate".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: PopulationKey::decode(fixture::ident("counters")),
-                        key: "r000000".to_owned(),
+                        population: PopulationKey::decode(fixture::ident(receiver.0)),
+                        key: receiver.1.to_owned(),
                     }),
                 },
             },
-            ObservationLimits::default(),
+            limits,
             bounds,
             storage,
         )
@@ -439,15 +463,7 @@ impl Snapshot {
             if complete { "complete" } else { "partial" },
             missing.map_or_else(|| "all-fields".to_owned(), |row| format!("missing-v-{row}"))
         );
-        let objects = (0..rows)
-            .map(|row| {
-                let mut fields = json!({"link": {"absent": {}}});
-                if missing != Some(row) {
-                    fields["v"] = json!({"integer": if row % 2 == 0 { "2" } else { "0" }});
-                }
-                json!({"key": format!("r{row:06}"), "type": ident("Counter"), "fields": fields})
-            })
-            .collect::<Vec<_>>();
+        let objects: Vec<_> = (0..rows).map(|row| Self::counter(row, missing)).collect();
         let bytes = serde_json::to_vec(&json!({
             "format": "filament.state.snapshot/v1",
             "identity": {"authority": "test", "identity": identity},
@@ -462,6 +478,69 @@ impl Snapshot {
             ]
         }))
         .unwrap();
+        Self::from_original_bytes(identity, bytes)
+    }
+
+    fn counter(row: usize, missing: Option<usize>) -> serde_json::Value {
+        let mut fields = json!({"link": {"absent": {}}});
+        if missing != Some(row) {
+            fields["v"] = json!({"integer": if row % 2 == 0 { "2" } else { "0" }});
+        }
+        json!({"key": format!("r{row:06}"), "type": fixture::ident("Counter"), "fields": fields})
+    }
+
+    // Emit one bounded original snapshot without retaining a JSON tree for
+    // its rows. The independently selected Widget also exists for zero rows.
+    fn with_widget_receiver(
+        rows: impl ExactSizeIterator<Item = usize>,
+        complete: bool,
+        byte_ceiling: usize,
+    ) -> Self {
+        let identity = format!("current-widget-receiver-{}-{complete}", rows.len());
+        let ident = fixture::ident;
+        let mut bytes = serde_json::to_vec(&json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "test", "identity": identity},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": fixture::PACKAGE},
+        }))
+        .unwrap();
+        assert_eq!(bytes.pop(), Some(b'}'));
+        bytes.extend_from_slice(br#","populations":[{"complete":"#);
+        serde_json::to_writer(&mut bytes, &complete).unwrap();
+        bytes.extend_from_slice(br#","population":"#);
+        serde_json::to_writer(&mut bytes, &ident("counters")).unwrap();
+        bytes.extend_from_slice(br#","objects":["#);
+        for (index, row) in rows.enumerate() {
+            if index != 0 {
+                bytes.push(b',');
+            }
+            serde_json::to_writer(&mut bytes, &Self::counter(row, None)).unwrap();
+            assert!(bytes.len() <= byte_ceiling);
+        }
+        bytes.extend_from_slice(b"]},");
+        for (index, population) in ["widgets", "watchers", "others"].into_iter().enumerate() {
+            if index != 0 {
+                bytes.push(b',');
+            }
+            let objects = if population == "widgets" {
+                vec![json!({"key":"w1","type":ident("Widget"),"fields":{}})]
+            } else {
+                Vec::new()
+            };
+            serde_json::to_writer(
+                &mut bytes,
+                &json!({"population": ident(population), "complete": true, "objects": objects}),
+            )
+            .unwrap();
+        }
+        bytes.extend_from_slice(b"]}");
+        assert!(bytes.len() <= byte_ceiling);
+        Self::from_original_bytes(identity, bytes)
+    }
+
+    fn from_original_bytes(identity: String, bytes: Vec<u8>) -> Self {
         let document = DocumentRef {
             authority: "test".to_owned(),
             identity,
@@ -846,83 +925,118 @@ fn named_object_sum_paired_measurement() {
     write_measurement(&report);
 }
 
-#[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
+#[trace("FR-1077-AC-1", "FR-1077-AC-2")]
 #[test]
-fn prepared_named_population_preserves_native_bytes_reads_and_poll_stops() {
+fn prepared_named_population_reproduces_unqualified_poll_schedule() {
     use fsl_eval::value::{
         evaluate_clause_with_prepared_named_population, prepare_named_population,
     };
 
-    let assessment = Assessment::new();
+    #[derive(Clone, Copy)]
+    enum Arm {
+        Native,
+        NativeAfterPreparation,
+        Prepared,
+    }
+
     let clause = name(CLAUSE);
-    let site = named_sum_site(&assessment, &[0]);
-    let evaluate = |prepare, at| {
+    let evaluate = |arm, at| {
+        // Each arm gets its own exact checked identities and admitted view.
+        // A warm checked package could share identity caches across arms.
+        let assessment = Assessment::new();
+        let site = named_sum_site(&assessment, &[0]);
+        let snapshot = Snapshot::new(16, None, true);
         let (observations, log) =
-            attach_read_log(assessment.admit(CLAUSE, 16, None, true).unwrap());
+            attach_read_log(assessment.admit_snapshot(CLAUSE, &snapshot).unwrap());
+        let prepared = match arm {
+            Arm::Native => None,
+            Arm::NativeAfterPreparation | Arm::Prepared => Some(
+                prepare_named_population(
+                    &assessment.package,
+                    &clause,
+                    &observations,
+                    site,
+                    4096,
+                    &Cancel::new(),
+                )
+                .expect("the bounded canonical slot table prepares"),
+            ),
+        };
         let (result, polls) = with_native_deadline(ROOMY, at, |bounds| {
-            with_ctx(bounds, None, |ctx| {
-                if prepare {
-                    let prepared = prepare_named_population(
-                        &assessment.package,
-                        &clause,
-                        &observations,
-                        site,
-                        4096,
-                        &Cancel::new(),
-                    )
-                    .expect("the bounded canonical slot table prepares");
+            with_ctx(bounds, None, |ctx| match arm {
+                Arm::Prepared => {
                     evaluate_clause_with_prepared_named_population(
                         &assessment.package,
                         &clause,
                         &observations,
                         ctx,
-                        &prepared,
-                    )
-                } else {
-                    (
-                        assessment
-                            .package
-                            .evaluate_clause(&clause, &observations, ctx),
-                        0,
+                        prepared.as_ref().unwrap(),
                     )
                 }
+                Arm::Native | Arm::NativeAfterPreparation => (
+                    assessment
+                        .package
+                        .evaluate_clause(&clause, &observations, ctx),
+                    0,
+                ),
             })
         });
         let (evaluation, hits) = result;
-        let evaluation = evaluation.unwrap();
-        let ordered = ordered_reads(&evaluation);
-        let evidence = fsl_foundation::canonical_json::encode_value(&json!({
-            "boolean": evaluation.completed_boolean(),
-            "location": format!("{:?}", evaluation.evaluation.location),
-            "receiver": format!("{:?}", evaluation.receiver_path()),
-            "ordered_reads": ordered,
-            "object_reads": format!("{:?}", log.reads()),
-        }))
-        .unwrap();
-        let result = rendered(Ok(evaluation.evaluation));
-        (evidence, result.result, result.stop, polls, hits)
+        let evidence = capture_evidence(&snapshot, &observations, &log, evaluation);
+        (evidence, polls, hits)
     };
 
-    let reference = evaluate(false, None);
-    let observed = evaluate(true, None);
+    let reference = evaluate(Arm::Native, None);
+    let observed = evaluate(Arm::Prepared, None);
+    let repeat_native = evaluate(Arm::Native, None);
+    let native_after_preparation = evaluate(Arm::NativeAfterPreparation, None);
     assert_eq!(
-        observed.4, 16,
+        observed.2, 16,
         "the reached reads actually use their prepared slots"
     );
-    assert_eq!(
-        (&observed.0, &observed.1, &observed.2, observed.3),
-        (&reference.0, &reference.1, &reference.2, reference.3)
+    let report = |(sample, polls, hits): &(SampleEvidence, usize, usize)| {
+        json!({
+            "polls": polls,
+            "prepared_slot_reads": hits,
+            "canonical_evidence": std::str::from_utf8(&sample.output_bytes).unwrap(),
+        })
+    };
+    let stops: Vec<_> = [1, reference.1 / 2, reference.1]
+        .into_iter()
+        .map(|at| {
+            let native = evaluate(Arm::Native, Some(at));
+            let candidate = evaluate(Arm::Prepared, Some(at));
+            json!({
+                "poll": at, "native": report(&native), "candidate": report(&candidate),
+                "same_typed_stop": native.0.stop == candidate.0.stop,
+                "same_canonical_bytes": native.0.output_bytes == candidate.0.output_bytes,
+            })
+        })
+        .collect();
+    let poll_report = json!({
+        "format": "fsl-population-prepared-view-poll-control/1",
+        "qualification": "censored",
+        "reason": "test_only_prepared_slot_cache_has_no_deadline_parity",
+        "native": report(&reference),
+        "native_repeat": report(&repeat_native),
+        "native_after_unused_preparation": report(&native_after_preparation),
+        "candidate": report(&observed),
+        "counted_deadlines": stops,
+    });
+    eprintln!("{poll_report}");
+    assert_eq!(reference, repeat_native, "the native poll baseline is stable");
+    assert_eq!(observed.0, reference.0);
+    assert_eq!(native_after_preparation.0, reference.0);
+    assert!(
+        observed.1 != reference.1
+            || stops.iter().any(|stop| {
+                stop["same_typed_stop"] == false || stop["same_canonical_bytes"] == false
+            }),
+        "revisit the experimental route if the negative control no longer reproduces"
     );
-    for at in [1, reference.3 / 2, reference.3] {
-        let reference = evaluate(false, Some(at));
-        let observed = evaluate(true, Some(at));
-        assert_eq!(
-            (&observed.0, &observed.1, &observed.2, observed.3),
-            (&reference.0, &reference.1, &reference.2, reference.3),
-            "poll {at}"
-        );
-    }
 
+    let assessment = Assessment::new();
+    let site = named_sum_site(&assessment, &[0]);
     let owner = assessment.admit(CLAUSE, 16, None, true).unwrap();
     let cancelled = Cancel::observing(|| panic!("optional preparation must not poll cancellation"));
     cancelled.cancel(CancelCause::Requested);

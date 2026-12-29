@@ -5,17 +5,21 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::{observation::Observation, state_clause::CheckedStateClause};
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_exact::{
-    Cancel, Integer, ObjectReference, StorageBudget, StorageClass, StorageLease, Value,
-    ValueLimits, ValueType,
-};
-use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
+use filament_exact::{Integer, Value, ValueLimits, ValueType};
+#[cfg(feature = "test-support")]
+use filament_exact::{Cancel, ObjectReference, StorageBudget, StorageClass, StorageLease};
+use filament_semantic_value::declaration::FieldRef;
+#[cfg(feature = "test-support")]
+use filament_semantic_value::declaration::TypeEnvironment;
+#[cfg(feature = "test-support")]
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::execution::{PrepareFailure, PrepareSteps};
 use crate::value::IntegerColumn;
 
-use super::{attribute_slot, first_reference, Machine, NodeSource};
+#[cfg(feature = "test-support")]
+use super::{attribute_slot, first_reference};
+use super::{Machine, NodeSource};
 
 #[derive(Clone, Copy)]
 pub(super) struct Shape<'a, N> {
@@ -155,6 +159,7 @@ pub trait NamedSumObserver {
 /// The projection borrows the exact checked occurrence and observation, so
 /// a new view (including one with different field overrides) cannot use it.
 /// It confers no field admission or authority to evaluate the sum.
+#[cfg(feature = "test-support")]
 pub struct PreparedNamedPopulation<'a> {
     site: NamedSumSite<'a>,
     objects: &'a ObjectEnvironment,
@@ -163,11 +168,13 @@ pub struct PreparedNamedPopulation<'a> {
     _lease: StorageLease,
 }
 
+#[cfg(feature = "test-support")]
 struct PreparedRow<'a> {
     reference: &'a ObjectReference,
     slot: attribute_slot::ResolvedSlot<'a, 'a>,
 }
 
+#[cfg(feature = "test-support")]
 impl<'a> PreparedNamedPopulation<'a> {
     /// Bytes reserved for the retained private slot table.
     pub fn retained_slot_bytes(&self) -> u64 {
@@ -249,6 +256,7 @@ pub(in super::super) enum NamedSumObservation<'a> {
         site: NamedSumSite<'a>,
         observer: &'a dyn NamedSumObserver,
     },
+    #[cfg(feature = "test-support")]
     Prepared {
         view: &'a PreparedNamedPopulation<'a>,
         hits: &'a std::cell::Cell<usize>,
@@ -259,12 +267,14 @@ impl<'a> NamedSumObservation<'a> {
     pub(in super::super) fn site(self) -> NamedSumSite<'a> {
         match self {
             Self::Diagnostic { site, .. } => site,
+            #[cfg(feature = "test-support")]
             Self::Prepared { view, .. } => view.site,
         }
     }
 }
 
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
+    #[cfg(feature = "test-support")]
     pub(super) fn prepared_named_slot(
         &mut self,
         node: N,
@@ -327,8 +337,10 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
                     })
         });
         let Some(field) = field else {
-            if let NamedSumObservation::Diagnostic { observer, .. } = observation {
-                observer.ineligible();
+            match observation {
+                NamedSumObservation::Diagnostic { observer, .. } => observer.ineligible(),
+                #[cfg(feature = "test-support")]
+                NamedSumObservation::Prepared { .. } => {}
             }
             return false;
         };
@@ -338,6 +350,7 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
                 node.value_type(),
                 self.ctx.bounds().limits(),
             ),
+            #[cfg(feature = "test-support")]
             NamedSumObservation::Prepared { view, .. } => {
                 if !std::ptr::eq(view.objects, self.objects)
                     || !std::ptr::eq(view.types, self.world.types())

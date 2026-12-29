@@ -114,7 +114,7 @@ fn measure(
     let route = match (arm, hits) {
         (Arm::Native, _) => "native",
         (_, Some(0) | None) => "native_fallback",
-        (_, Some(_)) => "prepared_slots_consumed",
+        (_, Some(_)) => "test_only_prepared_slots_consumed",
     };
     let record = json!({
         "route": route,
@@ -169,7 +169,7 @@ fn require_pair(
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
 #[test]
-#[ignore = "paired benchmark of prepared lookups against the native evaluator"]
+#[ignore = "paired diagnostic of the deadline-unqualified prepared lookup experiment"]
 fn named_population_prepared_view_paired_measurement() {
     let cold = Instant::now();
     let assessment = Assessment::new();
@@ -287,6 +287,9 @@ fn named_population_prepared_view_paired_measurement() {
     write_measurement(&json!({
         "format":"fsl-population-prepared-view-paired/1",
         "scope":"bounded_scalar_named_integer_sum",
+        "selected_production_route":"native",
+        "qualification":"censored",
+        "reason":"the test-only prepared slot cache lacks counted-deadline parity",
         "unqualified_workloads":["sparse_or_partial","related_workflow","million_row_complete"],
         "warm_wall_scope":"through_matched_benchmark_evidence_encoding",
         "native_model_intake_check_and_link_ns":native_setup,

@@ -85,6 +85,7 @@ pub(super) struct ResolvedSlot<'o, 't> {
     slot: &'o FieldValue,
 }
 
+#[cfg(feature = "test-support")]
 impl ResolvedSlot<'_, '_> {
     pub(super) fn is_present_integer(self) -> bool {
         matches!(self.slot, FieldValue::Present(Value::Integer(_)))
