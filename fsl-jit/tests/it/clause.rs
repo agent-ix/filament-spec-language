@@ -1599,7 +1599,7 @@ fn jit_quantifier_stop_report_matches_interpreter_index_value_and_path() {
 #[test]
 fn jit_clause_stop_inside_called_function_preserves_call_site() {
     let package = orders_package_with_population_bound_and_functions(
-        "fail(2) = 0",
+        "fail(4) = 0",
         &["Pump"],
         1,
         "function fail using v(n: Int[0, 4]): Integer pure decreases(n) { if n = 0 then 0 else fail(n - 1) }\n",
@@ -1640,7 +1640,12 @@ fn jit_clause_stop_inside_called_function_preserves_call_site() {
     })
     .expect("the JIT returns the stopped clause evaluation");
     assert_eq!(actual.stopped_call(), expected.stopped_call());
-    assert!(actual.stopped_call().is_some(), "the stop is inside fail()");
+    assert!(
+        actual.stopped_call().is_some(),
+        "the stop is inside fail(): JIT {:?}, interpreter {:?}",
+        actual.evaluation.outcome,
+        expected.evaluation.outcome
+    );
 }
 
 #[trace("TC-1381", "FR-560-AC-5")]
