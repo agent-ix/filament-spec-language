@@ -633,6 +633,58 @@ pub struct NegotiatedItem {
     pub diagnostic: Option<DispositionDiagnostic>,
 }
 
+/// The resolved original invariant item for which a supplied closure may be
+/// admitted. Its limits are the item limits selected by the normal analyzer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SuppliedModelClosureSelection {
+    /// The one request item to check.
+    pub request_index: RequestIndex,
+    /// Checker ceilings resolved from the same item form used by EN-1.
+    pub check_limits: fsl_replay::ModelCheckLimits,
+}
+
+/// Optional checker-only ceilings from the supplied closure sidecar.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SuppliedModelClosureLimits {
+    /// A tighter state-row and checker-state ceiling.
+    pub check_states: Option<u64>,
+    /// A tighter transition-row and checker-transition ceiling.
+    pub check_transitions: Option<u64>,
+}
+
+impl SuppliedModelClosureSelection {
+    /// Intersect sidecar ceilings with the original resolved item limits.
+    #[must_use]
+    pub fn effective_limits(
+        self,
+        supplied: SuppliedModelClosureLimits,
+    ) -> fsl_replay::ModelCheckLimits {
+        let mut limits = self.check_limits;
+        if let Some(check_states) = supplied.check_states {
+            limits.limits.max_states = limits
+                .limits
+                .max_states
+                .min(usize::try_from(check_states).unwrap_or(usize::MAX));
+        }
+        if let Some(check_transitions) = supplied.check_transitions {
+            limits.limits.max_transitions = limits
+                .limits
+                .max_transitions
+                .min(usize::try_from(check_transitions).unwrap_or(usize::MAX));
+        }
+        limits
+    }
+}
+
+/// One supplied certificate paired with the original resolved analyzer
+/// selection. The storage lease stays owned by the caller.
+#[derive(Clone, Copy)]
+pub(crate) struct SuppliedModelClosure<'a> {
+    pub(crate) selection: SuppliedModelClosureSelection,
+    pub(crate) certificate: &'a fsl_replay::ClosureCertificate,
+    pub(crate) limits: SuppliedModelClosureLimits,
+}
+
 /// Analyze negotiated items using only the admitted package, subject and supplied bytes.
 ///
 /// # Errors
@@ -696,6 +748,54 @@ pub fn analyze(
         }
         settled => settled,
     }
+}
+
+fn supplied_model_closure_selection(
+    package: &fsl_package::CheckedPackage,
+    requested: &[NegotiatedItem],
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+) -> Result<SuppliedModelClosureSelection, super::SuppliedClosureIneligible> {
+    if requested.is_empty() {
+        return Err(super::SuppliedClosureIneligible::MissingRequestIndex);
+    }
+    if requested.len() != 1 {
+        return Err(super::SuppliedClosureIneligible::MultipleRequestItems);
+    }
+    let Some(negotiated) = requested.first() else {
+        return Err(super::SuppliedClosureIneligible::MissingRequestIndex);
+    };
+    let item = &negotiated.item;
+    let native_en1 =
+        negotiated.disposition.target().is_some_and(|backend| {
+            backend.id().as_str() == crate::model_check::manifest::BACKEND_ID
+        }) && engines
+            .get(crate::model_check::manifest::BACKEND_ID)
+            .is_some_and(|engine| engine.provider().is_none());
+    if item.kind != Capability::OperationContract || !native_en1 {
+        return Err(super::SuppliedClosureIneligible::NotNativeEn1Invariant);
+    }
+    if !super::invariant_item::selects_invariant(package, &item.claim) {
+        return Err(super::SuppliedClosureIneligible::NotCheckedInvariant);
+    }
+    let default_form;
+    let form = match &item.form {
+        Some(ItemForm::Temporal(form)) => form,
+        Some(
+            ItemForm::FiniteHyper(_)
+            | ItemForm::Probabilistic(_)
+            | ItemForm::Hybrid(_)
+            | ItemForm::Composition(_),
+        )
+        | None => {
+            default_form = limits.engines.temporal_item();
+            &default_form
+        }
+    };
+    Ok(SuppliedModelClosureSelection {
+        request_index: item.request_index,
+        check_limits: form.limits,
+    })
 }
 
 /// `request` stopped by `cause` before its items ran: one `incomplete` record
@@ -763,7 +863,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, _, execute| execute(None, None),
+        |_, _, _, _, execute| execute(None, None, None),
     )?
 }
 
@@ -784,10 +884,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
         &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
+        Result<SuppliedModelClosureSelection, super::SuppliedClosureIneligible>,
         Box<
-            dyn FnOnce(
+            dyn for<'closure> FnOnce(
                     Option<AnalyzeRouteObserver<'_>>,
                     Option<AnalyzePhaseObserver<'_>>,
+                    Option<SuppliedModelClosure<'closure>>,
                 ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
@@ -826,6 +928,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .with_reference_budget(reference_budget.clone(), reference_identity)
         .with_cache_owner(cache.clone());
     let package = analysis.package;
+    let supplied_selection = supplied_model_closure_selection(package, requested, engines, limits);
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -1028,7 +1131,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             (*index, input)
         })
         .collect();
-    let items = requested
+    let mut items = requested
         .iter()
         .map(|item| {
             let (analysis, shared) = match component_runs.get(&item.item.request_index) {
@@ -1041,7 +1144,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 provision,
                 negotiated: item,
             };
-            work(evidence, engines, limits, shared, cancel)
+            work(evidence, engines, limits, shared, cancel, None)
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -1049,7 +1152,57 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = |observer: Option<AnalyzeRouteObserver<'_>>,
-                   phases: Option<AnalyzePhaseObserver<'_>>| {
+                   phases: Option<AnalyzePhaseObserver<'_>>,
+                   supplied: Option<SuppliedModelClosure<'_>>| {
+        if let Some(supplied) = supplied {
+            let resolved = supplied_selection
+                .map_err(super::AnalyzeRefusal::SuppliedClosureIneligible)
+                .map_err(StageFailure::Refused)?;
+            if resolved != supplied.selection {
+                return Err(StageFailure::Refused(
+                    super::AnalyzeRefusal::SuppliedClosureIneligible(
+                        super::SuppliedClosureIneligible::NotCheckedInvariant,
+                    ),
+                ));
+            }
+            let index = supplied.selection.request_index;
+            let Some(item_position) = items.iter().position(|item| item.request_index() == index)
+            else {
+                return Err(StageFailure::Refused(
+                    super::AnalyzeRefusal::SuppliedClosureIneligible(
+                        super::SuppliedClosureIneligible::MissingRequestIndex,
+                    ),
+                ));
+            };
+            let Some(requested_item) = requested
+                .iter()
+                .find(|item| item.item.request_index == index)
+            else {
+                return Err(StageFailure::Refused(
+                    super::AnalyzeRefusal::SuppliedClosureIneligible(
+                        super::SuppliedClosureIneligible::MissingRequestIndex,
+                    ),
+                ));
+            };
+            let (analysis, shared) = match component_runs.get(&index) {
+                Some(component) => (component, None),
+                None => (&own_run, shared),
+            };
+            let replacement = work(
+                WorkEvidence {
+                    analysis,
+                    binding,
+                    provision,
+                    negotiated: requested_item,
+                },
+                engines,
+                limits,
+                shared,
+                cancel,
+                Some(supplied),
+            );
+            items[item_position] = replacement;
+        }
         let preparation = super::AnalyzePhase::Preparation.begin(phases);
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
@@ -1179,6 +1332,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         read.as_ref(),
         &authored_induction_handoff,
         source_input,
+        supplied_selection,
         Box::new(execute),
     ))
 }
@@ -1703,13 +1857,14 @@ struct WorkEvidence<'a> {
 #[implements("FR-1051-AC-43")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[implements("FR-941-AC-15")]
-fn work<'a>(
-    evidence: WorkEvidence<'a>,
+fn work<'source: 'item, 'item, 'closure: 'item>(
+    evidence: WorkEvidence<'source>,
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
-    shared: Option<crate::provider::Shared<'a>>,
+    shared: Option<crate::provider::Shared<'source>>,
     cancel: &filament_exact::Cancel,
-) -> super::AnalyzeItem<'a> {
+    supplied: Option<SuppliedModelClosure<'closure>>,
+) -> super::AnalyzeItem<'item> {
     let WorkEvidence {
         analysis,
         binding,
@@ -2306,6 +2461,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 &exec,
+                supplied,
             ) {
                 Ok(Some(item)) => item,
                 Ok(None) => absent(),
@@ -3165,6 +3321,7 @@ mod tests {
                     &limits,
                     None,
                     &filament_exact::Cancel::new(),
+                    None,
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {
                     assert_eq!(

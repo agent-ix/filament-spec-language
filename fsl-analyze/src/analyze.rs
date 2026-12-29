@@ -74,7 +74,7 @@ pub use fsl_replay_base::source_provision::SourceProvision;
 pub use request::{
     analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
     ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
-    TemporalItem,
+    SuppliedModelClosureLimits, SuppliedModelClosureSelection, TemporalItem,
 };
 
 use filament_checked::model::capability::Capability;
@@ -2530,6 +2530,10 @@ pub enum AnalyzeRefusal {
         /// The bound of the exhausted limit, when one was reached.
         bound: Option<u64>,
     },
+    /// An explicit supplied closure entry did not name one native EN-1
+    /// invariant item in the admitted request.
+    #[error("supplied closure is ineligible: {0}")]
+    SuppliedClosureIneligible(SuppliedClosureIneligible),
     /// Independent concrete task replay retained its original native refusal.
     #[error(transparent)]
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
@@ -2868,6 +2872,25 @@ pub enum AnalyzeRefusal {
         /// Why no budget carries it.
         refusal: fsl_replay::BudgetRefusal,
     },
+}
+
+/// Why an explicit supplied closure could not be associated with a native
+/// invariant request. These are structural refusals, distinct from a
+/// certificate that S6a rejects or cannot finish checking.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SuppliedClosureIneligible {
+    /// No request item has the supplied index.
+    #[error("request index is absent")]
+    MissingRequestIndex,
+    /// The explicit entry contains another request item that could run work.
+    #[error("supplied closure entry must contain exactly one item")]
+    MultipleRequestItems,
+    /// The indexed item is not a native EN-1 operation-contract item.
+    #[error("indexed item is not a native EN-1 invariant route")]
+    NotNativeEn1Invariant,
+    /// The indexed item does not select the exact checked invariant claim.
+    #[error("indexed item does not name a checked invariant")]
+    NotCheckedInvariant,
 }
 
 /// Whether an admitted claim emits a function-target replay request.
@@ -3458,6 +3481,7 @@ impl AnalyzeRefusal {
             }
             Self::DiagnosticGrantRequired { .. }
             | Self::EngineConflict { .. }
+            | Self::SuppliedClosureIneligible(_)
             | Self::UnsupportedSpill
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
@@ -4278,6 +4302,8 @@ pub(crate) enum EngineReport {
         >,
         /// The engine's counts, read before its outcome is settled.
         explored: Option<fsl_replay::RunStats>,
+        /// A typed origin for a producer-free supplied closure check.
+        model_origin: Option<ModelSettlementOrigin>,
     },
     /// Provenance admitted before a recording assessment's terminal result.
     RecordingIdentity {
@@ -4380,6 +4406,14 @@ pub(crate) enum EngineReport {
     Refused(Refusal),
 }
 
+/// Typed origin carried through the normal report finalizer. It controls
+/// accounting only; the model record's display method is not authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelSettlementOrigin {
+    /// The record came from S6a checking supplied evidence, not EN-1 search.
+    SuppliedClosure,
+}
+
 /// A finite-hyperproperty result already checked against its request
 /// population and checked body.
 pub(crate) struct FiniteHyperReport {
@@ -4405,10 +4439,12 @@ impl EngineReport {
                 original,
                 accounting,
                 explored,
+                model_origin,
             } => (*original)
                 .map_report(map)
                 .with_accounting(*accounting)
-                .with_exploration(explored),
+                .with_exploration(explored)
+                .with_model_origin(model_origin),
             report => map(report),
         }
     }
@@ -4436,7 +4472,17 @@ impl EngineReport {
             original: Box::new(self),
             accounting: Box::new(accounting),
             explored: None,
+            model_origin: None,
         }
+    }
+
+    /// Mark a checked supplied closure without deriving this fact from its
+    /// serialized display method.
+    pub(crate) fn with_model_origin(mut self, origin: Option<ModelSettlementOrigin>) -> Self {
+        if let Self::Accounted { model_origin, .. } = &mut self {
+            *model_origin = origin;
+        }
+        self
     }
 
     /// Retain a provisioned recording identity after its header was admitted.
@@ -7232,6 +7278,7 @@ fn settle_finished_report(
     if must_settle_original_refusal(&report) {
         return settle(index, kind, engine, report, output_admission, exec);
     }
+    let model_origin = model_settlement_origin(&report);
     let record = |settlement| AnalyzeRecord::of(index, settlement);
     // Protocol settlement captures genuine request cancellation before its
     // diagnostic phase. Later diagnostic work cannot acquire authority over
@@ -7273,7 +7320,13 @@ fn settle_finished_report(
             }
         }
         if !defer_accounting {
-            settlement::accounting::finish(&mut cancelled, engine, output_admission, exec);
+            settlement::accounting::finish_with_model_origin(
+                &mut cancelled,
+                engine,
+                output_admission,
+                exec,
+                model_origin,
+            );
         }
         return Ok(cancelled);
     }
@@ -7283,7 +7336,13 @@ fn settle_finished_report(
         ..settle(index, kind, engine, report, output_admission, exec)?
     };
     if !defer_accounting {
-        settlement::accounting::finish(&mut record, engine, output_admission, exec);
+        settlement::accounting::finish_with_model_origin(
+            &mut record,
+            engine,
+            output_admission,
+            exec,
+            model_origin,
+        );
     }
     Ok(record)
 }
@@ -7368,6 +7427,17 @@ fn retained_accounting(
         EngineReport::RecordingIdentity { original, .. }
         | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => retained_accounting(original),
+        _ => None,
+    }
+}
+
+/// The typed model-settlement origin carried by the executed report, if any.
+fn model_settlement_origin(report: &EngineReport) -> Option<ModelSettlementOrigin> {
+    match report {
+        EngineReport::Accounted { model_origin, .. } => *model_origin,
+        EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
+        | EngineReport::ConsumingUse { original, .. } => model_settlement_origin(original),
         _ => None,
     }
 }
@@ -7720,6 +7790,7 @@ fn settle(
                 original,
                 accounting,
                 explored,
+                model_origin,
             } => {
                 overlays.push(Overlay::Accounting(accounting, explored));
                 pending_report = *original;

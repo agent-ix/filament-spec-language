@@ -1422,7 +1422,8 @@ fn with_package_settlement<R>(
     } else {
         BTreeMap::new()
     };
-    let execute: ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk, observer, phases| {
+    let execute: ExecuteAnalyze<'_, PackageRunError> =
+        Box::new(|mut walk, observer, phases, _supplied| {
         let preparation = super::super::AnalyzePhase::Preparation.begin(phases);
         // The identity graphs are read before any item runs: an item's
         // cancellation settles that item incomplete and must not stop the
@@ -1690,7 +1691,7 @@ fn with_package_settlement<R>(
                 .as_ref(),
             Some(&exec),
         )?)
-    });
+        });
     Ok(visit(
         super::AdmittedAnalyze::new(
             super::AnalyzeSelection {
@@ -1710,6 +1711,9 @@ fn with_package_settlement<R>(
                 source_owner: None,
                 admitted_owner: Some(package),
                 certification,
+                supplied_model_closure: Err(
+                    super::super::SuppliedClosureIneligible::MissingRequestIndex,
+                ),
             },
             execute,
         ),

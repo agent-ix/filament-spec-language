@@ -23,7 +23,8 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::clause_item::{ReplayShape, CLAUSE_TRANSCRIPT};
-use super::items::{run_model_item, ModelItem};
+use super::items::{run_model_item, run_supplied_model_closure_item, ModelItem};
+use super::request::SuppliedModelClosure;
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::ModelCheckRequest;
@@ -34,22 +35,19 @@ use crate::model_check::ModelCheckRequest;
 #[implements("FR-1051-AC-4")]
 #[implements("FR-128-AC-20")]
 #[implements("FR-255-AC-49")]
-pub(super) fn invariant_item<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
+pub(super) fn invariant_item<'source: 'item, 'item, 'closure: 'item>(
+    analysis: &super::RunInput<'source>,
+    binding: &SubjectBinding<'source>,
     limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
+    provision: &SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
     exec: &EvalContext<'_>,
-) -> Result<Option<AnalyzeItem<'a>>, filament_exact::Stop> {
+    supplied: Option<SuppliedModelClosure<'closure>>,
+) -> Result<Option<AnalyzeItem<'item>>, filament_exact::Stop> {
     let (package, input) = (analysis.package, &analysis.model);
-    let Some(clause) = package.checked().state_clauses().iter().find(|clause| {
-        clause.is_invariant()
-            && clause.identity() == claim.node()
-            && clause.claim() == claim.origin()
-    }) else {
+    let Some(clause) = selected_invariant(package, claim) else {
         return Ok(None);
     };
     let name = match filament_exact::Identifier::construct(
@@ -67,27 +65,30 @@ pub(super) fn invariant_item<'a>(
         Err(stop) => return Err(stop),
     };
     let input = input.clone();
-    let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
-        input: input.clone().with_session_limits(limits.evaluation),
-        packages: binding.packages,
-        snapshots: binding.snapshots,
-        initial: binding.initial.clone(),
-        universes: binding.universes.clone(),
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: limits.subject.normalization,
-            observation: limits.subject.observation,
-            expansion: ExpansionLimits {
-                max_candidates: form.max_candidates,
+    let simulation = move |binding: &SubjectBinding<'source>| -> ModelSimulationRequest<'source> {
+        ModelSimulationRequest {
+            input: input.clone().with_session_limits(limits.evaluation),
+            packages: binding.packages,
+            snapshots: binding.snapshots,
+            initial: binding.initial.clone(),
+            universes: binding.universes.clone(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.subject.normalization,
+                observation: limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: form.max_candidates,
+                },
+                emit: limits.subject.emit,
             },
-            emit: limits.subject.emit,
-        },
+        }
     };
-    let subject = |binding: &SubjectBinding<'a>| -> Result<ModelSubject<'a>, filament_exact::Stop> {
-        Ok(ModelSubject {
-            simulation: simulation(binding),
-            proof_bounds: copy_proof_bounds(form, exec)?,
-        })
-    };
+    let subject =
+        |binding: &SubjectBinding<'source>| -> Result<ModelSubject<'source>, filament_exact::Stop> {
+            Ok(ModelSubject {
+                simulation: simulation(binding),
+                proof_bounds: copy_proof_bounds(form, exec)?,
+            })
+        };
     let item = ModelCheckItem::Invariant {
         clause: fsl_replay::InvariantClause::of(clause),
     };
@@ -142,22 +143,46 @@ pub(super) fn invariant_item<'a>(
         None,
         None,
     );
-    Ok(Some(
-        run_model_item(
+    let item = ModelItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        request,
+        stutter_closure: false,
+        certificate,
+        engines: limits.engines,
+        value: limits.value,
+        replay,
+    };
+    let item = match supplied.filter(|supplied| supplied.selection.request_index == index) {
+        Some(supplied) => run_supplied_model_closure_item(
             index,
             Some(DeclarationFamily::StateModel),
-            ModelItem {
-                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                request,
-                stutter_closure: false,
-                certificate,
-                engines: limits.engines,
-                value: limits.value,
-                replay,
-            },
-        )
-        .claimed(claim.clone()),
-    ))
+            item,
+            supplied.certificate,
+            supplied.selection.effective_limits(supplied.limits),
+        ),
+        None => run_model_item(index, Some(DeclarationFamily::StateModel), item),
+    };
+    Ok(Some(item.claimed(claim.clone())))
+}
+
+/// Whether `claim` names the exact original checked invariant node and
+/// occurrence. The source selector is shared with the item constructor.
+pub(super) fn selects_invariant(
+    package: &fsl_package::CheckedPackage,
+    claim: &OccurrenceKey,
+) -> bool {
+    selected_invariant(package, claim).is_some()
+}
+
+fn selected_invariant<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    claim: &OccurrenceKey,
+) -> Option<&'a fsl_eval::simulation::model::StateClauseEntry> {
+    package.checked().state_clauses().iter().find(|clause| {
+        clause.is_invariant()
+            && clause.identity() == claim.node()
+            && clause.claim() == claim.origin()
+    })
 }
 
 fn copy_proof_bounds(
@@ -236,7 +261,10 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),

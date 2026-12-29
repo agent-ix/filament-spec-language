@@ -123,8 +123,11 @@ mod retained_authority_tests {
                 source_owner: None,
                 admitted_owner: None,
                 certification: CertificationPolicy::RequireCertified,
+                supplied_model_closure: Err(
+                    super::super::SuppliedClosureIneligible::MissingRequestIndex,
+                ),
             },
-            Box::new(|_, _, _| {
+            Box::new(|_, _, _, _| {
                 calls.set(calls.get() + 1);
                 Err(())
             }),
@@ -160,9 +163,26 @@ pub struct AnalyzeSelection<'a> {
     pub(super) source_owner: Option<&'a fsl_package::CheckedPackage>,
     pub(super) admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
     pub(super) certification: fsl_replay::CertificationPolicy,
+    /// The exact original EN-1 invariant and its limits, or a typed reason a
+    /// supplied closure cannot be used for this selection.
+    pub(super) supplied_model_closure: Result<
+        super::super::request::SuppliedModelClosureSelection,
+        super::super::SuppliedClosureIneligible,
+    >,
 }
 
 impl<'a> AnalyzeSelection<'a> {
+    /// The exact checked invariant selected for an optional supplied closure,
+    /// including its effective native checker limits.
+    pub fn supplied_model_closure_selection(
+        &self,
+    ) -> Result<
+        super::super::request::SuppliedModelClosureSelection,
+        super::super::SuppliedClosureIneligible,
+    > {
+        self.supplied_model_closure
+    }
+
     /// Borrow the original strictly joined handoff after this analysis has
     /// executed. Selection alone never produces handoff files.
     #[implements("FR-621-AC-51")]
@@ -441,10 +461,11 @@ pub struct AdmittedAnalyze<'a, E> {
 }
 
 pub(super) type ExecuteAnalyze<'a, E> = Box<
-    dyn FnOnce(
+    dyn for<'closure> FnOnce(
             Option<&mut super::super::simulation_item::WalkProvider<'_>>,
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
+            Option<super::super::request::SuppliedModelClosure<'closure>>,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
@@ -454,6 +475,18 @@ pub type ObserveAnalyze<'a, E> = Box<
     dyn FnOnce(
             Option<super::super::AnalyzeRouteObserver<'_>>,
             Option<super::super::AnalyzePhaseObserver<'_>>,
+        ) -> Result<SettledRun, E>
+        + 'a,
+>;
+
+/// One-shot observed settlement that borrows one admitted closure only for
+/// the synchronous checking call.
+pub type SuppliedObserveAnalyze<'a, E> = Box<
+    dyn for<'closure> FnOnce(
+            Option<super::super::AnalyzeRouteObserver<'_>>,
+            Option<super::super::AnalyzePhaseObserver<'_>>,
+            &'closure fsl_replay::ClosureCertificate,
+            super::super::request::SuppliedModelClosureLimits,
         ) -> Result<SettledRun, E>
         + 'a,
 >;
@@ -934,8 +967,11 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 source_owner: None,
                 admitted_owner: None,
                 certification: fsl_replay::CertificationPolicy::AdmitAny,
+                supplied_model_closure: Err(
+                    super::super::SuppliedClosureIneligible::MissingRequestIndex,
+                ),
             },
-            Box::new(move |_, _, _| Ok(result)),
+            Box::new(move |_, _, _, _| Ok(result)),
         )
     }
 
@@ -951,7 +987,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         E: 'a,
     {
         let execute = self.execute;
-        (self.selection, Box::new(move || execute(None, None, None)))
+        (
+            self.selection,
+            Box::new(move || execute(None, None, None, None)),
+        )
     }
 
     /// Separate admission facts and the one-shot settlement, with optional observation.
@@ -962,8 +1001,42 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let execute = self.execute;
         (
             self.selection,
-            Box::new(move |observer, phases| execute(None, observer, phases)),
+            Box::new(move |observer, phases| execute(None, observer, phases, None)),
         )
+    }
+
+    /// Separate admission facts and a one-shot producer-free closure check.
+    /// The supplied certificate borrow only needs to live through this call;
+    /// its owner remains with the caller.
+    pub fn into_supplied_observable_parts(
+        self,
+    ) -> Result<
+        (AnalyzeSelection<'a>, SuppliedObserveAnalyze<'a, E>),
+        (Self, super::super::SuppliedClosureIneligible),
+    >
+    where
+        E: 'a,
+    {
+        let supplied_selection = match self.selection.supplied_model_closure_selection() {
+            Ok(selection) => selection,
+            Err(error) => return Err((self, error)),
+        };
+        let execute = self.execute;
+        Ok((
+            self.selection,
+            Box::new(move |observer, phases, certificate, limits| {
+                execute(
+                    None,
+                    observer,
+                    phases,
+                    Some(super::super::request::SuppliedModelClosure {
+                        selection: supplied_selection,
+                        certificate,
+                        limits,
+                    }),
+                )
+            }),
+        ))
     }
 
     /// Adapt the settlement at a downstream ownership boundary.
@@ -982,8 +1055,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     {
         AdmittedAnalyze {
             selection: self.selection,
-            execute: Box::new(move |walk, observer, phases| {
-                finish((self.execute)(walk, observer, phases))
+            execute: Box::new(move |walk, observer, phases, supplied| {
+                finish((self.execute)(walk, observer, phases, supplied))
             }),
         }
     }

@@ -72,6 +72,7 @@ use self::resolve_item::{
 pub mod effect_decision;
 pub use admitted::{
     AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefusal, ObserveAnalyze,
+    SuppliedObserveAnalyze,
 };
 
 /// The request document format FR-620 reads.
@@ -6122,7 +6123,7 @@ fn settle_run_for_operation<'a>(
         None,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, _, execute| execute(None, None, None),
+        |_, _, _, _, _, _, _, _, _, execute| execute(None, None, None, None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6219,6 +6220,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
          source_read,
          source_authored_induction_handoff,
          reference_budget,
+         supplied_model_closure,
          execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
@@ -6235,6 +6237,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
                     source_owner: Some(source_owner),
                     admitted_owner: None,
                     certification,
+                    supplied_model_closure,
                 },
                 execute,
             ))
@@ -6270,6 +6273,7 @@ fn with_settlement<'a, R>(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
         &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ReferenceBudget,
+        Result<super::request::SuppliedModelClosureSelection, super::SuppliedClosureIneligible>,
         admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
@@ -6504,11 +6508,11 @@ fn with_settlement<'a, R>(
             source_catalog,
             checkpoint,
         },
-        |source_read, source_authored_induction_handoff, source_input, analyze| {
+        |source_read, source_authored_induction_handoff, source_input, supplied_selection, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
-            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk, observer, phases| {
-                let mut outcome = analyze(observer, phases)
+            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk, observer, phases, supplied| {
+                let mut outcome = analyze(observer, phases, supplied)
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();
@@ -6961,6 +6965,7 @@ fn with_settlement<'a, R>(
                 source_read,
                 source_authored_induction_handoff,
                 reference_budget,
+                supplied_selection,
                 execute,
             )
         },
@@ -8275,10 +8280,13 @@ pub(super) fn unavailable_graph_terminal(
             if matches!(
                 refusal.as_ref(),
                 fsl_package_base::EmitRefusal::UseLocationLimit { .. }
-            ) => refusal.limit().map_or_else(
+            ) =>
+        {
+            refusal.limit().map_or_else(
                 || "source-use location limit was reached".to_owned(),
                 |limit| format!("{limit} was reached"),
-            ),
+            )
+        }
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
             "the package has no complete emitted node graph".to_owned()
@@ -9433,12 +9441,9 @@ mod producer_use_readback_tests {
         let fixture = crate::test_context::TestRoot::new();
         let exec = fixture.exec();
         let model = crate::counter::document(false);
-        let packages = fsl_model_intake::package_input(
-            [model.as_slice()],
-            exec.bounds(),
-            exec.builder(),
-        )
-        .expect("the Counter model package compiles");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()], exec.bounds(), exec.builder())
+                .expect("the Counter model package compiles");
         let mut source = String::from(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -9684,9 +9689,7 @@ mod producer_use_readback_tests {
                     largest_alias_bound.saturating_sub(1),
                     u128::from(largest_alias_bound),
                 ),
-                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(
-                    alias_bounds[0].0,
-                ),
+                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(alias_bounds[0].0),
             };
             read_emitter_refusal(refusal);
         }
@@ -9699,10 +9702,7 @@ mod producer_use_readback_tests {
         let renders = |bound| {
             node.to_identity_text(
                 bounds,
-                &filament_exact::StorageBudget::new(
-                    filament_exact::StorageClass::Workspace,
-                    bound,
-                ),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, bound),
             )
             .is_ok()
         };

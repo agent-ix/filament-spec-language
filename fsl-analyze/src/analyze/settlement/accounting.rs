@@ -9,7 +9,9 @@ use fsl_replay::outcome::accounting::{
 use fsl_replay::{ProofBasis, TerminalValue};
 use ix_trace_rs::implements;
 
-use super::super::{AnalysisSettlement, AnalyzeRecord, Engine};
+use super::super::{
+    AnalysisSettlement, AnalyzeRecord, Engine, ModelSettlementOrigin,
+};
 
 /// Complete accounting after the analyzer route has settled.
 #[implements("FR-621-AC-37")]
@@ -19,8 +21,20 @@ pub(crate) fn finish(
     output_owner: &mut OutputAdmission,
     ctx: &EvalContext<'_>,
 ) {
+    finish_with_model_origin(record, engine, output_owner, ctx, None);
+}
+
+/// Complete accounting while retaining the typed source of a model result.
+#[implements("FR-621-AC-37")]
+pub(crate) fn finish_with_model_origin(
+    record: &mut AnalyzeRecord,
+    engine: &Engine,
+    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    model_origin: Option<ModelSettlementOrigin>,
+) {
     let previous = std::mem::replace(&mut *record.accounting, Err(AccountingError::Identity));
-    *record.accounting = capture(record, engine, previous, output_owner, ctx);
+    *record.accounting = capture(record, engine, previous, output_owner, ctx, model_origin);
 }
 
 #[implements("FR-621-AC-37")]
@@ -30,6 +44,7 @@ fn capture(
     previous: Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
     ctx: &EvalContext<'_>,
+    model_origin: Option<ModelSettlementOrigin>,
 ) -> Result<ItemAccounting, AccountingError> {
     let terminal = match &record.settlement {
         AnalysisSettlement::Disposed(_) => None,
@@ -41,7 +56,11 @@ fn capture(
     let mut accounting = previous?;
     accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
     if let Some(model) = record.model_check.as_deref() {
-        model_parameters(&mut accounting, model, output_owner, ctx)?;
+        if model_origin == Some(ModelSettlementOrigin::SuppliedClosure) {
+            model_parameters_without_method(&mut accounting, model, output_owner, ctx)?;
+        } else {
+            model_parameters(&mut accounting, model, output_owner, ctx)?;
+        }
     }
     if let Some(refinement) = record.refinement_check.as_deref() {
         model_parameters(&mut accounting, refinement, output_owner, ctx)?;
@@ -189,7 +208,22 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     } else {
         exploration_method(model.value())
     };
-    model_metadata(accounting, model, method, output_owner, ctx)
+    model_metadata(accounting, model, Some(method), output_owner, ctx)
+}
+
+/// Account a supplied-closure result's real limits, reached bounds and
+/// warnings without claiming that EN-1 exploration produced it.
+#[implements("FR-621-AC-37")]
+pub(crate) fn model_parameters_without_method<T: fsl_eval::simulation::SubjectTransition, D>(
+    accounting: &mut ItemAccounting,
+    model: &fsl_replay::ModelCheckRecord<T, D>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &EvalContext<'_>,
+) -> Result<(), AccountingError> {
+    for (limit, value) in &model.limits() {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    model_metadata(accounting, model, None, output_owner, ctx)
 }
 
 /// Account for a graph result with its adapter-side terminal-value reading.
@@ -317,11 +351,13 @@ pub(crate) fn zone_limits(
 pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
-    method: AccountingMethod,
+    method: Option<AccountingMethod>,
     output_owner: &mut OutputAdmission,
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
-    accounting.set_method(method, model.depth())?;
+    if let Some(method) = method {
+        accounting.set_method(method, model.depth())?;
+    }
     if let Some(
         fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }
         | fsl_replay_base::result::terminal_data::IncompleteCause::StoppedAtProducer {

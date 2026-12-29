@@ -191,7 +191,38 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, _engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases)
+            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases, None)
+        },
+    )
+}
+
+/// Run the normal invariant item only through the supplied closure checker.
+/// The certificate is borrowed for this synchronous operation and never
+/// becomes producer input.
+pub(super) fn run_supplied_model_closure_item<'source: 'item, 'item, 'closure: 'item>(
+    index: RequestIndex,
+    family: Option<DeclarationFamily>,
+    mut item: ModelItem<'source>,
+    closure: &'closure fsl_replay::ClosureCertificate,
+    check_limits: fsl_replay::ModelCheckLimits,
+) -> AnalyzeItem<'item> {
+    item.certificate.smt_encoding = item.request.smt_encoding;
+    AnalyzeItem::new_with_observed_work(
+        index,
+        Capability::OperationContract,
+        family,
+        Mode::Bounded,
+        en1::BACKEND_ID,
+        move |cancel, _engine, claim, _diagnostic, owner, phases| {
+            settle_model_item_inner(
+                index,
+                item,
+                owner,
+                cancel,
+                Some(claim),
+                phases,
+                Some((closure, check_limits)),
+            )
         },
     )
 }
@@ -282,7 +313,7 @@ pub(super) fn settle_model_item(
     cancel: &Cancel,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, owner, cancel, None, phases)
+    settle_model_item_inner(index, item, owner, cancel, None, phases, None)
 }
 
 #[implements("FR-940-AC-61")]
@@ -297,6 +328,10 @@ fn settle_model_item_inner(
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
+    supplied: Option<(
+        &fsl_replay::ClosureCertificate,
+        fsl_replay::ModelCheckLimits,
+    )>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
         clocks,
@@ -320,6 +355,41 @@ fn settle_model_item_inner(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
+    if let Some((closure, check_limits)) = supplied {
+        let observe = |elapsed| {
+            if let Some(observe) = phases {
+                observe(super::AnalyzePhaseObservation {
+                    phase: super::AnalyzePhase::IndependentChecking,
+                    elapsed,
+                });
+            }
+        };
+        let record = match fsl_replay::settle_supplied_model_closure(
+            &certificate,
+            &clocks,
+            &check_limits,
+            closure,
+            &mut exec,
+            phases.map(|_| &observe as &dyn Fn(std::time::Duration)),
+        ) {
+            Ok(record) => record,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(model_settlement_refusal(stop)?));
+            }
+        };
+        let record = match record.into_canonical() {
+            Ok(record) => record,
+            Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
+        };
+        super::accounting::update(&mut accounting, |core| {
+            super::settlement::accounting::model_parameters_without_method(
+                core, &record, owner, &exec,
+            )
+        });
+        return Ok(EngineReport::Model(Box::new(record))
+            .with_accounting(accounting)
+            .with_model_origin(Some(super::ModelSettlementOrigin::SuppliedClosure)));
+    }
     let method = request.reductions.constraint.as_ref().map_or_else(
         || fsl_replay::EXPLICIT_STATE.to_owned(),
         |constraint| format!("{} (constraint: {constraint})", fsl_replay::EXPLICIT_STATE),
