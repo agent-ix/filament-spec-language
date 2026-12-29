@@ -3,6 +3,10 @@ id: ADR-018
 title: "Temporal properties over every behaviour of a model"
 type: ADR
 relationships:
+  - target: ix://agent-ix/filament-mltl/FR-007
+    type: depends_on
+  - target: ix://agent-ix/filament-mltl/TC-001
+    type: relates_to
   - target: ix://agent-ix/filament-spec-language/ADR-011
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/ADR-012
@@ -737,6 +741,80 @@ automaton, searches shortest words or permutes graph vertices. IV-5's
 reachable construction and IV-6's explicit materialization limits remain
 the cost and stopping model. SM-7 parity remains required; authoring this
 representation does not qualify an implementation.
+
+### 13. Binding and qualifying the shared property machine
+
+[MLTL FR-007](ix://agent-ix/filament-mltl/FR-007) owns the
+specification-derived compile, initial, successors and acceptance
+operations in the optional AGPL `filament-mltl` automata feature. No
+automaton source moves across the repository boundary. FSL binds views of
+the immutable compilation to separately admitted uses. Each view retains
+the original checked subject, clause occurrence, profile, role, ordered
+binding and source captures and takes the original request's limits and
+cancellation. An incompatible profile, foreign owner or absent checked
+fact yields the original typed refusal at its original locus. Matching
+bytes or local identifiers do not authorize a different binding. FSL
+supplies the letters and owns product search, evidence and settlement.
+
+| Consumer and requirements | Eligible machine use and ordered letters | Evidence and independent reconstruction |
+|---|---|---|
+| Model, FR-126 and FR-128 | Bind the selected clause to the admitted model and each original parameter instance. Read position 0 and real successors, including terminal stutter, in the original product traversal, keeping each captured activation separate. Use the viable-state safety subset for TP-1, TP-3 and deadlock monitoring, the bounded finite monitor for TP-2, and the negated generalized Büchi machine for TP-4. The model still classifies deadlock. | Preserve the first prefix or fair lasso, original binding and deadlock classification. Replay rebuilds enabled steps, terminal status, captures and letters from the model. FR-338/339 reconstruct ordered successors and acceptance against the §12 keys. |
+| Counted protocol, FR-213, FR-329 and FR-338/339 | Keep the admitted protocol, scheduler, read set, captures and position anchors. Read every actual position, including uncounted control and memory steps, advancing distance only on FR-213's counted steps, including terminal stutter. Use the model class mapping and the protocol non-progress acceptance check for finite future obligations. | Replay original steps, check closure with the applicable FR-205 cycle identity before fairness, and reconstruct the first failing activation. The bounded-profile lasso exception requires an original protocol model lasso with no counted step anywhere in the loop, including its closing edge. Preserve original traces and closure/component artifacts, including the identity required when a delivery index is read. |
+| Hyperproperty, FR-175–183 | For FR-176 bind the negated temporal body of the matched joint-step claim to the original quantifier lanes and universe keys. FSL checks `μ_U` on the incoming tuple of labels before feeding the post-state letter, including each admitted lane stutter. Only matching steps enter the product. Incoming match undefinedness precedes letter undefinedness, which precedes component expansion in lane order. Use negated generalized Büchi and the accepting rejection sink for safety. FR-177 witness sets, FR-178 projection alignment, FR-179 step relations, FR-180 code handoff and FR-181 possible-family search keep their admitted methods; only an already-admitted property role there may borrow a compatible machine. | Keep the tuple lane order, original match and per-lane fairness, canonical stem and loop, and FR-182 distinctions among violation, vacuity and an exhausted method. FR-183 independently reconstructs joint positions and re-evaluates match and body in the original first-fault order. |
+| Statistical, FR-189 and FR-193 | For an admitted bounded finite event, bind the original event and test instance and feed the seeded sample in trace-index order. A step horizon `h` permits at most `h + 1` sampled positions including position 0. Stop at the first decision and use terminal false extension at a genuine early terminal, with no synthetic read, activation or draw. Timed observation, measures, rewards, censoring and test decisions retain their own rules. | Keep the test outcome and first retained witness by trace index, exact path probability and separate undefined-sample retention. FR-193 rederives draws and replays the original path, profile and bound, including qualitative conversion where admitted. Statistical acceptance keeps its original strength. |
+| Probability, FR-196, FR-201 and FR-202 | Bind only property roles the native profile already admits. In the bounded monitor profile read position 0 and subsequent admitted event positions, make the first decision absorbing, and close a genuine terminal by that profile's false extension. Keep the full canonical product key including the original binding and formula-bearing context. FSL owns actions, draw masses, optimization and exact arithmetic. Other profiles retain their terminal, reset, reward, time and graph rules. | FR-201 independently rebuilds ordered actions, masses, full keys and bounded ranks (remaining future positions while running, zero when decided), then checks equations and coverage. FR-202 reconstructs the accepted action and original path set with exact mass and first decision. Model-only keys, local IDs and a producer graph cannot serve as evidence. |
+| Refinement, FR-142/143/145 and FR-899 | Bind only an already-admitted property role on its concrete or mapped abstract behaviour and feed the ordered positions from the checked refinement product. FSL constructs the relation, maps steps and stutter, evaluates mapped enabled and Taken, and owns weak and strong fairness, hidden candidates and their Streett conditions. | Keep original certification and evidence. Independently replay the concrete path, reconstruct the abstract mapping and test both fairness premises and the first failing row, transition or lasso. Property recurrence does not discharge divergence or establish abstract Taken or the refinement relation. |
+
+In liveness, retain one property mark per admitted signed recurrence
+occurrence in canonical order. For guarded and unguarded TP-4 `on each`,
+FSL owns activation set 0, containing only active states. Read an
+original guard before any atoms and preserve the first
+`UndefinedEvaluation` and activation locus. Synthetic finite closure
+does not read the guard or activate; real terminal stutter can. FSL
+derives whole/each weak/strong transition fairness independently of
+property and activation marks. Keep the FR-007 64-atom and
+`PastOverFuture` boundaries and FR-329 bounded-lasso refusals where
+applicable. Check the original construction, traversal and replay limits
+before the next required insertion or visit and retain the same typed
+setting, bound, cause and locus. Stops and undefined evaluations supply
+no Boolean truth or fallback profile.
+
+#### Qualification controls
+
+Compare existing and candidate consumers at equal admitted subjects,
+bindings, scopes and caller settings.
+
+| Consumer | Paired controls and first result |
+|---|---|
+| Model | FR-126-AC-2's `Counter` with event-position false extension and `on each` reaches 3 within `[0,3]`; upper bound 1 refutes with the first prefix `0 -inc-> 1`. The closure checker accepts FR-338-AC-1's TP-1 artifact and reports `SuccessorMissing` at `(1,0)` after that state is removed. |
+| Counted protocol | FR-329-AC-8's fair fork/join loop allows an atom true at a loop position to satisfy `eventually[0,1]` at distance 0. With the atom false everywhere and bound `[1,1]`, replay refutes at the origin. A counted closing edge gives FR-329-AC-9's refusal. Changing the FR-339-AC-1 component witness from `upd(b)` to `upd(a)` yields `WitnessFails` at that component's first state. |
+| Hyperproperty | FR-176-AC-1's secure vault holds; its leaky variant gives the canonical pair from `(0,0)` and `(1,0)`, in lane order, with joint `step(0)` and loop entry 1. FR-175/183 reproduce the first public-output difference at joint position 1. The unmatched control retains `VacuousMatch`. |
+| Statistical | FR-189-AC-1's `Service` P95 at 5 ms is accepted and at 2 ms is rejected. Under FR-193-AC-1/3 with seed 7, retain and reproduce the first over-2 ms witness in trace-index order. The substituted draw choice in its separate `Health` replay control retains `ReplayParity`. The early-terminal bounded event reads and draws no further position. |
+| Probability | FR-201-AC-13's horizon-2 undelivered/delivered chain yields `3/4`. Initial and one-loss visits share the model key but keep distinct full keys with ranks 2 and 1. Changing rank 2 to 3 yields FR-201-AC-14's `RankBroken` at the initial full key. FR-202-AC-14's terminal non-target at horizon 2 reproduces the empty rejecting path of mass 1; a live undecided prefix cannot. |
+| Refinement | FR-899-AC-3's `Pair` holds with weak abstract whole fairness and refutes with strong abstract whole fairness. Independently reproduce the first `AbstractUnfair{flipB}` lasso visiting `a = 0` and taking no `flipB`. AC-4 removes that lasso under the stated concrete strong-each constraint; AC-1's hidden `peek` loop still reports `HiddenUnfair{write}`. |
+
+Apply [MLTL TC-001](ix://agent-ix/filament-mltl/TC-001)'s direct
+language, first-rejection and independent small-graph controls. On the
+same admitted owner, independently rebuild initial states, ordered edges,
+acceptance, first outcome and evidence through the existing checker and
+replay entry points. A separate owner or clause occurrence with equal
+letter bytes must fail the existing custody check. Exercise competing
+guard and atom faults, inactive guards, reordered acceptance marks,
+stops before insertion and synthetic closure versus terminal stutter.
+Require the same canonical evidence bytes, independently re-encoded,
+schema, first witness or refusal, certificate result, reproduction and
+settlement strength. Feature-off builds retain their existing routes
+and dependency boundary.
+
+Collect old and new costs over those same subjects, bindings and caller
+budgets. Count model expansions across bindings separately from property
+compilations, views, states, edges and letter work. Measure peak memory
+and elapsed time by phase and in total, including evidence writing and
+replay. Each newly repeated model expansion per binding requires a
+semantic reason and a measured disposition. A changed answer, first
+witness, resource stop or proof strength disqualifies the cost claim.
+This design does not switch any consumer, choose a compact search
+representation or qualify an implementation.
 
 ## Consequences
 
