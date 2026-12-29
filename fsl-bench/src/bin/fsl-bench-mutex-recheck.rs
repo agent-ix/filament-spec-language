@@ -425,13 +425,9 @@ fn write_product_fixture(family: &str, size: usize, directory: &Path) -> Result<
     let (model, claim) = match family {
         "mutex" if SIZES.contains(&size) => {
             let mut model = fixture(Family::Mutex, size, Variant::Split);
-            let ownership = ownership_predicate(size, "system");
-            model
-                .profiles
-                .push_str("profile paths = \"filament.temporal.infinite-trace/v1\";\n");
+            let ownership = ownership_predicate(size, "self");
             model.body.push_str(&format!(
-                "temporal {OWNERSHIP_CLAIM} using paths over (system: M::System) \
-                 clock \"model-steps\" on origin {{ always holds({ownership}) }}\n"
+                "invariant {OWNERSHIP_CLAIM} using v on M::System at current {{ {ownership} }}\n"
             ));
             (model, OWNERSHIP_CLAIM)
         }
@@ -471,7 +467,7 @@ fn write_product_fixture(family: &str, size: usize, directory: &Path) -> Result<
     };
     let ordinary = request(json!({"claim": claim}));
     let required = request(json!({"claim": claim, "backend": "en-1"}));
-    let files = [
+    let mut files = vec![
         ("program.fsl", model.unit().into_bytes()),
         ("model.json", model.document()),
         ("start.json", model.snapshot()),
@@ -484,6 +480,26 @@ fn write_product_fixture(family: &str, size: usize, directory: &Path) -> Result<
             serde_json::to_vec_pretty(&required).map_err(|error| error.to_string())?,
         ),
     ];
+    if family == "mutex" {
+        for (mode, file) in [
+            ("emit", "closure-emit.json"),
+            ("check", "closure-check.json"),
+        ] {
+            let request = json!({
+                "format": "native-analyze-closure/1",
+                "request": &required["request"],
+                "closure": {
+                    "mode": mode,
+                    "artifact": {"file": "closure.json"},
+                    "checker": "ordinary",
+                },
+            });
+            files.push((
+                file,
+                serde_json::to_vec_pretty(&request).map_err(|error| error.to_string())?,
+            ));
+        }
+    }
     fs::create_dir(directory).map_err(|error| format!("create {directory:?}: {error}"))?;
     for (name, bytes) in files {
         let path = directory.join(name);
