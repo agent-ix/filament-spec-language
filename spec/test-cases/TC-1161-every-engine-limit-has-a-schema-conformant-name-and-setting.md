@@ -17,7 +17,7 @@ item names that pair; a typed-view limit is reported by the lifecycle
 operation; and `model_check.max_states` and `explore.states` raise different
 limits.
 
-Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83, FR-1070-AC-14/15.
+Scope: FR-255-AC-12, FR-255-AC-13 and FR-255-AC-83.
 
 ## Test Procedure
 
@@ -51,10 +51,13 @@ Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83, FR-1070-AC-14/15.
    operation a valid value and verify that only the matching
    `NativeExecutionLimitsV1` field changes. Pass the setting through an
    admitted native `analyze` request and a routed `monitor` request; verify
-   each route receives only that field. For each resource, run an exact-need
+   each route receives only that field. Verify that reference `analyze` and
+   `monitor` without routed analysis refuse the setting as
+   operation-unavailable before work. For each resource, run an exact-need
    case and a one-below case through both routes and read the stop through
-   FR-286, comparing setting, cause, unit, bound, needed amount, and canonical
-   logical position. Also fill, drain, and resume bounded output under the
+   FR-286, comparing the `StopRecord` setting, cause, unit, bound, needed
+   amount and nullable position. Compare the coordinator receipt's full
+   canonical boundary separately. Also fill, drain, and resume bounded output under the
    same capacities and verify completion without a stop or repeated logical
    charge. For every setting, require the replay CLI to refuse `--limit` as
    operation-unavailable before work, and require a raw `native-replay/1`
@@ -82,7 +85,8 @@ Tag the tests `#[trace("TC-1161", "<criterion>")]`.
 - Step 6: each `NativeExecutionLimitsV1` field has one distinct
   `model_check.native_execution_*` name and changes only its corresponding
   field on admitted native analyze and routed monitor paths. Exact-need runs
-  complete; one-below runs return the matching typed stop and preserve the
-  canonical stop position on read-back. The replay CLI and raw replay input
-  reject the six settings before work. Fill/drain/resume produces no stop or
-  repeated logical charge.
+  complete; one-below runs return the matching typed stop, preserving the
+  `StopRecord` members on read-back and the full canonical boundary on the
+  coordinator receipt. The replay CLI and raw replay input reject the six
+  settings before work. Fill/drain/resume produces no stop or repeated logical
+  charge.
