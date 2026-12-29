@@ -22,6 +22,7 @@ test-support = [
 ]
 
 [dependencies]
+base64 = "0.22"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 nix = { version = "0.31.3", features = ["signal", "process", "fs"] }
 tempfile = "3.27.0"
@@ -74,7 +75,6 @@ fsl-jit = { path = "../fsl-jit", features = ["test-support"] }
 fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "ba78ad89f94a69986c71eb5272042d7935d667dc" }
-base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
 filament-observation = { workspace = true }
