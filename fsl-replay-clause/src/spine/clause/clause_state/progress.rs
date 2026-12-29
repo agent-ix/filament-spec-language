@@ -208,6 +208,13 @@ struct PositionWire {
     absent: Vec<u64>,
 }
 
+fn same_wire_position(left: &Seen, right: &Seen) -> bool {
+    left.reference == right.reference
+        && left.stamp == right.stamp
+        && left.order_key == right.order_key
+        && left.absent == right.absent
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OrderWire {
@@ -312,7 +319,17 @@ impl ClauseProgress {
         }
         if let Some(decided) = decided {
             let fixed = if self.first == 0 { decided.fixed } else { 0 };
-            if self.fixed != fixed || self.positions.get(..fixed) != decided.positions.get(..fixed)
+            let Some(saved_fixed) = self.positions.get(..fixed) else {
+                return Err(mismatch());
+            };
+            let Some(decided_fixed) = decided.positions.get(..fixed) else {
+                return Err(mismatch());
+            };
+            if self.fixed != fixed
+                || !saved_fixed
+                    .iter()
+                    .zip(decided_fixed)
+                    .all(|(saved, decided)| same_wire_position(saved, decided))
             {
                 return Err(mismatch());
             }

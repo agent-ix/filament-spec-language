@@ -924,10 +924,8 @@ fn admit_carried_progress(
                 if ((same_entry(retained, held.start.as_ref())
                     && held.working.monitor_boundary()
                         == held.start.as_ref().and_then(LedgerEntry::monitor_boundary))
-                    || (same_entry(retained, Some(&held.output))
-                        && same_entry(Some(&held.working), Some(&held.output))))
+                    || same_entry(retained, Some(&held.output)))
                     && (base..=listed).contains(&held.admitted)
-                    && held.working.assertion() == current_assertion
                     && held
                         .admitted
                         .checked_sub(1)
@@ -960,7 +958,7 @@ fn admit_carried_progress(
         .as_ref()
         .filter(|_| reused_prefix)
         .and_then(|held| held.checkpoint_tail);
-    if monitor.is_some() && base > 0 && !reused_prefix {
+    if monitor.is_some() && !reused_prefix {
         if let Some(entry) = retained {
             let first = entry
                 .monitor_boundary()
@@ -970,9 +968,39 @@ fn admit_carried_progress(
                 .map(|(_, ordinal)| ordinal.saturating_add(1))
                 .max()
                 .unwrap_or(first);
-            from = from
-                .max(usize::try_from(retained_end).unwrap_or(usize::MAX))
-                .min(listed);
+            if listed >= retained_end {
+                let candidate = base
+                    .max(usize::try_from(retained_end).unwrap_or(usize::MAX))
+                    .min(listed);
+                from = candidate;
+                for ((position, ordinal), order) in
+                    entry.monitor_positions().zip(entry.monitor_order())
+                {
+                    let Ok(absolute) = usize::try_from(ordinal) else {
+                        continue;
+                    };
+                    if !(base..candidate).contains(&absolute) {
+                        continue;
+                    }
+                    let same_position = position_at(absolute).as_ref() == Some(position);
+                    let same_order = match trace {
+                        TraceInput::Timestamped { observations, .. } => {
+                            observations
+                                .get(absolute.saturating_sub(base))
+                                .and_then(|observation| observation.order_key.as_ref())
+                                .map(|key| (key.authority.as_str(), key.key))
+                                == order
+                                    .order_key
+                                    .as_ref()
+                                    .map(|key| (key.authority.as_str(), key.key))
+                        }
+                        _ => order.order_key.is_none(),
+                    };
+                    if !same_position || !same_order {
+                        from = from.min(absolute);
+                    }
+                }
+            }
         }
     }
     let Some((assertion, mut positions)) = trace.progress_from(from.saturating_sub(base)) else {
