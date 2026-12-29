@@ -1459,13 +1459,14 @@ impl PackedValueType {
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
                     return Ok(None);
                 };
-                let Some(element) = Self::new(
+                let Some(element) = Self::new_metered(
                     collection.element(),
                     references,
                     binary64,
                     depth + 1,
                     bounds,
                     storage,
+                    meter,
                 )?
                 else {
                     return Ok(None);
@@ -1491,18 +1492,26 @@ impl PackedValueType {
                 let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
                     return Ok(None);
                 };
-                let Some(key) =
-                    Self::new(map.key(), references, binary64, depth + 1, bounds, storage)?
+                let Some(key) = Self::new_metered(
+                    map.key(),
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                    meter,
+                )?
                 else {
                     return Ok(None);
                 };
-                let Some(value) = Self::new(
+                let Some(value) = Self::new_metered(
                     map.values(),
                     references,
                     binary64,
                     depth + 1,
                     bounds,
                     storage,
+                    meter,
                 )?
                 else {
                     return Ok(None);
