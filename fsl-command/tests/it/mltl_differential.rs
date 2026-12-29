@@ -37,15 +37,8 @@ fn lower_record(
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    fsl_analyze::tl_adapter::lower_valuation(
-        valuation,
-        None,
-        mapping,
-        form,
-        &mut context,
-        fsl_cst::SyntaxLimits::default(),
-    )
-    .expect("the clause lowers")
+    fsl_analyze::tl_adapter::lower_valuation(valuation, None, mapping, form, &mut context)
+        .expect("the clause lowers")
 }
 
 const PAST: &[&str] = &[

@@ -306,7 +306,6 @@ pub(super) fn lower(
     _source: &str,
     lowering: &TlLowering,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
-    source_limits: fsl_cst::SyntaxLimits,
 ) -> Result<TlRecord> {
     fsl_analyze::tl_adapter::lower_valuation(
         valuation,
@@ -314,7 +313,6 @@ pub(super) fn lower(
         &AtomMapping::default(),
         trace_form(lowering),
         ctx,
-        source_limits,
     )
     .map_err(|error| tl_cause_with_context(error, ctx))
 }
@@ -411,7 +409,6 @@ pub(super) fn lower_over_package(
             mapping: &AtomMapping::default(),
             form: trace_form(lowering),
             context: run.context,
-            source_limits: fsl_cst::SyntaxLimits::default(),
         },
     )
     .map_err(|error| tl_cause_with_context(error, run.context))

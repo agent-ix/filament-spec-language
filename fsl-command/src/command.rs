@@ -8570,7 +8570,6 @@ fn execute_lowering(
         ..
     } = prepared;
     let accounting = request.accounting;
-    let source_limits = request.limits.source;
     let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
     let mut exec =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
@@ -8620,7 +8619,7 @@ fn execute_lowering(
             );
         }
     };
-    let record = tl::lower(valuation, &source, &lowering, &mut exec, source_limits)?;
+    let record = tl::lower(valuation, &source, &lowering, &mut exec)?;
     poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,

@@ -3,7 +3,7 @@
 //! cross-evaluation live beside the analysis engines, while request decoding
 //! and result envelope composition remain at the command edge.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::tl_lowering_result::{
     Classification, ClassificationFault, ClassificationLossKind, CorrespondenceLossKind,
@@ -363,7 +363,6 @@ pub fn lower_valuation(
     mapping: &AtomMapping,
     form: TraceForm,
     context: &mut fsl_eval::context::EvalContext<'_>,
-    source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     lowering_record(
         &TlSubject::of_valuation(valuation),
@@ -371,7 +370,6 @@ pub fn lower_valuation(
         mapping,
         form,
         context,
-        source_limits,
     )
 }
 
@@ -382,7 +380,6 @@ pub(crate) fn lowering_record(
     mapping: &AtomMapping,
     form: TraceForm,
     context: &mut fsl_eval::context::EvalContext<'_>,
-    source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     let bounds = context.bounds();
     let storage = context.builder();
@@ -494,17 +491,6 @@ pub(crate) fn lowering_record(
     }
     let root = lowered.lower(nodes, subject.root, &labels)?;
     let tl = lowered.document(classified, root)?;
-    let formula_nodes = u64::try_from(lowered.nodes.len()).unwrap_or(u64::MAX);
-    let source_node_limit = u64::try_from(source_limits.nodes).unwrap_or(u64::MAX);
-    if formula_nodes > source_node_limit {
-        return Err(TlLoweringError::StageLimit(
-            fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S1Nodes,
-                source_node_limit,
-                u128::from(formula_nodes),
-            ),
-        ));
-    }
     let formula = display(&lowered.nodes, root);
     let atoms = lowered
         .atoms
@@ -596,8 +582,6 @@ pub struct LowerPackageClauseRequest<'a, 'package, 'bounds> {
     pub form: TraceForm,
     /// The caller's bounds, storage owner, cancellation and work context.
     pub context: &'a mut fsl_eval::context::EvalContext<'bounds>,
-    /// The source-stage limits under which this route was admitted.
-    pub source_limits: fsl_cst::SyntaxLimits,
 }
 
 /// Convert a checked package's selected temporal clause and lower it using
@@ -616,7 +600,6 @@ pub fn lower_package_clause(
         mapping,
         form,
         context,
-        source_limits,
     } = request;
     let bounds = context.bounds();
     let storage = context.builder();
@@ -733,7 +716,7 @@ pub fn lower_package_clause(
         positions,
         behaviours,
     );
-    lowering_record(&subject, named, mapping, form, context, source_limits)
+    lowering_record(&subject, named, mapping, form, context)
 }
 
 fn package_interval(
@@ -1409,7 +1392,11 @@ fn cross_evaluate(
             .checked_mul(atom_count)
             .and_then(|cells| {
                 let row_headers = staged_rows.checked_mul(std::mem::size_of::<Vec<bool>>())?;
-                let column_storage = atom_count.checked_mul(std::mem::size_of::<usize>())?;
+                let column_storage = positions
+                    .atoms
+                    .len()
+                    .checked_mul(std::mem::size_of::<(FormulaNodeId, usize)>())?
+                    .checked_add(atom_count.checked_mul(std::mem::size_of::<usize>())?)?;
                 let anchor_storage = positions
                     .activations
                     .len()
@@ -1425,13 +1412,30 @@ fn cross_evaluate(
             .builder()
             .reserve(staged_bytes)
             .map_err(TlLoweringError::Stopped)?;
+        let mut native_columns = HashMap::new();
+        let column_map_bytes = positions
+            .atoms
+            .len()
+            .checked_mul(std::mem::size_of::<(FormulaNodeId, usize)>())
+            .ok_or(TlLoweringError::TraceTooLong)?;
+        native_columns
+            .try_reserve(positions.atoms.len())
+            .map_err(|_| {
+                TlLoweringError::Stopped(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: column_map_bytes,
+                    },
+                ))
+            })?;
+        for (column, atom) in positions.atoms.iter().enumerate() {
+            native_columns.entry(*atom).or_insert(column);
+        }
         let mut columns = Vec::new();
         reserve_adapter_vec(&mut columns, atom_count)?;
         for (atom, _) in &lowered.atoms {
-            let column = positions
-                .atoms
-                .iter()
-                .position(|native| native == atom)
+            let column = native_columns
+                .get(atom)
+                .copied()
                 .ok_or(TlLoweringError::AtomNotNative)?;
             columns.push(column);
         }
@@ -1763,6 +1767,9 @@ fn shared_verdicts(
     let max_nodes = formula_nodes_u64;
     let max_atom_slots = u64::try_from(atoms).unwrap_or(u64::MAX);
     let max_work = u64::MAX;
+    #[cfg(feature = "test-support")]
+    let lasso_copy_started = std::time::Instant::now();
+    let mut lasso_copies = 0_usize;
     let mut owned_values = values;
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
         let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
@@ -1779,8 +1786,10 @@ fn shared_verdicts(
             None => owned_values.len(),
         };
         if required > owned_values.len() {
-            reserve_adapter_vec(&mut owned_values, required - owned_values.len())?;
+            let additional = required - owned_values.len();
+            reserve_adapter_vec(&mut owned_values, additional)?;
             for cursor in owned_values.len()..required {
+                context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
                 let source = prefix
                     .checked_add((cursor - prefix) % loop_len)
                     .ok_or(TlLoweringError::TraceTooLong)?;
@@ -1791,8 +1800,17 @@ fn shared_verdicts(
                 reserve_adapter_vec(&mut extended, source_values.len())?;
                 extended.extend_from_slice(source_values);
                 owned_values.push(extended);
+                lasso_copies = lasso_copies.saturating_add(1);
             }
         }
+    }
+    #[cfg(feature = "test-support")]
+    if std::env::var_os("FSL_TL_PROFILE").is_some() {
+        eprintln!(
+            "tl-profile lasso_copy_us={} repeated_rows={}",
+            lasso_copy_started.elapsed().as_micros(),
+            lasso_copies,
+        );
     }
     let mut host = CrossEvaluationHost {
         values: &owned_values,
