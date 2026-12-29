@@ -161,8 +161,8 @@ pub struct FamilyResultOwner<'a> {
 /// invariant, and supplied-value definitions that produce the leaves. The
 /// family-result registry is kept separate because its dynamic producer types
 /// are erased behind semantic traits.
-pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
-    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
+pub trait NativeResultLeafAuthorities:
+    filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
     + filament_eval::result_wire::ResultLeaf<filament_semantic_value::supplied_stop::SuppliedStop>
     + filament_eval::result_wire::ResultLeaf<
         filament_semantic_value::supplied_stop::UnsupportedHelperStop,
@@ -178,6 +178,23 @@ pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<fi
     /// Resolve a native operation spelling to its admitted static identity.
     fn operation_identity(&self, operation: &str) -> Option<&'static str> {
         let _ = operation;
+        None
+    }
+
+    /// Resolve catalog strings in an admission record to their static owners.
+    fn admission_catalog_identity(
+        &self,
+        code: &str,
+        cause: &str,
+        prefix: Option<&str>,
+    ) -> Option<CatalogCode> {
+        let _ = (code, cause, prefix);
+        None
+    }
+
+    /// Resolve a dynamic admission field spelling to its static source key.
+    fn admission_field_identity(&self, field: &str) -> Option<&'static str> {
+        let _ = field;
         None
     }
 
@@ -251,13 +268,6 @@ macro_rules! forward_leaf {
     };
 }
 
-forward_leaf!(
-    filament_eval::CallAdmissionFailure,
-    filament_semantic_value::declaration::EnvironmentFailure,
-    filament_semantic_value::supplied_stop::SuppliedStop,
-    filament_semantic_value::supplied_stop::UnsupportedHelperStop,
-);
-
 impl<L: NativeResultLeafAuthorities>
     filament_eval::result_wire::ResultLeaf<filament_eval::UnsupportedEntry>
     for NativeResultOwners<'_, L>
@@ -279,6 +289,53 @@ impl<L: NativeResultLeafAuthorities>
         filament_eval::result_wire::read_unsupported_entry(value, self, scope)
     }
 }
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_eval::CallAdmissionFailure,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        writer.begin_array()?;
+        let record = match value {
+            filament_eval::CallAdmissionFailure::Refused(record) => {
+                writer.string("refused")?;
+                record
+            }
+            filament_eval::CallAdmissionFailure::Incomplete(record) => {
+                writer.string("incomplete")?;
+                record
+            }
+        };
+        write_admission_record(record, self, writer)?;
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_eval::CallAdmissionFailure, filament_eval::result_wire::ResultWireError>
+    {
+        let [tag, record] = result_pair(value)?;
+        let record = read_admission_record(record, self, scope)?;
+        match node_text(tag)? {
+            "refused" => Ok(filament_eval::CallAdmissionFailure::Refused(record)),
+            "incomplete" => Ok(filament_eval::CallAdmissionFailure::Incomplete(record)),
+            _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+        }
+    }
+}
+
+forward_leaf!(
+    filament_semantic_value::declaration::EnvironmentFailure,
+    filament_semantic_value::supplied_stop::SuppliedStop,
+    filament_semantic_value::supplied_stop::UnsupportedHelperStop,
+);
 
 impl<L: NativeResultLeafAuthorities>
     filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
@@ -1332,6 +1389,227 @@ fn registered_undefined_code(definition: &FamilyResultDefinition, reason: Undefi
     }
 }
 
+fn write_admission_record<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
+    record: &filament_eval::CallAdmissionRecord,
+    owners: &NativeResultOwners<'_, L>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    writer.string(record.record.catalog.code())?;
+    writer.string(record.record.catalog.cause())?;
+    match record.record.catalog.prefix() {
+        Some(prefix) => writer.string(prefix)?,
+        None => writer.null()?,
+    }
+    writer.begin_array()?;
+    for (field, value) in &record.record.fields {
+        if owners
+            .leaves
+            .admission_field_identity(field)
+            .is_none_or(|identity| identity != *field)
+        {
+            return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner);
+        }
+        writer.begin_array()?;
+        writer.string(field)?;
+        writer.string(value)?;
+        writer.end_array()?;
+    }
+    writer.end_array()?;
+    writer.begin_array()?;
+    for step in &record.record.path {
+        writer.begin_array()?;
+        match step {
+            filament_semantic_value::admission::PathStep::Field(name) => {
+                writer.string("field")?;
+                writer.string(name)?;
+            }
+            filament_semantic_value::admission::PathStep::OptionValue => {
+                writer.string("option")?;
+                writer.null()?;
+            }
+            filament_semantic_value::admission::PathStep::Index(index) => {
+                writer.string("index")?;
+                write_optional_index(Some(*index), writer)?;
+            }
+        }
+        writer.end_array()?;
+    }
+    writer.end_array()?;
+    if let Some(cause) = record.record.kernel {
+        let object = filament_exact::native_result_wire::encode_construction_cause(
+            cause,
+            owners.family.bounds,
+            owners.family.storage,
+        )
+        .map_err(exact_result_wire_error)?;
+        write_exact_object(&object, owners.family.bounds, writer)?;
+    } else {
+        writer.null()?;
+    }
+    write_admission_locus(&record.locus, owners, writer)?;
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_admission_record<L: NativeResultLeafAuthorities>(
+    value: NodeRef<'_>,
+    owners: &NativeResultOwners<'_, L>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_eval::CallAdmissionRecord, filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::ResultWireError;
+    let [code, cause, prefix, fields, path, kernel, locus] = result_array::<7>(value, scope)?;
+    let code = node_text(code)?;
+    let cause = node_text(cause)?;
+    let prefix = match prefix.node() {
+        Node::Null => None,
+        Node::String(value) => Some(value),
+        _ => return Err(ResultWireError::Invalid),
+    };
+    let catalog = owners
+        .leaves
+        .admission_catalog_identity(code, cause, prefix)
+        .ok_or(ResultWireError::UnsupportedOwner)?;
+    if catalog.code() != code || catalog.cause() != cause || catalog.prefix() != prefix {
+        return Err(ResultWireError::Invalid);
+    }
+    let Node::Array(field_nodes) = fields.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let map_bytes = core::mem::size_of::<(&'static str, String)>()
+        .checked_mul(field_nodes.len())
+        .ok_or(ResultWireError::Invalid)?;
+    scope.retain_bytes(map_bytes)?;
+    let mut named = BTreeMap::new();
+    for field in field_nodes {
+        let [name, field_value] = result_pair(field)?;
+        let name = node_text(name)?;
+        let identity = owners
+            .leaves
+            .admission_field_identity(name)
+            .filter(|identity| *identity == name)
+            .ok_or(ResultWireError::UnsupportedOwner)?;
+        if named.contains_key(identity) {
+            return Err(ResultWireError::Invalid);
+        }
+        named.insert(identity, retain_text(scope, node_text(field_value)?)?);
+    }
+    let Node::Array(path_nodes) = path.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    let path_bytes = core::mem::size_of::<filament_semantic_value::admission::PathStep>()
+        .checked_mul(path_nodes.len())
+        .ok_or(ResultWireError::Invalid)?;
+    scope.retain_bytes(path_bytes)?;
+    let mut path_steps = Vec::new();
+    path_steps.try_reserve_exact(path_nodes.len()).map_err(|_| {
+        ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: path_bytes,
+            },
+        ))
+    })?;
+    for step in path_nodes {
+        let [tag, detail] = result_pair(step)?;
+        path_steps.push(match node_text(tag)? {
+            "field" => filament_semantic_value::admission::PathStep::Field(
+                retain_text(scope, node_text(detail)?)?,
+            ),
+            "option" if matches!(detail.node(), Node::Null) => {
+                filament_semantic_value::admission::PathStep::OptionValue
+            }
+            "index" => filament_semantic_value::admission::PathStep::Index(
+                result_index(detail)?,
+            ),
+            _ => return Err(ResultWireError::Invalid),
+        });
+    }
+    let kernel = if matches!(kernel.node(), Node::Null) {
+        None
+    } else {
+        Some(
+            filament_exact::native_result_wire::decode_construction_cause(
+                &canonical_text(kernel, scope)?,
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map_err(exact_result_wire_error)?,
+        )
+    };
+    let locus = read_admission_locus(locus, owners, scope)?;
+    Ok(filament_eval::CallAdmissionRecord {
+        record: filament_semantic_value::admission::AdmissionRecord {
+            catalog,
+            fields: named,
+            path: path_steps,
+            kernel,
+        },
+        locus,
+    })
+}
+
+fn write_admission_locus<S: Sink + ?Sized, L: NativeResultLeafAuthorities>(
+    locus: &filament_eval::CallAdmissionLocus,
+    owners: &NativeResultOwners<'_, L>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    writer.begin_array()?;
+    match locus {
+        filament_eval::CallAdmissionLocus::Package => {
+            writer.string("package")?;
+            writer.null()?;
+        }
+        filament_eval::CallAdmissionLocus::Node(node) => {
+            writer.string("node")?;
+            filament_eval::result_wire::ResultLeaf::write(owners, node, writer)?;
+        }
+        filament_eval::CallAdmissionLocus::Population(node) => {
+            writer.string("population")?;
+            filament_eval::result_wire::ResultLeaf::write(owners, node, writer)?;
+        }
+        filament_eval::CallAdmissionLocus::Member { name, index } => {
+            writer.string("member")?;
+            writer.begin_array()?;
+            writer.string(name)?;
+            write_optional_index(*index, writer)?;
+            writer.end_array()?;
+        }
+        filament_eval::CallAdmissionLocus::Binder(node) => {
+            writer.string("binder")?;
+            filament_eval::result_wire::ResultLeaf::write(owners, node, writer)?;
+        }
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_admission_locus<L: NativeResultLeafAuthorities>(
+    value: NodeRef<'_>,
+    owners: &NativeResultOwners<'_, L>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<filament_eval::CallAdmissionLocus, filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::{ResultLeaf, ResultWireError};
+    let [tag, detail] = result_pair(value)?;
+    Ok(match node_text(tag)? {
+        "package" if matches!(detail.node(), Node::Null) => {
+            filament_eval::CallAdmissionLocus::Package
+        }
+        "node" => filament_eval::CallAdmissionLocus::Node(ResultLeaf::read(owners, detail, scope)?),
+        "population" => {
+            filament_eval::CallAdmissionLocus::Population(ResultLeaf::read(owners, detail, scope)?)
+        }
+        "member" => {
+            let [name, index] = result_pair(detail)?;
+            filament_eval::CallAdmissionLocus::Member {
+                name: retain_text(scope, node_text(name)?)?,
+                index: read_optional_index(index)?,
+            }
+        }
+        "binder" => filament_eval::CallAdmissionLocus::Binder(ResultLeaf::read(owners, detail, scope)?),
+        _ => return Err(ResultWireError::Invalid),
+    })
+}
+
 fn retain_projection_bytes(
     bytes: usize,
     leases: &mut Vec<StorageLease>,
@@ -1444,6 +1722,48 @@ fn result_fields(
     Ok([first, second, third])
 }
 
+fn result_pair(
+    node: NodeRef<'_>,
+) -> Result<[NodeRef<'_>; 2], filament_eval::result_wire::ResultWireError> {
+    let Node::Array(mut fields) = node.node() else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    let (Some(first), Some(second), None) = (fields.next(), fields.next(), fields.next()) else {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    };
+    Ok([first, second])
+}
+
+fn result_array<const N: usize>(
+    node: NodeRef<'_>,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<[NodeRef<'_>; N], filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::ResultWireError;
+    let Node::Array(mut fields) = node.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    if fields.len() != N {
+        return Err(ResultWireError::Invalid);
+    }
+    let bytes = core::mem::size_of::<NodeRef<'_>>()
+        .checked_mul(N)
+        .ok_or(ResultWireError::Invalid)?;
+    scope.retain_bytes(bytes)?;
+    let mut values = Vec::new();
+    values.try_reserve_exact(N).map_err(|_| {
+        ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            },
+        ))
+    })?;
+    for field in fields {
+        scope.bounds().poll()?;
+        values.push(field);
+    }
+    values.try_into().map_err(|_| ResultWireError::Invalid)
+}
+
 fn result_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::ResultWireError> {
     match node.node() {
         Node::String(value) => Ok(value),
@@ -1461,6 +1781,11 @@ fn result_count(node: NodeRef<'_>) -> Result<u64, filament_eval::result_wire::Re
     }
     value
         .parse()
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
+}
+
+fn result_index(node: NodeRef<'_>) -> Result<usize, filament_eval::result_wire::ResultWireError> {
+    usize::try_from(result_count(node)?)
         .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
 }
 
