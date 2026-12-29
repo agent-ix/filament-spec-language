@@ -1753,10 +1753,16 @@ fn shared_verdicts(
     };
     let last =
         u64::try_from(values.len().saturating_sub(1)).map_err(|_| TlLoweringError::TraceTooLong)?;
+    let extent = match target {
+        TlTarget::OnlinePrefix => DiscreteExtent::Open { origin: 0 },
+        TlTarget::ClosedTrace | TlTarget::OriginCompleteHistory | TlTarget::InfiniteTrace => {
+            DiscreteExtent::Closed { last }
+        }
+    };
     let graph = DiscreteGraphInput {
         edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
         profile: profile.as_str(),
-        extent: DiscreteExtent::Closed { last },
+        extent,
         root,
         prepared_formula: PreparedFormulaIdentity::new(1),
         nodes: &nodes,
@@ -1779,9 +1785,9 @@ fn shared_verdicts(
     .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete plan: {error:?}")))?;
     let property = plan.property();
     let stream = ExecutionStream {
-        extent: DiscreteExtent::Closed { last },
+        extent,
         origin: 0,
-        cutoff: None,
+        cutoff: (target == TlTarget::OnlinePrefix).then_some(last),
         active: true,
     };
     let mut state = tl_mltl::discrete::ExecutionState::new(
