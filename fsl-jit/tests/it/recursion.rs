@@ -2,6 +2,7 @@
 //! FR-1056: recursive JIT calls use heap activations and preserve interpreter behavior.
 
 use std::num::NonZeroU64;
+use std::time::{Duration, Instant};
 
 use filament_eval::{CallFailure, StopAtStep};
 use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
@@ -29,6 +30,100 @@ fn session_for_depth(depth: u64) -> filament_eval::SessionLimits {
     }
 }
 
+fn median(mut samples: Vec<Duration>) -> Duration {
+    samples.sort_unstable();
+    samples[samples.len() / 2]
+}
+
+/// Paired payback probe for QSL-5064. It reports each prepared entry
+/// separately so an aggregate speedup cannot hide a workload that never
+/// repays its JIT preparation cost.
+#[trace("FR-294-AC-3", "FR-560-AC-7")]
+#[test]
+#[ignore = "51-pair release measurement for QSL-5064"]
+fn qsl_5064_prepared_entry_reuse_measurement() {
+    use std::fmt::Write;
+
+    let mut source = String::from(
+        "type Total = Integer;\
+         function bounded using v(n: Int[0, 100]): Int[0, 100] pure { n + 1 }\
+         function even using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then true else odd(n - 1) }\
+         function odd using v(n: Int[0, 100]): Boolean pure decreases(n) { if n = 0 then false else even(n - 1) }\
+         function input_values using v(n: Int[0, 4]): Sequence<Total> pure { sequence[n] }\
+         function folded using v(n: Int[0, 4]): Integer pure { fold<Total>(acc, x in input_values(n): acc + x, identity: 0) }\n",
+    );
+    for index in (0..1_000).rev() {
+        let body = if index == 999 {
+            "n".to_owned()
+        } else {
+            format!("chain_{}(n)", index + 1)
+        };
+        writeln!(
+            source,
+            "function chain_{index} using v(n: Int[0, 1]): Integer pure {{ {body} }}"
+        )
+        .expect("the chain declaration formats");
+    }
+    let package = package_of(&source);
+    let workloads = [
+        ("bounded", "bounded", vec![int(5)]),
+        ("mutual", "even", vec![int(24)]),
+        ("fold", "folded", vec![int(4)]),
+        ("chain", "chain_0", vec![int(1)]),
+    ];
+
+    for (shape, entry, arguments) in workloads {
+        let prepare_start = Instant::now();
+        let prepared = prepare(&package, &[entry]);
+        let prepare_elapsed = prepare_start.elapsed();
+        assert!(unsupported_names(&prepared).is_empty());
+
+        let interpreter_start = Instant::now();
+        let interpreter_first = interpreted(&package, entry, &arguments, ROOMY);
+        let interpreter_first_elapsed = interpreter_start.elapsed();
+        let jit_start = Instant::now();
+        let jit_first = jitted(&prepared, &package, entry, &arguments, ROOMY);
+        let jit_first_elapsed = jit_start.elapsed();
+        assert_eq!(
+            jit_first.result, interpreter_first.result,
+            "{shape} first call"
+        );
+
+        let mut interpreter_samples = Vec::with_capacity(51);
+        let mut jit_samples = Vec::with_capacity(51);
+        for pair in 0..51 {
+            let (interpreter_elapsed, jit_elapsed) = if pair % 2 == 0 {
+                let start = Instant::now();
+                let interpreted = interpreted(&package, entry, &arguments, ROOMY);
+                let interpreter_elapsed = start.elapsed();
+                let start = Instant::now();
+                let jitted = jitted(&prepared, &package, entry, &arguments, ROOMY);
+                let jit_elapsed = start.elapsed();
+                assert_eq!(jitted.result, interpreted.result, "{shape} pair {pair}");
+                (interpreter_elapsed, jit_elapsed)
+            } else {
+                let start = Instant::now();
+                let jitted = jitted(&prepared, &package, entry, &arguments, ROOMY);
+                let jit_elapsed = start.elapsed();
+                let start = Instant::now();
+                let interpreted = interpreted(&package, entry, &arguments, ROOMY);
+                assert_eq!(jitted.result, interpreted.result, "{shape} pair {pair}");
+                (start.elapsed(), jit_elapsed)
+            };
+            interpreter_samples.push(interpreter_elapsed);
+            jit_samples.push(jit_elapsed);
+        }
+        let interpreter_median = median(interpreter_samples);
+        let jit_median = median(jit_samples);
+        let saved = interpreter_median.saturating_sub(jit_median);
+        let upfront = prepare_elapsed + jit_first_elapsed;
+        let payback = (saved.as_nanos() > 0).then(|| upfront.as_nanos().div_ceil(saved.as_nanos()));
+        eprintln!(
+            "QSL-5064 {shape}: prepare={prepare_elapsed:?}, interpreter_first={interpreter_first_elapsed:?}, jit_first={jit_first_elapsed:?}, interpreter_median={interpreter_median:?}, jit_median={jit_median:?}, payback_calls={payback:?}"
+        );
+    }
+}
+
 #[trace("FR-1056-AC-1", "FR-295-AC-3", "FR-262-AC-1")]
 #[test]
 fn recursive_count_matches_interpreter() {
@@ -50,10 +145,18 @@ fn recursive_count_matches_interpreter() {
             }
             for depth in [10_000, DEEP] {
                 let counted = jitted_with_session(
-                    &prepared, &package, "recursive_count", &[int(depth as i64)],
-                    ROOMY, session_for_depth(depth),
+                    &prepared,
+                    &package,
+                    "recursive_count",
+                    &[int(depth as i64)],
+                    ROOMY,
+                    session_for_depth(depth),
                 );
-                assert!(counted.result.contains(&format!("Integer({depth})")), "{}", counted.result);
+                assert!(
+                    counted.result.contains(&format!("Integer({depth})")),
+                    "{}",
+                    counted.result
+                );
             }
         })
         .expect("the small-stack thread starts")
@@ -85,8 +188,12 @@ fn tail_mutual_recursion_uses_small_native_stack() {
             }
             for depth in [10_000, DEEP] {
                 let parity = jitted_with_session(
-                    &prepared, &package, "even", &[int(depth as i64)],
-                    ROOMY, session_for_depth(depth),
+                    &prepared,
+                    &package,
+                    "even",
+                    &[int(depth as i64)],
+                    ROOMY,
+                    session_for_depth(depth),
                 );
                 assert!(parity.result.contains("Boolean(true)"), "{}", parity.result);
             }
@@ -325,8 +432,10 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
         assert!(stopped.cancelled, "{}", stopped.result);
         let record = stopped.stop.expect("a stop carries its record");
         assert_eq!(record.steps, 40);
-        assert!(matches!(record.canonical.as_ref().map(|common| common.cause),
-            Some(found) if found == filament_exact::StopCause::from(cause)));
+        assert!(
+            matches!(record.canonical.as_ref().map(|common| common.cause),
+            Some(found) if found == filament_exact::StopCause::from(cause))
+        );
         assert!(
             record.frames.len() > 1,
             "a recursive stop retains its open frames: {record:?}"
