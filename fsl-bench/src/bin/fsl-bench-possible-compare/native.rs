@@ -13,7 +13,9 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use fsl_replay::spine::ModelTransitionRead;
-use fsl_replay::{GraphWitness, ModelCheckLimits, OpenCause, RunEnd, StateGraphOutcome};
+use fsl_replay::{
+    GraphWitness, ModelCheckLimits, OpenCause, OperationIdentities, RunEnd, StateGraphOutcome,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -210,6 +212,7 @@ pub(super) fn validate(
     let mut context = route::root(&bounds);
     let system = ModelSystem::new(world.subject().simulation, &mut context)
         .map_err(|error| format!("QSL replay setup: {error:?}"))?;
+    let operations = OperationIdentities::from_identity_texts(system.operation_identity_texts());
     let initials = system
         .try_initial(&mut context)
         .map_err(|error| format!("QSL replay initial: {error:?}"))?;
@@ -220,13 +223,18 @@ pub(super) fn validate(
         if usize::try_from(path.initial).ok() != Some(index) || path.steps.len() != horizon {
             return Err("QSL witness has the wrong initial index or first-hit depth".into());
         }
-        for step in path.steps {
+        for (position, step) in path.steps.into_iter().enumerate() {
             if coordinator_committed(&state)? {
                 return Err("QSL witness visits the target before its last state".into());
             }
             let ModelTransitionRead::Transition(expected) = step.transition else {
                 return Err("QSL witness did not name a source operation".into());
             };
+            // FR-120 writes the operation's node URI. Restore its exact
+            // declaration identity from the checked subject before replay.
+            let expected = operations.restore(expected).map_err(|error| {
+                format!("QSL replay initial {index}, step {position}: operation identity {error:?}")
+            })?;
             let successors = system
                 .successors(&state, &mut context)
                 .map_err(|error| format!("QSL replay expansion: {error:?}"))?;
@@ -242,8 +250,9 @@ pub(super) fn validate(
                     }
                 }
             }
-            state =
-                matched.ok_or("QSL replay has no successor with the received identity and key")?;
+            state = matched.ok_or_else(|| {
+                format!("QSL replay initial {index}, step {position}: no successor with the received identity and key")
+            })?;
         }
         if !coordinator_committed(&state)? {
             return Err("QSL replay did not reach the commit target".into());
