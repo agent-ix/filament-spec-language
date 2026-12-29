@@ -1303,7 +1303,7 @@ pub use crate::proof_result::verdict_label::CertificateChecker;
 pub use crate::proof_result::verdict_label::Execution;
 pub use crate::proof_result::verdict_label::ResultLabel;
 pub use fsl_foundation::stop_record::StopRecord;
-pub use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+pub use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ProducerLocusWire};
 pub use fsl_replay_certificate_check::model_check::replay::global_conformance::replay_global_conformance;
 pub use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 pub use limits::model_check_limits::{

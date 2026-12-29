@@ -313,6 +313,12 @@ impl TerminalValue {
                     )
                 }
                 IncompleteCause::Stopped { stop } => IncompleteCause::Stopped { stop: stop.clone() },
+                IncompleteCause::StoppedAtProducer { stop, producer_locus } => {
+                    IncompleteCause::StoppedAtProducer {
+                        stop: stop.clone(),
+                        producer_locus: *producer_locus,
+                    }
+                }
                 IncompleteCause::KernelStopped(stop) => {
                     IncompleteCause::KernelStopped(stop.clone())
                 }

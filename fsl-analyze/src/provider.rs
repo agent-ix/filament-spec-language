@@ -3951,6 +3951,53 @@ fn emission_stop(exec: &EvalContext<'_>, stop: Stop) -> ReadStop {
     }
 }
 
+/// The stop assigned to an item whose package could not be emitted.
+#[derive(Clone, Debug)]
+enum SettledEmissionStop {
+    /// The caller, strict reader, or a kernel bound stopped the route.
+    Ordinary(ReadStop),
+    /// The package's original source-use owner denied its first unpaid visit.
+    Producer {
+        stop: fsl_foundation::stop_record::StopRecord,
+        locus: fsl_semantics::check::SourceUseLocus,
+    },
+}
+
+impl SettledEmissionStop {
+    fn incomplete(self) -> fsl_replay::IncompleteCause {
+        match self {
+            Self::Ordinary(stop) => stop.into_incomplete(),
+            Self::Producer { stop, locus } => fsl_replay::IncompleteCause::StoppedAtProducer {
+                stop: Box::new(stop),
+                producer_locus: locus,
+            },
+        }
+    }
+}
+
+/// Construct the common typed stop for a source-use ceiling, preserving the
+/// producer arena position separately from the ordinary stop fields.
+fn source_use_limit_stop(
+    limit: fsl_foundation::diagnostic::LimitExceeded,
+) -> fsl_foundation::stop_record::StopRecord {
+    use fsl_foundation::diagnostic::LimitKind;
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
+
+    let (cause, unit) = match limit.setting().kind() {
+        LimitKind::StepBudget => (StopCause::SearchLimit, StopUnit::Count),
+        LimitKind::LogicalStorage => (StopCause::StorageLimit, StopUnit::Bytes),
+        _ => unreachable!("source-use owner uses only its registered work and storage limits"),
+    };
+    StopRecord::named_limit(
+        cause,
+        limit.setting().name(),
+        limit.configured_bound(),
+        limit.actual(),
+        unit,
+    )
+    .expect("registered source-use settings construct bounded stop records")
+}
+
 /// Send one FSpec FR-331 request to each external provider that `items`
 /// route to, after routing and negotiation (FR-635), and return each item's
 /// answer. Nothing is sent once `cancel` has fired: `run` settles every
@@ -4069,20 +4116,33 @@ pub(crate) fn settle_items(
                                 // incomplete result, not a package that did
                                 // not emit.
                                 let stop = match failure {
-                                    NotAdmitted::Stopped(stop) => Some(stop),
-                                    NotAdmitted::EmitterCancelled(cause) => Some(emission_stop(
-                                        exec,
-                                        filament_exact::Stop::Cancelled { cause },
-                                    )),
+                                    NotAdmitted::Stopped(stop) => {
+                                        Some(SettledEmissionStop::Ordinary(stop))
+                                    }
+                                    NotAdmitted::EmitterCancelled(cause) => {
+                                        Some(SettledEmissionStop::Ordinary(emission_stop(
+                                            exec,
+                                            filament_exact::Stop::Cancelled { cause },
+                                        )))
+                                    }
                                     NotAdmitted::Other(Some(refusal)) => match *refusal {
+                                        fsl_package_base::EmitRefusal::UseLocationLimit {
+                                            limit,
+                                            locus,
+                                        } => Some(SettledEmissionStop::Producer {
+                                            stop: source_use_limit_stop(limit),
+                                            locus,
+                                        }),
                                         fsl_package_base::EmitRefusal::Stopped(stop) => {
-                                            Some(emission_stop(exec, *stop))
+                                            Some(SettledEmissionStop::Ordinary(emission_stop(
+                                                exec, *stop,
+                                            )))
                                         }
                                         fsl_package_base::EmitRefusal::Cancelled { cause } => {
-                                            Some(emission_stop(
+                                            Some(SettledEmissionStop::Ordinary(emission_stop(
                                                 exec,
                                                 filament_exact::Stop::Cancelled { cause },
-                                            ))
+                                            )))
                                         }
                                         _ => None,
                                     },
@@ -4091,7 +4151,7 @@ pub(crate) fn settle_items(
                                 for index in indices {
                                     let refusal =
                                         stop.clone().map_or(Refusal::NotEmitted, |stop| {
-                                            Refusal::Incomplete(stop.into_incomplete())
+                                            Refusal::Incomplete(stop.incomplete())
                                         });
                                     settled.insert(index, Err(refusal));
                                 }

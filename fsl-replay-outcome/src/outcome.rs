@@ -385,6 +385,9 @@ pub struct ItemCause {
     /// The native clause writer's portable stop, with typed occurrences.
     #[serde(skip_serializing_if = "Option::is_none")]
     stop: Option<Box<serde_json::Value>>,
+    /// The first unpaid source-use producer position for a settled limit stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    producer_locus: Option<fsl_replay_base::result::terminal_data::ProducerLocusWire>,
     /// A provider failure's FR-331 cause type.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     provider_type: Option<&'static str>,
@@ -766,6 +769,7 @@ impl ItemCause {
         Self {
             kind: Some(kind),
             stop: None,
+            producer_locus: None,
             provider_type: None,
             store: None,
             spill_operation: None,
@@ -2154,15 +2158,18 @@ impl RecordingHeaderStorage {
                 code: DeclineCode::Fsl(code),
             } => (Some(cause.as_str()), Some(code.as_str()), None),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            | TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { stop, .. })
                 if required_count(stop).is_some() =>
             {
                 return None
             }
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => match stop_source(stop)
-            {
-                Some(source) => (Some("cancelled"), None, Some(source)),
-                None => (Some("limit-reached"), None, None),
-            },
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            | TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer { stop, .. }) => {
+                match stop_source(stop) {
+                    Some(source) => (Some("cancelled"), None, Some(source)),
+                    None => (Some("limit-reached"), None, None),
+                }
+            }
             TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop)) => {
                 let (code, cause) =
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
@@ -2231,6 +2238,22 @@ impl RecordingHeaderStorage {
                 self.cause.value = stop.bound;
                 self.cause.setting = stop.setting;
             }
+        }
+        if let TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer {
+            stop,
+            producer_locus,
+        }) = value
+        {
+            self.cause.kind = Some("stopped");
+            self.cause.stop = Some(Box::new(
+                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .expect("FR-286 stop record has a portable JSON wire"),
+            ));
+            self.cause.producer_locus = Some(
+                fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
+                    *producer_locus,
+                ),
+            );
         }
         let diagnostic = if let Some(shared) = record.recording_diagnostic() {
             Some(shared.shared_item())
@@ -3336,6 +3359,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         value,
         setting,
         stop: None,
+        producer_locus: None,
         provider_type: None,
         store: None,
         spill_operation: None,
@@ -3422,6 +3446,9 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     if let Some(source) = source {
         member!("source", cancel_source_text(*source));
+    }
+    if let Some(producer_locus) = producer_locus {
+        member!("producer_locus", producer_locus);
     }
     if let Some(limit) = limit {
         let CauseLimit::Name(name) = limit else {
@@ -5211,6 +5238,7 @@ fn fill_bound_stop(
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     let kind = match cause {
         IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
+        IncompleteCause::StoppedAtProducer { .. } => "stopped",
         IncompleteCause::Stopped { .. } => "limit-reached",
         _ => cause.as_str(),
     };
@@ -5227,6 +5255,21 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
             }
             _ => item = stop_cause(stop, "limit-reached", None),
         },
+        IncompleteCause::StoppedAtProducer {
+            stop,
+            producer_locus,
+        } => {
+            item = ItemCause::kind("stopped");
+            item.stop = Some(Box::new(
+                serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .expect("FR-286 stop record has a portable JSON wire"),
+            ));
+            item.producer_locus = Some(
+                fsl_replay_base::result::terminal_data::ProducerLocusWire::from_source_use(
+                    *producer_locus,
+                ),
+            );
+        }
         IncompleteCause::IdleTailUndecided(stop) => {
             item.state = Some((&stop.state).into());
             item.search_reason = Some(stop.reason.as_str());

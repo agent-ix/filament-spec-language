@@ -212,6 +212,19 @@ pub enum IncompleteCause {
         /// The common stop record.
         stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
+    /// A common stop record together with the source-use producer position
+    /// where the caller's emission allowance first denied a charge.
+    ///
+    /// This is kept separate from [`Self::Stopped`] so ordinary FR-286 stop
+    /// records retain their existing representation. The producer position
+    /// is an additive member of the settled-item stop wire, not the common
+    /// stop record owned by `filament-exact`.
+    StoppedAtProducer {
+        /// The common stop record for the reached source-use limit.
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
+        /// The exact first unpaid source-use producer position.
+        producer_locus: fsl_semantics::check::SourceUseLocus,
+    },
     /// A solver or provider ran out of its own time budget (FSpec FR-331
     /// `timed-out`). The caller's expired deadline is a `Stopped` record.
     TimedOut,
@@ -246,4 +259,83 @@ pub enum IncompleteCause {
     /// A statistical sample's reading over a dense idle tail is not decided
     /// over every completion (FR-254; FSpec FR-420 "Undecided completions").
     IdleTailUndecided(IdleTailUndecided),
+}
+
+/// Stable owned wire form of a source-use producer position.
+///
+/// `SourceUseLocus` is an arena position used by the package producer. This
+/// tagged form preserves the position across the settled-item result codec
+/// without conflating it with a checked source `Location`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProducerLocusWire {
+    /// Original consuming declaration order.
+    Root { index: String },
+    /// Original consuming edge order.
+    Edge { index: String },
+    /// Original occurrence record order.
+    Record { index: String },
+    /// Complete emitted source-map order.
+    SourceMap { index: String },
+    /// Canonical output-row order.
+    OutputRow { index: String },
+    /// Root model-alias declaration order.
+    ModelAlias { index: String },
+    /// Canonical graph-node order.
+    CanonicalNode { index: String },
+}
+
+impl ProducerLocusWire {
+    /// Convert the producer's typed locus to its portable tagged form.
+    #[must_use]
+    pub fn from_source_use(locus: fsl_semantics::check::SourceUseLocus) -> Self {
+        use fsl_semantics::check::SourceUseLocus;
+
+        match locus {
+            SourceUseLocus::Root(index) => Self::Root {
+                index: index.to_string(),
+            },
+            SourceUseLocus::Edge(index) => Self::Edge {
+                index: index.to_string(),
+            },
+            SourceUseLocus::Record(index) => Self::Record {
+                index: index.to_string(),
+            },
+            SourceUseLocus::SourceMap(index) => Self::SourceMap {
+                index: index.to_string(),
+            },
+            SourceUseLocus::OutputRow(index) => Self::OutputRow {
+                index: index.to_string(),
+            },
+            SourceUseLocus::ModelAlias(index) => Self::ModelAlias {
+                index: index.to_string(),
+            },
+            SourceUseLocus::CanonicalNode(index) => Self::CanonicalNode {
+                index: index.to_string(),
+            },
+        }
+    }
+
+    /// Recover the producer's typed locus from its portable tagged form.
+    #[must_use]
+    pub fn into_source_use(self) -> Option<fsl_semantics::check::SourceUseLocus> {
+        use fsl_semantics::check::SourceUseLocus;
+
+        let index = |text: String| {
+            (text == "0"
+                || (matches!(text.as_bytes().first(), Some(b'1'..=b'9'))
+                    && text.bytes().all(|byte| byte.is_ascii_digit())))
+            .then(|| text.parse::<usize>().ok())
+            .flatten()
+        };
+        Some(match self {
+            Self::Root { index: at } => SourceUseLocus::Root(index(at)?),
+            Self::Edge { index: at } => SourceUseLocus::Edge(index(at)?),
+            Self::Record { index: at } => SourceUseLocus::Record(index(at)?),
+            Self::SourceMap { index: at } => SourceUseLocus::SourceMap(index(at)?),
+            Self::OutputRow { index: at } => SourceUseLocus::OutputRow(index(at)?),
+            Self::ModelAlias { index: at } => SourceUseLocus::ModelAlias(index(at)?),
+            Self::CanonicalNode { index: at } => SourceUseLocus::CanonicalNode(index(at)?),
+        })
+    }
 }

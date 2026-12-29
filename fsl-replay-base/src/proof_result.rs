@@ -629,6 +629,7 @@ impl IncompleteCause {
             | Self::RetainedFamilySemanticIncomplete(_)
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::Stopped { .. } | Self::KernelStopped(_) => "stopped",
+            Self::StoppedAtProducer { .. } => "stopped",
             Self::TimedOut => "timed-out",
             Self::ResourceExhausted => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
@@ -669,6 +670,7 @@ impl IncompleteCauseExt for IncompleteCause {
                 unreachable!("family causes returned above")
             }
             Self::Stopped { .. }
+            | Self::StoppedAtProducer { .. }
             | Self::TimedOut
             | Self::KernelStopped(_)
             | Self::ResourceExhausted
