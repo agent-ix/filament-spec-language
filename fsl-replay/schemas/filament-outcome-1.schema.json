@@ -343,12 +343,18 @@
         {"type": "object", "required": ["type", "index"], "properties": {"type": {"const": "composite_alias"}, "index": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}}, "additionalProperties": false}
       ]
     },
+    "sourceUseStopRecord": {
+      "allOf": [
+        {"$ref": "#/$defs/stopRecord"},
+        {"properties": {"cause": {"const": "storage-limit"}, "setting": {"const": "emit.use_location_storage"}}}
+      ]
+    },
     "sourceUseCause": {
       "type": "object",
       "required": ["kind", "stop", "producer_locus"],
       "properties": {
         "kind": {"const": "stopped"},
-        "stop": {"$ref": "#/$defs/stopRecord"},
+        "stop": {"$ref": "#/$defs/sourceUseStopRecord"},
         "producer_locus": {"$ref": "#/$defs/sourceUseProducerLocus"}
       },
       "additionalProperties": false

@@ -12606,8 +12606,21 @@ mod source_use_readback_tests {
 
         let mut wrong_pair = source_use_item("emit.use_location_steps", "source_declaration", true);
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
+        assert!(
+            !schema.is_valid(&wrong_pair),
+            "published schema accepts a storage locus paired with a steps stop"
+        );
         wrong_pair["cause"]["producer_locus"]["index"] = json!("00");
         assert!(validate_producer_stop_item(&wrong_pair, 0).is_err());
+
+        let mut wrong_cause =
+            source_use_item("emit.use_location_storage", "source_declaration", true);
+        wrong_cause["cause"]["stop"]["cause"] = json!("search-limit");
+        assert!(validate_producer_stop_item(&wrong_cause, 0).is_err());
+        assert!(
+            !schema.is_valid(&wrong_cause),
+            "published schema accepts a source locus with a non-storage stop cause"
+        );
 
         let mut missing_cause = source_declaration.clone();
         missing_cause.as_object_mut().unwrap().remove("cause");
