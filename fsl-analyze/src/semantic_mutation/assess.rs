@@ -5,9 +5,9 @@ use fsl_engine_mutation::{Calls, Cell, CellStop, ValueObservation, WorkerTeam};
 use fsl_eval::execution::{Interpreter, InterpreterPrepared, PrepareLimits};
 use ix_trace_rs::implements;
 
-use super::budget::{admit, buffer, WorkBudget};
+use super::budget::{WorkBudget, admit, buffer};
 use super::window::{
-    with_parent_cancel, CheckedEntry, Screening, ScreeningResult, ScreeningWindow, WindowInput,
+    CheckedEntry, Screening, ScreeningResult, ScreeningWindow, WindowInput, with_parent_cancel,
 };
 use super::{
     BoundedCampaign, CampaignRefusal, CampaignReport, CampaignResources, CampaignStop, Disposition,
@@ -211,6 +211,7 @@ pub(super) fn run<'p, B: Screening<'p>>(
     let mut original_values = buffer(admission.rows)?;
     let mut mutants = buffer(request.mutants.len())?;
     let mut windows = Windows::new(&resources, admission.window, admission.possible)?;
+    backend.after_admission(request.domain, admission.rows, resources.bounds);
     let original_stop = match prepare(
         backend,
         CheckedEntry {
@@ -328,7 +329,7 @@ fn cache_original<'p, P: ScreeningWindow<'p>>(
                     return Some(ScopedStop {
                         ordinal: Some(first),
                         cause,
-                    })
+                    });
                 }
             };
         for offset in 0..count {

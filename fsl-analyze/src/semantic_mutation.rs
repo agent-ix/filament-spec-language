@@ -6,15 +6,16 @@ mod budget;
 mod window;
 
 pub use window::{
-    run_bounded_with_windows, MutationWindow, MutationWindowProvider, PreparedMutationWindows,
-    WindowFault, WindowProgress, WindowReply,
+    DomainColumnCampaign, DomainColumnRoute, MutationWindow, MutationWindowProvider,
+    PreparedMutationWindows, WindowFault, WindowProgress, WindowReply,
+    run_bounded_with_domain_column, run_bounded_with_windows,
 };
 
 use filament_exact::{Bounds, CancelCause, Location, NodeKey, Stop, StorageBudget, StorageLease};
 use fsl_engine_mutation::{CellStop, ValueObservation};
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits};
 
-pub use fsl_engine_mutation::{CallBudget, Domain, Predicate};
+pub use fsl_engine_mutation::{CallBudget, Domain, DomainColumnDecline, Predicate};
 
 /// Source change submitted for a freshly checked mutant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
