@@ -558,7 +558,9 @@ impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
             return Ok(());
         };
         let source_origin = self.source_origin(source);
-        let source_occurrence = self.occurrence(source);
+        let source_occurrence = self
+            .occurrence(source)
+            .or_else(|| self.occurrence(source_origin));
         let index = self
             .sequence_origins
             .get(source_origin)
