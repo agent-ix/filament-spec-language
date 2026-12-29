@@ -2289,7 +2289,7 @@ fn jit_guarded_all_and_matches_parent_reports_preserve_decisions_and_receiver_pa
         let expected_basis = derive_clause_basis(&package, &clause_name, &mut expected);
         assert_eq!(actual_basis.0, expected_basis.0, "{name} settlement basis");
         let expected_kind = if name == "GuardedAllAbsent" {
-            fsl_replay_base::proof_result::SettlementBasis::ClosedScope
+            fsl_replay_base::proof_result::SettlementBasis::DecisiveWitness
         } else {
             fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample
         };
