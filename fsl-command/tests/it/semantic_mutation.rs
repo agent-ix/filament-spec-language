@@ -229,17 +229,77 @@ where
     )
 }
 
+fn assert_report_matches(left: &CampaignReport<'_>, right: &CampaignReport<'_>) {
+    assert_eq!(left.original, right.original, "original checked identity");
+    assert_eq!(left.domain, right.domain, "comparison domain");
+    assert_eq!(left.original_rows, right.original_rows, "original prefix");
+    assert_eq!(left.original_stop, right.original_stop, "original stop");
+    assert_eq!(left.mutants, right.mutants, "typed mutant evidence");
+    assert_eq!(left.distinguishable, right.distinguishable);
+    assert_eq!(left.detected, right.detected);
+    assert_eq!(left.sensitivity, right.sensitivity);
+    assert_eq!(left.work, right.work, "actual campaign work");
+}
+
+fn run_domain_column<'p, B>(
+    request: BoundedCampaign<'p>,
+    backend: &B,
+    workers: usize,
+    limits: CampaignLimits,
+) -> fsl_analyze::semantic_mutation::DomainColumnCampaign<'p>
+where
+    B: ExecutionBackend,
+    B::Prepared<'p>: Sync,
+{
+    let bounds = Bounds::new(default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+    fsl_analyze::semantic_mutation::run_bounded_with_domain_column(
+        request,
+        backend,
+        Some(64 * 1024 * 1024),
+        CampaignResources {
+            bounds: &bounds,
+            storage: &storage,
+            limits,
+            workers,
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 #[trace("FR-1075-AC-1")]
 fn native_witnesses_and_fixed_oracle_match_across_jit_worker_widths() {
     let scenario = Scenario::new(&["x <= 7", "x < 5"]);
     let mutants = scenario.variants();
     let serial = run(scenario.request(&mutants, &FIXED), &Jit, 1, limits()).unwrap();
+    let native = run(
+        scenario.request(&mutants, &FIXED),
+        &Interpreter,
+        1,
+        limits(),
+    )
+    .unwrap();
+    assert_report_matches(&serial, &native);
+    let column = run_domain_column(
+        scenario.request(&mutants, &FIXED),
+        &Interpreter,
+        1,
+        limits(),
+    );
+    assert_report_matches(&native, &column.report);
+    assert!(matches!(
+        column.route,
+        fsl_analyze::semantic_mutation::DomainColumnRoute::Used { .. }
+    ));
     assert_eq!(serial.work.committed, 33, "{serial:?}");
     let late = &serial.mutants[0];
     assert_eq!(late.semantic.mutant_only.as_ref().unwrap().input, 6);
     assert_eq!(late.disposition, Disposition::Weaker);
     assert_eq!(late.suite, SuiteDisposition::Missed);
+    let early = &serial.mutants[1];
+    assert_eq!(early.semantic.original_only.as_ref().unwrap().input, 5);
+    assert_eq!(early.disposition, Disposition::Stronger);
     assert_eq!(
         serial.mutants[1]
             .fixed
@@ -264,6 +324,25 @@ fn canonical_witness_four_preserves_independent_detection_at_five() {
     let scenario = Scenario::new(&["x <= 3"]);
     let mutants = scenario.variants();
     let report = run(scenario.request(&mutants, &FIXED), &Jit, 4, limits()).unwrap();
+    let native = run(
+        scenario.request(&mutants, &FIXED),
+        &Interpreter,
+        4,
+        limits(),
+    )
+    .unwrap();
+    assert_report_matches(&report, &native);
+    let column = run_domain_column(
+        scenario.request(&mutants, &FIXED),
+        &Interpreter,
+        4,
+        limits(),
+    );
+    assert_report_matches(&native, &column.report);
+    assert!(matches!(
+        column.route,
+        fsl_analyze::semantic_mutation::DomainColumnRoute::Used { .. }
+    ));
     let mutant = &report.mutants[0];
     assert_eq!(mutant.semantic.original_only.as_ref().unwrap().input, 4);
     assert_eq!(mutant.fixed.original_only.as_ref().unwrap().input, 5);
@@ -277,6 +356,17 @@ fn only_complete_native_coverage_establishes_equivalence() {
     let scenario = Scenario::new(&["x < 6"]);
     let mutants = scenario.variants();
     let complete = run(scenario.request(&mutants, &FIXED), &Jit, 4, limits()).unwrap();
+    let complete_column = run_domain_column(
+        scenario.request(&mutants, &FIXED),
+        &Jit,
+        4,
+        limits(),
+    );
+    assert_report_matches(&complete, &complete_column.report);
+    assert!(matches!(
+        complete_column.route,
+        fsl_analyze::semantic_mutation::DomainColumnRoute::Used { .. }
+    ));
     assert_eq!(
         complete.mutants[0].disposition,
         Disposition::Equivalent,
@@ -292,6 +382,25 @@ fn only_complete_native_coverage_establishes_equivalence() {
             ..limits()
         };
         let prefix = run(scenario.request(&mutants, &FIXED), &Jit, workers, local).unwrap();
+        let native_prefix = run(
+            scenario.request(&mutants, &FIXED),
+            &Interpreter,
+            workers,
+            local,
+        )
+        .unwrap();
+        assert_report_matches(&prefix, &native_prefix);
+        let column = run_domain_column(
+            scenario.request(&mutants, &FIXED),
+            &Jit,
+            workers,
+            local,
+        );
+        assert_report_matches(&prefix, &column.report);
+        assert!(matches!(
+            column.route,
+            fsl_analyze::semantic_mutation::DomainColumnRoute::Used { .. }
+        ));
         let mutant = &prefix.mutants[0];
         assert_eq!(mutant.verified_rows, 5);
         assert_eq!(mutant.disposition, Disposition::Unresolved);
@@ -325,6 +434,25 @@ fn checked_undefined_cell_replays_its_cause_and_locus_without_inclusion() {
         },
     }];
     let report = run(scenario.request(&mutants, &FIXED), &Jit, 4, limits()).unwrap();
+    let native = run(
+        scenario.request(&mutants, &FIXED),
+        &Interpreter,
+        4,
+        limits(),
+    )
+    .unwrap();
+    assert_report_matches(&report, &native);
+    let column = run_domain_column(
+        scenario.request(&mutants, &FIXED),
+        &Jit,
+        4,
+        limits(),
+    );
+    assert_report_matches(&report, &column.report);
+    assert!(matches!(
+        column.route,
+        fsl_analyze::semantic_mutation::DomainColumnRoute::Used { .. }
+    ));
     let mutant = &report.mutants[0];
     assert_eq!(mutant.verified_rows, 11);
     assert_eq!(mutant.disposition, Disposition::DefinednessDifference);

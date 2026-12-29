@@ -267,6 +267,8 @@ fn model_trace_with_a_disabled_step_has_no_activation_evidence() {
 #[test]
 #[trace("FR-1075-AC-3")]
 fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_oracle() {
+    use std::time::Instant;
+
     use crate::counter::{clause_text_on, package_from_text, unit_text, universe, CounterStarts, CONTRACT};
     use fsl_analyze::analyze::temporal_mutation::{
         assess_model_lasso, TemporalCasePurpose, TemporalCaseResult, TemporalMutationCase,
@@ -278,6 +280,7 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
     };
     use fsl_eval::temporal::TemporalPosition;
 
+    let setup_started = Instant::now();
     let (mut fixture, payload) = stuttering();
     let other_initial = fixture.documents.start("other-initial", &[("c", 2)]);
     let mut body = CONTRACT.to_owned();
@@ -350,23 +353,108 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
             model_trace(&fixture, &payload),
         )
     };
+    let setup_wall = setup_started.elapsed();
     let semantic = run(&original, ("Narrow", "Wide"), &wide, TemporalCasePurpose::Semantic)
         .expect("both declared variants bind");
+    let semantic_receipt = format!(
+        "{:?} {:?} {:?}",
+        semantic.original, semantic.mutant, semantic.result
+    );
     let TemporalCaseResult::Different(witness) = semantic.result else {
         panic!("the native false outcome must replay at the actual activation: {:?}", semantic.result);
     };
     assert_eq!(witness.violated, TemporalSide::Original);
     assert_eq!(witness.witness.trace_position, at);
     let fixed = |expected_original| TemporalCasePurpose::Fixed { expected_original };
-    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(false)).unwrap().result, TemporalCaseResult::Detected(_)));
-    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(true)).unwrap().result, TemporalCaseResult::OracleMismatch));
-    assert!(matches!(run(&original, ("Narrow", "Alternate"), &alternate, fixed(false)).unwrap().result, TemporalCaseResult::Missed));
+    let fixed_report = run(&original, ("Narrow", "Wide"), &wide, fixed(false)).unwrap();
+    assert!(matches!(
+        &fixed_report.result,
+        TemporalCaseResult::Detected(_)
+    ));
+    let fixed_receipt = format!(
+        "{:?} {:?} {:?}",
+        fixed_report.original, fixed_report.mutant, fixed_report.result
+    );
+    assert!(matches!(
+        run(&original, ("Narrow", "Wide"), &wide, fixed(true))
+            .unwrap()
+            .result,
+        TemporalCaseResult::OracleMismatch
+    ));
+    assert!(matches!(
+        run(&original, ("Narrow", "Alternate"), &alternate, fixed(false))
+            .unwrap()
+            .result,
+        TemporalCaseResult::Missed
+    ));
     let inactive_pair = run(&original, ("Narrow", "Inactive"), &inactive, fixed(false)).unwrap();
     assert!(matches!(inactive_pair.mutant, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
     assert!(matches!(inactive_pair.result, TemporalCaseResult::Unresolved));
     // Alternate has the same source package and native false result. Use its
     // name with Narrow's checked occurrence to try to substitute that witness.
-    assert!(matches!(run(&original, ("Alternate", "Wide"), &wide, fixed(false)), Err(TemporalMutationRefusal::Binding(TemporalSide::Original))));
+    assert!(matches!(
+        run(&original, ("Alternate", "Wide"), &wide, fixed(false)),
+        Err(TemporalMutationRefusal::Binding(TemporalSide::Original))
+    ));
+
+    for round in 0..11 {
+        for (purpose, expected, role) in [
+            (TemporalCasePurpose::Semantic, &semantic_receipt, "semantic"),
+            (fixed(false), &fixed_receipt, "fixed-suite"),
+        ] {
+            let started = Instant::now();
+            let observed = run(&original, ("Narrow", "Wide"), &wide, purpose)
+                .expect("the qualified native temporal scope remains admitted");
+            let elapsed = started.elapsed();
+            let receipt = format!(
+                "{:?} {:?} {:?}",
+                observed.original, observed.mutant, observed.result
+            );
+            let witness_position = match &observed.result {
+                TemporalCaseResult::Different(witness) | TemporalCaseResult::Detected(witness) => {
+                    Some(witness.witness.trace_position.index())
+                }
+                _ => None,
+            };
+            let replay_confirmed = witness_position == Some(at.index());
+            let matched = receipt == expected.as_str();
+            eprintln!(
+                "{}",
+                serde_json::json!({
+                    "schema": "fsl-temporal-mutation-native-observation/1",
+                    "qualification": "native_only_no_temporal_candidate",
+                    "candidate_route": null,
+                    "censor_status": "no_temporal_accelerated_candidate",
+                    "case": "bounded-response-over-admitted-model-lasso",
+                    "role": role,
+                    "round": round,
+                    "route": "fsl_analyze::analyze::temporal_mutation::assess_model_lasso",
+                    "workers": 1,
+                    "setup_wall_ns_separate": setup_wall.as_nanos(),
+                    "measured_wall_ns": elapsed.as_nanos(),
+                    "measurement_scope": "request-side construction through native paired clause readings, replay settlement, and full Debug receipt string; outer JSON and stderr write excluded",
+                    "possible_mutant_trace_pairs": 1,
+                    "assessed_mutant_trace_pairs": 1,
+                    "native_clause_evaluations": 2,
+                    "witness_replay_confirmed": replay_confirmed,
+                    "witness_trace_position": witness_position,
+                    "matches_first_receipt": matched,
+                    "complete_debug_receipt": receipt,
+                    "complete_debug_receipt_bytes": receipt.len(),
+                    "performance_status": "not_qualified_no_candidate"
+                })
+                .to_string()
+            );
+            assert!(
+                matched,
+                "round {round} {role} temporal receipt changed: {receipt}"
+            );
+            assert!(
+                replay_confirmed,
+                "round {round} {role} lacks its active replayed witness"
+            );
+        }
+    }
 
     let mut disabled_trace = model_trace(&fixture, &payload);
     let TraceInput::Model {
