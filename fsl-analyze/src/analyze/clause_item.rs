@@ -343,7 +343,9 @@ impl<'a> ClauseSubject<'a> {
                 let independent_evidence = model_subject
                     .simulation
                     .input
-                    .independent_evidence_requested();
+                    .independent_evidence_requested()
+                    || stutter_closure;
+                let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let certificate = if independent_evidence {
                     let mut certificate_subject =
                         match super::checked_model_subject(&model_subject, &exec) {
@@ -357,7 +359,6 @@ impl<'a> ClauseSubject<'a> {
                         };
                     certificate_subject.binding.universe_selectors =
                         subject.binding.universe_selectors.clone();
-                    let certificate_claim = fsl_replay::node_occurrence(subject.node);
                     Some(CertificateRequest {
                         temporal_clock_selections: &subject.selections,
                         subject: certificate_subject,

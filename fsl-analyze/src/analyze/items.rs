@@ -177,7 +177,9 @@ pub(super) fn run_model_item(
     // FR-315, FR-338: the certificate request records the encoding limits of
     // the run. Its subject and item stay the caller's, which the core
     // checker judges (FR-281-AC-4).
-    item.certificate.smt_encoding = item.request.smt_encoding;
+    if let Some(certificate) = &mut item.certificate {
+        certificate.smt_encoding = item.request.smt_encoding;
+    }
     let kind = match item.request.item {
         ModelCheckItem::Invariant { .. } => Capability::OperationContract,
         ModelCheckItem::Clause { .. }
@@ -1918,40 +1920,48 @@ pub fn derived_model_item<'a>(
                 },
             })
     };
-    let checked =
-        match crate::model_check::smt::certificate_model_subject(&item.certificate.subject, exec) {
-            Ok(checked) => checked,
-            Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-                return Err(DerivedItemMismatch::Stopped {
-                    index,
-                    stop: Box::new(stop),
-                })
-            }
-            Err(_) => {
-                return Err(DerivedItemMismatch::OtherItem {
-                    index,
-                    kind: ItemKind::DeadlockFreedom,
-                })
-            }
-        };
-    if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
-        || !matches!(
-            item.certificate.item,
-            fsl_replay::CheckItem::DeadlockFreedom
+    let checked = if let Some(certificate) = &item.certificate {
+        Some(
+            match crate::model_check::smt::certificate_model_subject(&certificate.subject, exec) {
+                Ok(checked) => checked,
+                Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+                    return Err(DerivedItemMismatch::Stopped {
+                        index,
+                        stop: Box::new(stop),
+                    })
+                }
+                Err(_) => {
+                    return Err(DerivedItemMismatch::OtherItem {
+                        index,
+                        kind: ItemKind::DeadlockFreedom,
+                    })
+                }
+            },
         )
+    } else {
+        None
+    };
+    let checked_matches = match &checked {
+        Some(checked) => over(checked)?,
+        None => true,
+    };
+    if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
+        || item.certificate.as_ref().is_some_and(|certificate| {
+            !matches!(certificate.item, fsl_replay::CheckItem::DeadlockFreedom)
+        })
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)?
-        || !over(&checked)?
+        || !checked_matches
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
             kind: ItemKind::DeadlockFreedom,
         });
     }
-    let packages = [
-        joined(&item.request.subject.simulation.input, derived)?,
-        joined(&checked.simulation.input, derived)?,
-    ];
+    let mut packages = vec![joined(&item.request.subject.simulation.input, derived)?];
+    if let Some(checked) = &checked {
+        packages.push(joined(&checked.simulation.input, derived)?);
+    }
     join_anchor(derived, packages.clone())?;
     let expected = join_terminals(derived, packages)?;
     item.replay = joined_replay(item.replay, expected);

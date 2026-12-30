@@ -110,7 +110,7 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && probability.claims().is_empty()
         && request.workers == 1
         && !input.independent_evidence_requested()
-        && system.reference_model().state_object_declaration_count() == 1
+        && system.native_singleton_preflight()
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
         && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
