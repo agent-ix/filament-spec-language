@@ -26,6 +26,9 @@ use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::state_graph_certificate::StateGraphCertificate;
 use crate::model_check::subject_identity::SubjectIdentity;
 
+/// The exact symbolic bounded Possible run method.
+pub const SYMBOLIC_POSSIBLE_METHOD: &str = "symbolic-possible";
+
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
 /// the steps taken from it.
 #[derive(Debug, Eq, PartialEq)]
@@ -102,7 +105,8 @@ pub enum WitnessSource {
     Sampled(SampleProvenance),
     /// Phase 1's canonical shortest path over the explored graph (FR-168).
     Explored,
-    /// An unrolled witness whose finite depth was selected by FR-181.
+    /// A witness whose finite depth was selected by symbolic unrolling
+    /// (FR-181 or FR-628).
     Unrolled {
         /// The explored depth that produced the path.
         depth: u64,

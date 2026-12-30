@@ -114,6 +114,14 @@ impl StateGraphRecord {
     pub fn method(&self) -> &'static str {
         self.method
     }
+    /// Identify an already settled result whose producer used the exact
+    /// symbolic bounded Possible method.
+    #[must_use]
+    #[implements("FR-628-AC-6")]
+    pub fn with_symbolic_possible_method(mut self) -> Self {
+        self.method = fsl_replay_base::model_check::state_graph::SYMBOLIC_POSSIBLE_METHOD;
+        self
+    }
     /// The actual search horizon.
     pub fn max_depth(&self) -> Option<u64> {
         self.max_depth

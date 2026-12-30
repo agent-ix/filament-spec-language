@@ -44,14 +44,25 @@ pub fn check_symbolic_possible(
     }
     check_model_bounds(system, BOUND_POSITIONS, ctx).ok()?;
     let over = claim.over()?;
-    system.identity_conflict(over.object(), ctx.bounds(), ctx.builder()).ok()?.is_none().then_some(())?;
+    system
+        .identity_conflict(over.object(), ctx.bounds(), ctx.builder())
+        .ok()?
+        .is_none()
+        .then_some(())?;
     let binding = system
-        .claim_instances(&ValueType::Reference(over.object().clone()), ctx.bounds(), ctx.builder())
+        .claim_instances(
+            &ValueType::Reference(over.object().clone()),
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .ok()?;
     let [binding] = binding.as_slice() else {
         return None;
     };
-    let over = system.written_reference(over.object().clone(), binding, ctx.bounds(), ctx.builder()).ok()?.ok()?;
+    let over = system
+        .written_reference(over.object().clone(), binding, ctx.bounds(), ctx.builder())
+        .ok()?
+        .ok()?;
     let mut remaining = MAX_LOWERING_NODES;
     let mut meter = || {
         remaining = remaining.checked_sub(1).ok_or(())?;
@@ -61,11 +72,15 @@ pub fn check_symbolic_possible(
     let [object] = ir.layout.objects.as_slice() else {
         return None;
     };
-    if object.identity.population != binding.population || object.identity.key != binding.key.as_bytes() {
+    if object.identity.population != binding.population
+        || object.identity.key != binding.key.as_bytes()
+    {
         return None;
     }
     let relation = Relation::lower(&ir, limits, max_candidates)?;
-    let goal = system.native_possible_target(claim, &ir.layout, ctx, &mut meter).ok()??;
+    let goal = system
+        .native_possible_target(claim, &ir.layout, ctx, &mut meter)
+        .ok()??;
     let fields: Vec<_> = relation.fields.iter().map(|field| field.index).collect();
     let goal = Formula::lower(&goal, &fields)?;
     let mut initial = system.initial_distinct_for_mapping(MAX_INITIALS);
@@ -119,7 +134,10 @@ pub fn check_symbolic_possible(
     })
 }
 
-#[allow(clippy::too_many_arguments, reason = "the solver binds one concrete root and the global frontier roots")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the solver binds one concrete root and the global frontier roots"
+)]
 fn solve_initial(
     relation: &Relation<'_>,
     goal: &Formula,
@@ -134,7 +152,10 @@ fn solve_initial(
 ) -> Option<Option<GraphWitness>> {
     let mut solver = Solver::start(cvc5)?;
     relation.declare_state(&mut solver, 0);
-    solver.write(format_args!("(assert {})\n", row_matches(0, roots.get(initial)?)));
+    solver.write(format_args!(
+        "(assert {})\n",
+        row_matches(0, roots.get(initial)?)
+    ));
     for depth in 0..=horizon {
         let target = goal.smt(depth, depth);
         if solver.query(&target, ctx)? {
@@ -148,20 +169,39 @@ fn solve_initial(
                 return None;
             }
             solver.write(format_args!("(pop 1)\n"));
-            let steps = canonical_witness(relation, system, limits, state, depth, &target, &mut solver, ctx)?;
+            let steps = canonical_witness(
+                relation,
+                system,
+                limits,
+                state,
+                depth,
+                &target,
+                &mut solver,
+                ctx,
+            )?;
             return Some(Some(GraphWitness {
-                path: ModelPath { initial: u32::try_from(initial).ok()?, steps },
-                source: WitnessSource::Unrolled { depth: u64::try_from(depth).ok()? },
+                path: ModelPath {
+                    initial: u32::try_from(initial).ok()?,
+                    steps,
+                },
+                source: WitnessSource::Unrolled {
+                    depth: u64::try_from(depth).ok()?,
+                },
             }));
         }
         relation.step(&mut solver, depth);
     }
     // A model at depth H must be a new breadth-first state and have at
     // least one successor before EN-1 can call that node horizon-open.
-    solver.query(&relation.frontier(roots, initial, horizon), ctx)?.then_some(None)
+    solver
+        .query(&relation.frontier(roots, initial, horizon), ctx)?
+        .then_some(None)
 }
 
-#[allow(clippy::too_many_arguments, reason = "canonical search shares the concrete and symbolic prefixes")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "canonical search shares the concrete and symbolic prefixes"
+)]
 fn canonical_witness(
     relation: &Relation<'_>,
     system: &ModelSystem<'_>,
@@ -182,7 +222,10 @@ fn canonical_witness(
         }
         let mut candidates = Vec::new();
         for (transition, next) in expansion.successors {
-            let index = relation.actions.iter().position(|action| action.operation == transition.operation())?;
+            let index = relation
+                .actions
+                .iter()
+                .position(|action| action.operation == transition.operation())?;
             let (key, post_state) = system.state_key(&next, limits.identity, ctx).ok()?;
             let transition_key = system.shared_transition_key(&transition).ok()?;
             candidates.push((transition_key, key, transition, post_state, next, index));
@@ -194,7 +237,14 @@ fn canonical_witness(
             let candidate = terms::and([choice(position, index), row_matches(position + 1, &row)]);
             if solver.query(&candidate, ctx)? {
                 solver.write(format_args!("(assert {candidate})\n"));
-                selected = Some((ModelStep { transition, post_state, delay: None }, next));
+                selected = Some((
+                    ModelStep {
+                        transition,
+                        post_state,
+                        delay: None,
+                    },
+                    next,
+                ));
                 break;
             }
         }

@@ -1742,6 +1742,11 @@ fn work<'a>(
     };
     let wrong_occurrence = names_other_occurrence(package.checker_record(), &item.claim);
     let family = if wrong_occurrence { None } else { family };
+    if super::state_graph_item::symbolic_requested(negotiated)
+        && !super::document::is_state_graph(package, &item.claim)
+    {
+        return super::state_graph_item::refuse_symbolic_item(item, family);
+    }
     let induction = super::document::induction::applies(package, item);
     if induction {
         if let Some(refusal) = super::document::induction::refusal(engines, negotiated, family) {

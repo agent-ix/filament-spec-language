@@ -122,7 +122,7 @@ pub use relation::{
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
 pub use state_graph::{
-    check_state_graph, check_state_graph_with_accounting, check_symbolic_possible, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
-    StateGraphRun,
+    check_state_graph, check_state_graph_with_accounting, check_symbolic_possible,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel, StateGraphItem,
+    StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
 };

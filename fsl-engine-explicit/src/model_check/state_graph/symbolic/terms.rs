@@ -64,7 +64,9 @@ impl Binary {
         let result = match (self, left, right) {
             (Self::And, Some(Boolean(false)), _) | (Self::And, _, Some(Boolean(false))) => false,
             (Self::Or, Some(Boolean(true)), _) | (Self::Or, _, Some(Boolean(true))) => true,
-            (Self::Implies, Some(Boolean(false)), _) | (Self::Implies, _, Some(Boolean(true))) => true,
+            (Self::Implies, Some(Boolean(false)), _) | (Self::Implies, _, Some(Boolean(true))) => {
+                true
+            }
             (Self::And, Some(Boolean(left)), Some(Boolean(right))) => left && right,
             (Self::Or, Some(Boolean(left)), Some(Boolean(right))) => left || right,
             (Self::Implies, Some(Boolean(left)), Some(Boolean(right))) => !left || right,
@@ -129,8 +131,14 @@ impl Formula {
                         }
                         Some(Term::Literal(Literal::Integer(u8::try_from(value).ok()?)))
                     }
-                    NativeExpression::Field { object: Some(object), field, observation }
-                        if matches!(clause.nodes.get(*object)?.expression, NativeExpression::Local(0)) =>
+                    NativeExpression::Field {
+                        object: Some(object),
+                        field,
+                        observation,
+                    } if matches!(
+                        clause.nodes.get(*object)?.expression,
+                        NativeExpression::Local(0)
+                    ) =>
                     {
                         Some(Term::Field {
                             field: fields.iter().position(|candidate| candidate == field)?,
@@ -146,9 +154,16 @@ impl Formula {
                         *result = Some(lowered.get(*value)?[1]?);
                         continue;
                     }
-                    NativeExpression::Coerce { value, lower, upper } => {
-                        let (from_low, from_high) = integer_domain(&clause.nodes.get(*value)?.domain)?;
-                        if lower.parse::<u8>().ok()? > from_low || upper.parse::<u8>().ok()? < from_high {
+                    NativeExpression::Coerce {
+                        value,
+                        lower,
+                        upper,
+                    } => {
+                        let (from_low, from_high) =
+                            integer_domain(&clause.nodes.get(*value)?.domain)?;
+                        if lower.parse::<u8>().ok()? > from_low
+                            || upper.parse::<u8>().ok()? < from_high
+                        {
                             return None;
                         }
                         *result = Some(child(*value)?);
@@ -157,13 +172,23 @@ impl Formula {
                     NativeExpression::Not(value) => Some(Term::Not(child(*value)?)),
                     NativeExpression::And(left, right) => binary(Binary::And, *left, *right),
                     NativeExpression::Or(left, right) => binary(Binary::Or, *left, *right),
-                    NativeExpression::Implies(left, right) => binary(Binary::Implies, *left, *right),
+                    NativeExpression::Implies(left, right) => {
+                        binary(Binary::Implies, *left, *right)
+                    }
                     NativeExpression::Equal(left, right) => binary(Binary::Equal, *left, *right),
-                    NativeExpression::NotEqual(left, right) => binary(Binary::NotEqual, *left, *right),
+                    NativeExpression::NotEqual(left, right) => {
+                        binary(Binary::NotEqual, *left, *right)
+                    }
                     NativeExpression::Less(left, right) => binary(Binary::Less, *left, *right),
-                    NativeExpression::LessEqual(left, right) => binary(Binary::LessEqual, *left, *right),
-                    NativeExpression::Greater(left, right) => binary(Binary::Greater, *left, *right),
-                    NativeExpression::GreaterEqual(left, right) => binary(Binary::GreaterEqual, *left, *right),
+                    NativeExpression::LessEqual(left, right) => {
+                        binary(Binary::LessEqual, *left, *right)
+                    }
+                    NativeExpression::Greater(left, right) => {
+                        binary(Binary::Greater, *left, *right)
+                    }
+                    NativeExpression::GreaterEqual(left, right) => {
+                        binary(Binary::GreaterEqual, *left, *right)
+                    }
                     _ => return None,
                 };
                 if let Some(term) = term {
@@ -173,7 +198,10 @@ impl Formula {
             }
             lowered.push(ids);
         }
-        Some(Self { nodes, root: lowered.get(clause.root)?[0]? })
+        Some(Self {
+            nodes,
+            root: lowered.get(clause.root)?[0]?,
+        })
     }
 
     pub(super) fn smt(&self, pre: usize, post: usize) -> String {
@@ -196,7 +224,9 @@ impl Formula {
                 Term::Field { field: read, pre } => {
                     (read == field).then_some(Literal::Integer(if pre { before } else { after }))
                 }
-                Term::Not(value) => values[value].and_then(Literal::boolean).map(|value| Literal::Boolean(!value)),
+                Term::Not(value) => values[value]
+                    .and_then(Literal::boolean)
+                    .map(|value| Literal::Boolean(!value)),
                 Term::Binary(op, left, right) => op.partial(values[left], values[right]),
             };
             values.push(value);

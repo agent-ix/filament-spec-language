@@ -18,6 +18,7 @@ const DISTANCE_BITS: u8 = 16;
 pub(super) struct Relation<'a> {
     pub(super) fields: &'a [NativeFieldLayout],
     pub(super) actions: Vec<Action<'a>>,
+    presence_bit: usize,
     domains: Vec<u8>,
 }
 
@@ -40,7 +41,11 @@ impl<'a> Relation<'a> {
             return None;
         };
         let fields = variant.fields.as_slice();
-        if fields.is_empty() || fields.len() > 32 || ir.operations.is_empty() || ir.operations.len() > 128 {
+        if fields.is_empty()
+            || fields.len() > 32
+            || ir.operations.is_empty()
+            || ir.operations.len() > 128
+        {
             return None;
         }
         let mut states = 1_u64;
@@ -55,7 +60,8 @@ impl<'a> Relation<'a> {
         }
         let operations = u64::try_from(ir.operations.len()).ok()?;
         if usize::try_from(states).ok()? > limits.limits.max_states
-            || usize::try_from(states.checked_mul(operations)?).ok()? > limits.limits.max_transitions
+            || usize::try_from(states.checked_mul(operations)?).ok()?
+                > limits.limits.max_transitions
         {
             return None;
         }
@@ -69,26 +75,41 @@ impl<'a> Relation<'a> {
         let mut candidates = 0_u64;
         let mut actions = Vec::new();
         for operation in &ir.operations {
-            if operation.receiver_variant != variant.declaration || !operation.parameters.is_empty() {
+            if operation.receiver_variant != variant.declaration || !operation.parameters.is_empty()
+            {
                 return None;
             }
             let writes = match operation.frame.as_slice() {
                 [] => None,
-                [NativeFrameAction::WriteField { object: NativeFrameObject::Receiver(0), field, .. }] => {
-                    Some(indices.iter().position(|index| index == field)?)
-                }
+                [NativeFrameAction::WriteField {
+                    object: NativeFrameObject::Receiver(0),
+                    field,
+                    ..
+                }] => Some(indices.iter().position(|index| index == field)?),
                 _ => return None,
             };
             candidates += writes.map_or(1, |field| u64::from(domains[field]) + 1);
-            let conditions = operation.preconditions.iter().chain(&operation.postconditions)
+            let conditions = operation
+                .preconditions
+                .iter()
+                .chain(&operation.postconditions)
                 .map(|clause| Formula::lower(clause, &indices))
                 .collect::<Option<Vec<_>>>()?;
-            actions.push(Action { operation: &operation.operation_text, writes, conditions });
+            actions.push(Action {
+                operation: &operation.operation_text,
+                writes,
+                conditions,
+            });
         }
         if candidates > max_candidates {
             return None;
         }
-        Some(Self { fields, actions, domains })
+        Some(Self {
+            fields,
+            actions,
+            domains,
+            presence_bit: object.presence_bit,
+        })
     }
 
     pub(super) fn row(
@@ -98,20 +119,26 @@ impl<'a> Relation<'a> {
         ctx: &EvalContext<'_>,
     ) -> Option<Vec<u8>> {
         let packed = system.pack_state(state, ctx).ok()??;
-        packed.with_row_bytes(|row| {
-            if row.first().copied()? & 1 == 0 {
-                return None;
-            }
-            self.fields.iter().zip(&self.domains).map(|(field, upper)| {
-                let mut value = 0;
-                for bit in 0..field.bit_width {
-                    let offset = field.bit_offset.checked_add(usize::from(bit))?;
-                    let set = (row.get(offset / 8)? >> (offset % 8)) & 1;
-                    value |= set.checked_shl(u32::from(bit))?;
+        packed
+            .with_row_bytes(|row| {
+                if (row.get(self.presence_bit / 8)? >> (self.presence_bit % 8)) & 1 == 0 {
+                    return None;
                 }
-                (value <= *upper).then_some(value)
-            }).collect()
-        }).ok()?
+                self.fields
+                    .iter()
+                    .zip(&self.domains)
+                    .map(|(field, upper)| {
+                        let mut value = 0;
+                        for bit in 0..field.bit_width {
+                            let offset = field.bit_offset.checked_add(usize::from(bit))?;
+                            let set = (row.get(offset / 8)? >> (offset % 8)) & 1;
+                            value |= set.checked_shl(u32::from(bit))?;
+                        }
+                        (value <= *upper).then_some(value)
+                    })
+                    .collect()
+            })
+            .ok()?
     }
 
     pub(super) fn declare_state(&self, solver: &mut Solver, depth: usize) {
@@ -126,17 +153,24 @@ impl<'a> Relation<'a> {
 
     pub(super) fn step(&self, solver: &mut Solver, depth: usize) {
         self.declare_state(solver, depth + 1);
-        solver.write(format_args!("(declare-const a{depth} (_ BitVec {ACTION_BITS}))\n(assert (or"));
+        solver.write(format_args!(
+            "(declare-const a{depth} (_ BitVec {ACTION_BITS}))\n(assert (or"
+        ));
         for (index, action) in self.actions.iter().enumerate() {
-            let case = and(
-                std::iter::once(choice(depth, index))
-                    .chain(action.conditions.iter().map(|clause| clause.smt(depth, depth + 1)))
-                    .chain(
-                        (0..self.fields.len())
-                            .filter(|field| Some(*field) != action.writes)
-                            .map(|field| format!("(= {} {})", state(depth, field), state(depth + 1, field))),
-                    ),
-            );
+            let case = and(std::iter::once(choice(depth, index))
+                .chain(
+                    action
+                        .conditions
+                        .iter()
+                        .map(|clause| clause.smt(depth, depth + 1)),
+                )
+                .chain(
+                    (0..self.fields.len())
+                        .filter(|field| Some(*field) != action.writes)
+                        .map(|field| {
+                            format!("(= {} {})", state(depth, field), state(depth + 1, field))
+                        }),
+                ));
             solver.write(format_args!(" {case}"));
         }
         solver.write(format_args!(" false))\n"));
@@ -155,19 +189,25 @@ impl<'a> Relation<'a> {
     }
 
     fn lower_bound(&self, root: &[u8], depth: usize) -> String {
-        let terms = root.iter().zip(&self.domains).enumerate().map(|(field, (&root, &upper))| {
-            let distances = self.distances(field, root, upper);
-            let mut term = bv(depth + 1, DISTANCE_BITS);
-            for (value, distance) in distances.into_iter().enumerate().rev() {
-                if let Some(distance) = distance {
-                    term = format!(
-                        "(ite (= {} {}) {} {term})",
-                        state(depth, field), bv(value, VALUE_BITS), bv(distance, DISTANCE_BITS)
-                    );
+        let terms = root
+            .iter()
+            .zip(&self.domains)
+            .enumerate()
+            .map(|(field, (&root, &upper))| {
+                let distances = self.distances(field, root, upper);
+                let mut term = bv(depth + 1, DISTANCE_BITS);
+                for (value, distance) in distances.into_iter().enumerate().rev() {
+                    if let Some(distance) = distance {
+                        term = format!(
+                            "(ite (= {} {}) {} {term})",
+                            state(depth, field),
+                            bv(value, VALUE_BITS),
+                            bv(distance, DISTANCE_BITS)
+                        );
+                    }
                 }
-            }
-            term
-        });
+                term
+            });
         let mut sum = String::from("(bvadd");
         for term in terms {
             let _ = write!(sum, " {term}");
@@ -177,14 +217,23 @@ impl<'a> Relation<'a> {
     }
 
     fn distances(&self, field: usize, initial: u8, upper: u8) -> Vec<Option<usize>> {
-        let actions: Vec<_> = self.actions.iter().filter(|action| action.writes == Some(field)).collect();
+        let actions: Vec<_> = self
+            .actions
+            .iter()
+            .filter(|action| action.writes == Some(field))
+            .collect();
         let mut distances = vec![None; usize::from(upper) + 1];
         let mut pending = std::collections::VecDeque::from([(initial, 0)]);
         distances[usize::from(initial)] = Some(0);
         while let Some((before, distance)) = pending.pop_front() {
             for after in 0..=upper {
                 if distances[usize::from(after)].is_none()
-                    && actions.iter().any(|action| action.conditions.iter().all(|term| term.permits(field, before, after)))
+                    && actions.iter().any(|action| {
+                        action
+                            .conditions
+                            .iter()
+                            .all(|term| term.permits(field, before, after))
+                    })
                 {
                     distances[usize::from(after)] = Some(distance + 1);
                     pending.push_back((after, distance + 1));
@@ -200,7 +249,8 @@ pub(super) fn choice(depth: usize, index: usize) -> String {
 }
 
 pub(super) fn row_matches(depth: usize, row: &[u8]) -> String {
-    and(row.iter().enumerate().map(|(field, value)| {
-        format!("(= {} {})", state(depth, field), bv(value, VALUE_BITS))
-    }))
+    and(row
+        .iter()
+        .enumerate()
+        .map(|(field, value)| format!("(= {} {})", state(depth, field), bv(value, VALUE_BITS))))
 }

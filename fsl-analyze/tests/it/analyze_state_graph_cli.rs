@@ -390,6 +390,7 @@ fn symbolic_possible_reports_a_completed_open_horizon() {
         &[model.snapshot()],
         json!({"items": [{
             "claim": "CommitReachable",
+            "backend": "en-1",
             "options": {"method": "symbolic-possible"},
             "temporal": {"max_depth": 8, "witness_samples": 0}
         }]}),

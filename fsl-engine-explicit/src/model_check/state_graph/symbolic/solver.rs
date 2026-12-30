@@ -91,7 +91,10 @@ impl Solver {
         self.write(format_args!(
             "(push 1)\n(assert {predicate})\n(check-sat)\n(pop 1)\n"
         ));
-        self.request.as_ref()?.send(std::mem::take(&mut self.pending)).ok()?;
+        self.request
+            .as_ref()?
+            .send(std::mem::take(&mut self.pending))
+            .ok()?;
         loop {
             ctx.poll().ok()?;
             let remaining = self.deadline.checked_duration_since(Instant::now())?;

@@ -77,6 +77,11 @@ item carry its verdict, witness or counterexample and certificate.
   symbolic method. Requests requiring independent certification and requests
   the symbolic method cannot decide use the existing state-graph route when
   the caller leaves method selection automatic.
+- A source request can require this method using backend `en-1` and
+  `options.method` `symbolic-possible`. If the method cannot establish the
+  outcome, EN-1 reports the unavailability of that selection. The host
+  selects the local primary solver through an absolute executable path in
+  `FSL_CVC5`; the symbolic method starts it with a hard memory limit.
 - **Budgets.** An exploration stopped by a limit with open nodes settles
   `incomplete` with `LimitReached{limit}`, unless the explored graph already
   decides the claim (FR-169), which settles it, or the item is a `possible`
@@ -113,7 +118,7 @@ item carry its verdict, witness or counterexample and certificate.
 | FR-628-AC-4 | The evidence of AC-1's proof has `instance` `{"type": "instance", "parameter": "c", "key": K}`, `K` counter `a`'s universe key in FSpec FR-181 typed canonical form, an object reference with `identity` `"61"` and never a bare string; the evidence validates against FSpec's `ItemEvidence`; the claim-level item carries the selected instance in the same shape even when its selected non-proved record has no evidence. A `possible` claim whose target calls `r(3 - c.value)`, where `function r using v(x: Integer): Integer pure { 1 div x }` is checked under `CheckMode::Kernel` (the unit checked under `CheckMode::Kernel` through the library compile entry and its package bytes selected through the analyze request's `package` member, FR-850, FR-952) and the Linked target calls it (a bare division by `3 - c.value` in the target is refused `undefined_expression`/`unproved-nonzero` at S3, FR-495-AC-3, FR-952), settles `refuted` with an `undefined` arm whose `where` carries `position`, `state_key`, `predicate` `"P"` and the `locus` of the division in `r`'s body, reached at `value = 3`. | Test (TC-2291) |
 | FR-628-AC-5 | With `temporal.limits.max_states` 2, `possible (value = 3)` with the default `witness_samples` settles `inconclusive` `well-definedness-unchecked`, never `proved` and never `incomplete`; `always possible (value = 0)` under the same limit settles `incomplete` `LimitReached{max_states}`. | Test (TC-2291) |
 
-| FR-628-AC-6 | For a finite checked `possible` claim admitted by the symbolic method with sampling disabled, the horizon just before the first hit settles `inconclusive` with `bound-reached` when the frontier is open. At the first-hit horizon with an open frontier the shortest canonically ordered path from every admitted initial state replays and the record settles `inconclusive` with `well-definedness-unchecked` and witness evidence. Both symbolic records identify the method. | Test |
+| FR-628-AC-6 | For a finite checked `possible` claim admitted by the symbolic method with sampling disabled, the horizon just before the first hit settles `inconclusive` with `bound-reached` when the frontier is open. At the first-hit horizon with an open frontier the shortest canonically ordered path from every admitted initial state replays and the record settles `inconclusive` with `well-definedness-unchecked` and witness evidence. Both symbolic records identify the method. A required symbolic request outside the fragment reports the unavailable method. | Test |
 
 ## Dependencies
 

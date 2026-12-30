@@ -199,7 +199,14 @@ impl OutcomeAccounting {
     ) -> Self {
         let core = (|| {
             let mut core = ItemAccounting::new(index, AccountingSettlement::Result)?;
-            core.set_method(AccountingMethod::Exploration, record.max_depth)?;
+            let method = if record.method()
+                == fsl_replay_base::model_check::state_graph::SYMBOLIC_POSSIBLE_METHOD
+            {
+                AccountingMethod::SymbolicPossible
+            } else {
+                AccountingMethod::Exploration
+            };
+            core.set_method(method, record.max_depth)?;
             core.set_sampling(record.seed, Some(record.witness_samples))?;
             for (limit, value) in record.limits {
                 core.set_limit(limit.as_str(), value)?;

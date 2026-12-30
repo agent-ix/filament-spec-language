@@ -220,7 +220,10 @@ fn try_symbolic(
         || (read.symbolic == SymbolicSelection::Automatic && horizon < SYMBOLIC_MIN_DEPTH)
         || read.timed
         || read.digital
-        || !matches!(read.claim.form().view(), StateGraphFormView::Possible { .. })
+        || !matches!(
+            read.claim.form().view(),
+            StateGraphFormView::Possible { .. }
+        )
         || read.certification != fsl_replay::CertificationPolicy::AdmitAny
         || !request.reductions.selected().is_empty()
         || request.fingerprint.is_some()
@@ -233,6 +236,7 @@ fn try_symbolic(
         || request.limits.identity != fsl_replay::ModelCheckLimits::default().identity
         || read.limits.value != published.value
         || read.limits.evaluation != published.evaluation
+        || read.limits.engines != published.engines
         || !read.input.terminals.as_ref().is_ok_and(Vec::is_empty)
         || !read.input.probabilistic.random_parameters().is_empty()
     {
@@ -251,11 +255,38 @@ fn try_symbolic(
 }
 
 fn symbolic_unavailable() -> EngineReport {
-    EngineReport::Refused(Refusal::unsupported_construct(
-        serde_json::Map::from_iter([
-            ("construct".to_owned(), en1::METHOD_SYMBOLIC_POSSIBLE.into()),
-        ]),
+    EngineReport::Refused(Refusal::unsupported_with_detail(
+        super::items::NOT_YET,
+        serde_json::Map::from_iter([("method".to_owned(), en1::METHOD_SYMBOLIC_POSSIBLE.into())]),
     ))
+}
+
+pub(super) fn symbolic_requested(item: &super::NegotiatedItem) -> bool {
+    item.disposition
+        .target()
+        .is_some_and(|target| target.id().as_str() == en1::BACKEND_ID)
+        && item
+            .item
+            .options
+            .backend_options
+            .get(crate::zone_check::manifest::METHOD)
+            .is_some_and(|method| method == en1::METHOD_SYMBOLIC_POSSIBLE)
+}
+
+pub(super) fn refuse_symbolic_item<'a>(
+    item: &super::ClaimItem,
+    family: Option<DeclarationFamily>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        item.request_index,
+        item.kind,
+        family,
+        fsl_route::Mode::Bounded,
+        en1::BACKEND_ID,
+        |_| symbolic_unavailable(),
+    )
+    .report_only()
+    .claimed(item.claim.clone())
 }
 
 /// A change to the evidence an instance replays from.
@@ -414,8 +445,13 @@ fn run_with_accounting(
         }
     };
     let symbolic = try_symbolic(read, &system, &request, exec);
-    if symbolic.is_none() && read.symbolic == SymbolicSelection::Required && exec.poll().is_ok() {
-        return Ok(symbolic_unavailable());
+    if symbolic.is_none() && read.symbolic == SymbolicSelection::Required {
+        return Ok(match exec.poll() {
+            Ok(()) => symbolic_unavailable(),
+            Err(stop) => EngineReport::Refused(Refusal::Incomplete(
+                fsl_replay::IncompleteCause::Stopped { stop },
+            )),
+        });
     }
     let used_symbolic = symbolic.is_some();
     #[expect(
@@ -570,10 +606,7 @@ fn run_with_accounting(
     }
     .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref(), exec));
     let refuted = matches!(record.value().native_value(), TerminalValue::Refuted);
-    // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
-    // their evidence; one that cannot be spelled is a fault of the engine, never
-    // a record without it.
-    let witnessed = matches!(record.value().native_value(), TerminalValue::Proved { .. })
+    let proved_witness = matches!(record.value().native_value(), TerminalValue::Proved { .. })
         && matches!(
             instance.outcome,
             StateGraphOutcome::Witnessed { .. }
@@ -582,6 +615,17 @@ fn run_with_accounting(
                     ..
                 }
         );
+    // This result cause is issued only after concrete replay reproduced every
+    // path. Keep those paths for a completed, horizon-open Possible search.
+    let bounded_witness = matches!(
+        record.value().native_value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked { .. })
+    ) && matches!(
+        &instance.outcome,
+        StateGraphOutcome::WitnessedUnchecked { end: fsl_replay::RunEnd::Completed, open, .. }
+            if open.len() == 1 && open.contains(&fsl_replay::OpenCause::MaxDepth)
+    );
+    let witnessed = proved_witness || bounded_witness;
     let wire = spelled.and_then(Result::ok);
     if (refuted || witnessed) && wire.is_none() {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
@@ -595,7 +639,7 @@ fn run_with_accounting(
     let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
-    let Some(record) = settled
+    let Some(mut record) = settled
         .records
         .into_iter()
         .next()
@@ -603,6 +647,9 @@ fn run_with_accounting(
     else {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
+    if used_symbolic {
+        record = record.with_symbolic_possible_method();
+    }
     let report = EngineReport::StateGraph(Box::new(GraphReport {
         backend_instance: None,
         backend_counterexample: None,
