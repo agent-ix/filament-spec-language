@@ -41,6 +41,7 @@ struct PackedSchema {
     population_references: BTreeMap<DeclarationKey, Vec<ObjectReference>>,
     row: RowSchema,
     bit_len: usize,
+    has_reference_fields: bool,
 }
 
 impl PartialEq for PackedSchema {
@@ -50,6 +51,7 @@ impl PartialEq for PackedSchema {
             && self.row.byte_len == other.row.byte_len
             && self.row.bit_len == other.row.bit_len
             && self.bit_len == other.bit_len
+            && self.has_reference_fields == other.has_reference_fields
     }
 }
 
@@ -489,11 +491,32 @@ enum PackedValueType {
     },
 }
 
+impl PackedValueType {
+    fn has_reference_fields(&self) -> bool {
+        match self {
+            Self::Reference { .. } => true,
+            Self::Option { payload, .. } => payload.has_reference_fields(),
+            Self::Collection { element, .. } => element.has_reference_fields(),
+            Self::Map { key, value, .. } => {
+                key.has_reference_fields() || value.has_reference_fields()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl PackedLayout {
     /// Return this layout's fixed canonical row schema.
     #[must_use]
     pub fn row_schema(&self) -> RowSchema {
         self.schema.row
+    }
+
+    /// Whether this immutable checked layout contains reference-bearing
+    /// fields, including references nested under optional values.
+    #[must_use]
+    pub fn has_reference_fields(&self) -> bool {
+        self.schema.has_reference_fields
     }
 
     fn field_slot(
@@ -1543,11 +1566,18 @@ impl PackedLayout {
                 }
             }
         }
+        let has_reference_fields = packed_populations
+            .iter()
+            .flat_map(|population| &population.objects)
+            .flat_map(|object| &object.variants)
+            .flat_map(|variant| &variant.fields)
+            .any(|field| field.value.has_reference_fields());
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
             population_references,
             row: RowSchema::new(RowSchemaId(u128::from(schema_id)), row_bytes, bit_len),
             bit_len,
+            has_reference_fields,
         })
         .map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {

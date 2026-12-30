@@ -99,6 +99,28 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             .candidate_origin_deltas(&system, &ctx, &mut meter)
             .unwrap()
             .unwrap();
+        let mut no_write_candidate = candidate.clone();
+        no_write_candidate.writes.clear();
+        let no_write_page = NativeStoredParentSessionPage {
+            session_id: 43,
+            source_row: source.row.clone(),
+            model: Some(model.clone()),
+            owner: system.observation_owner.clone(),
+            shape,
+            page: single_successor_page(no_write_candidate),
+            global_base: candidate.global_ordinal,
+            origin_custody: source.origin_custody.clone(),
+        };
+        let mut denied_export = || Err::<(), _>("no-write pages must not export origins");
+        let no_write_deltas = no_write_page
+            .candidate_origin_deltas(&system, &ctx, &mut denied_export)
+            .expect("no-write page skips origin export");
+        assert!(
+            no_write_deltas
+                .as_ref()
+                .is_some_and(|page| page.deltas().is_empty()),
+            "the authenticated empty page keeps adoption's page binding"
+        );
         let key = |outcome| match outcome {
             NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
             error => panic!("{error:?}"),
