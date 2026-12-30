@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
 
@@ -68,6 +69,7 @@ impl Solver {
         let _ = self.pending.write_fmt(args);
     }
 
+    #[implements("FR-628-AC-6")]
     pub(super) fn query(&mut self, predicate: &str, ctx: &EvalContext<'_>) -> Option<bool> {
         let marker = format!("\"fsl-query-{}\"", self.next_query);
         self.next_query = self.next_query.checked_add(1)?;

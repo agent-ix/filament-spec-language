@@ -1051,6 +1051,7 @@ pub(super) fn work<'a>(
     ))
 }
 
+#[implements("FR-950-AC-6")]
 pub(super) fn finish(
     target: &TemporalSmtSelection<'_>,
     answer: Option<Result<ProviderAnswer, Refusal>>,

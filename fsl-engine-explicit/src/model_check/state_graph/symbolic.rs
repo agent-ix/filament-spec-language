@@ -30,6 +30,9 @@ const MAX_PREPARATION_VISITS: usize = 16_384;
 /// Try exact symbolic Possible for a checked source subject in the admitted
 /// finite fragment. Returns no decision to the caller if the route cannot
 /// establish the complete obligations for the requested horizon.
+///
+/// `cvc5` is the trusted host's selected primary executable. Only completed
+/// replies from its bound incremental session can discharge exclusions.
 #[implements("FR-628-AC-6")]
 pub fn check_symbolic_possible(
     system: &ModelSystem<'_>,

@@ -399,6 +399,7 @@ fn subject<'a>(
     subject
 }
 
+#[implements("FR-950-AC-6")]
 pub(super) fn finish(
     selected: &RefinementSmtSelection<'_>,
     answer: Option<Result<ProviderAnswer, Refusal>>,
