@@ -471,6 +471,9 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             DiscreteEvaluationPossibilities::Both => {
                 Err(super::plan::fault("closed-sample-cannot-be-pending").into())
             }
+            DiscreteEvaluationPossibilities::NoFairCompletion => {
+                Err(super::plan::fault("closed-sample-has-no-fairness-premises").into())
+            }
         },
         _ => Err(super::plan::fault("closed-sample-must-complete-once").into()),
     }
