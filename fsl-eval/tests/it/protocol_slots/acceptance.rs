@@ -2454,6 +2454,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
                     ("object", "ghost".to_owned()),
                     ("population", model::id("nodes")),
                 ])
+                    .into()
             );
         } else {
             let required = independent_universe_hex(reference.universe());
@@ -2463,6 +2464,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
                     ("required", required),
                     ("supplied", supplied_universe),
                 ])
+                    .into()
             );
         }
     }

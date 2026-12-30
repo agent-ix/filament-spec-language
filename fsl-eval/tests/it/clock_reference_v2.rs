@@ -1552,7 +1552,8 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
                     "path",
                     format!("/populations/0/objects/0/fields/{field}{suffix}"),
                 ),
-            ]),
+            ])
+            .into(),
             path,
             kernel: None,
         };
@@ -1749,7 +1750,8 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
                         "path",
                         format!("/populations/0/objects/0/fields/{field}{suffix}"),
                     ),
-                ]),
+                ])
+                .into(),
                 path,
                 kernel: None,
             };
@@ -1869,7 +1871,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             record.record,
             AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: BTreeMap::new(),
+                fields: BTreeMap::new().into(),
                 path: Vec::new(),
                 kernel: None
             }
@@ -2125,7 +2127,8 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
                 ("field", "r".to_owned()),
                 ("target", target),
                 ("path", "/populations/0/objects/0/fields/r".to_owned()),
-            ]),
+            ])
+            .into(),
             path: vec![
                 PathStep::Field("populations".to_owned()),
                 PathStep::Index(0),
@@ -3021,7 +3024,8 @@ fn source_record(catalog: CatalogCode, field: &str, target: &str) -> AdmissionRe
                 "path",
                 format!("/populations/0/objects/0/fields/{field}{suffix}"),
             ),
-        ]),
+        ])
+        .into(),
         path,
         kernel: None,
     }
