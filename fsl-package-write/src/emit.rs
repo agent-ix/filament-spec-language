@@ -4330,7 +4330,7 @@ fn rewrite_source_keys_in_clock_place(
 /// make a package reader interpret it as a forbidden clock-bearing value read.
 struct ClockUnionResetProjection {
     equality_keys: BTreeSet<NodeKey>,
-    use_regions: Vec<CheckedSourceRegion>,
+    reset_equalities: BTreeSet<CheckedNodeId>,
 }
 
 #[implements("FR-940-AC-29")]
@@ -4370,7 +4370,7 @@ fn project_clock_union_resets(
     if reset_regions.is_empty() {
         return Ok(ClockUnionResetProjection {
             equality_keys: BTreeSet::new(),
-            use_regions: Vec::new(),
+            reset_equalities: BTreeSet::new(),
         });
     }
 
@@ -4528,7 +4528,6 @@ fn project_clock_union_resets(
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         equality_keys.insert(key);
     }
-    let mut use_regions = Vec::new();
     for (index, entry) in source_map.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
@@ -4539,50 +4538,11 @@ fn project_clock_union_resets(
             fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
             use_locations::admit_text(budget, &region.source.authority)?;
             use_locations::admit_text(budget, &region.source.identity)?;
-            if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
-                use_locations::admit_text(budget, region.source.authority.as_ref())?;
-                use_locations::admit_text(budget, region.source.identity.as_ref())?;
-                use_regions.push(region.clone());
-            }
         }
     }
-    let sort_work = (use_regions.len() as u128)
-        .saturating_mul(usize::BITS.saturating_sub(use_regions.len().leading_zeros()) as u128);
-    fsl_semantics::check::SourceUseBudget::visit(
-        budget,
-        sort_work,
-        fsl_semantics::check::SourceUseLocus::Root(0),
-    )?;
-    sort_by_if_needed(&mut use_regions, |left, right| {
-        left.source
-            .cmp(&right.source)
-            .then(left.start.cmp(&right.start))
-            .then(left.end.cmp(&right.end))
-    });
-    // Compact overlapping rows in the sorted allocation itself. Keeping the
-    // input `use_regions` alive while growing a second equally large vector
-    // defeats the owner-lifetime goal for already ordered groups.
-    let mut write = 0;
-    for read in 0..use_regions.len() {
-        let locus = fsl_semantics::check::SourceUseLocus::Root(write);
-        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        let merges_with_previous = write > 0
-            && use_regions[write - 1].source == use_regions[read].source
-            && use_regions[read].start <= use_regions[write - 1].end;
-        if merges_with_previous {
-            let end = use_regions[write - 1].end.max(use_regions[read].end);
-            use_regions[write - 1].end = end;
-        } else {
-            if read != write {
-                use_regions.swap(read, write);
-            }
-            write += 1;
-        }
-    }
-    use_regions.truncate(write);
     Ok(ClockUnionResetProjection {
         equality_keys,
-        use_regions,
+        reset_equalities,
     })
 }
 
@@ -4754,7 +4714,7 @@ fn checked_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     equality_rows: &[EqualityProducerEmissionRow],
-    excluded_use_regions: &[CheckedSourceRegion],
+    excluded_reset_equalities: &BTreeSet<CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -4829,7 +4789,7 @@ fn checked_term_data(
             substitutions: timed_substitutions,
             omitted_keys: omitted_use_keys,
             source_map,
-            excluded_regions: excluded_use_regions,
+            excluded_reset_equalities,
         },
         regions,
         meter,
@@ -9352,7 +9312,7 @@ fn emit_package_nodes_with(
         &producer_node_ids,
         &selected_row_drafts.model_enum_members,
         &equality_producer_identity_rows,
-        &clock_union_reset_projection.use_regions,
+        &clock_union_reset_projection.reset_equalities,
         &nodes,
         &source_map,
         &source_keys,

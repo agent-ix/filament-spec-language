@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Consuming-use rows from original compiler captures, without occurrence joins.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    collections::BTreeSet,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTraversalBudget,
-    CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedTraversalBudget, CheckedUseLocation, CheckedUseLocationRoot, CheckedUseSemanticLocation,
 };
 use filament_exact::{length_amount, LimitKind, NodeKey};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -45,7 +48,7 @@ pub(super) struct UseGraph<'a> {
     pub substitutions: &'a [(NodeKey, NodeKey)],
     pub omitted_keys: &'a [&'a NodeKey],
     pub source_map: &'a [CheckedSourceMapEntry],
-    pub excluded_regions: &'a [CheckedSourceRegion],
+    pub excluded_reset_equalities: &'a BTreeSet<CheckedNodeId>,
 }
 
 /// Materialize complete rows under the invocation's single producer allowance.
@@ -71,7 +74,7 @@ pub(super) fn checked_use_locations(
         substitutions,
         omitted_keys,
         source_map,
-        excluded_regions,
+        excluded_reset_equalities,
     } = graph_rows;
     let mut rows = Vec::new();
     let mut structural_roots = Vec::new();
@@ -193,14 +196,19 @@ pub(super) fn checked_use_locations(
                 start: selected_region.start(),
                 end: selected_region.end(),
             };
-            if excludes_region(excluded_regions, &region, budget, locus)? {
-                continue;
-            }
             let class = order
                 .class(selected.application, budget, locus)
                 .map_err(super::source_use_refusal)?;
             let application_key = canonical_position(&canonical, class, budget, locus)?;
-            let application = &nodes[application_key].node_id;
+            if excludes_reset_region(
+                excluded_reset_equalities,
+                source_map,
+                &region,
+                budget,
+                locus,
+            )? {
+                continue;
+            }
             let occurrence = checked_occurrence(selected.occurrence)
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             if occurrence.role != CheckedOccurrenceRole::Expression {
@@ -318,39 +326,47 @@ pub(super) fn checked_use_locations(
     Ok(rows)
 }
 
-/// Whether a selected source use lies within one projected reset expression.
-/// The regions are sorted and merged by source identity and range, so this
-/// predecessor lookup is logarithmic and every comparison is charged.
+/// Whether a selected source use lies within the union of projected reset
+/// expressions. Walk borrowed source-map rows directly so ordered regions do
+/// not need a retained projection buffer; repeat only when an overlapping
+/// interval extends the covered prefix.
 #[implements("FR-531-AC-68", "FR-940-AC-29")]
-fn excludes_region(
-    excluded: &[CheckedSourceRegion],
+fn excludes_reset_region(
+    excluded_equalities: &BTreeSet<CheckedNodeId>,
+    source_map: &[CheckedSourceMapEntry],
     region: &CheckedSourceRegion,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<bool, EmitRefusal> {
-    let mut low = 0;
-    let mut high = excluded.len();
-    while low < high {
-        budget.visit(1, locus)?;
-        let middle = low + (high - low) / 2;
-        let candidate = &excluded[middle];
-        let order = candidate
-            .source
-            .cmp(&region.source)
-            .then(candidate.start.cmp(&region.start));
-        if order != std::cmp::Ordering::Greater {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let Some(candidate) = low.checked_sub(1).and_then(|index| excluded.get(index)) else {
+    if excluded_equalities.is_empty() {
         return Ok(false);
-    };
-    budget.visit(1, locus)?;
-    Ok(candidate.source == region.source
-        && candidate.start <= region.start
-        && region.end <= candidate.end)
+    }
+    let mut covered_until = region.start;
+    loop {
+        let mut extended_until = covered_until;
+        for entry in source_map {
+            if !excluded_equalities.contains(&entry.node_id) {
+                continue;
+            }
+            budget.visit(1, locus)?;
+            for candidate in &entry.regions {
+                budget.visit(1, locus)?;
+                if candidate.source == region.source
+                    && candidate.start <= covered_until
+                    && candidate.end > extended_until
+                {
+                    extended_until = candidate.end;
+                }
+            }
+        }
+        if extended_until >= region.end {
+            return Ok(true);
+        }
+        if extended_until == covered_until {
+            return Ok(false);
+        }
+        covered_until = extended_until;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

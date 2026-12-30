@@ -10,22 +10,6 @@ use crate::read::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
-#[trace("TC-3321")]
-#[test]
-fn canonical_writer_skips_sort_for_ordered_groups_and_keeps_ties_stable() {
-    #[derive(Debug, Eq, PartialEq)]
-    struct Row(u8, char);
-
-    let compare = |left: &Row, right: &Row| left.0.cmp(&right.0);
-    let mut ordered = [Row(1, 'a'), Row(1, 'b'), Row(2, 'c')];
-    assert!(!super::super::sort_by_if_needed(&mut ordered, compare));
-    assert_eq!(ordered, [Row(1, 'a'), Row(1, 'b'), Row(2, 'c')]);
-
-    let mut unordered = [Row(2, 'a'), Row(1, 'b'), Row(2, 'c')];
-    assert!(super::super::sort_by_if_needed(&mut unordered, compare));
-    assert_eq!(unordered, [Row(1, 'b'), Row(2, 'a'), Row(2, 'c')]);
-}
-
 /// ConfigVersion with the clock `x: Clock` and the clock collection `s:
 /// Sequence<Clock>[0, 3]`.
 fn clocked_document() -> Vec<u8> {
@@ -888,6 +872,8 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
 #[trace(
     "TC-1860",
     "FR-230-AC-63",
+    "TC-3321",
+    "FR-940-AC-29",
     "FSpec-FR-322-AC-399",
     "FSpec-FR-322-AC-475"
 )]
@@ -951,10 +937,18 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
             "construct": {"identity": "value", "shape": shape, "members": members, "meaning": meaning}
         }));
     }
+    document["types"][1]["operations"][0]["frame"]["modifies"]
+        .as_array_mut()
+        .expect("operation frame")
+        .push(json!(identity("ConfigVersion/p")));
     let wire_document = crate::emit::tests::wire_bytes(&document).expect("wire document");
     let packages = crate::emit::tests::model_input([wire_document.as_slice()])
         .expect("tuple and union package input");
-    let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
+    let source = clocked_unit(
+        "post Reset using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Armed(0 ms) }\n",
+    );
+    let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -1046,6 +1040,47 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         }
         assert_eq!(terminal.member_type, "ix://filament/native/Clock");
     }
+
+    let package = CheckedPackage::link(graph);
+    let emission = emit_checked(&package).expect("the clock-union reset emits");
+    let wire = wire(&emission);
+    let reset_expression = "self.p = Config::Phase::Armed(0 ms)";
+    let reset_start = u64::try_from(
+        source
+            .find(reset_expression)
+            .expect("the reset expression is in the source"),
+    )
+    .expect("source offset fits the wire range");
+    let reset_end = reset_start
+        .checked_add(u64::try_from(reset_expression.len()).expect("length fits"))
+        .expect("source range fits");
+    let source_ref = wire["source_map"]
+        .as_array()
+        .expect("the canonical source map")
+        .iter()
+        .flat_map(|entry| entry["regions"].as_array().into_iter().flatten())
+        .find(|region| {
+            region["start"]
+                .as_u64()
+                .is_some_and(|start| start <= reset_start)
+                && region["end"].as_u64().is_some_and(|end| reset_end <= end)
+        })
+        .map(|region| region["source"].clone())
+        .expect("the reset expression has an emitted source-map owner");
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("the real writer emits consuming-use rows");
+    assert!(
+        uses.iter().all(|row| {
+            if row["region"]["source"] != source_ref {
+                return true;
+            }
+            let start = row["region"]["start"].as_u64().expect("region start");
+            let end = row["region"]["end"].as_u64().expect("region end");
+            !(start < reset_end && reset_start < end)
+        }),
+        "the real clock-union reset projection removes its source region from canonical use rows"
+    );
 }
 
 /// FSpec FR-322-AC-148 read-back of a template slot step: the place of `s:
