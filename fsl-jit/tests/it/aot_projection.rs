@@ -229,10 +229,7 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
     for value in [true, false] {
         let argument = [Value::Boolean(value)];
         let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
-        assert!(matches!(
-            actual.result,
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == value
-        ));
+        assert!(actual.result.contains(&format!("Boolean({value})")));
     }
 
     let missing = package_with_mode(
@@ -840,10 +837,14 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
             },
         )
     });
-    assert!(matches!(
-        rendered(actual).result,
-        FamilyOutcome::Evaluated(Outcome::Completed(_))
-    ));
+    let expected = interpreted_over(&package, "quotient", &[], &value_bounds)
+        .expect("interpreter evaluates division");
+    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
+        panic!("the interpreter completes exact division");
+    };
+    assert!(rendered(actual)
+        .result
+        .contains(&crate::common::value_text(&expected_value)));
 
     let projection = freeze("forward");
     let entry = projection
@@ -912,10 +913,14 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
             },
         )
     });
-    assert!(matches!(
-        rendered(actual).result,
-        FamilyOutcome::Evaluated(Outcome::Completed(_))
-    ));
+    let expected = interpreted_over(&package, "forward", &arguments, &value_bounds)
+        .expect("interpreter evaluates the direct call");
+    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
+        panic!("the interpreter completes the direct call");
+    };
+    assert!(rendered(actual)
+        .result
+        .contains(&crate::common::value_text(&expected_value)));
 }
 
 #[test]
@@ -971,10 +976,9 @@ fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
                 |_, runtime, state, words| runtime.invoke(*op, state, (words[0], words[1])),
             )
         });
-        assert!(matches!(
-            rendered(actual).result,
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == expected
-        ));
+        assert!(rendered(actual)
+            .result
+            .contains(&format!("Boolean({expected})")));
     }
 }
 
