@@ -369,7 +369,12 @@ impl ModelSetupCache {
     /// [`WorldError`] naming the stage that refused this case.
     #[implements("NFR-141-AC-10")]
     pub fn build(&mut self, model: &Model) -> Result<World, WorldError> {
-        World::build_using(model, Some(&mut self.entries), &self.parser)
+        World::build_using(
+            model,
+            Some(&mut self.entries),
+            &self.parser,
+            CheckMode::Linked,
+        )
     }
 }
 
@@ -383,13 +388,19 @@ impl World {
         model: &Model,
         parser: &fsl_cst::ParserContext,
     ) -> Result<Self, WorldError> {
-        Self::build_using(model, None, parser)
+        Self::build_using(model, None, parser, CheckMode::Linked)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn build_kernel(model: &Model) -> Result<Self, WorldError> {
+        Self::build_using(model, None, &Default::default(), CheckMode::Kernel)
     }
 
     fn build_using(
         model: &Model,
         cache: Option<&mut BTreeMap<Vec<u8>, Vec<PreparedModel>>>,
         parser: &fsl_cst::ParserContext,
+        check_mode: CheckMode,
     ) -> Result<Self, WorldError> {
         let document = model.document();
         let unit = model.unit();
@@ -458,7 +469,7 @@ impl World {
         )
         .map_err(|e| refused("assemble", e))?
         .check(
-            CheckMode::Linked,
+            check_mode,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )

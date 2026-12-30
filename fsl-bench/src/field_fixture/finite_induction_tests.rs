@@ -8,6 +8,15 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
+    analyze_with_readback(model, initial, request, false)
+}
+
+fn analyze_with_readback(
+    model: &Model,
+    initial: &[Option<i64>],
+    request: Value,
+    readback: bool,
+) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let mut documents = Vec::new();
     for (index, participant) in initial.iter().enumerate() {
@@ -39,13 +48,11 @@ fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
             let (reader, compute) = execution.into_parts();
             let (result, _) = compute.execute_with_facts().unwrap();
             let item = result.value.as_value()["items"][0].clone();
-            let stored = (item["record"]["basis"]["type"] == "finite-induction"
-                || item["record"]["cause"]["basis"]["type"] == "finite-induction")
-                .then(|| {
-                    reader
-                        .encode(&result, limits)
-                        .expect("encode native induction")
-                });
+            let stored = readback.then(|| {
+                reader
+                    .encode(&result, limits)
+                    .expect("encode native induction")
+            });
             (item, stored)
         },
     )
@@ -67,7 +74,9 @@ fn analyze(model: &Model, initial: &[Option<i64>], request: Value) -> Value {
                 for (field, value) in [("method", json!("exploration")), ("max_depth", json!(0))] {
                     let mut altered = original.clone();
                     altered["outcome"]["items"][0]["accounting"][field] = value;
-                    assert!(reader.read(&serde_json::to_vec(&altered).unwrap(), limits).is_err());
+                    assert!(reader
+                        .read(&serde_json::to_vec(&altered).unwrap(), limits)
+                        .is_err());
                 }
             },
         )
@@ -176,10 +185,15 @@ fn assert_explored(item: &Value) {
 fn public_commit_finite_induction_and_fallback_controls() {
     let split_commit = || fixture(Family::TwoPhaseCommit, 3, Variant::Split);
     let model = split_commit();
-    assert_induction(&analyze(&model, &[None], request("TypeSafety")));
+    assert_induction(&analyze_with_readback(
+        &model,
+        &[None],
+        request("TypeSafety"),
+        true,
+    ));
     let mut certified = request("TypeSafety");
     certified["require_certified"] = json!(true);
-    let withheld = analyze(&model, &[None], certified);
+    let withheld = analyze_with_readback(&model, &[None], certified, true);
     assert_eq!(withheld["record"]["result"], "inconclusive", "{withheld}");
     assert_eq!(
         withheld["record"]["cause"]["kind"], "proof-not-certified",
@@ -243,25 +257,6 @@ fn public_commit_finite_induction_and_fallback_controls() {
     assert_explored(&noop);
     assert_eq!(noop["record"]["result"], "proved", "{noop}");
 
-    let mut undefined = split_commit();
-    undefined.body.push_str(
-        "function q using v(x: Integer): Integer pure { 6 mod x }\n\
-         pre Guard using v on M::System::step0 { q(self.coordinator) >= 0 }\n",
-    );
-    let mut division = request("TypeSafety");
-    division["integer_division"] = json!("floor");
-    let undefined = analyze(&undefined, &[None], division);
-    assert_explored(&undefined);
-    assert_eq!(
-        undefined["counterexample"]["kind"]["type"], "undefined-evaluation",
-        "{undefined}"
-    );
-    assert_eq!(
-        undefined["counterexample"]["kind"]["cause"], "division-by-zero",
-        "{undefined}"
-    );
-    assert_eq!(undefined["record"]["result"], "refuted", "{undefined}");
-
     let mut unsupported = split_commit();
     unsupported.body.push_str(
         "invariant Arithmetic using v on M::System at current { self.coordinator + 1 >= 1 }\n",
@@ -275,7 +270,10 @@ fn public_commit_finite_induction_and_fallback_controls() {
     let bounded = analyze(&model, &[None], bounded);
     assert_explored(&bounded);
     assert_eq!(bounded["record"]["result"], "inconclusive", "{bounded}");
-    assert_eq!(bounded["record"]["cause"]["kind"], "bound-reached", "{bounded}");
+    assert_eq!(
+        bounded["record"]["cause"]["kind"], "bound-reached",
+        "{bounded}"
+    );
     assert_eq!(bounded["record"]["cause"]["depth"], 1, "{bounded}");
 
     for option in [
@@ -284,4 +282,71 @@ fn public_commit_finite_induction_and_fallback_controls() {
     ] {
         assert_explored(&analyze(&model, &[None], option));
     }
+}
+
+#[test]
+#[trace("FR-951-AC-5", "FSpec-FR-520-AC-28")]
+fn public_commit_finite_induction_refuses_undefined_contract() {
+    use crate::{route, world::World};
+    use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+    use fsl_eval::{simulation::model::ModelSystem, temporal::UndefinedCause};
+    use fsl_replay::{CounterexampleKind, InvariantClause, ModelCheckItem, ModelCheckOutcome};
+
+    let mut model = fixture(Family::TwoPhaseCommit, 3, Variant::Split);
+    model.body.push_str(
+        "function q using v(x: Integer): Rational[-4,4;1,4] pure { 1 / x }\n\
+         pre Guard using v on M::System::step0 { q(self.coordinator) >= rational(0,1) }\n",
+    );
+    // Source Analyze uses Linked checking and refuses the partial helper at
+    // admission. Kernel admission retains it for the runtime fallback control.
+    let world = World::build_kernel(&model).unwrap();
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "TypeSafety")
+        .map(InvariantClause::of)
+        .unwrap();
+    let bounds = route::bounds(fsl_foundation::setting::default_value_limits());
+    let mut ctx = route::root(&bounds);
+    let system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    assert!(system
+        .proves_finite_induction(invariant.node, &ctx)
+        .unwrap()
+        .is_none());
+    let outcome = check_model(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(),
+            item: ModelCheckItem::Invariant { clause: invariant },
+            max_depth: None,
+            limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let (ModelCheckOutcome::Violated { counterexample, .. }
+    | ModelCheckOutcome::ViolatedUnchecked { counterexample, .. }) = outcome
+    else {
+        panic!("expected undefined contract: {outcome:?}");
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind else {
+        panic!("expected undefined contract: {counterexample:?}");
+    };
+    assert_eq!(
+        undefined.cause,
+        UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    );
+    assert!(matches!(
+        &undefined.site.locus,
+        fsl_replay::UndefinedLocus::Contract(_)
+    ));
+    assert_eq!(undefined.site.position, 0);
 }
