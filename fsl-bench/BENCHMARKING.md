@@ -635,6 +635,18 @@ cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
   > target/commit-12-safety-scorecard.json
 ```
 
+For early route discovery, take one fresh observation without comparing two
+arms:
+
+```sh
+fsl-bench-product-runner observe Hanoi-8 /path/to/fsl en-1 \
+  target/qsl-5114/hanoi-8/request.json 900000 0 \
+  > target/hanoi-8-observation.json
+```
+
+This writes the same per-process route and count evidence as a campaign row
+but makes no A/B speed claim.
+
 The final argument is the expected process exit code. The row's request and
 expected executed backend names must come from its frozen scorecard definition.
 The JSON report retains every raw stdout/stderr pair, outcome, route, exit,

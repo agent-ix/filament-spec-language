@@ -2,7 +2,8 @@
 //! Compare a live complete request through two public Driver executables.
 
 use fsl_bench::product_runner::{
-    compare_product_requests, run_tlc_reference, ProductCommand, TlcCommand,
+    compare_product_requests, observe_product_request, run_tlc_reference, ProductCommand,
+    TlcCommand,
 };
 use fsl_bench::qsl5114::write_hanoi_bundle;
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner hanoi-bundle <output-directory> <disks>"
+        "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner hanoi-bundle <output-directory> <disks>"
     );
     std::process::exit(2);
 }
@@ -22,6 +23,12 @@ fn main() {
         .is_some_and(|argument| argument == "hanoi-bundle")
     {
         run_hanoi_bundle(&arguments[1..]);
+    }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "observe")
+    {
+        run_observation(&arguments[1..]);
     }
     if arguments.first().is_some_and(|argument| argument == "tlc") {
         run_tlc(&arguments[1..]);
@@ -98,6 +105,42 @@ fn run_hanoi_bundle(arguments: &[std::ffi::OsString]) -> ! {
     }
     println!();
     std::process::exit(0);
+}
+
+fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
+    if arguments.len() != 6 {
+        usage();
+    }
+    let text = |index: usize| arguments[index].to_str().unwrap_or_else(|| usage());
+    let timeout_ms = text(4).parse::<u64>().unwrap_or_else(|_| usage());
+    let expected_exit_code = text(5).parse::<i32>().unwrap_or_else(|_| usage());
+    let product = ProductCommand {
+        executable: PathBuf::from(&arguments[1]),
+        expected_backend: text(2).to_owned(),
+        expected_exit_code,
+    };
+    let observation = match observe_product_request(
+        text(0),
+        &product,
+        &PathBuf::from(&arguments[3]),
+        Duration::from_millis(timeout_ms),
+    ) {
+        Ok(observation) => observation,
+        Err(error) => {
+            eprintln!("product runner could not observe the request: {error}");
+            std::process::exit(2);
+        }
+    };
+    let complete = observation.route_qualified
+        && observation.complete_result
+        && observation.expected_exit
+        && observation.outcome_present;
+    if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &observation) {
+        eprintln!("product runner could not encode the observation: {error}");
+        std::process::exit(2);
+    }
+    println!();
+    std::process::exit(if complete { 0 } else { 1 });
 }
 
 fn run_tlc(arguments: &[std::ffi::OsString]) -> ! {

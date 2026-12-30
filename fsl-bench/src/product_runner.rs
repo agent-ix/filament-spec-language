@@ -461,6 +461,21 @@ pub fn compare_product_requests(
     })
 }
 
+/// Observe one fresh public product request without establishing an A/B row.
+///
+/// This mode is for early evidence and route discovery; it records the same
+/// process and route fields as a paired campaign but makes no speed claim.
+pub fn observe_product_request(
+    row_id: impl Into<String>,
+    product: &ProductCommand,
+    request: &Path,
+    timeout: Duration,
+) -> io::Result<ProductObservation> {
+    let mut observation = run_product("observation", 0, product, request, timeout)?;
+    observation.side = row_id.into();
+    Ok(observation)
+}
+
 fn eligible_times(observations: &[ProductObservation], side: &str) -> Vec<u128> {
     observations
         .iter()
@@ -1092,8 +1107,10 @@ mod tests {
             expected_backend: "en-1".to_owned(),
             expected_exit_code: 2,
         };
-        let observation = run_product("rss-control", 0, &product, &request, Duration::from_secs(5))
-            .expect("test child can be observed");
+        let observation =
+            observe_product_request("rss-control", &product, &request, Duration::from_secs(5))
+                .expect("test child can be observed");
+        assert_eq!(observation.side, "rss-control");
         let sampled = observation.sampled_peak_rss_lower_bound_bytes.unwrap();
         let reported = observation.linux_os_reported_peak_rss_bytes.unwrap();
         assert!(
