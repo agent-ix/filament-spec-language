@@ -293,7 +293,7 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
         reward: &CheckedReward,
         arguments: Vec<Value>,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<Result<Value, RewardEvaluationFailure>, fsl_foundation::stop_record::StopRecord>
     {
         let expression = reward.body().root();
@@ -304,7 +304,7 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
                     Value::Integer(_) | Value::Rational(_) | Value::Quantity(_)
                 ) && arguments.len() == reward.parameters().len() =>
             {
-                match literal.0.checked_copy(bounds, storage) {
+                match literal.0.checked_copy(bounds) {
                     Ok(value) => Ok(Ok(value)),
                     Err(filament_exact::Stop::Physical(
                         filament_exact::PhysicalStop::Allocation { requested_bytes },
