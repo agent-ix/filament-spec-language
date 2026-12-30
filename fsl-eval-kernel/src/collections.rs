@@ -122,13 +122,13 @@ pub fn compare_map_keys(
     left: &Value,
     right: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Option<Ordering>, Stop> {
     match (left, right) {
         (Value::Float(left), Value::Float(right)) => {
             Ok(Some(left.total_order_key().cmp(&right.total_order_key())))
         }
-        _ => compare_keys(left, right, bounds, storage),
+        _ => compare_keys_bounded(left, right, bounds),
     }
 }
 
