@@ -67,9 +67,11 @@ at both ends.
 
 ## Outputs
 
-- When evidence is requested, two documents, `lower` and `upper`, and
-  FR-201's check result for each. Without the evidence option, EN-5 writes no
-  documents and the mathematical interval remains eligible for settlement.
+- When evidence writing is requested, two documents, `lower` and `upper`.
+  Evidence checking is independently requested and checks supplied documents;
+  writing alone does not invoke the checker. Without evidence writing, EN-5
+  writes no documents and the mathematical interval remains eligible for
+  settlement.
 
 ## Behavior
 

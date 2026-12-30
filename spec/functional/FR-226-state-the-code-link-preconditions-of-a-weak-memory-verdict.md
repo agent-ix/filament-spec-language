@@ -49,7 +49,7 @@ preconditions MX-1 to MX-4 below, which FSL states as preconditions of the
 code claim (ADR-025 §8). For an item resolved to `ra`, EN-1's completed
 diagnostic pre-check SHALL warn of each load-buffering shape of its subject
 (ADR-025 MX-4). An incomplete diagnostic has an explicit warning-stream cause
-and changes no verdict, verdict usage or evidence. EN-1's
+and changes no verdict or evidence. EN-1's
 provider manifest SHALL advertise the
 memory models it decides, and FSL's `route` candidate step (FR-075) SHALL
 give an item over a subject with a weak `parallel` only candidates that
@@ -73,9 +73,8 @@ which locations are shared.
   footprints with the shared locations they decide (ADR-025 MA-1).
 - The registered backends and their FSpec FR-290 provider manifests
   (FR-075).
-- The caller's separately owned diagnostic allowance, with explicit candidate,
-  work and retained-byte limits and cancellation context; this is independent
-  of the verdict search's budget counters and usage.
+- The caller's diagnostic allowance, with candidate, retained-byte and
+  cancellation bounds independent of the verdict search's limits.
 
 ## Outputs
 
@@ -84,8 +83,7 @@ which locations are shared.
   record, naming the load and the store.
 - A typed `Complete` or `Incomplete` warning stream, carrying a structured
   diagnostic cause on incompleteness and retaining any already validated pairs.
-  Stream status and diagnostic usage remain outside verdict evidence/usage
-  and canonical identities.
+  Stream status remains outside verdict evidence and canonical identities.
 - EN-1's provider manifest entry carrying `memory_models` `sc`, `tso` and
   `ra` (FSpec FR-331).
 - The candidate set of an item over a subject with a weak `parallel`.
@@ -164,7 +162,7 @@ diagnostic producer contexts under the independent ownership and structural
 continuation rules below. When diagnostic classification stops or required
 context remains unavailable, EN-1 SHALL return an explicitly incomplete
 warning stream with its structured cause. Diagnostic completion or stopping
-changes no verdict, verdict usage, evidence or canonical identity; existing
+changes no verdict, evidence or canonical identity; existing
 stop rules for verdict work remain independent.
 
 The pair's program order SHALL remain within one thread. A parent's load
@@ -244,7 +242,7 @@ current implementation has passed them.
 | FR-226-AC-12 | Initial Refuted and early Inconclusive results retain the exact later structural warning pairs of their completed diagnostic control. For `Lx; F; Sy`, rejecting every no-write acquire application of `F` preserves `(Lx, Sy)`; admitting that acquire removes it. The diagnostic does not require runtime to pass the disabled `F`. Completed diagnostics change no verdict evidence or obligation identity. | Test |
 | FR-226-AC-13 | Each native route applies its own finite candidate-count and diagnostic-retained-byte limits and returns its typed local refusal when a limit is reached. Exact and one-above controls complete with their expected warning pairs. Cancellation and deadline return typed cancellation outcomes. Diagnostic work preserves values, errors, verdicts, findings and canonical results; no stopped or partial stream is labelled complete and no diagnostic refusal becomes a verdict failure. Route-local charges and stop records need not match another route or a run without diagnostic work. | Test |
 | FR-226-AC-14 | One inherited Boolean `a` enables `Lx; Sy` in branch t only when true and the X/Y writers in branch s only when false: neither compatible context has cross-branch sharing, so no warning appears. With independent shared backing, `Lx {a}; Sy {not a}` forms no pair. An acquire enabled in only one compatible alternative clears only that alternative's pending loads. Both routes reject incompatible per-node/global unions. | Test |
-| FR-226-AC-15 | `Complete` and `Incomplete` streams traverse model-record conversion, terminal conversion and outcome JSON with the exact completion discriminator, structured cause and native warning identities. The shared reader refuses a missing discriminator, an incomplete stream without its required cause, an unknown member or a malformed status/cause; existing warning endpoint refusals and cross-check warnings remain preserved. Stream transport changes no verdict evidence, usage or identity. | Test |
+| FR-226-AC-15 | `Complete` and `Incomplete` streams traverse model-record conversion, terminal conversion and outcome JSON with the exact completion discriminator, structured cause and native warning identities. The shared reader refuses a missing discriminator, an incomplete stream without its required cause, an unknown member or a malformed status/cause; existing warning endpoint refusals and cross-check warnings remain preserved. Stream transport changes no verdict evidence or identity. | Test |
 | FR-226-AC-16 | Exhaustive native false constraints complete with an empty application relation; an unvisited dependency or unavailable required producer frame is explicitly incomplete with its diagnostic availability cause. Native refusal/undefined controls retain their typed reasons in the diagnostic stream, without Boolean coercion, a new unsupported-protocol policy or an item-level internal-fault substitution. Under sufficient diagnostic allowance, all supported positive context controls complete; always-incomplete output does not pass them. | Test |
 | FR-226-AC-17 | Real checked-package Rational literal preparation preserves the native reduced parts for inline-minimum, sign, coprime and multi-digit cases. A coefficient exactly at the caller's finite value-size limit is admitted; one bit above stops with `cause: value-limit`, its setting, bound and needed size before normalization. Retained bytes use the explicit storage bound. Original pre-call and post-call cancellation sources and native reservation/allocation failures remain distinct, with no verdict or identity change. | Test |
 | FR-226-AC-18 | The consumer's finite normalization bound covers the consumed native binary-gcd, both exact-division paths and optional sign multiplication, including allocation-free paths and the quotient estimate-correction/add-back bounds. Its source proof distinguishes digit/control work, actual reservation requests and logical retained lengths; no input-size or physical-byte count is treated as normalization work without that proof. | Analysis |
@@ -367,38 +365,15 @@ satisfy the prior-event criterion.
 
 ### Independent ownership
 
-The caller supplies an explicit diagnostic allowance and cancellation context
-through a typed bridge to the request's budget owners. The diagnostic allowance
-has its own counters, work scope and stop owner, distinct from the verdict
-search's allowance and usage. Its configuration retains the actual setting
-names, configured bounds and cancellation source. The bridge reuses existing
-budget/stop types rather than inventing a numeric context or history cap.
-This is a required new interface, not an assertion that today's warning API
-already receives such an owner.
-
-- EN-1 SHALL use diagnostic owner-specific discrete search counts and
-  retained-byte limits. Diagnostic work does not consume or relabel the
-  verdict's limits or usage.
-- Within one diagnostic expansion, EN-1 SHALL count candidate enumeration,
-  context extension and deduplication trials before retention against one
-  `CandidateCount` under `expansion.max_candidates`. That count is not
-  reset per branch, tuple or dependency of the same expansion.
-- Across diagnostic expansions, EN-1 SHALL count each worklist advance,
-  structural revisit and comparison against its owning finite discrete count,
-  with direct deadline and cancellation checks. A per-expansion candidate
-  bound alone does not bound repeated diagnostic computations.
-- EN-1 SHALL reserve measured bytes for retained contexts, queued evidence,
-  indexes and references against the diagnostic owner's explicit storage
-  limit before allocation. Shared evidence is retained once and each retained
-  reference separately; bytes are released when values are dropped.
-- A diagnostic stop SHALL terminate diagnostic generation only. It neither
-  cancels verdict exploration nor changes a settled verdict, its usage,
-  value, label, basis, counterexample, proof evidence or identities.
-
-The native `CandidateCount` belongs to one expansion. The analysis item's
-caller-supplied owner limits govern cumulative diagnostic visits and retained
-bytes. No cloned shared evaluator counter or private default substitutes for
-those explicit bounds.
+The caller may supply a diagnostic allowance and cancellation context through
+the typed budget bridge. Diagnostic generation observes its configured
+candidate, retained-storage, deadline and cancellation bounds. These bounds
+govern whether warning generation can complete; the contract does not require
+per-operation charges, visit counts, poll positions or stop points to match
+another route or a run without diagnostics. Retained allocations use measured
+sizes and are fallible. A diagnostic stop terminates warning generation only
+and does not change the settled verdict, value, label, basis, counterexample,
+proof evidence or identities.
 
 ### Typed complete or incomplete stream
 
@@ -419,8 +394,7 @@ these completion states:
 The result's discriminant and cause are outside verdict evidence and identity.
 A diagnostic exhaustion, cancellation, refusal or unavailable context SHALL
 produce `Incomplete`, never an item-level verdict stop/failure and never a
-silently successful empty or partial warning pre-check. Completing, stopping
-or omitting further diagnostic work changes no verdict-search usage.
+silently successful empty or partial warning pre-check.
 
 The terminal conversion, outcome writer and shared reader SHALL preserve the
 completion state, structured cause and exact warning identities through one

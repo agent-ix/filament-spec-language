@@ -33,8 +33,9 @@ FSL implements these parts of FR-181:
   (FSpec `proposals/filament-v1/definitions/simulation-sampler.md`), selected
   by its identity;
 - trace replay;
-- the stopped outcomes: exhaustion of an exploration limit, and caller
-  cancellation with cause `cancelled`/`caller-cancelled`;
+- the stopped outcomes: exhaustion of an exploration limit, caller
+  cancellation with cause `cancelled`/`caller-cancelled`, and a scoped deadline
+  with cause `cancelled`/`deadline`;
 - the `requires-bound` disposition returned before exploration begins.
 
 A `TransitionSystem` implementation supplies the successor relation and
@@ -716,6 +717,7 @@ repository (this repository's TC-210 is a witness-envelope case).
 | FR-101-AC-23 | For the same bounded system, sampler, seed, trace index and step ceiling, `sample_request_observed` with an observer that always returns `Continue` returns `Completed` byte-equal to `sample_request`, including findings and provenance, and makes the same draws. An observer that returns `Stop` at step `k` receives that state's expansion result (the complete canonical expansion and findings, or its stop cause) and returns `ObserverStopped` with the exact prefix through `k`, including incoming edges and available findings, and no `Trace` or `SampleProvenance`; no successor after `k` is selected and no further draw is made. | Test (TC-454) |
 | FR-101-AC-24 | The public constructor admits valid guarded scalar rules and refuses out-of-domain initials, invalid guard intervals, duplicate rule IDs, out-of-domain updates and unrepresentable staging size with the prescribed typed diagnostics. Public type controls reject an arbitrary `Sync` transition-system implementation, a callback with a captured owner, an owner supplied as rule data and an owner wrapped in a nested input. A fixture that reads the original evaluator budget remains usable through the serial entry. | Test |
 | FR-101-AC-25 | At the exact per-subject slot envelope, a wide subject runs with one slot, including a later head with the largest expansion, while preserving semantic results and canonical order. Peak reserved staging, including job descriptors, is within the supplied buffer. Active runtime workers never outnumber active optional slots. An optional launch refusal leaves the semantic result unchanged at reduced width. At one byte below the envelope, the route returns its typed staging refusal with the exact available and needed byte fields and catalog data, and no expansion starts. These are route-local capacity checks; no comparison of charges or stop positions with another route is required. | Test |
+| FR-101-AC-26 | With a scoped deadline whose expiry predicate is already true, the parallel request stops before expansion with `Outcome::Cancelled`, cause `cancelled`/`deadline`, one admitted initial state in the frontier, and zero explored transitions. | Test |
 
 FR-101-AC-5 withdrawn clause: the `KeyMismatch` refusal (recorded key compared with the recomputed successor key), retired because no FSL check could fail on it.
 

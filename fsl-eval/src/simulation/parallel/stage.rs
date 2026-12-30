@@ -165,7 +165,7 @@ mod tests {
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
-    use filament_exact::{NodeKey, ValueType};
+    use filament_exact::{Cancel, NodeKey, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
@@ -372,5 +372,40 @@ mod tests {
         assert_eq!(observer.peak_workers.load(Ordering::Relaxed), 0);
         assert_eq!(observer.peak_bytes.load(Ordering::Relaxed), 2 * slot_bytes);
         assert_eq!(*observer.starts.lock().expect("started states"), [0, 1, 2]);
+    }
+
+    #[test]
+    #[trace("FR-101-AC-26")]
+    fn context_deadline_is_reported_with_the_deadline_cause() {
+        let subject = CheckedParallelSubject::admit(ParallelDescription {
+            last_state: 0,
+            initial: vec![0],
+            rules: Vec::new(),
+        })
+        .expect("checked finite subject");
+        let cancel = Cancel::new().with_deadline(|| true);
+        let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+        let mut ctx = test_route::root(&bounds);
+        let mut buffer = vec![0; subject.workspace_bytes_per_slot()];
+        let result = explore_request_parallel(
+            &subject,
+            &[] as &[(NodeKey, &ValueType)],
+            &TypeEnvironment::default(),
+            100,
+            ExplorationLimits::default(),
+            None,
+            1,
+            &mut ParallelWorkspace::from_buffer(&mut buffer),
+            || false,
+            &mut ctx,
+        )
+        .expect("deadline is a typed outcome");
+        let Outcome::Cancelled { cause, stats, frontier } = result.outcome else {
+            panic!("deadline must stop before exploration");
+        };
+        assert_eq!(cause, CatalogCode::new("cancelled", "deadline"));
+        assert_eq!(stats.states, 1);
+        assert_eq!(stats.transitions, 0);
+        assert_eq!(frontier, [StateKey::from_canonical_bytes(b"0".to_vec())]);
     }
 }
