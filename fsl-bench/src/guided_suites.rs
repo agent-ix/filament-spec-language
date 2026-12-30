@@ -569,7 +569,7 @@ pub fn graphwalker_steps_to_95(
         artifact_bytes += output.stdout.len();
         let reader = BufReader::new(output.stdout.as_slice());
         let mut path_steps = 0;
-        let mut previous_edge: Option<usize> = None;
+        let mut previous_edge = None;
         for line in reader.lines() {
             if path_steps >= walk_horizon {
                 break;
