@@ -10,15 +10,18 @@ use std::collections::BTreeSet;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_exact::{Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::domain::Domain;
 use super::encode::{reference_enc, value_enc, Typing};
 use super::frames::text_limits;
 use super::key_budget::{ModelKeyError, ModelKeyExpansionError};
+use super::native_ir::{NativeClause, NativeIrExportError, NativeModelIr, NativeReferenceIdentity};
 use super::{ClauseInfo, ModelSystem};
 use crate::context::EvalContext;
 use crate::simulation::ExpansionFailure;
@@ -196,12 +199,93 @@ pub struct SymbolicSubject<'a> {
     pub package: &'a CheckedPackage,
 }
 
+/// One checked Possible target bound to its exact receiver and the finite
+/// action relation whose layout the target reads.
+pub struct CheckedPossibleRelation {
+    relation: NativeModelIr,
+    target: NativeClause,
+    receiver: ObjectReference,
+}
+
+impl CheckedPossibleRelation {
+    /// Borrow the checked action relation and its target together.
+    pub fn encoding(&self) -> (&NativeModelIr, &NativeClause) {
+        (&self.relation, &self.target)
+    }
+
+    /// Move out the original checked binding for the settled witness.
+    pub fn into_receiver(self) -> ObjectReference {
+        self.receiver
+    }
+}
+
 /// The most values an operation parameter's domain may hold.
 const MAX_DOMAIN: u128 = 1 << 16;
 /// The most values of a written field's domain kept for the candidates.
 const MAX_FIELD_VALUES: u128 = 1 << 16;
 
 impl<'a> ModelSystem<'a> {
+    /// Bind a single-instance Possible target to this model's native action
+    /// relation. The target and actions use the same checked field slots.
+    /// A subject outside the fragment can use the ordinary exploration route.
+    ///
+    /// # Errors
+    /// Propagate checked model-export failures and caller preparation stops.
+    #[implements("FR-628-AC-6")]
+    pub fn checked_possible_relation<E>(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<CheckedPossibleRelation>, NativeIrExportError<E>> {
+        let Some(over) = claim.over() else {
+            return Ok(None);
+        };
+        let declared = over.object();
+        if self
+            .identity_conflict(declared, ctx.bounds(), ctx.builder())
+            .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let Ok(instances) = self.claim_instances(
+            &ValueType::Reference(declared.clone()),
+            ctx.bounds(),
+            ctx.builder(),
+        ) else {
+            return Ok(None);
+        };
+        let [instance] = instances.as_slice() else {
+            return Ok(None);
+        };
+        let Ok(Ok(reference)) =
+            self.written_reference(declared.clone(), instance, ctx.bounds(), ctx.builder())
+        else {
+            return Ok(None);
+        };
+        let Some(relation) = self.native_model_ir(ctx, meter)? else {
+            return Ok(None);
+        };
+        let [object] = relation.layout.objects.as_slice() else {
+            return Ok(None);
+        };
+        let receiver = NativeReferenceIdentity { reference };
+        if object.identity.population != instance.population
+            || !object.contains_reference(&receiver)
+        {
+            return Ok(None);
+        }
+        let Some(target) = self.native_possible_target(claim, &relation.layout, ctx, meter)? else {
+            return Ok(None);
+        };
+        Ok(Some(CheckedPossibleRelation {
+            relation,
+            target,
+            receiver: receiver.reference,
+        }))
+    }
+
     /// The subject's universe objects, their operations and the initial
     /// states' values, for the SMT-LIB encoding (FR-315), each value copied
     /// and each domain enumerated under `ctx`.

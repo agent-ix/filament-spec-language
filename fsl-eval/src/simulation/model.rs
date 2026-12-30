@@ -407,7 +407,9 @@ pub use probabilistic::{
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
 pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
-pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
+pub use symbolic::{
+    CheckedPossibleRelation, ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject,
+};
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
     ClockAtom, ClockCarry, ClockReset, ClockRole, EdgeKind, Guard, JobPhase, LiveJob, LiveJobKey,
@@ -4526,7 +4528,9 @@ impl<'a> ModelSystem<'a> {
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
                     Err(_) if strict => {
-                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<
+                            PackedLayout,
+                        >()));
                     }
                     Err(_) => return Ok(None),
                 }

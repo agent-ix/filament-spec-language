@@ -23,6 +23,7 @@ pub(super) struct Solver {
     stream: BufReader<UnixStream>,
     deadline: Instant,
     pending: String,
+    next_query: u64,
 }
 
 impl Solver {
@@ -59,6 +60,7 @@ impl Solver {
             stream: BufReader::new(parent),
             deadline: Instant::now() + MAX_RUNTIME,
             pending: "(set-logic QF_BV)\n".to_owned(),
+            next_query: 0,
         })
     }
 
@@ -67,8 +69,10 @@ impl Solver {
     }
 
     pub(super) fn query(&mut self, predicate: &str, ctx: &EvalContext<'_>) -> Option<bool> {
+        let marker = format!("\"fsl-query-{}\"", self.next_query);
+        self.next_query = self.next_query.checked_add(1)?;
         self.write(format_args!(
-            "(push 1)\n(assert {predicate})\n(check-sat)\n(pop 1)\n"
+            "(push 1)\n(assert {predicate})\n(check-sat)\n(pop 1)\n(echo {marker})\n"
         ));
         let query = std::mem::take(&mut self.pending);
         let mut remaining = query.as_bytes();
@@ -81,7 +85,13 @@ impl Solver {
                 Err(_) => return None,
             }
         }
-        let mut line = Vec::new();
+        let status = self.read_line(b"unknown\n".len(), ctx)?;
+        let completion = self.read_line(marker.len() + 1, ctx)?;
+        completed_decision(&status, &completion, marker.as_bytes())
+    }
+
+    fn read_line(&mut self, limit: usize, ctx: &EvalContext<'_>) -> Option<Vec<u8>> {
+        let mut line = Vec::with_capacity(limit);
         loop {
             self.poll(ctx)?;
             match self.stream.fill_buf() {
@@ -89,17 +99,13 @@ impl Solver {
                 Ok(bytes) => {
                     let newline = bytes.iter().position(|byte| *byte == b'\n');
                     let count = newline.map_or(bytes.len(), |index| index + 1);
-                    if line.len() + count > b"unsat\n".len() {
+                    if line.len() + count > limit {
                         return None;
                     }
                     line.extend_from_slice(&bytes[..count]);
                     self.stream.consume(count);
                     if newline.is_some() {
-                        return match line.as_slice() {
-                            b"sat\n" => Some(true),
-                            b"unsat\n" => Some(false),
-                            _ => None,
-                        };
+                        return Some(line);
                     }
                 }
                 Err(error) if retry_io(&error) => {}
@@ -111,6 +117,19 @@ impl Solver {
     fn poll(&self, ctx: &EvalContext<'_>) -> Option<()> {
         ctx.poll().ok()?;
         (Instant::now() < self.deadline).then_some(())
+    }
+}
+
+fn completed_decision(status: &[u8], completion: &[u8], marker: &[u8]) -> Option<bool> {
+    // The selected solver must complete this exact push/check/pop exchange.
+    // A verdict preceding an error or belonging to another query is unusable.
+    if completion.strip_suffix(b"\n")? != marker {
+        return None;
+    }
+    match status {
+        b"sat\n" => Some(true),
+        b"unsat\n" => Some(false),
+        _ => None,
     }
 }
 
