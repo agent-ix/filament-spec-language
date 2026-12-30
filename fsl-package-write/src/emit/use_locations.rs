@@ -366,6 +366,7 @@ fn excluded_reset_regions<'a>(
     let mut previous: Option<&CheckedSourceRegion> = None;
     let mut source_region_count = 0_usize;
     for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+        budget.visit(1, SourceUseLocus::SourceMap(index))?;
         if !excluded_keys.contains(key) {
             continue;
         }
@@ -428,6 +429,7 @@ fn push_merged<'a>(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<(), EmitRefusal> {
+    budget.visit(1, locus)?;
     if let Some(previous) = merged.last_mut() {
         if previous.source == &region.source && region.start <= previous.end {
             previous.end = previous.end.max(region.end);
