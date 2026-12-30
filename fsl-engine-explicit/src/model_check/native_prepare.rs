@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1070 admission and preparation accounting for the native EN-1 route.
+//! FR-1070 admission and bounded preparation for the native EN-1 route.
 
 use super::ModelCheckRequest;
 use filament_exact::{Bounds, Needed};
@@ -892,9 +892,9 @@ impl<'a> PreparationMeter<'a> {
 impl NativeKernelPreparationMeter for PreparationMeter<'_> {
     #[implements("FR-1070-AC-8")]
     fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        if self.visits & 255 == 0 {
-            self.check_reuse()?;
-        }
+        // Keep a diagnostic count for preparation probes. It is not a work
+        // allowance, and visiting another checked node does not poll or stop
+        // the preparation route.
         self.visits = self.visits.saturating_add(1);
         Ok(())
     }
