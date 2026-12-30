@@ -50,6 +50,8 @@ fn scaled_fixtures() -> Result<Vec<Fixture>, String> {
     fixtures.push(coffee_can(128)?);
     fixtures.push(token_ring(6, 5)?);
     fixtures.push(blocking_queue(6, 6, 2)?);
+    fixtures.push(token_ring(3, 3)?);
+    fixtures.push(blocking_queue(2, 2, 1)?);
     Ok(fixtures)
 }
 
@@ -130,20 +132,20 @@ fn die_hard(small: u16, large: u16, target: u16) -> Result<Fixture, String> {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"{package}\";\n\
-         pre FillSmall using v on M::System::fillSmall {{ self.small < {small} }}\n\
+         pre FillSmallEnabled using v on M::System::fillSmall {{ self.small < {small} }}\n\
          post FillSmall using v on M::System::fillSmall {{ self.small = {small} and self.large = pre(self.large) }}\n\
-         pre FillLarge using v on M::System::fillLarge {{ self.large < {large} }}\n\
+         pre FillLargeEnabled using v on M::System::fillLarge {{ self.large < {large} }}\n\
          post FillLarge using v on M::System::fillLarge {{ self.large = {large} and self.small = pre(self.small) }}\n\
-         pre EmptySmall using v on M::System::emptySmall {{ self.small > 0 }}\n\
+         pre EmptySmallEnabled using v on M::System::emptySmall {{ self.small > 0 }}\n\
          post EmptySmall using v on M::System::emptySmall {{ self.small = 0 and self.large = pre(self.large) }}\n\
-         pre EmptyLarge using v on M::System::emptyLarge {{ self.large > 0 }}\n\
+         pre EmptyLargeEnabled using v on M::System::emptyLarge {{ self.large > 0 }}\n\
          post EmptyLarge using v on M::System::emptyLarge {{ self.large = 0 and self.small = pre(self.small) }}\n\
-         pre SmallToLarge using v on M::System::pourSmall {{ self.small > 0 and self.large < {large} }}\n\
+         pre SmallToLargeEnabled using v on M::System::pourSmall {{ self.small > 0 and self.large < {large} }}\n\
          post SmallToLarge using v on M::System::pourSmall {{\n\
            self.small + self.large = pre(self.small) + pre(self.large)\n\
              and (self.small = 0 or self.large = {large})\n\
          }}\n\
-         pre LargeToSmall using v on M::System::pourLarge {{ self.large > 0 and self.small < {small} }}\n\
+         pre LargeToSmallEnabled using v on M::System::pourLarge {{ self.large > 0 and self.small < {small} }}\n\
          post LargeToSmall using v on M::System::pourLarge {{\n\
            self.small + self.large = pre(self.small) + pre(self.large)\n\
              and (self.large = 0 or self.small = {small})\n\
@@ -267,7 +269,7 @@ fn token_ring(nodes: usize, modulus: usize) -> Result<Fixture, String> {
             });
             writeln!(
                 rules,
-                "pre CreateToken using v on M::Ring::createToken {{ self.c0 = self.c{} }}",
+                "pre CreateTokenEnabled using v on M::Ring::createToken {{ self.c0 = self.c{} }}",
                 nodes - 1
             )
             .map_err(|error| error.to_string())?;
@@ -280,7 +282,7 @@ fn token_ring(nodes: usize, modulus: usize) -> Result<Fixture, String> {
                 parameters: Vec::new(),
                 modifies: vec![format!("c{node}")],
             });
-            writeln!(rules, "pre PassToken{node} using v on M::Ring::passToken{node} {{ self.c{node} != self.c{previous} }}")
+            writeln!(rules, "pre PassToken{node}Enabled using v on M::Ring::passToken{node} {{ self.c{node} != self.c{previous} }}")
                 .map_err(|error| error.to_string())?;
             writeln!(rules, "post PassToken{node} using v on M::Ring::passToken{node} {{ self.c{node} = pre(self.c{previous}) }}")
                 .map_err(|error| error.to_string())?;
@@ -473,7 +475,7 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
     }
     writeln!(
         rules,
-        "pre Put using v on M::Queue::put {{ ({p_wait_guard}) and ({}) }}",
+        "pre PutEnabled using v on M::Queue::put {{ ({p_wait_guard}) and ({}) }}",
         put_pre.join(" or ")
     )
     .map_err(|e| e.to_string())?;
@@ -507,7 +509,7 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
     .map_err(|e| e.to_string())?;
     writeln!(
         rules,
-        "pre Get using v on M::Queue::get {{ ({c_wait_guard}) and ({}) }}",
+        "pre GetEnabled using v on M::Queue::get {{ ({c_wait_guard}) and ({}) }}",
         get_pre.join(" or ")
     )
     .map_err(|e| e.to_string())?;
@@ -754,17 +756,21 @@ mod tests {
     #[trace("FR-1098-AC-1")]
     fn scaled_corpus_has_the_requested_family_sizes_and_complete_initial_domains() {
         let fixtures = scaled_fixtures().expect("fixed corpus parameters are valid");
-        assert_eq!(fixtures.len(), 9);
+        assert_eq!(fixtures.len(), 11);
         assert_eq!(fixtures[0].roots.len(), 1);
         assert_eq!(fixtures[2].roots[0].len(), 12);
         assert_eq!(fixtures[5].roots.len(), 64 * 67 / 2);
         assert_eq!(fixtures[6].roots.len(), 128 * 131 / 2);
         assert_eq!(fixtures[7].roots.len(), 5usize.pow(6));
         assert_eq!(fixtures[8].roots.len(), 1);
+        assert_eq!(fixtures[9].roots.len(), 3usize.pow(3));
+        assert_eq!(fixtures[10].roots.len(), 1);
         assert_eq!(all_queues(6, 2).unwrap().len(), 1 + 6 + 36);
         assert!(fixtures[7].source_config.contains("N = 6 M = 5"));
         assert_eq!(fixtures[7].claims, ["TypeOK"]);
         assert_eq!(fixtures[8].claims, ["Invariant", "TypeInv"]);
+        assert_eq!(fixtures[9].claims, ["TypeOK"]);
+        assert_eq!(fixtures[10].claims, ["Invariant", "TypeInv"]);
         assert!(fixtures[5]
             .operations
             .iter()

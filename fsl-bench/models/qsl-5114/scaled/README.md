@@ -21,8 +21,10 @@ states in each TLA+ instance are represented in the corresponding request.
 | Die Hard 11/17 | `scaled/DieHardScaled.tla` | small 11, large 17, target 6 | `TypeOK` | 1 |
 | Die Hard 89/144 | `scaled/DieHardScaled.tla` | small 89, large 144, target 4 | `TypeOK` | 1 |
 | Coffee Can max=64, 128 | `../CoffeeCan.tla` | max beans 64 / 128 | `TypeInvariant` | 2,144 / 8,384 |
-| EWD426 Token Ring | `../TokenRing.tla` | N=6, M=5 | `TypeOK` | 15,625 |
-| Blocking Queue | `../BlockingQueue.tla` | 6 producers, 6 consumers, capacity 2 | `TypeInv`, `Invariant` | 1 |
+| EWD426 Token Ring, scale row | `../TokenRing.tla` | N=6, M=5 | `TypeOK` | 15,625 |
+| EWD426 Token Ring, FSL-admitted control | `../TokenRing.tla` | N=3, M=3 | `TypeOK` | 27 |
+| Blocking Queue, scale row | `../BlockingQueue.tla` | 6 producers, 6 consumers, capacity 2 | `TypeInv`, `Invariant` | 1 |
+| Blocking Queue, FSL-admitted control | `../BlockingQueue.tla` | 2 producers, 2 consumers, capacity 1 | `TypeInv`, `Invariant` | 1 |
 
 The finite state counts of Hanoi and Token Ring are fixed by their initial
 domains: `3^N` for Hanoi and `M^N` for Token Ring. Coffee Can has
