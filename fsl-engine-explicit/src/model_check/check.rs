@@ -1673,7 +1673,13 @@ fn native_scalar_invariant(
     let mut first_bad = None;
     let mut pending_root = Some(first_root);
     loop {
-        if let Some(outcome) = scalar_cancelled(ctx, RunStats::default()) {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                ..RunStats::default()
+            },
+        ) {
             return Ok(Some(outcome));
         }
         let root = match pending_root.take() {
@@ -1710,6 +1716,17 @@ fn native_scalar_invariant(
                             ..RunStats::default()
                         },
                     )
+                }
+                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(record),
+                )) => {
+                    return Ok(Some(native_scalar_key_stop(
+                        record,
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )))
                 }
                 Err(error) => return Err(native_scalar_plan_refusal(error)),
             }
@@ -1780,6 +1797,7 @@ fn native_scalar_invariant(
                 &*plan,
                 &rows,
                 &parents,
+                &depths,
                 &actions,
                 &root_indices,
                 at,
@@ -2027,6 +2045,13 @@ fn native_scalar_expansion_outcome(
     }
 }
 
+fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutcome {
+    ModelCheckOutcome::Stopped {
+        stop: record,
+        stats,
+    }
+}
+
 fn reserve_scalar_vec<T>(items: &mut Vec<T>, count: usize) -> Result<(), ModelCheckRefusal> {
     let requested_bytes = count
         .checked_mul(std::mem::size_of::<T>())
@@ -2200,6 +2225,7 @@ fn scalar_invariant_violation(
     plan: &dyn fsl_eval::simulation::NativeScalarPlan,
     rows: &[u64],
     parents: &[usize],
+    depths: &[u64],
     actions: &[u32],
     root_indices: &[usize],
     at: usize,
@@ -2222,18 +2248,33 @@ fn scalar_invariant_violation(
     ) {
         return Ok(Some(outcome));
     }
-    let witness_depth = scalar_depth(at, parents);
+    let witness_depth = *depths
+        .get(at)
+        .ok_or_else(|| fault("native-scalar-witness-depth-missing"))?;
     path.clear();
     let mut index = at;
-    while parents
-        .get(index)
-        .copied()
-        .ok_or_else(|| fault("native-scalar-witness-parent-missing"))?
-        != usize::MAX
-    {
+    loop {
+        if let Some(outcome) = scalar_cancelled(
+            ctx,
+            RunStats {
+                product_states: widen(rows.len()),
+                product_edges: edges,
+                depth: witness_depth,
+                ..RunStats::default()
+            },
+        ) {
+            return Ok(Some(outcome));
+        }
+        let parent = parents
+            .get(index)
+            .copied()
+            .ok_or_else(|| fault("native-scalar-witness-parent-missing"))?;
+        if parent == usize::MAX {
+            break;
+        }
         scratch.grow_one(path, max_states)?;
         path.push(index);
-        index = parents[index];
+        index = parent;
     }
     let initial_state = *root_indices
         .get(index)
@@ -2283,6 +2324,19 @@ fn scalar_invariant_violation(
                     None => return Err(fault("native-scalar-witness-key-not-a-stop")),
                 }
             }
+            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(record),
+            )) => {
+                return Ok(Some(native_scalar_key_stop(
+                    record,
+                    RunStats {
+                        product_states: widen(rows.len()),
+                        product_edges: edges,
+                        depth: witness_depth,
+                        ..RunStats::default()
+                    },
+                )))
+            }
             Err(error) => return Err(native_scalar_plan_refusal(error)),
         };
         scratch.grow_one(prefix, max_states.saturating_sub(1))?;
@@ -2323,22 +2377,6 @@ fn scalar_invariant_violation(
             ..RunStats::default()
         },
     }))
-}
-
-fn scalar_depth(mut index: usize, parents: &[usize]) -> u64 {
-    let mut depth = 0_u64;
-    while parents
-        .get(index)
-        .copied()
-        .is_some_and(|parent| parent != usize::MAX)
-    {
-        let Some(parent) = parents.get(index).copied() else {
-            break;
-        };
-        depth = depth.saturating_add(1);
-        index = parent;
-    }
-    depth
 }
 
 #[cfg(test)]
@@ -2454,6 +2492,27 @@ mod native_scalar_contract_tests {
             0,
             "storage is refused before allocation"
         );
+    }
+
+    #[test]
+    fn native_scalar_key_stop_keeps_admitted_run_stats() {
+        let record = StopRecord::interruption(filament_exact::CancelCause::Requested);
+        let outcome = native_scalar_key_stop(
+            record.clone(),
+            RunStats {
+                product_states: 4,
+                product_edges: 3,
+                depth: 2,
+                ..RunStats::default()
+            },
+        );
+        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+            panic!("a key stop remains a stopped outcome");
+        };
+        assert_eq!(stop, record);
+        assert_eq!(stats.product_states, 4);
+        assert_eq!(stats.product_edges, 3);
+        assert_eq!(stats.depth, 2);
     }
 }
 

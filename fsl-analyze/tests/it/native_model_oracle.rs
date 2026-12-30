@@ -3395,7 +3395,7 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         symmetric: false,
         fields: vec![Field {
             name: "v",
-            range: Some((0, 2)),
+            range: Some((0, 3)),
         }],
         operations: vec![
             Operation {
@@ -3408,15 +3408,16 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
             },
         ],
     };
-    let cell: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let root_zero: [Object<'_>; 1] = [("x", &[("v", 0)])];
+    let root_two: [Object<'_>; 1] = [("x", &[("v", 2)])];
     let world = World::new(
         model,
         concat!(
-            "post Alpha using v on M::Cell::alpha { pre(self.v) = 0 and self.v = 1 }\n",
-            "post Beta using v on M::Cell::beta { pre(self.v) = 0 and self.v = 2 }\n",
-            "invariant Safe using v on M::Cell at current { self.v = 0 }\n",
+            "post Alpha using v on M::Cell::alpha { pre(self.v) = 2 and self.v = 1 }\n",
+            "post Beta using v on M::Cell::beta { pre(self.v) = 2 and self.v = 3 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 1 }\n",
         ),
-        &[&cell],
+        &[&root_zero, &root_two],
     );
     let invariant = world
         .package
@@ -3471,26 +3472,27 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         counterexample.prefix, reference_counterexample.prefix,
         "the scalar witness retains the same ordered actions and exact state keys"
     );
+    assert_eq!(counterexample.initial_state, 1);
     assert_eq!(counterexample.prefix[0].transition.operation(), "\"alpha\"");
     assert_counterexample_replays(&world, &counterexample);
     assert_eq!(
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        1,
+        2,
         "the provider admitted a scalar plan"
     );
     assert_eq!(
         probe
             .scalar_parents
             .load(std::sync::atomic::Ordering::Relaxed),
-        1,
+        2,
         "the packed scalar expansion callback ran for the root"
     );
     assert_eq!(
         probe.parents.load(std::sync::atomic::Ordering::Relaxed),
-        1,
-        "only the root was expanded before the first FIFO failure; prep={:?}",
+        2,
+        "both ordered roots were expanded before the first FIFO failure; prep={:?}",
         probe.route.lock().unwrap(),
     );
 }
