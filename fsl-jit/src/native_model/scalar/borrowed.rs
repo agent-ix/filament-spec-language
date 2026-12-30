@@ -5,7 +5,7 @@
 use super::super::compile::CompiledClauses;
 use super::{bind_clause_locals, lower_operation, pure_predicate, Action, BoundGuard};
 use fsl_eval::simulation::model::compiled_rows::{
-    MaskedWrite, NativeCompiledRows, NativeRowPredicates, RankCopy, RowAction,
+    MaskedWrite, NativeCompiledRows, NativeRowPredicates, PredicateSite, RankCopy, RowAction,
 };
 use fsl_eval::simulation::{
     NativeClause, NativeKernelCompileError as Error, NativeKernelPreparationMeter,
@@ -15,11 +15,25 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 struct Predicates {
+    model: Arc<NativeModelIr>,
+    sites: Vec<PredicateSite>,
     code: CompiledClauses,
     bindings: Vec<BoundGuard>,
 }
 
 impl NativeRowPredicates for Predicates {
+    fn binds(
+        &self,
+        model: &Arc<NativeModelIr>,
+        entry: usize,
+        receiver: usize,
+        site: PredicateSite,
+    ) -> bool {
+        Arc::ptr_eq(model, &self.model)
+            && self.bindings.get(entry).is_some_and(|b| {
+                b.receiver == receiver as u64 && self.sites.get(b.entry) == Some(&site)
+            })
+    }
     fn evaluate(
         &self,
         entry: usize,
@@ -39,13 +53,14 @@ impl NativeRowPredicates for Predicates {
 fn select<'a>(
     clause: &'a NativeClause,
     phase: NativeObservation,
-    selected: &mut Vec<&'a NativeClause>,
+    site: PredicateSite,
+    selected: &mut Vec<(PredicateSite, &'a NativeClause)>,
 ) -> Option<usize> {
     if !pure_predicate(clause, phase) {
         return None;
     }
     let index = selected.len();
-    selected.push(clause);
+    selected.push((site, clause));
     Some(index)
 }
 
@@ -58,15 +73,32 @@ pub(in crate::native_model) fn compile_rows(
     let properties = ir
         .invariants
         .iter()
-        .map(|clause| select(clause, NativeObservation::Current, &mut selected))
+        .enumerate()
+        .map(|(n, clause)| {
+            select(
+                clause,
+                NativeObservation::Current,
+                PredicateSite::Invariant(n),
+                &mut selected,
+            )
+        })
         .collect::<Vec<_>>();
     let guards = ir
         .operations
         .iter()
-        .map(|op| {
+        .enumerate()
+        .map(|(operation, op)| {
             op.preconditions
                 .iter()
-                .map(|clause| select(clause, NativeObservation::Pre, &mut selected))
+                .enumerate()
+                .map(|(n, clause)| {
+                    select(
+                        clause,
+                        NativeObservation::Pre,
+                        PredicateSite::Guard(operation, n),
+                        &mut selected,
+                    )
+                })
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -85,7 +117,8 @@ pub(in crate::native_model) fn compile_rows(
     let filters = ir
         .operations
         .iter()
-        .map(|op| {
+        .enumerate()
+        .map(|(operation, op)| {
             if ir.layout.bit_len > 64
                 || !op.parameters.is_empty()
                 || op.postconditions.is_empty()
@@ -99,7 +132,15 @@ pub(in crate::native_model) fn compile_rows(
             }
             op.postconditions
                 .iter()
-                .map(|clause| select(clause, NativeObservation::Post, &mut selected))
+                .enumerate()
+                .map(|(n, clause)| {
+                    select(
+                        clause,
+                        NativeObservation::Post,
+                        PredicateSite::Filter(operation, n),
+                        &mut selected,
+                    )
+                })
                 .collect::<Option<Vec<_>>>()
         })
         .collect::<Vec<_>>();
@@ -113,7 +154,7 @@ pub(in crate::native_model) fn compile_rows(
             return Ok(None);
         };
         let base = bindings.len();
-        for (entry, clause) in selected.iter().enumerate() {
+        for (entry, (_, clause)) in selected.iter().enumerate() {
             let locals = bind_clause_locals(clause, None, &[], &ir, receiver as u64)
                 .map_err(|_| Error::MalformedIr)?;
             bindings.push(BoundGuard {
@@ -171,11 +212,59 @@ pub(in crate::native_model) fn compile_rows(
     if !specialized && selected.is_empty() {
         return Ok(None);
     }
+    let (sites, selected): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
+    let bytes = decision_bytes(&actions, &invariants, &sites, &bindings).ok_or(Error::Backend)?;
+    meter
+        .retain_code(bytes)
+        .map_err(|_| Error::PreparationStopped)?;
     let code = CompiledClauses::predicates(&ir, meter, selected)?;
     Ok(Some(NativeCompiledRows {
-        model: ir,
+        model: Arc::clone(&ir),
         actions,
         invariants,
-        predicates: Box::new(Predicates { code, bindings }),
+        predicates: Box::new(Predicates {
+            model: ir,
+            sites,
+            code,
+            bindings,
+        }),
     }))
+}
+
+// Account for backing allocations once before installation. CompiledClauses
+// separately admits executable pages and its own ABI metadata.
+fn decision_bytes(
+    actions: &Vec<Vec<RowAction>>,
+    invariants: &Vec<Vec<Option<usize>>>,
+    sites: &Vec<PredicateSite>,
+    bindings: &Vec<BoundGuard>,
+) -> Option<u64> {
+    fn add<T>(bytes: &mut usize, table: &Vec<T>) -> Option<()> {
+        *bytes = bytes.checked_add(table.capacity().checked_mul(std::mem::size_of::<T>())?)?;
+        Some(())
+    }
+    let mut bytes = std::mem::size_of::<Predicates>();
+    add(&mut bytes, sites)?;
+    add(&mut bytes, bindings)?;
+    for binding in bindings {
+        add(&mut bytes, &binding.locals)?;
+    }
+    add(&mut bytes, invariants)?;
+    for properties in invariants {
+        add(&mut bytes, properties)?;
+    }
+    add(&mut bytes, actions)?;
+    for row in actions {
+        add(&mut bytes, row)?;
+        for action in row {
+            add(&mut bytes, &action.guards)?;
+            if let Some(filters) = &action.filters {
+                add(&mut bytes, filters)?;
+            }
+            if let Some(write) = &action.write {
+                add(&mut bytes, &write.copies)?;
+            }
+        }
+    }
+    u64::try_from(bytes).ok()
 }

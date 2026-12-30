@@ -63,9 +63,18 @@ impl NativeKernelPreparationMeter for Meter {
     }
 }
 
+#[derive(PartialEq, Eq, Debug)]
+struct Write {
+    population: filament_checked::key::DeclarationKey,
+    object: filament_exact::ObjectReference,
+    field: filament_checked::key::DeclarationKey,
+    value: u64,
+}
+
 struct Output<'a, 'b> {
     ctx: &'a EvalContext<'b>,
     edges: Vec<(Vec<u8>, Vec<u8>)>,
+    writes: Vec<Vec<Write>>,
     positions: u128,
 }
 impl SuccessorSink for Output<'_, '_> {
@@ -73,6 +82,30 @@ impl SuccessorSink for Output<'_, '_> {
         let occurrence = match event {
             ExpansionEvent::Disabled { occurrence } => occurrence,
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                // All operations in these fixtures have a checked void result.
+                assert!(step.result().is_none());
+                let mut writes = Vec::new();
+                step.visit_effects(|effect| {
+                    use fsl_eval::simulation::runtime_contract::RowUpdate;
+                    let RowUpdate::Field {
+                        population,
+                        object,
+                        field,
+                        value:
+                            filament_exact::FieldValue::Present(filament_exact::Value::Integer(n)),
+                    } = effect
+                    else {
+                        panic!("unexpected frame effect")
+                    };
+                    writes.push(Write {
+                        population: population.clone(),
+                        object: object.clone(),
+                        field: field.clone(),
+                        value: n.to_u64().unwrap(),
+                    });
+                    Ok(())
+                })?;
+                self.writes.push(writes);
                 self.edges.push((
                     step.encode_transition(self.ctx).unwrap().to_vec(),
                     step.post_state().bytes().to_vec(),
@@ -109,6 +142,10 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
         .compile(&mut Meter)
         .unwrap()
         .expect("compiled plan");
+    let general = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
     assert_eq!(observed.compiled.load(Ordering::Relaxed), 0);
     assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 0);
     let mut pending = VecDeque::from([initial]);
@@ -123,6 +160,7 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
         let mut output = Output {
             ctx: &keys,
             edges: vec![],
+            writes: vec![],
             positions: 0,
         };
         packed
@@ -146,12 +184,37 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
                     let mut selected = Output {
                         ctx: &keys,
                         edges: vec![],
+                        writes: vec![],
                         positions: choice.occurrence().ordinal().0,
                     };
                     relation
                         .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut selected)
                         .unwrap();
                     assert_eq!(selected.edges.as_slice(), std::slice::from_ref(edge));
+                }
+                if mixed && seen.len() == 1 {
+                    assert!(observed.general.load(Ordering::Relaxed) > 0);
+                    assert!(observed.general_test.load(Ordering::Relaxed) > 0);
+                }
+                let mut reference = Output {
+                    ctx: &keys,
+                    edges: vec![],
+                    writes: vec![],
+                    positions: 0,
+                };
+                let context = general
+                    .context(NativeParentOrdinal(seen.len() as u128), row)
+                    .unwrap();
+                general
+                    .expand(row, &context, &mut ctx, &mut scratch, &mut reference)
+                    .unwrap();
+                assert_eq!(output.edges, reference.edges);
+                assert_eq!(output.writes, reference.writes);
+                if model.operations.len() == 1 {
+                    assert!(output
+                        .writes
+                        .iter()
+                        .all(|writes| writes.len() == model.operations[0].modifies.len()));
                 }
             })
             .unwrap();
@@ -171,10 +234,6 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
     assert_eq!(seen.len(), states);
     assert!(observed.compiled.load(Ordering::Relaxed) > 0);
     assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
-    if mixed {
-        assert!(observed.general.load(Ordering::Relaxed) > 0);
-        assert!(observed.general_test.load(Ordering::Relaxed) > 0);
-    }
     coverage
 }
 
@@ -214,7 +273,10 @@ fn a_residual_operation_does_not_displace_the_compiled_assignment() {
 }
 
 #[derive(Debug)]
-struct Rebound;
+enum Rebound {
+    Foreign,
+    Swapped,
+}
 impl NativeKernelCompiler for Rebound {
     fn compile(
         &self,
@@ -228,21 +290,51 @@ impl NativeKernelCompiler for Rebound {
         model: Arc<NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Option<NativeCompiledRows>, NativeKernelCompileError> {
-        fsl_jit::NativeModelCompiler.compile_borrowed(Arc::new((*model).clone()), meter)
+        match self {
+            Self::Foreign => {
+                fsl_jit::NativeModelCompiler.compile_borrowed(Arc::new((*model).clone()), meter)
+            }
+            Self::Swapped => {
+                let mut rows = fsl_jit::NativeModelCompiler
+                    .compile_borrowed(model, meter)?
+                    .unwrap();
+                std::mem::swap(
+                    &mut rows.invariants[0][0],
+                    &mut rows.actions[0][0].guards[0],
+                );
+                Ok(Some(rows))
+            }
+        }
     }
 }
 
 #[test]
 #[trace("FR-1097-AC-9")]
 fn a_structurally_equal_allocation_cannot_replace_the_checked_owner() {
-    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    rejected_binding(
+        fixture(Family::TwoPhaseCommit, 2, Variant::Split),
+        Rebound::Foreign,
+    );
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn a_same_owner_guard_cannot_replace_the_invariant() {
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.body="pre Ready using v on M::Cell::step { self.v = 0 }\npost Advance using v on M::Cell::step { self.v = 1 }\ninvariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n".into();
+    rejected_binding(source, Rebound::Swapped);
+}
+
+fn rejected_binding(source: fsl_bench::world::Model, compiler: Rebound) {
     let world =
         fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
             .unwrap();
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let mut request = world.simulation();
-    request.input = request.input.with_native_kernel_compiler(Arc::new(Rebound));
+    request.input = request
+        .input
+        .with_native_kernel_compiler(Arc::new(compiler));
     let system = ModelSystem::new(request, &mut ctx).unwrap();
     let initial = system.initial_states(&ctx).unwrap()[0].clone();
     let mut relation = system
@@ -362,4 +454,83 @@ fn commit_twelve_has_layout_and_conversions_not_an_absent_ir() {
     let coverage = relation.compile(&mut Meter).unwrap().unwrap();
     assert_eq!(coverage.writes, source.operations.len());
     assert!(coverage.predicates > 0);
+}
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn a_declined_table_allocation_leaves_the_interpreter_installed() {
+    struct Refuse {
+        bytes: u64,
+    }
+    impl NativeKernelPreparationMeter for Refuse {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            Ok(())
+        }
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.bytes = bytes;
+            Err(NativeKernelPreparationStopped)
+        }
+    }
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut request = world.simulation();
+    request.input = request
+        .input
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let mut relation = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut refusal = Refuse { bytes: 0 };
+    assert_eq!(
+        relation.compile(&mut refusal),
+        Err(NativeKernelCompileError::PreparationStopped)
+    );
+    assert!(
+        refusal.bytes
+            >= (std::mem::size_of::<fsl_eval::simulation::model::compiled_rows::RowAction>()
+                * source.operations.len()) as u64
+    );
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row))
+        .unwrap()
+        .unwrap());
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-10")]
+fn singleton_effect_at_word_end_is_an_unchanged_write() {
+    let mut source = fsl_bench::mc::ring(1, 2, false, "");
+    source.integers[0].2 = i64::MAX;
+    source.integers.push(("Only".into(), 0, 0));
+    source.fields.push(("zz".into(), source.int("Only")));
+    source.objects[0].1.push(("zz".into(), 0));
+    source.operations[0].modifies = vec!["zz".into()];
+    source.body = concat!(
+        "post Same using v on M::Cell::step { self.zz = 0 }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.zz = 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let ir = system
+        .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
+        .unwrap()
+        .unwrap();
+    let field = ir.layout.objects[0].variants[0].fields.last().unwrap();
+    assert_eq!((field.bit_offset, field.bit_width), (64, 0));
+    let coverage = compare(source, 1, false);
+    assert_eq!(coverage.writes, 0);
+    assert!(coverage.predicates >= 2);
 }

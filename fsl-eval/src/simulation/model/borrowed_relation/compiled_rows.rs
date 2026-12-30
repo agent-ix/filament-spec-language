@@ -9,8 +9,30 @@ use super::super::{
 use super::{bind, stop, Arc, BorrowedRelation, ExpansionFailure, NativeModelIr, RowRef, BROKEN};
 use ix_trace_rs::implements;
 
-/// Safe boundary around generated predicates bound to this model's receiver.
+/// Exact clause within an admitted model. Operation and clause indices are
+/// interpreted against the same allocation as the receiver table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredicateSite {
+    /// Property ordinal.
+    Invariant(usize),
+    /// Operation and precondition ordinal.
+    Guard(usize, usize),
+    /// Operation and postcondition ordinal.
+    Filter(usize, usize),
+}
+
+/// Safe boundary around generated predicates. The injected compiler is trusted
+/// for the generated semantics. The evaluator independently checks the selected
+/// entry against the compiler's immutable binding before installing any table.
 pub trait NativeRowPredicates: Send + Sync {
+    /// Match owner, physical receiver, phase and checked clause.
+    fn binds(
+        &self,
+        model: &Arc<NativeModelIr>,
+        entry: usize,
+        receiver: usize,
+        site: PredicateSite,
+    ) -> bool;
     /// Evaluate an installed entry. A provider failure is never a false guard.
     fn evaluate(
         &self,
@@ -81,6 +103,27 @@ pub struct RowCoverage {
 
 use bind::Evaluation;
 
+fn word_mask(offset: usize, width: u8) -> Option<u64> {
+    if offset.checked_add(usize::from(width))? > 64 {
+        return None;
+    }
+    if width == 0 {
+        return Some(0);
+    }
+    Some((u64::MAX >> (64 - width)) << offset)
+}
+
+fn assign_word(word: u64, offset: usize, width: u8, rank: u64) -> Option<u64> {
+    let mask = word_mask(offset, width)?;
+    if mask == 0 {
+        return (rank == 0).then_some(word);
+    }
+    if rank > mask >> offset {
+        return None;
+    }
+    Some((word & !mask) | (rank << offset))
+}
+
 impl BorrowedRelation<'_, '_> {
     // RowRef checks width and padding. Generated predicates additionally
     // assume the fixed live universe and valid finite ranks, including for
@@ -148,6 +191,20 @@ impl BorrowedRelation<'_, '_> {
             writes: 0,
             predicates: rows.invariants.iter().flatten().flatten().count(),
         };
+        for (object, properties) in rows.invariants.iter().enumerate() {
+            for (property, entry) in properties.iter().enumerate() {
+                if entry.is_some_and(|e| {
+                    !rows.predicates.binds(
+                        &self.model,
+                        e,
+                        object,
+                        PredicateSite::Invariant(property),
+                    )
+                }) {
+                    return Err(Error::MalformedIr);
+                }
+            }
+        }
         for action in &self.plan.actions {
             let compiled = &mut rows.actions[action.object][action.operation];
             if action.result.is_some() {
@@ -162,12 +219,31 @@ impl BorrowedRelation<'_, '_> {
                 if self.model.layout.bit_len > 64
                     || filters.len() != self.model.operations[action.operation].postconditions.len()
                     || compiled.write.is_some()
+                    || filters.iter().enumerate().any(|(n, &e)| {
+                        !rows.predicates.binds(
+                            &self.model,
+                            e,
+                            action.object,
+                            PredicateSite::Filter(action.operation, n),
+                        )
+                    })
                 {
                     return Err(Error::MalformedIr);
                 }
                 coverage.predicates += filters.len();
             }
-            if compiled.guards.len() != action.guards.len() {
+            if compiled.guards.len() != action.guards.len()
+                || compiled.guards.iter().enumerate().any(|(n, e)| {
+                    e.is_some_and(|entry| {
+                        !rows.predicates.binds(
+                            &self.model,
+                            entry,
+                            action.object,
+                            PredicateSite::Guard(action.operation, n),
+                        )
+                    })
+                })
+            {
                 return Err(Error::MalformedIr);
             }
             coverage.predicates += compiled.guards.iter().flatten().count();
@@ -182,11 +258,8 @@ impl BorrowedRelation<'_, '_> {
                 let mut frame = 0;
                 for w in &action.writes {
                     let field = &fields[w.field];
-                    let mask = 1u64
-                        .checked_shl(field.bit_width.into())
-                        .ok_or(Error::MalformedIr)?
-                        - 1;
-                    frame |= mask << field.bit_offset;
+                    frame |=
+                        word_mask(field.bit_offset, field.bit_width).ok_or(Error::MalformedIr)?;
                 }
                 if write.frame != frame
                     || write.literal & !frame != 0
@@ -296,12 +369,8 @@ impl BorrowedRelation<'_, '_> {
                             .checked_sub(origin)
                             .and_then(|n| u64::try_from(n).ok())
                             .ok_or_else(|| stop(BROKEN))?;
-                        let mask = (1u64
-                            .checked_shl(field.bit_width.into())
-                            .ok_or_else(|| stop(BROKEN))?
-                            - 1)
-                            << field.bit_offset;
-                        post = (post & !mask) | (rank << field.bit_offset);
+                        post = assign_word(post, field.bit_offset, field.bit_width, rank)
+                            .ok_or_else(|| stop(BROKEN))?;
                     }
                     let bytes = post.to_le_bytes();
                     for &filter in filters {
