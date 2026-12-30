@@ -959,24 +959,29 @@ pub enum ValueRef<'a> {
     Absent,
     /// A present field slot containing explicit null.
     Null,
-    /// A present optional value encoded as a borrowed nested value.
-    Optional(&'a [u8]),
+    /// A present optional value's checked presence state.
+    Optional { has_value: bool },
     /// A fixed-width optional value's checked presence state.
     FixedOptional { has_value: bool },
-    /// A canonical record value.
-    Record(&'a [u8]),
-    /// A canonical tuple value.
-    Tuple(&'a [u8]),
-    /// A canonical set value.
-    Set(&'a [u8]),
-    /// A canonical sequence value.
-    Sequence(&'a [u8]),
-    /// A canonical ordered-set value, distinct from a sequence.
-    OrderedSet(&'a [u8]),
-    /// A canonical bag value.
-    Bag(&'a [u8]),
-    /// A canonical map value.
-    Map(&'a [u8]),
+    /// A canonical record value with its owning declaration identity.
+    Record {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+    },
+    /// A canonical tuple value with its owning declaration identity.
+    Tuple {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+    },
+    /// A canonical collection's checked kind and retained member count.
+    Collection {
+        /// Exact declared collection kind.
+        kind: filament_exact::CollectionKind,
+        /// Number of active members.
+        length: u64,
+    },
+    /// A canonical map's retained entry count.
+    Map { length: u64 },
     /// A fixed-width collection's checked kind and retained member count.
     FixedCollection {
         /// Exact declared collection kind.
@@ -1001,8 +1006,6 @@ pub enum ValueRef<'a> {
         declaration: &'a [u8],
         /// Selected member ordinal in declaration order.
         member: u128,
-        /// Ordered canonical field payload for the selected member.
-        payload: &'a [u8],
     },
     /// A dynamic value with an explicit type identity and payload.
     Dynamic {
