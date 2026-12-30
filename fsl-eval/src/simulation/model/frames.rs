@@ -526,6 +526,7 @@ fn order_result_candidates(
     typing: Typing<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<OrderedValues, ExpansionFailure> {
+    ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
     let mut candidates = candidates.into_iter();
     let mut inline = std::array::from_fn(|_| None);
     let mut inline_len = 0;
@@ -601,6 +602,9 @@ enum InlineScalar {
 fn inline_scalar(value: &Value) -> Option<InlineScalar> {
     match value {
         Value::Boolean(value) => Some(InlineScalar::Boolean(*value)),
+        // The locked Exact API exposes a checked unsigned conversion. Negative
+        // and larger integer values retain the existing checked projection
+        // path until Exact provides a public signed inline conversion.
         Value::Integer(value) => value
             .to_u64()
             .filter(|value| *value <= (1_u64 << 53))
@@ -4290,49 +4294,29 @@ impl Run<'_, '_, '_, '_> {
         if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let room = usize::try_from(count).map_err(|_| stop(EXHAUSTED))?;
-        let candidate_bytes = room
-            .checked_mul(std::mem::size_of::<Value>())
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        let mut candidate_lease = if candidate_bytes == 0 {
-            None
-        } else {
-            Some(
-                self.walk
-                    .ctx()
-                    .builder()
-                    .reserve(candidate_bytes)
-                    .map_err(ExpansionFailure::from_stop)?,
-            )
-        };
-        let mut candidates = Vec::new();
-        candidates
-            .try_reserve_exact(room)
-            .map_err(|_| room_stop::<Value>(room))?;
-        let actual_candidate_bytes = candidates
-            .capacity()
-            .checked_mul(std::mem::size_of::<Value>())
-            .and_then(|bytes| u64::try_from(bytes).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
-        if let Some(lease) = candidate_lease
-            .as_mut()
-            .filter(|lease| lease.bytes() != actual_candidate_bytes)
-        {
-            lease
-                .resize(actual_candidate_bytes)
-                .map_err(ExpansionFailure::from_stop)?;
-        }
+        let storage = self.walk.ctx().builder();
+        let mut candidates = CandidateBuffer::new();
         for index in 0..count {
             let candidate = domain
                 .nth(index, &self.walk.ctx())
                 .map_err(construction_stop)?
                 .ok_or_else(|| stop(BROKEN))?;
-            candidates.push(candidate);
+            candidates
+                .push(storage, candidate)
+                .map_err(ExpansionFailure::from_stop)?;
         }
-        let values =
-            order_result_candidates(candidates, self.walk.system.typing(), &self.walk.ctx())?;
-        drop(candidate_lease);
+        let CandidateValues {
+            inline,
+            values: rest,
+            _lease,
+            ..
+        } = candidates.finish();
+        let values = order_result_candidates(
+            inline.into_iter().flatten().chain(rest),
+            self.walk.system.typing(),
+            &self.walk.ctx(),
+        )?;
+        drop(_lease);
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
