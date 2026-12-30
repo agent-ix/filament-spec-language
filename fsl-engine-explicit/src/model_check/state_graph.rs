@@ -26,6 +26,9 @@
 mod decide;
 mod explore;
 mod sample;
+mod symbolic;
+
+pub use symbolic::check_symbolic_possible;
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicate;

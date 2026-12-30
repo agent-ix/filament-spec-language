@@ -374,3 +374,29 @@ fn a_state_graph_predicate_refuses_a_population_it_cannot_read() {
         );
     }
 }
+
+/// Use the ordinary checked-source request and result writer with the
+/// configured real cvc5 executable.
+#[trace("FR-628-AC-6")]
+#[test]
+#[ignore = "requires the installed primary cvc5 in FSL_CVC5"]
+fn symbolic_possible_reports_a_completed_open_horizon() {
+    let ws = Workspace::new("symbolic-possible-open");
+    let model = fsl_bench::field_fixture::commit_possible(7);
+    let request = crate::analyze_cli_support::request_over(
+        &ws,
+        &model.unit(),
+        &model.document(),
+        &[model.snapshot()],
+        json!({"items": [{
+            "claim": "CommitReachable",
+            "options": {"method": "symbolic-possible"},
+            "temporal": {"max_depth": 8, "witness_samples": 0}
+        }]}),
+    );
+    let run = analyze(&request);
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert_eq!(item["accounting"]["method"], "symbolic-possible", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "bound-reached", "{item}");
+}

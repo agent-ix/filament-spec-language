@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::fmt::Write as _;
+
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{
+    native_ir::{NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr},
+    ModelSimState, ModelSystem,
+};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+
+use super::solver::Solver;
+use super::terms::{and, bv, integer_domain, state, Formula, MAX_VALUE, VALUE_BITS};
+
+const ACTION_BITS: u8 = 8;
+const DISTANCE_BITS: u8 = 16;
+
+pub(super) struct Relation<'a> {
+    pub(super) fields: &'a [NativeFieldLayout],
+    pub(super) actions: Vec<Action<'a>>,
+    domains: Vec<u8>,
+}
+
+pub(super) struct Action<'a> {
+    pub(super) operation: &'a str,
+    writes: Option<usize>,
+    conditions: Vec<Formula>,
+}
+
+impl<'a> Relation<'a> {
+    pub(super) fn lower(
+        ir: &'a NativeModelIr,
+        limits: ModelCheckLimits,
+        max_candidates: u64,
+    ) -> Option<Self> {
+        let [object] = ir.layout.objects.as_slice() else {
+            return None;
+        };
+        let [variant] = object.variants.as_slice() else {
+            return None;
+        };
+        let fields = variant.fields.as_slice();
+        if fields.is_empty() || fields.len() > 32 || ir.operations.is_empty() || ir.operations.len() > 128 {
+            return None;
+        }
+        let mut states = 1_u64;
+        let mut domains = Vec::new();
+        for field in fields {
+            let (lower, upper) = integer_domain(&field.domain)?;
+            if field.optional || lower != 0 || upper > MAX_VALUE {
+                return None;
+            }
+            states = states.checked_mul(u64::from(upper) + 1)?;
+            domains.push(upper);
+        }
+        let operations = u64::try_from(ir.operations.len()).ok()?;
+        if usize::try_from(states).ok()? > limits.limits.max_states
+            || usize::try_from(states.checked_mul(operations)?).ok()? > limits.limits.max_transitions
+        {
+            return None;
+        }
+        let indices: Vec<_> = fields.iter().map(|field| field.index).collect();
+        // Invariant findings do not remove successors on the concrete route.
+        // An invariant with an unsupported or partial expression still bars
+        // this total fragment.
+        for invariant in &ir.invariants {
+            Formula::lower(invariant, &indices)?;
+        }
+        let mut candidates = 0_u64;
+        let mut actions = Vec::new();
+        for operation in &ir.operations {
+            if operation.receiver_variant != variant.declaration || !operation.parameters.is_empty() {
+                return None;
+            }
+            let writes = match operation.frame.as_slice() {
+                [] => None,
+                [NativeFrameAction::WriteField { object: NativeFrameObject::Receiver(0), field, .. }] => {
+                    Some(indices.iter().position(|index| index == field)?)
+                }
+                _ => return None,
+            };
+            candidates += writes.map_or(1, |field| u64::from(domains[field]) + 1);
+            let conditions = operation.preconditions.iter().chain(&operation.postconditions)
+                .map(|clause| Formula::lower(clause, &indices))
+                .collect::<Option<Vec<_>>>()?;
+            actions.push(Action { operation: &operation.operation_text, writes, conditions });
+        }
+        if candidates > max_candidates {
+            return None;
+        }
+        Some(Self { fields, actions, domains })
+    }
+
+    pub(super) fn row(
+        &self,
+        state: &ModelSimState,
+        system: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Vec<u8>> {
+        let packed = system.pack_state(state, ctx).ok()??;
+        packed.with_row_bytes(|row| {
+            if row.first().copied()? & 1 == 0 {
+                return None;
+            }
+            self.fields.iter().zip(&self.domains).map(|(field, upper)| {
+                let mut value = 0;
+                for bit in 0..field.bit_width {
+                    let offset = field.bit_offset.checked_add(usize::from(bit))?;
+                    let set = (row.get(offset / 8)? >> (offset % 8)) & 1;
+                    value |= set.checked_shl(u32::from(bit))?;
+                }
+                (value <= *upper).then_some(value)
+            }).collect()
+        }).ok()?
+    }
+
+    pub(super) fn declare_state(&self, solver: &mut Solver, depth: usize) {
+        for (field, upper) in self.domains.iter().enumerate() {
+            let symbol = state(depth, field);
+            solver.write(format_args!(
+                "(declare-const {symbol} (_ BitVec {VALUE_BITS}))\n(assert (bvule {symbol} {}))\n",
+                bv(upper, VALUE_BITS)
+            ));
+        }
+    }
+
+    pub(super) fn step(&self, solver: &mut Solver, depth: usize) {
+        self.declare_state(solver, depth + 1);
+        solver.write(format_args!("(declare-const a{depth} (_ BitVec {ACTION_BITS}))\n(assert (or"));
+        for (index, action) in self.actions.iter().enumerate() {
+            let case = and(
+                std::iter::once(choice(depth, index))
+                    .chain(action.conditions.iter().map(|clause| clause.smt(depth, depth + 1)))
+                    .chain(
+                        (0..self.fields.len())
+                            .filter(|field| Some(*field) != action.writes)
+                            .map(|field| format!("(= {} {})", state(depth, field), state(depth + 1, field))),
+                    ),
+            );
+            solver.write(format_args!(" {case}"));
+        }
+        solver.write(format_args!(" false))\n"));
+    }
+
+    /// Every concrete transition changes at most one field. Ignoring other
+    /// fields produces a superset of that field's updates. The sum of the
+    /// local shortest distances is consequently a lower bound on the number
+    /// of concrete steps from a root to any state.
+    pub(super) fn frontier(&self, roots: &[Vec<u8>], initial: usize, depth: usize) -> String {
+        let depths = roots.iter().map(|root| self.lower_bound(root, depth));
+        and(depths.enumerate().map(|(index, lower)| {
+            let relation = if initial == index { "=" } else { "bvuge" };
+            format!("({relation} {lower} {})", bv(depth, DISTANCE_BITS))
+        }))
+    }
+
+    fn lower_bound(&self, root: &[u8], depth: usize) -> String {
+        let terms = root.iter().zip(&self.domains).enumerate().map(|(field, (&root, &upper))| {
+            let distances = self.distances(field, root, upper);
+            let mut term = bv(depth + 1, DISTANCE_BITS);
+            for (value, distance) in distances.into_iter().enumerate().rev() {
+                if let Some(distance) = distance {
+                    term = format!(
+                        "(ite (= {} {}) {} {term})",
+                        state(depth, field), bv(value, VALUE_BITS), bv(distance, DISTANCE_BITS)
+                    );
+                }
+            }
+            term
+        });
+        let mut sum = String::from("(bvadd");
+        for term in terms {
+            let _ = write!(sum, " {term}");
+        }
+        let _ = write!(sum, " {})", bv(0, DISTANCE_BITS));
+        sum
+    }
+
+    fn distances(&self, field: usize, initial: u8, upper: u8) -> Vec<Option<usize>> {
+        let actions: Vec<_> = self.actions.iter().filter(|action| action.writes == Some(field)).collect();
+        let mut distances = vec![None; usize::from(upper) + 1];
+        let mut pending = std::collections::VecDeque::from([(initial, 0)]);
+        distances[usize::from(initial)] = Some(0);
+        while let Some((before, distance)) = pending.pop_front() {
+            for after in 0..=upper {
+                if distances[usize::from(after)].is_none()
+                    && actions.iter().any(|action| action.conditions.iter().all(|term| term.permits(field, before, after)))
+                {
+                    distances[usize::from(after)] = Some(distance + 1);
+                    pending.push_back((after, distance + 1));
+                }
+            }
+        }
+        distances
+    }
+}
+
+pub(super) fn choice(depth: usize, index: usize) -> String {
+    format!("(= a{depth} {})", bv(index, ACTION_BITS))
+}
+
+pub(super) fn row_matches(depth: usize, row: &[u8]) -> String {
+    and(row.iter().enumerate().map(|(field, value)| {
+        format!("(= {} {})", state(depth, field), bv(value, VALUE_BITS))
+    }))
+}

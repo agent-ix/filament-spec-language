@@ -117,6 +117,7 @@ pub(super) fn state_graph_item<'a>(
     index: RequestIndex,
     form: &'a TemporalItem,
     method: Option<&str>,
+    certification: fsl_replay::CertificationPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let claim = package
@@ -136,6 +137,13 @@ pub(super) fn state_graph_item<'a>(
     };
     let digital = super::document::timed(package)
         && method == Some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
+    let symbolic = if method == Some(en1::METHOD_SYMBOLIC_POSSIBLE) {
+        SymbolicSelection::Required
+    } else if method.is_none() {
+        SymbolicSelection::Automatic
+    } else {
+        SymbolicSelection::Disabled
+    };
     Some(
         AnalyzeItem::new_with_output_admission(
             index,
@@ -155,6 +163,8 @@ pub(super) fn state_graph_item<'a>(
                         form: &form,
                         timed: backend == crate::zone_check::manifest::BACKEND_ID,
                         digital,
+                        symbolic,
+                        certification,
                         #[cfg(feature = "test-support")]
                         alter: None,
                     },
@@ -179,10 +189,73 @@ struct Run<'r, 'a> {
     form: &'r TemporalItem,
     timed: bool,
     digital: bool,
+    symbolic: SymbolicSelection,
+    certification: fsl_replay::CertificationPolicy,
     /// Alters an instance's evidence before its replay, so that a test can
     /// make one instance's replay disagree.
     #[cfg(feature = "test-support")]
     alter: Option<AlterEvidence>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SymbolicSelection {
+    Disabled,
+    Automatic,
+    Required,
+}
+
+/// Packed explicit search stays on the ordinary route for small horizons.
+const SYMBOLIC_MIN_DEPTH: usize = 8;
+
+#[implements("FR-628-AC-6")]
+fn try_symbolic(
+    read: &Run<'_, '_>,
+    system: &ModelSystem<'_>,
+    request: &StateGraphRequest<'_>,
+    exec: &mut EvalContext<'_>,
+) -> Option<StateGraphRun> {
+    let horizon = request.max_depth?;
+    let published = AnalyzeLimits::published(read.limits.deadline);
+    if read.symbolic == SymbolicSelection::Disabled
+        || (read.symbolic == SymbolicSelection::Automatic && horizon < SYMBOLIC_MIN_DEPTH)
+        || read.timed
+        || read.digital
+        || !matches!(read.claim.form().view(), StateGraphFormView::Possible { .. })
+        || read.certification != fsl_replay::CertificationPolicy::AdmitAny
+        || !request.reductions.selected().is_empty()
+        || request.fingerprint.is_some()
+        || request.spill_memory_ceiling_bytes.is_some()
+        || !request.subject.proof_bounds.is_empty()
+        || read.form.max_check_work.is_some()
+        || read.form.smt_encoding.is_some()
+        || read.form.smt_max_solver_steps.is_some()
+        || read.form.smt_max_solver_time.is_some()
+        || request.limits.identity != fsl_replay::ModelCheckLimits::default().identity
+        || read.limits.value != published.value
+        || read.limits.evaluation != published.evaluation
+        || !read.input.terminals.as_ref().is_ok_and(Vec::is_empty)
+        || !read.input.probabilistic.random_parameters().is_empty()
+    {
+        return None;
+    }
+    let solver = std::path::PathBuf::from(std::env::var_os("FSL_CVC5")?);
+    fsl_engine_explicit::model_check::check_symbolic_possible(
+        system,
+        read.claim,
+        request.limits,
+        read.form.max_candidates,
+        horizon,
+        &solver,
+        exec,
+    )
+}
+
+fn symbolic_unavailable() -> EngineReport {
+    EngineReport::Refused(Refusal::unsupported_construct(
+        serde_json::Map::from_iter([
+            ("construct".to_owned(), en1::METHOD_SYMBOLIC_POSSIBLE.into()),
+        ]),
+    ))
 }
 
 /// A change to the evidence an instance replays from.
@@ -267,6 +340,9 @@ fn run_with_accounting(
         return Ok(run_digital(read, cancel, exec, accounting, owner));
     }
     if read.timed {
+        if read.symbolic == SymbolicSelection::Required {
+            return Ok(symbolic_unavailable());
+        }
         return Ok(run_timed(read, cancel, exec, accounting, owner));
     }
     let Run { claim, form, .. } = *read;
@@ -337,6 +413,11 @@ fn run_with_accounting(
             )))
         }
     };
+    let symbolic = try_symbolic(read, &system, &request, exec);
+    if symbolic.is_none() && read.symbolic == SymbolicSelection::Required && exec.poll().is_ok() {
+        return Ok(symbolic_unavailable());
+    }
+    let used_symbolic = symbolic.is_some();
     #[expect(
         clippy::result_large_err,
         reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
@@ -353,12 +434,16 @@ fn run_with_accounting(
         let clocks = request.temporal_clock_selections.clone();
         let limits = request.limits;
         let state_constraint = request.reductions.constraint.is_some();
-        let run = crate::model_check::check_state_graph_with_accounting(
-            request,
-            Some(accounting),
-            &mut *exec,
-        )
-        .map_err(StateGraphPipelineRefusal::Engine)?;
+        let run = if let Some(run) = symbolic {
+            run
+        } else {
+            crate::model_check::check_state_graph_with_accounting(
+                request,
+                Some(accounting),
+                &mut *exec,
+            )
+            .map_err(StateGraphPipelineRefusal::Engine)?
+        };
         *explored = Some(graph_counts(&run));
         let mut replay = Vec::new();
         for instances in &run.items {
@@ -467,10 +552,12 @@ fn run_with_accounting(
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     accounting::update(accounting, |core| {
-        core.set_method(
-            settlement::accounting::exploration_method(record.value()),
-            record.max_depth(),
-        )?;
+        let method = if used_symbolic {
+            fsl_replay::outcome::accounting::AccountingMethod::SymbolicPossible
+        } else {
+            settlement::accounting::exploration_method(record.value())
+        };
+        core.set_method(method, record.max_depth())?;
         accounting::reached(core, record.stop().cloned())
     });
     let spelled = match evidence_of(&system, claim, instance, exec) {
@@ -1973,6 +2060,8 @@ impl<'a> PackageStateGraphSubject<'a> {
                         form: &self.form,
                         timed,
                         digital: false,
+                        symbolic: SymbolicSelection::Disabled,
+                        certification: fsl_replay::CertificationPolicy::AdmitAny,
                         #[cfg(feature = "test-support")]
                         alter: self.alter,
                     },

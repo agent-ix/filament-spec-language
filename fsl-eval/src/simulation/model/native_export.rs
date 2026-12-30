@@ -189,6 +189,77 @@ impl<'a> super::ModelSystem<'a> {
             }
         }
 
+        native_clause_body(
+            source,
+            (entry.name.clone(), entry.identity.clone(), declaration),
+            parameters,
+            observation,
+            layout,
+            ctx,
+            meter,
+        )
+    }
+
+    /// Export a source Possible target using the same finite scalar lowering
+    /// as the checked transition clauses. Its sole local is the over object.
+    pub fn native_possible_target<E>(
+        &self,
+        claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
+        layout: &NativeStateLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<NativeClause>, NativeIrExportError<E>> {
+        use filament_checked::model::state_graph::StateGraphFormView;
+
+        let StateGraphFormView::Possible { target } = claim.form().view() else {
+            return Ok(None);
+        };
+        let (Some(body), Some(occurrence), Some(over)) =
+            (target.predicate_body(), claim.occurrence(), claim.over())
+        else {
+            return Ok(None);
+        };
+        let [(name, value_type)] = body.parameters() else {
+            return Ok(None);
+        };
+        let Some(declaration) = self.model.type_key(over.object().clone()).cloned() else {
+            return Ok(None);
+        };
+        let identity = occurrence.node().clone();
+        let locus = NativeSourceLocus {
+            declaration: declaration.clone(),
+            node: NativeIrNodeIdentity::Clause(identity.clone()),
+            artifact_id: None,
+            coordinates: None,
+        };
+        let parameter = NativeParameter {
+            name: Some(name.clone()),
+            declaration: None,
+            slot: 0,
+            domain: native_domain_at(value_type, layout, ctx, locus, meter)?,
+        };
+        native_clause_body(
+            native_ir::NativeClauseSource::Checked(body.body().body()),
+            (claim.name().to_owned(), identity, declaration),
+            vec![parameter],
+            NativeObservation::Current,
+            layout,
+            ctx,
+            meter,
+        )
+        .map(Some)
+    }
+}
+
+fn native_clause_body<E>(
+    source: native_ir::NativeClauseSource<'_>,
+    (name, identity, declaration): (String, NodeKey, DeclarationKey),
+    parameters: Vec<NativeParameter>,
+    observation: NativeObservation,
+    layout: &NativeStateLayout,
+    ctx: &EvalContext<'_>,
+    meter: &mut impl FnMut() -> Result<(), E>,
+) -> Result<NativeClause, NativeIrExportError<E>> {
         let mut field_index = |field: &filament_semantic_value::declaration::FieldRef| {
             layout
                 .objects
@@ -258,8 +329,8 @@ impl<'a> super::ModelSystem<'a> {
         match source {
             native_ir::NativeClauseSource::Checked(body) => NativeClause::from_checked_body(
                 body,
-                entry.name.clone(),
-                entry.identity.clone(),
+                name,
+                identity,
                 declaration,
                 parameters,
                 observation,
@@ -276,8 +347,8 @@ impl<'a> super::ModelSystem<'a> {
             ),
             native_ir::NativeClauseSource::Package(clause) => NativeClause::from_projection(
                 clause.projection(),
-                entry.name.clone(),
-                entry.identity.clone(),
+                name,
+                identity,
                 declaration,
                 parameters,
                 observation,
@@ -293,8 +364,9 @@ impl<'a> super::ModelSystem<'a> {
                 meter,
             ),
         }
-    }
+}
 
+impl<'a> super::ModelSystem<'a> {
     /// Export one checked operation, its ordered clauses, and its complete
     /// finite-universe frame description for the native transition compiler.
     #[implements("FR-1070-AC-5")]

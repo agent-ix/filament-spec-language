@@ -6596,6 +6596,7 @@ pub fn test_support_state_graph_item<'a>(
         target.index,
         target.form,
         target.method,
+        fsl_replay::CertificationPolicy::AdmitAny,
     ) else {
         return Ok(None);
     };

@@ -105,6 +105,8 @@ pub enum AccountingMethod {
     Exploration,
     /// Exploration under an actually applied reduction.
     ReducedExploration,
+    /// Exact symbolic bounded Possible.
+    SymbolicPossible,
     /// Induction.
     Induction,
 }

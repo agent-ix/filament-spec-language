@@ -78,9 +78,12 @@ pub const REDUCTIONS: [&str; 3] = [
     ReductionKind::StateConstraint.as_str(),
 ];
 
-/// EN-1's one `method` value: its digital-clock route over a closed timed
+/// EN-1's digital-clock route over a closed timed
 /// subject's integer-clock reading (FR-243, FR-632).
 pub const METHOD_DIGITAL_CLOCKS: &str = "digital-clocks";
+
+/// Require EN-1's symbolic bounded Possible method.
+pub const METHOD_SYMBOLIC_POSSIBLE: &str = "symbolic-possible";
 
 /// The state-graph claim forms EN-1 decides (FSpec FR-331 `state_graph_forms`,
 /// FR-390): its explicit-state search over the explored graph (FR-168).
@@ -118,7 +121,7 @@ pub fn descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Registrat
             .with_state_graph_forms(STATE_GRAPH_FORMS)
             .with_option_values(
                 fsl_engine_kernel::engine_kernel::manifest_ids::METHOD,
-                [METHOD_DIGITAL_CLOCKS.to_owned()],
+                [METHOD_DIGITAL_CLOCKS.to_owned(), METHOD_SYMBOLIC_POSSIBLE.to_owned()],
             )
     })
 }
