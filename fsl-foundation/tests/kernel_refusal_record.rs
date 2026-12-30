@@ -59,8 +59,8 @@ fn locus(bounds: &Bounds, storage: &StorageBudget) -> Locus {
     )
     .expect("node key");
     let role = Role::construct("body".to_owned(), bounds, storage).expect("role");
-    let origin = Origin::construct(role, 0, bounds, storage).expect("origin");
-    Locus::Occurrence(Location::construct(node, origin, bounds, storage).expect("location"))
+    let origin = Origin::construct(role, 0);
+    Locus::Occurrence(Location::construct(node, origin))
 }
 
 /// The record of `refusal` at the test locus, its catalog code and cause
