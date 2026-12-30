@@ -3603,6 +3603,7 @@ impl<'a> ClauseState<'a> {
                         validated_prefix,
                         window,
                         source_indices: None,
+                        effective_arrivals: None,
                     };
                     self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
                 } else {
@@ -6821,6 +6822,7 @@ mod tests {
             validated_prefix: 0,
             window: &window,
             source_indices: None,
+            effective_arrivals: None,
         };
         let row = view.get(0).expect("one canonical row is present");
         let expected = sample_index(0, Some(fingerprint));

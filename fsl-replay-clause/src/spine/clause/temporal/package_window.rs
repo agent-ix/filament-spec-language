@@ -440,6 +440,7 @@ pub(super) fn run(
             validated_prefix: 0,
             window,
             source_indices: None,
+            effective_arrivals: None,
         };
         super::run_finite_window_core(
             (context.clause, context.key),

@@ -41,6 +41,8 @@ pub(super) struct Screened {
     /// The input positions of the observations `trace` keeps, in input
     /// order.
     pub(super) kept: Vec<usize>,
+    /// Effective arrival watermarks aligned with the compact kept rows.
+    pub(super) arrivals: Vec<Option<u64>>,
 }
 
 /// Classify a borrowed timestamped view without materializing its window.
@@ -56,10 +58,20 @@ pub(super) fn screen_view(
             return Ok(None);
         }
         let mut kept = Vec::new();
+        let mut arrivals = Vec::new();
         reserve_screen_rows(&mut kept, view.len())?;
+        reserve_screen_rows(&mut arrivals, view.len())?;
+        let mut inherited = view.progress.watermark;
         for index in 0..view.len() {
             if let Some(position) = view.source_index(index) {
+                inherited = late_inputs
+                    .arrivals
+                    .get(position)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(inherited);
                 kept.push(position);
+                arrivals.push(Some(inherited));
             }
         }
         let mut unmatched = Vec::new();
@@ -74,16 +86,19 @@ pub(super) fn screen_view(
             unmatched,
             lateness: Lateness::default(),
             kept,
+            arrivals,
         }));
     };
     let cover = eval_cover(view.window.cover);
     let mut arrival = view.progress.watermark;
     let mut kept = Vec::new();
+    let mut arrivals = Vec::new();
     let mut late = Vec::new();
     let mut excluded = Vec::new();
     let mut admitted = Vec::new();
     let mut admitted_names = Vec::new();
     reserve_screen_rows(&mut kept, view.len())?;
+    reserve_screen_rows(&mut arrivals, view.len())?;
     reserve_screen_rows(&mut late, view.len())?;
     reserve_screen_rows(&mut excluded, view.len())?;
     reserve_screen_rows(&mut admitted, view.len())?;
@@ -114,6 +129,7 @@ pub(super) fn screen_view(
             .unwrap_or(arrival);
         let instant = cover.latest_instant(observed.stamp, interval);
         let identity = try_screen_identity(observed.authority, observed.identity)?;
+        let order_identity = try_screen_order_identity(observed.authority, observed.identity)?;
         let index = u64::try_from(position).unwrap_or(u64::MAX);
         if cutoff.is_late(instant, arrival) {
             if late_inputs.admit_late.contains(&identity) {
@@ -131,7 +147,7 @@ pub(super) fn screen_view(
                     anchors: Vec::new(),
                 });
                 excluded.push(LateObservation {
-                    observation: identity,
+                    observation: order_identity,
                     stamp: observed.stamp,
                     interval,
                     arrival,
@@ -140,6 +156,7 @@ pub(super) fn screen_view(
             }
         }
         kept.push(position);
+        arrivals.push(Some(arrival));
     }
     if kept.is_empty() {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
@@ -168,7 +185,45 @@ pub(super) fn screen_view(
         admitted,
         unmatched,
         kept,
+        arrivals,
     }))
+}
+
+fn try_screen_order_identity(
+    authority: &str,
+    document: &str,
+) -> Result<String, Box<ClauseDisposition>> {
+    let sample_index = (authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY)
+        .then(|| document.split_once('#').map_or(document, |(index, _)| index))
+        .and_then(|index| index.parse::<u64>().ok());
+    let requested = authority
+        .len()
+        .saturating_add(document.len())
+        .saturating_add(24)
+        .saturating_add(1);
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(requested)
+        .map_err(|_| Box::new(native_allocation_disposition(requested)))?;
+    if let Some(index) = sample_index {
+        let digits = if index == 0 {
+            1
+        } else {
+            usize::try_from(index.ilog10().saturating_add(1)).unwrap_or(20)
+        };
+        write!(identity, "{authority}\0{digits:02}:{index}")
+    } else {
+        write!(identity, "{authority}\0{document}")
+    }
+    .map_err(|_| {
+        Box::new(ClauseDisposition::EvaluateFault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "temporal",
+                "screened-order-identity-is-formattable",
+            ),
+        ))
+    })?;
+    Ok(identity)
 }
 
 fn reserve_screen_rows<T>(

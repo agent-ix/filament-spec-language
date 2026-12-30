@@ -2896,6 +2896,39 @@ fn admit_and_evaluate(
             Ok(selection) => selection,
             Err(disposition) => return early(*disposition),
         };
+    // Validate intervals against the original listing before screening can
+    // remove rows, and report the original listing position.
+    if let Some(view) = supplied_view {
+        let base = tape.map_or(0, |tape| tape.listing_base);
+        for index in view.validated_prefix..view.len() {
+            let Some(source_index) = view.source_index(index) else {
+                return early(refused("invalid-value", BTreeMap::new()));
+            };
+            let Some(interval) =
+                fsl_replay_spine::spine::trace_input::interval_at(&view.window.late, source_index)
+            else {
+                continue;
+            };
+            let Some(observation) = view.get(index) else {
+                return early(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                ));
+            };
+            if !interval.admits(observation.stamp) {
+                let position = base.saturating_add(u64::try_from(source_index).unwrap_or(u64::MAX));
+                return early(refused(
+                    "invalid-value",
+                    BTreeMap::from([
+                        ("member", "interval".to_owned()),
+                        ("position", position.to_string()),
+                    ]),
+                ));
+            }
+        }
+    }
     let carried_screened = if let Some(view) = supplied_view
         .filter(|view| view.window.late.cutoff.is_some() || !view.window.late.admit_late.is_empty())
     {
@@ -2914,6 +2947,7 @@ fn admit_and_evaluate(
             validated_prefix: 0,
             window: view.window,
             source_indices: Some(&screened.kept),
+            effective_arrivals: Some(&screened.arrivals),
         });
     let timestamped_view = screened_view.as_ref().or(supplied_view);
     let source_trace = trace;
@@ -2944,6 +2978,7 @@ fn admit_and_evaluate(
             validated_prefix: 0,
             window,
             source_indices: None,
+            effective_arrivals: None,
         }),
         _ => None,
     }) {
@@ -2966,33 +3001,6 @@ fn admit_and_evaluate(
                 })
         }) {
             return early(refused("invalid-value", BTreeMap::new()));
-        }
-        for index in view.validated_prefix..view.len() {
-            let Some(source_index) = view.source_index(index) else {
-                return early(refused("invalid-value", BTreeMap::new()));
-            };
-            let Some(interval) =
-                fsl_replay_spine::spine::trace_input::interval_at(&view.window.late, source_index)
-            else {
-                continue;
-            };
-            let Some(observation) = view.get(index) else {
-                return early(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "temporal",
-                        "timestamped-view-index-is-present",
-                    ),
-                ));
-            };
-            if !interval.admits(observation.stamp) {
-                return early(refused(
-                    "invalid-value",
-                    BTreeMap::from([
-                        ("member", "interval".to_owned()),
-                        ("position", index.to_string()),
-                    ]),
-                ));
-            }
         }
     }
     // FR-501 "Late-data cutoff": the evaluator reads the on-time
@@ -3219,13 +3227,23 @@ fn admit_and_evaluate(
         if let Err(stop) = reserve_items(&mut samples, sampled_count) {
             return early(carried_stop(ctx, stop));
         }
+        let mut listed_documents = sampled_trace.documents();
         for index in 0..sampled_count {
             let identity = match timestamped_view {
                 Some(view) => view.get(index).map(|observation| observation.identity),
-                None => sampled_trace
-                    .documents()
-                    .nth(index)
-                    .map(|document| document.identity.as_str()),
+                None => match screened {
+                    Some(screened) => match listed {
+                        TraceInput::Timestamped { observations, .. } => screened
+                            .kept
+                            .get(index)
+                            .and_then(|position| observations.get(*position))
+                            .map(|observation| observation.document.identity.as_str()),
+                        _ => None,
+                    },
+                    None => listed_documents
+                        .next()
+                        .map(|document| document.identity.as_str()),
+                },
             };
             let Some(identity) = identity else {
                 return early(ClauseDisposition::EvaluateFault(
@@ -3798,6 +3816,7 @@ fn admit_and_evaluate(
             validated_prefix: 0,
             window,
             source_indices: None,
+            effective_arrivals: None,
         }),
         _ => None,
     });

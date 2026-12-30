@@ -567,6 +567,21 @@ impl<'a> TimestampedReadView<'a> {
         self.source.get(self.source_index(index)?)
     }
 
+    /// Effective arrival watermark at a compact read position.
+    pub fn arrival_at(&self, index: usize) -> Option<u64> {
+        let source_index = self.source_index(index)?;
+        match self.effective_arrivals {
+            Some(arrivals) => arrivals.get(index).copied().flatten(),
+            None => self
+                .window
+                .late
+                .arrivals
+                .get(source_index)
+                .copied()
+                .flatten(),
+        }
+    }
+
     /// Whether the view contains no observations.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -631,6 +646,9 @@ pub struct TimestampedReadView<'a> {
     /// Optional original listing positions retained by a borrowed screen.
     /// Metadata in `window` remains indexed by these positions.
     pub source_indices: Option<&'a [usize]>,
+    /// Effective arrival watermarks for the compact rows when screening has
+    /// inherited omitted entries from earlier observations.
+    pub effective_arrivals: Option<&'a [Option<u64>]>,
 }
 
 /// The identity of an observation's document for ordering (FR-106): its two
