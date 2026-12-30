@@ -1655,14 +1655,15 @@ impl PackedLayout {
         &self,
         body: &'a [u8],
         key: &filament_exact::NodeKey,
-    ) -> Result<usize, super::super::runtime_contract::RowLayoutError> {
+    ) -> Result<(usize, &'a [u8]), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let end = Self::node_end(body, 0)
+        let mut cursor = 0usize;
+        let identity = Self::read_sized(body, &mut cursor)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        if self.composite_node_bytes(key) != body.get(..end) {
+        if self.composite_node_bytes(key) != Some(identity) {
             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
         }
-        Ok(end)
+        Ok((cursor, identity))
     }
 
     fn payload_for_value(
@@ -2392,18 +2393,15 @@ impl PackedLayout {
                 else {
                     return Err(fail());
                 };
-                let end = self.checked_composite_prefix(body, key)?;
-                Ok(ValueRef::Record {
-                    declaration: body.get(..end).ok_or_else(fail)?,
-                })
+                let (_, declaration) = self.checked_composite_prefix(body, key)?;
+                Ok(ValueRef::Record { declaration })
             }
             (15, ValueType::Composite(key)) => {
                 let PackedCompositeShape::Union(_) = self.composite_shape(key).ok_or_else(fail)?
                 else {
                     return Err(fail());
                 };
-                let declaration_end = self.checked_composite_prefix(body, key)?;
-                let declaration = body.get(..declaration_end).ok_or_else(fail)?;
+                let (declaration_end, declaration) = self.checked_composite_prefix(body, key)?;
                 let mut cursor = declaration_end;
                 let member = u128::from(Self::read_u64(body, &mut cursor).ok_or_else(fail)?);
                 body.get(cursor..).ok_or_else(fail)?;
@@ -2417,10 +2415,8 @@ impl PackedLayout {
                 else {
                     return Err(fail());
                 };
-                let end = self.checked_composite_prefix(body, key)?;
-                Ok(ValueRef::Tuple {
-                    declaration: body.get(..end).ok_or_else(fail)?,
-                })
+                let (_, declaration) = self.checked_composite_prefix(body, key)?;
+                Ok(ValueRef::Tuple { declaration })
             }
             (16, ValueType::Collection(collection)) => {
                 let kind = *body.first().ok_or_else(fail)?;
@@ -2531,7 +2527,11 @@ impl PackedLayout {
                 }
             }
             (ValueRef::Record { declaration }, ValueType::Composite(key)) => {
-                let declaration_end = self.checked_composite_prefix(body, key)?;
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
                 let bytes = body.get(declaration_end..).ok_or_else(invalid)?;
                 if self.composite_node_bytes(key) != Some(declaration) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -2605,7 +2605,11 @@ impl PackedLayout {
                 Ok(())
             }
             (ValueRef::Tuple { declaration }, ValueType::Composite(key)) => {
-                let declaration_end = self.checked_composite_prefix(body, key)?;
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
                 let bytes = body.get(declaration_end..).ok_or_else(invalid)?;
                 if self.composite_node_bytes(key) != Some(declaration) {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -2657,7 +2661,11 @@ impl PackedLayout {
                 },
                 ValueType::Composite(key),
             ) => {
-                let declaration_end = self.checked_composite_prefix(body, key)?;
+                let (declaration_end, actual_declaration) =
+                    self.checked_composite_prefix(body, key)?;
+                if actual_declaration != declaration {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                }
                 let mut member_cursor = declaration_end;
                 let stored_member =
                     u128::from(Self::read_u64(body, &mut member_cursor).ok_or_else(invalid)?);
@@ -8178,9 +8186,9 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_layout_option_null_differs_from_absent_and_wrong_domain_empty_option_refuses() {
-        let payload_type = integer_type(0, 3);
+        let payload_type = ValueType::Boolean;
         let option_type = roomy(|bounds, storage| {
-            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type admits")
         });
         let reference = object_reference();
         let references =
@@ -8267,7 +8275,7 @@ mod tests {
 
         let option_state = state_with_value(option_value(&payload_type, None));
         let wrong_option_type = roomy(|bounds, storage| {
-            ValueType::option(integer_type(0, 3), bounds, storage).expect("option type admits")
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type admits")
         });
         let wrong_option_layout = layout_with_references(wrong_option_type, &references);
         let option_parent = pack(&wrong_option_layout, &option_state).expect("Option packs");
@@ -8307,13 +8315,31 @@ mod tests {
             })
             .expect("empty parent row remains retained")
             .expect("Null initializes required Option field");
-        assert_eq!(
+        assert_ne!(
             created_null.as_slice(),
             option_parent
                 .with_row_bytes(<[u8]>::to_vec)
-                .expect("expected Option row remains retained")
+                .expect("expected Option row remains retained"),
+            "new-object Null is distinct from Option(None)",
         );
-        let wrong_option = option_value(&ValueType::Boolean, None);
+        let created_null_row =
+            RowRef::try_from_bytes(created_null.as_slice(), wrong_option_layout.row_schema())
+                .expect("created Null row has a valid fixed shape");
+        let field = RowLayout::field(
+            &wrong_option_layout,
+            wrong_option_layout.schema().field_id(0),
+        )
+        .expect("created Null field handle");
+        assert_eq!(
+            RowLayout::read(&wrong_option_layout, created_null_row, &field),
+            Ok(fsl_eval_kernel::row_view::ValueRef::Null),
+        );
+        let wrong_option_payload = integer_type(0, 3);
+        let wrong_option = roomy(|bounds, storage| {
+            let wrong_type = ValueType::option(wrong_option_payload, bounds, storage)
+                .expect("wrong option type admits");
+            option_value(&wrong_type, None)
+        });
         let mut refused = RowBuffer::new();
         let error = option_parent
             .with_row_view(|row| {
@@ -10366,15 +10392,20 @@ mod tests {
                 panic!("present option has a typed optional view");
             };
             assert!(has_value);
-            let mut cursor = 1usize;
-            let nested = PackedLayout::read_sized(&present, &mut cursor)
-                .expect("nested payload stays private to owner parsing");
-            assert!(matches!(
-                layout
-                    .payload_value(nested, &ValueType::Boolean)
-                    .expect("nested Boolean decodes"),
-                ValueRef::Bool(false)
-            ));
+            let mut children = Vec::new();
+            layout
+                .visit_payload_children(
+                    ValueRef::Optional { has_value },
+                    &present,
+                    &option_type,
+                    &[],
+                    &mut |child| {
+                        children.push(child.value);
+                        Ok(())
+                    },
+                )
+                .expect("owner lends the optional child");
+            assert!(matches!(children.as_slice(), [ValueRef::Bool(false)]));
         });
     }
 
