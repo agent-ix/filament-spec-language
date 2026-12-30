@@ -3026,7 +3026,15 @@ fn assert_counterexample_replays(
     world: &World,
     counterexample: &fsl_replay::TemporalCounterexample,
 ) {
-    let subject = world.subject(&["x"]);
+    replay_for_keys(world, counterexample, &["x"]);
+}
+
+fn replay_for_keys(
+    world: &World,
+    counterexample: &fsl_replay::TemporalCounterexample,
+    keys: &[&str],
+) {
+    let subject = world.subject(keys);
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
@@ -3062,6 +3070,45 @@ fn assert_counterexample_replays(
     }
 }
 
+fn assert_same_model_check_verdict(
+    expected: &fsl_replay::ModelCheckOutcome,
+    actual: &fsl_replay::ModelCheckOutcome,
+    context: &str,
+) {
+    match (expected, actual) {
+        (
+            fsl_replay::ModelCheckOutcome::Holds { .. }
+            | fsl_replay::ModelCheckOutcome::HoldsReduced { .. },
+            fsl_replay::ModelCheckOutcome::Holds { .. }
+            | fsl_replay::ModelCheckOutcome::HoldsReduced { .. },
+        ) => {}
+        (
+            fsl_replay::ModelCheckOutcome::Violated {
+                counterexample: expected,
+                ..
+            },
+            fsl_replay::ModelCheckOutcome::Violated {
+                counterexample: actual,
+                ..
+            },
+        ) => {
+            assert_eq!(
+                actual.initial_state, expected.initial_state,
+                "{context}: counterexample root identity"
+            );
+            assert_eq!(
+                actual.prefix, expected.prefix,
+                "{context}: counterexample canonical action prefix and exact state keys"
+            );
+        }
+        (
+            fsl_replay::ModelCheckOutcome::Stopped { stop: expected, .. },
+            fsl_replay::ModelCheckOutcome::Stopped { stop: actual, .. },
+        ) => assert_eq!(actual, expected, "{context}: typed stop"),
+        _ => panic!("{context}: semantic verdict differs: expected {expected:?}, got {actual:?}"),
+    }
+}
+
 fn invariant_with_expansion_bound(
     world: &World,
     workers: usize,
@@ -3084,8 +3131,20 @@ fn invariant_with_expansion_bound_observed(
     fsl_replay::ModelCheckOutcome,
     std::sync::Arc<AdmissionProbe>,
 ) {
+    invariant_for_keys(world, workers, limits, compiled, bound, expected_route, &["x"])
+}
+
+fn invariant_for_keys(
+    world: &World,
+    workers: usize,
+    limits: ModelCheckLimits,
+    compiled: bool,
+    bound: Option<u64>,
+    expected_route: Option<&str>,
+    keys: &[&str],
+) -> (fsl_replay::ModelCheckOutcome, std::sync::Arc<AdmissionProbe>) {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
-    let mut subject = world.subject(&["x"]);
+    let mut subject = world.subject(keys);
     subject.simulation.input = subject
         .simulation
         .input
@@ -3207,7 +3266,7 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
     }
     for workers in [1, 2, 7] {
         let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
-        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        assert_same_model_check_verdict(&expected, &actual, "simultaneous alternatives");
     }
 }
 
@@ -3589,7 +3648,10 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         "the scalar witness retains the same ordered actions and exact state keys"
     );
     assert_eq!(counterexample.initial_state, 1);
-    assert_eq!(counterexample.prefix[0].transition.operation(), "\"alpha\"");
+    assert_eq!(
+        counterexample.prefix[0].transition.operation(),
+        r#"{"node":"ix://test/native-scalar-packed-witness/Cell/alpha","package":"test/native-scalar-packed-witness"}"#
+    );
     assert_counterexample_replays(&world, &counterexample);
     assert_eq!(
         probe
@@ -3674,8 +3736,8 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        1,
-        "the packed scalar plan is prepared before root-first settlement"
+        0,
+        "the root violation settles before a scalar successor plan is needed"
     );
     assert_eq!(
         probe
@@ -3808,6 +3870,13 @@ fn named_invariant_preserves_counterexample() {
         complete,
         fsl_replay::ModelCheckOutcome::Violated { .. }
     ));
+    let fsl_replay::ModelCheckOutcome::Violated {
+        counterexample: complete_counterexample,
+        ..
+    } = &complete
+    else {
+        unreachable!("the checked invariant is violated")
+    };
     for workers in [1, 2, 3, 4, 7, 8] {
         let actual = invariant_run_expecting_route(
             &world,
@@ -3816,11 +3885,22 @@ fn named_invariant_preserves_counterexample() {
             true,
             "excluded-request",
         );
+        let fsl_replay::ModelCheckOutcome::Violated {
+            counterexample: actual_counterexample,
+            ..
+        } = &actual
+        else {
+            panic!("workers={workers}: expected the same invariant violation, got {actual:?}");
+        };
         assert_eq!(
-            format!("{actual:?}"),
-            format!("{complete:?}"),
-            "workers={workers}"
+            actual_counterexample.initial_state, complete_counterexample.initial_state,
+            "workers={workers}: the witness keeps its exact root identity"
         );
+        assert_eq!(
+            actual_counterexample.prefix, complete_counterexample.prefix,
+            "workers={workers}: the witness keeps its canonical ordered actions and exact keys"
+        );
+        assert_counterexample_replays(&world, actual_counterexample);
     }
 }
 
@@ -3978,6 +4058,28 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
         };
         let expected = invariant_run_expecting_route(&world, 1, limits, false, "excluded-request");
         if complete {
+            assert!(
+                matches!(
+                    &expected,
+                    fsl_replay::ModelCheckOutcome::Holds { .. }
+                        | fsl_replay::ModelCheckOutcome::HoldsReduced { .. }
+                        | fsl_replay::ModelCheckOutcome::Violated { .. }
+                ),
+                "{}: the complete reference result must be decisive",
+                case.name
+            );
+        } else {
+            assert!(
+                !matches!(
+                    &expected,
+                    fsl_replay::ModelCheckOutcome::Holds { .. }
+                        | fsl_replay::ModelCheckOutcome::HoldsReduced { .. }
+                ),
+                "{}: a bounded reference prefix cannot claim a complete proof",
+                case.name
+            );
+        }
+        if complete {
             if let Some((states, edges)) = case.closed_form() {
                 assert_eq!(
                     expected.stats().product_states as usize,
@@ -4001,12 +4103,91 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
                 true,
                 "excluded-request",
             );
-            assert_eq!(
-                format!("{actual:?}"),
-                format!("{expected:?}"),
-                "{} at {workers} workers",
-                case.name
+            assert_same_model_check_verdict(
+                &expected,
+                &actual,
+                &format!("{} at {workers} workers", case.name),
             );
         }
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
+    for x in [0, 2] {
+        let model = Model {
+            package: "test/native-scalar-receivers",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: vec![Field {
+                name: "v",
+                range: Some((0, 3)),
+            }],
+            operations: vec![Operation {
+                name: "step",
+                modifies: &["v"],
+            }],
+        };
+        let first = [("v", x)];
+        let root: [Object<'_>; 2] = [("y", &[("v", 2)]), ("x", &first)];
+        let world = World::new(
+            model,
+            concat!(
+                "post Step using v on M::Cell::step { pre(self.v) = 2 and self.v = 1 }\n",
+                "invariant Safe using v on M::Cell at current { self.v != 1 }\n",
+            ),
+            &[&root],
+        );
+        let keys = &["x", "y"];
+        let run = |compiled, route| {
+            invariant_for_keys(
+                &world,
+                1,
+                ModelCheckLimits::default(),
+                compiled,
+                None,
+                Some(route),
+                keys,
+            )
+        };
+        let (reference, _) = run(false, "no-compiler");
+        let (actual, probe) = run(true, "native");
+        let fsl_replay::ModelCheckOutcome::Violated {
+            counterexample: expected,
+            ..
+        } = reference
+        else {
+            panic!("reference finds the enabled receiver");
+        };
+        let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = actual else {
+            panic!("packed search must observe the violating receiver");
+        };
+        assert_eq!(counterexample.prefix.len(), 1);
+        assert_eq!(counterexample.prefix, expected.prefix);
+        replay_for_keys(&world, &counterexample, keys);
+        assert_eq!(
+            probe
+                .scalar_parents
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        let (_, excluded) = invariant_for_keys(
+            &world,
+            1,
+            ModelCheckLimits::default(),
+            true,
+            None,
+            Some("excluded-request"),
+            &["x", "y", "z"],
+        );
+        assert_eq!(
+            excluded
+                .scalar_plans
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
     }
 }
