@@ -962,7 +962,7 @@ mod prob_key_hash_tests {
                 identity: item
                     .boxed(fsl_eval::simulation::model::ScheduledIdentity {
                         operation: "test-operation".to_owned(),
-                        receiver: item::fixture::object_reference(item, "1", "n"),
+                        receiver: item::fixture::object_reference(&item, "1", "n"),
                         arguments: Vec::new(),
                     })
                     .expect("pending identity"),
