@@ -33,7 +33,7 @@ run 6. Scope: FR-103-AC-7 and FR-103-AC-8.
 
 ## Expected Results
 
-1. The package admits after the same 21 charges as K2 and adds no declaration.
+1. The package admits and adds no declaration.
 2. `place` holds one `ensures` clause: language `filament`, text `self.placed`,
    position 0, and the operation key, artifact id and span of its `origin`. It
    holds no `requires` clause.

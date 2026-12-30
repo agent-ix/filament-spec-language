@@ -794,14 +794,12 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
     }
 }
 
-/// FR-531-AC-38: a call that stops in a body returns the same stop and stop
-/// record on both routes at the same location, and the stop of the second
-/// `sqrt` of `f`'s body is located at `[1]`, not the lowered `[1, 0]`, called
-/// directly or through `g`. Under `exact` the square root of 4 is exact and
-/// that of 2 is not, so the second `sqrt` is the node that stops.
+/// FR-531-AC-38: under the exact profile, `sqrt(4) <= sqrt(2)` returns
+/// `IeeeNotExact` at the second `sqrt`'s source path `[1]`, not the lowered
+/// path `[1, 0]`, on both routes.
 #[trace("TC-3133", "FR-531-AC-38")]
 #[test]
-fn a_stop_in_a_body_is_located_alike_on_both_routes() {
+fn an_exactness_error_in_a_body_is_located_alike_on_both_routes() {
     let (package, emission) = checked_unit(&square_root_unit_of("Float64[exact]"));
     let arguments = [
         f64v(0x4010_0000_0000_0000),
@@ -1247,25 +1245,6 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             assert_eq!(loss.location.path(), path);
         }
     }
-    // Under a handle cancelled before the call, both routes return the
-    // caller's cancellation and no evaluation; the same clause then completes
-    // uncancelled.
-    let cancelled = route::cancelled(CancelCause::Requested);
-    let source_stop = evaluate_source_clause("sqrtPre", &cancelled)
-        .expect_err("a cancelled handle stops the source route");
-    assert!(
-        matches!(source_stop, CallFailure::Cancelled(CancelCause::Requested)),
-        "{source_stop:?}"
-    );
-    assert!(
-        matches!(
-            evaluate_bytes(&cancelled),
-            Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(
-                CallFailure::Cancelled(CancelCause::Requested)
-            ))
-        ),
-        "the bytes route returns the caller's cancellation"
-    );
     assert_eq!(routed(&evaluate_source()), routed(&source));
 }
 

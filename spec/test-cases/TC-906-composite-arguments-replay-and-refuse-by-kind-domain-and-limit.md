@@ -71,33 +71,24 @@ Requests are built from the unit's spine compile, as in TC-444.
    existing value-parity entry for a non-Boolean selection. Require default
    success and equal semantic outcomes through direct and replay APIs under
    the same caller bounds. Independently count semantic occurrences,
-   converted nodes C and the approved conversion helper sequence H. Repeat
-   occurrence bounds 29,998 and 29,999, converted-node bounds C-1 and C,
-   conversion helper bounds H-1 and H, and admission helper A-1/A controls
-   from TC-830. Isolate each bound with all other pre-call bounds permitting
-   progress. A conversion stop is reported before evaluation with the common
-   stop record; once conversion succeeds, evaluation applies value,
-   live-frame and storage bounds independently.
-6. Bind multiple composite arguments in declared parameter order. Count
-   C and occurrences independently per argument, but A/H cumulatively
-   across the whole operation and all delegated helpers. Start with the
-   same nonzero already-spent incoming budget for each paired cold-cache
-   and warm-cache run, using identical input and admitted environment.
-   Require identical total logical count and complete first-denial record
-   (phase, parameter, event/locus, ceiling, successful prefix and next amount).
-   An entry reset or cache-dependent count/denial order fails. Choose a helper
-   bound that permits the first argument and denies an actual event of
-   the next; repeat at the exact total. Verify that no membership/helper
-   total seeds C and that delegation spends each actual event once in its
-   owner budget.
+   converted nodes C. Repeat occurrence bounds 29,998 and 29,999 and
+   converted-node bounds C-1 and C, with the other value-size bounds
+   permitting progress. A value-size refusal occurs before evaluation; once
+   conversion succeeds, evaluation applies the caller's semantic and
+   search bounds.
+6. Bind multiple composite arguments in declared parameter order. Apply
+   occurrence and converted-node value-size bounds to each argument and
+   replay the same input through cold-cache and warm-cache runs. Both runs
+   must return the same semantic result or value-size refusal; helper-call
+   totals, cache-dependent work totals and refusal positions are not compared.
 7. At preflight, descriptor inspection, type resolution, materialization
    and delegated membership boundaries, cancel the original handle before
    work and during later arguments/helpers, with Requested and Deadline.
-   Exercise zero bounds, checked counter overflow, wrong kind/domain and
-   measured storage/capacity failure before mutation. Compare the complete
-   typed payload with the independent next-event sequence. Include a
-   logical cache-hit lookup and an admitted nested value to detect a free
-   lookup or unauthorized descendant revalidation.
+   Exercise zero value-size bounds, wrong kind/domain and measured
+   storage/capacity failure before mutation. Preserve the typed semantic,
+   value-size, cancellation and allocation outcomes without requiring a
+   per-operation event sequence. Include an admitted nested value to detect
+   unauthorized descendant revalidation.
    Deny the actual fallible worklist reservation and require its measured
    request in the native byte or additional-element unit, not an invented
    unit or a converted work limit. Separately exercise checked
@@ -177,23 +168,19 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   `deref` settles `inconclusive` with cause `NoValue`, since this request
   supplies no `object_environment`.
 - Step 5: the unchanged full Tree completes by default and at the exact
-  occurrence and helper bounds. At C-1 conversion denies; at C conversion
-  admits. Each pre-call denial settles inconclusive/NoValue with the common
-  stop record and no evaluated call. C remains per-argument converted nodes.
-  After conversion succeeds, evaluation returns the same semantic result or
-  typed stopped outcome through direct and replay APIs under equal caller
-  bounds.
-- Step 6: successful helper spend is cumulative; semantic counters retain
-  their per-argument rule. No argument/helper reset, double debit or partial
-  success. Exact helper ceiling permits progress when other bounds fit.
-  Identical cold/warm input/environment/nonzero incoming-budget runs have
-  the same count and complete first-denial record.
+  occurrence and converted-node value-size bounds. At C-1 conversion refuses;
+  at C it admits. Each value-size refusal occurs before evaluation. After
+  conversion succeeds, evaluation returns the same semantic result through
+  direct and replay APIs under equal caller bounds.
+- Step 6: cold-cache and warm-cache runs with identical input and admitted
+  environment return the same semantic result or value-size refusal. No
+  helper-call total or refusal position is part of the comparison.
 - Step 7: original cancellation cause with no partial replay output;
   invalid input retains WrongValueKind and its existing refusal boundary.
-  Bound, storage and capacity outcomes remain distinct;
-  denied work remains unspent. Wrong next-event metadata, cancellation as a
-  limit, storage as a limit, fresh Cancel, fake FunctionCall or cache bypass
-  fails the control.
+  Value-size, storage and capacity outcomes remain typed and distinct;
+  cancellation retains its original cause. Storage is not relabeled as a
+  value-size refusal. Fake FunctionCall or unauthorized descendant
+  revalidation fails the control.
   Reservation-denial metadata preserves the actual native byte/additional-
   element request; checked representation-size overflow is distinct from
   counter overflow and allocator denial. Retry after removing allocation

@@ -4891,7 +4891,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
 
 #[test]
 #[trace("TC-916", "FR-090-AC-14", "FR-090-AC-16")]
-fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() {
+fn model_query_shapes_fault_at_the_real_producers() {
     use fsl_semantics::model::model_query::{
         evaluate_all_instances, evaluate_lookup, ModelQueryHalt,
     };

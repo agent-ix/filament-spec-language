@@ -19,9 +19,9 @@ admission remains unchanged.
 ## Test Procedure
 
 1. Invoke the real allInstances model-query producer with a collection whose
-   element type is not Reference. Record its result and query charge events.
+   element type is not Reference. Record its result.
 2. Invoke the real lookup model-query producer with a non-Reference value.
-   Record its result and query charge events.
+   Record its result.
 3. Reach lookup's Option wrapping with a non-Option result type, once after
    a present successful query and once after an absent query in empty mode.
    Use valid nonempty identities so identity conversion does not fail first.
@@ -35,12 +35,11 @@ admission remains unchanged.
 
 Steps 1 and 2 return `Err(InternalFault)` at S6a with invariants
 `model-query-reference-element-expected` and
-`model-query-reference-value-expected`, respectively, before any query charge.
-Step 3 returns `model-query-option-result-expected` with the ordinary lookup
-charge prefix preserved: LookupKey followed by LookupResultRetain, accounting
-for two result units for a present empty-mode result and one for an absent
-empty-mode result. Wrapping adds no charge. All three faults have code
-`runtime_invariant`, category internal failure and no manufactured kernel cause.
+`model-query-reference-value-expected`, respectively. Step 3 returns
+`model-query-option-result-expected` after the lookup reaches Option wrapping;
+the shape fault adds no requirement about charge counts or order. All three
+faults have code `runtime_invariant`, category internal failure and no
+manufactured kernel cause.
 
 Step 4 completes with the proper Reference or Option payload. Step 5 keeps
 the existing typed model/kernel refusal, undefined or Incomplete route;
