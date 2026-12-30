@@ -14,6 +14,7 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::state::StateField;
+use ix_trace_rs::implements;
 
 use super::{check_model_bounds, Application, EvalContext, ModelSystem, StateClauseEntry};
 use crate::simulation::{ExpansionFailure, NotSimulated};
@@ -358,6 +359,7 @@ impl ModelSystem<'_> {
             if let Some(proof) = verify(
                 discriminator,
                 rounds,
+                invariant,
                 cells,
                 &roots,
                 (&checked, &domain),
@@ -895,6 +897,7 @@ fn infer(
 fn verify(
     discriminator: usize,
     rounds: u64,
+    invariant: &NodeKey,
     cells: Buffer<Cell>,
     roots: &[Cell],
     (checked, domain): (&CheckedRelation<'_, '_>, &Cell),
