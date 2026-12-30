@@ -898,8 +898,13 @@ pub enum ValueRef<'a> {
     Binary32Bits(u32),
     /// Exact IEEE-754 binary64 bits.
     Binary64Bits(u64),
-    /// A canonical rational encoding.
-    Rational(&'a [u8]),
+    /// An exact rational value with separately borrowed canonical integer parts.
+    Rational {
+        /// Signed numerator in canonical integer bytes.
+        numerator: &'a [u8],
+        /// Positive denominator in canonical integer bytes.
+        denominator: &'a [u8],
+    },
     /// Exact decimal coefficient and scale, retaining Exact key semantics.
     Decimal {
         /// Signed coefficient in canonical integer bytes.
@@ -952,8 +957,12 @@ pub enum ValueRef<'a> {
     Origin(&'a [u8]),
     /// A value whose optional field is absent.
     Absent,
+    /// A present field slot containing explicit null.
+    Null,
     /// A present optional value encoded as a borrowed nested value.
     Optional(&'a [u8]),
+    /// A fixed-width optional value's checked presence state.
+    FixedOptional { has_value: bool },
     /// A canonical record value.
     Record(&'a [u8]),
     /// A canonical tuple value.
@@ -962,10 +971,21 @@ pub enum ValueRef<'a> {
     Set(&'a [u8]),
     /// A canonical sequence value.
     Sequence(&'a [u8]),
+    /// A canonical ordered-set value, distinct from a sequence.
+    OrderedSet(&'a [u8]),
     /// A canonical bag value.
     Bag(&'a [u8]),
     /// A canonical map value.
     Map(&'a [u8]),
+    /// A fixed-width collection's checked kind and retained member count.
+    FixedCollection {
+        /// Exact declared collection kind.
+        kind: filament_exact::CollectionKind,
+        /// Number of active members in the row.
+        length: u64,
+    },
+    /// A fixed-width map's retained entry count.
+    FixedMap { length: u64 },
     /// A value retained in an immutable owner-held segment.
     Variable(ResolvedSegment<'a>),
     /// A selected variant and its canonical payload.

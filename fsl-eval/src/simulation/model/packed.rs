@@ -2173,6 +2173,7 @@ impl PackedLayout {
         let body = payload.get(4..).ok_or_else(fail)?;
         let (tag, body) = body.split_first().ok_or_else(fail)?;
         match (*tag, expected) {
+            (22, _) if body.is_empty() => Ok(ValueRef::Null),
             (1, ValueType::Boolean) => match body.first() {
                 Some(0) if body.len() == 1 => Ok(ValueRef::Bool(false)),
                 Some(1) if body.len() == 1 => Ok(ValueRef::Bool(true)),
@@ -2218,13 +2219,15 @@ impl PackedLayout {
             }
             (4, ValueType::Rational(_)) => {
                 let mut cursor = 0usize;
-                let _numerator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
-                let _denominator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let numerator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
+                let denominator = Self::read_sized(body, &mut cursor).ok_or_else(fail)?;
                 if cursor != body.len() {
                     return Err(fail());
                 }
-                let rational = body;
-                Ok(ValueRef::Rational(rational))
+                Ok(ValueRef::Rational {
+                    numerator,
+                    denominator,
+                })
             }
             (5, ValueType::Decimal(_)) => {
                 let mut cursor = 0usize;
@@ -2384,9 +2387,8 @@ impl PackedLayout {
                 let kind = *body.first().ok_or_else(fail)?;
                 let nested = body.get(1..).ok_or_else(fail)?;
                 match (kind, collection.kind()) {
-                    (0, CollectionKind::Sequence) | (2, CollectionKind::OrderedSet) => {
-                        Ok(ValueRef::Sequence(nested))
-                    }
+                    (0, CollectionKind::Sequence) => Ok(ValueRef::Sequence(nested)),
+                    (2, CollectionKind::OrderedSet) => Ok(ValueRef::OrderedSet(nested)),
                     (1, CollectionKind::Set) => Ok(ValueRef::Set(nested)),
                     (3, CollectionKind::Bag) => Ok(ValueRef::Bag(nested)),
                     _ => Err(fail()),
@@ -2446,6 +2448,8 @@ impl PackedLayout {
             }
             (ValueRef::Absent, ValueType::Option(_)) if path.is_empty() => Ok(()),
             (ValueRef::Absent, ValueType::Option(_)) => Err(invalid()),
+            (ValueRef::Null, _) if path.is_empty() => Ok(()),
+            (ValueRef::Null, _) => Err(invalid()),
             (ValueRef::Optional(payload), ValueType::Option(inner)) => {
                 let child = self.payload_value(payload, inner.payload())?;
                 let selector = ValueSelector::Payload;
@@ -2484,9 +2488,7 @@ impl PackedLayout {
                         0 if field.presence() == filament_exact::Presence::Optional => {
                             ValueRef::Absent
                         }
-                        1 if matches!(field.value_type(), ValueType::Option(_)) => {
-                            ValueRef::Optional(&[])
-                        }
+                        1 => ValueRef::Null,
                         2 => {
                             let nested =
                                 Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
@@ -2656,6 +2658,7 @@ impl PackedLayout {
                 Ok(())
             }
             (ValueRef::Sequence(bytes), ValueType::Collection(collection))
+            | (ValueRef::OrderedSet(bytes), ValueType::Collection(collection))
             | (ValueRef::Set(bytes), ValueType::Collection(collection))
             | (ValueRef::Bag(bytes), ValueType::Collection(collection)) => {
                 let count_bytes: [u8; 8] = bytes
@@ -2789,7 +2792,10 @@ impl PackedLayout {
                     .get(usize::try_from(index).ok()?)
             }
             (
-                ValueRef::Sequence(_) | ValueRef::Set(_) | ValueRef::Bag(_),
+                ValueRef::Sequence(_)
+                | ValueRef::OrderedSet(_)
+                | ValueRef::Set(_)
+                | ValueRef::Bag(_),
                 ValueType::Collection(collection),
                 ValueSelector::Element(_),
             ) => Some(collection.element()),
@@ -3592,7 +3598,7 @@ impl PackedLayout {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
                                 payload.extend_from_slice(&ordinal.to_le_bytes());
-                                payload.extend_from_slice(&[13, 0]);
+                                payload.push(22);
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
@@ -4700,27 +4706,29 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             bounds
                 .poll()
                 .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-            let objects = state.state().populations.get(&population.key);
-            if let Some(objects) = objects {
-                for key in objects.keys() {
-                    bounds
-                        .poll()
-                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                    if !population
-                        .objects
-                        .iter()
-                        .any(|object| object.key == key.as_ref())
-                    {
-                        return Err(fail(RowLayoutErrorCode::UnknownTarget));
-                    }
+            let Some(objects) = state.state().populations.get(&population.key) else {
+                // This schema has no presence bit for the population itself.
+                // Publishing an omitted population as an empty present one
+                // would collapse two distinct semantic keys.
+                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+            };
+            for key in objects.keys() {
+                bounds
+                    .poll()
+                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                if !population
+                    .objects
+                    .iter()
+                    .any(|object| object.key == key.as_ref())
+                {
+                    return Err(fail(RowLayoutErrorCode::UnknownTarget));
                 }
             }
             for object in &population.objects {
                 bounds
                     .poll()
                     .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                let Some(value) = objects.and_then(|objects| objects.get(object.key.as_str()))
-                else {
+                let Some(value) = objects.get(object.key.as_str()) else {
                     writer.write_bit(false);
                     writer.write(0, object.type_bits);
                     writer.write_zeroes(object.payload_bits);
@@ -4946,6 +4954,399 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             .map_err(Self::row_error)
     }
 
+    fn read_fixed_value<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        value_type: &'a PackedValueType,
+        offset: usize,
+    ) -> Result<
+        fsl_eval_kernel::row_view::ValueRef<'a>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidLength);
+        let value = match value_type {
+            PackedValueType::Boolean => {
+                ValueRef::Bool(read_row_bit(row.bytes(), offset).ok_or_else(invalid)?)
+            }
+            PackedValueType::Binary64 => {
+                ValueRef::Binary64Bits(read_row_bits(row.bytes(), offset, 64).ok_or_else(invalid)?)
+            }
+            PackedValueType::Integer {
+                lower,
+                bits,
+                maximum_offset,
+                ..
+            } => {
+                let encoded = read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?;
+                if encoded > *maximum_offset {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::BoundedInteger {
+                    lower: &**lower,
+                    offset: encoded,
+                }
+            }
+            PackedValueType::Enum {
+                declaration,
+                variants,
+                bits,
+                ..
+            } => {
+                let ordinal = read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?;
+                if usize::try_from(ordinal)
+                    .ok()
+                    .is_none_or(|index| index >= variants.len())
+                {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let family = self
+                    .enum_family_bytes(declaration)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                ValueRef::Enumeration {
+                    family,
+                    ordinal: u128::from(ordinal),
+                }
+            }
+            PackedValueType::Reference {
+                references,
+                identity_bytes,
+                bits,
+                ..
+            } => {
+                let ordinal =
+                    usize::try_from(read_row_bits(row.bytes(), offset, *bits).ok_or_else(invalid)?)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let reference = references
+                    .get(ordinal)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding))?;
+                let identity = identity_bytes
+                    .get(ordinal)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                ValueRef::Reference(self.schema.payload_issuer.reference(
+                    reference.object().as_str(),
+                    reference.object_type(),
+                    RowReferenceUniverse::Node(reference.universe().root_type()),
+                    identity,
+                ))
+            }
+            PackedValueType::Option { .. } => {
+                let present = read_row_bit(row.bytes(), offset).ok_or_else(invalid)?;
+                ValueRef::FixedOptional { has_value: present }
+            }
+            PackedValueType::Collection {
+                kind,
+                minimum,
+                maximum,
+                length_bits,
+                ..
+            } => {
+                let length =
+                    read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if length < *minimum || length > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::FixedCollection {
+                    kind: *kind,
+                    length,
+                }
+            }
+            PackedValueType::Map {
+                minimum,
+                maximum,
+                length_bits,
+                ..
+            } => {
+                let length =
+                    read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if length < *minimum || length > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                ValueRef::FixedMap { length }
+            }
+            PackedValueType::Dynamic(_) => {
+                return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+            }
+        };
+        Ok(value)
+    }
+
+    fn validate_fixed_value(
+        &self,
+        row: RowRef<'_>,
+        value_type: &PackedValueType,
+        offset: usize,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidLength);
+        let _ = self.read_fixed_value(row, value_type, offset)?;
+        match value_type {
+            PackedValueType::Option { payload, .. } => {
+                if read_row_bit(row.bytes(), offset).ok_or_else(invalid)? {
+                    self.validate_fixed_value(
+                        row,
+                        payload,
+                        offset.checked_add(1).ok_or_else(invalid)?,
+                    )?;
+                } else {
+                    let width = payload.bit_len().ok_or_else(|| {
+                        RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain)
+                    })?;
+                    if !row_bits_are_zero(
+                        row.bytes(),
+                        offset.checked_add(1).ok_or_else(invalid)?,
+                        width,
+                    )
+                    .ok_or_else(invalid)?
+                    {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                    }
+                }
+            }
+            PackedValueType::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let count = read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if count < *minimum || count > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let element_bits = element
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(invalid)?;
+                let count = usize::try_from(count).map_err(|_| invalid())?;
+                let maximum = usize::try_from(*maximum).map_err(|_| invalid())?;
+                for index in 0..count {
+                    self.validate_fixed_value(
+                        row,
+                        element,
+                        base.checked_add(index.checked_mul(element_bits).ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?,
+                    )?;
+                }
+                let unused_start = base
+                    .checked_add(count.checked_mul(element_bits).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let unused = maximum
+                    .checked_sub(count)
+                    .and_then(|n| n.checked_mul(element_bits))
+                    .ok_or_else(invalid)?;
+                if !row_bits_are_zero(row.bytes(), unused_start, unused).ok_or_else(invalid)? {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            }
+            PackedValueType::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let count = read_row_bits(row.bytes(), offset, *length_bits).ok_or_else(invalid)?;
+                if count < *minimum || count > *maximum {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+                let key_bits = key
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let value_bits = value
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let slot_bits = key_bits.checked_add(value_bits).ok_or_else(invalid)?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(invalid)?;
+                let count = usize::try_from(count).map_err(|_| invalid())?;
+                let maximum = usize::try_from(*maximum).map_err(|_| invalid())?;
+                for index in 0..count {
+                    let slot = base
+                        .checked_add(index.checked_mul(slot_bits).ok_or_else(invalid)?)
+                        .ok_or_else(invalid)?;
+                    self.validate_fixed_value(row, key, slot)?;
+                    self.validate_fixed_value(
+                        row,
+                        value,
+                        slot.checked_add(key_bits).ok_or_else(invalid)?,
+                    )?;
+                }
+                let unused_start = base
+                    .checked_add(count.checked_mul(slot_bits).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let unused = maximum
+                    .checked_sub(count)
+                    .and_then(|n| n.checked_mul(slot_bits))
+                    .ok_or_else(invalid)?;
+                if !row_bits_are_zero(row.bytes(), unused_start, unused).ok_or_else(invalid)? {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn visit_fixed_children<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        value_type: &'a PackedValueType,
+        offset: usize,
+        path: &[fsl_eval_kernel::row_view::ValueSelector],
+        visit: &mut impl FnMut(
+            fsl_eval_kernel::row_view::ValueChild<'a>,
+        ) -> Result<(), super::super::runtime_contract::RowLayoutError>,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::InvalidPath);
+
+        // Validate the complete subtree before lending its first child.
+        self.validate_fixed_value(row, value_type, offset)?;
+        match value_type {
+            PackedValueType::Option { payload, .. } => {
+                if !read_row_bit(row.bytes(), offset)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                {
+                    return if path.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(invalid())
+                    };
+                }
+                let child_offset = offset
+                    .checked_add(1)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let child = self.read_fixed_value(row, payload, child_offset)?;
+                if path.is_empty() {
+                    visit(ValueChild {
+                        selector: ValueSelector::Payload,
+                        value: child,
+                        multiplicity: None,
+                    })
+                } else if path.first() == Some(&ValueSelector::Payload) {
+                    self.visit_fixed_children(row, payload, child_offset, &path[1..], visit)
+                } else {
+                    Err(invalid())
+                }
+            }
+            PackedValueType::Collection {
+                length_bits,
+                element,
+                ..
+            } => {
+                let length = read_row_bits(row.bytes(), offset, *length_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let element_bits = element
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let length = usize::try_from(length)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                for index in 0..length {
+                    let child_offset = base
+                        .checked_add(index.checked_mul(element_bits).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                        })?)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let selector = ValueSelector::Element(
+                        u64::try_from(index)
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?,
+                    );
+                    let child = self.read_fixed_value(row, element, child_offset)?;
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector,
+                            value: child,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&selector) {
+                        self.visit_fixed_children(row, element, child_offset, &path[1..], visit)?;
+                    }
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Element(index))
+                        if usize::try_from(*index).ok().is_some_and(|index| index < length))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            PackedValueType::Map {
+                length_bits,
+                key,
+                value,
+                ..
+            } => {
+                let length = read_row_bits(row.bytes(), offset, *length_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let key_bits = key
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let value_bits = value
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
+                let slot_bits = key_bits
+                    .checked_add(value_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let base = offset
+                    .checked_add(usize::from(*length_bits))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let length = usize::try_from(length)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                for index in 0..length {
+                    let index_u64 = u64::try_from(index)
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let slot = base
+                        .checked_add(index.checked_mul(slot_bits).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidLength)
+                        })?)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let key_offset = slot;
+                    let value_offset = slot
+                        .checked_add(key_bits)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    let key_selector = ValueSelector::Key(index_u64);
+                    let value_selector = ValueSelector::Mapped(index_u64);
+                    if path.is_empty() {
+                        visit(ValueChild {
+                            selector: key_selector,
+                            value: self.read_fixed_value(row, key, key_offset)?,
+                            multiplicity: None,
+                        })?;
+                        visit(ValueChild {
+                            selector: value_selector,
+                            value: self.read_fixed_value(row, value, value_offset)?,
+                            multiplicity: None,
+                        })?;
+                    } else if path.first() == Some(&key_selector) {
+                        self.visit_fixed_children(row, key, key_offset, &path[1..], visit)?;
+                    } else if path.first() == Some(&value_selector) {
+                        self.visit_fixed_children(row, value, value_offset, &path[1..], visit)?;
+                    }
+                }
+                if !path.is_empty()
+                    && !matches!(path.first(), Some(ValueSelector::Key(index) | ValueSelector::Mapped(index))
+                        if usize::try_from(*index).ok().is_some_and(|index| index < length))
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            _ if path.is_empty() => Ok(()),
+            _ => Err(invalid()),
+        }
+    }
+
     #[implements("FR-1097-AC-7")]
     fn read<'a>(
         &'a self,
@@ -5098,6 +5499,12 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 self.validate_payload_tree(value, value_type)?;
                 Ok(value)
             }
+            PackedValueType::Option { .. }
+            | PackedValueType::Collection { .. }
+            | PackedValueType::Map { .. } => {
+                self.validate_fixed_value(row, &packed_field.value, offset)?;
+                self.read_fixed_value(row, &packed_field.value, offset)
+            }
             _ => Err(fail(RowLayoutErrorCode::UnsupportedDomain)),
         }
     }
@@ -5114,12 +5521,21 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let value = self.read(row, field)?;
-        let Some((_, packed_field)) = self.field_slot(field.id()) else {
+        let Some((descriptor, packed_field)) = self.field_slot(field.id()) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         };
+        let root_offset = descriptor
+            .bit_offset
+            .checked_add(usize::from(packed_field.optional))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
         match &packed_field.value {
             PackedValueType::Dynamic(value_type) => {
                 self.visit_payload_children(value, value_type, path, &mut visit)
+            }
+            PackedValueType::Option { .. }
+            | PackedValueType::Collection { .. }
+            | PackedValueType::Map { .. } => {
+                self.visit_fixed_children(row, &packed_field.value, root_offset, path, &mut visit)
             }
             _ if path.is_empty() => Ok(()),
             _ => Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath)),
@@ -8845,6 +9261,161 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn row_layout_reads_and_visits_fixed_option_collection_and_map_children() {
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        let option_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage).expect("option type")
+        });
+        let option_layout = layout(option_type);
+        let option_descriptor = option_layout.schema.field_descriptors[0];
+        let mut option_bytes = [0_u8; 8];
+        set_row_bit(&mut option_bytes, option_descriptor.object_bit_offset, true).unwrap();
+        set_row_bit(&mut option_bytes, option_descriptor.bit_offset, true).unwrap();
+        set_row_bit(&mut option_bytes, option_descriptor.bit_offset + 1, true).unwrap();
+        let option_row = RowLayout::validate(&option_layout, &option_bytes).unwrap();
+        let option_field =
+            RowLayout::field(&option_layout, option_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&option_layout, option_row, &option_field),
+            Ok(ValueRef::FixedOptional { has_value: true })
+        );
+        let mut option_children = Vec::new();
+        RowLayout::visit_children(&option_layout, option_row, &option_field, &[], |child| {
+            option_children.push((child.selector, child.value));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            option_children,
+            vec![(ValueSelector::Payload, ValueRef::Bool(true))]
+        );
+
+        let sequence_type = CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
+        );
+        let sequence_layout = layout(ValueType::Collection(admitted(sequence_type)));
+        let sequence_descriptor = sequence_layout.schema.field_descriptors[0];
+        let mut sequence_bytes = [0_u8; 8];
+        set_row_bit(
+            &mut sequence_bytes,
+            sequence_descriptor.object_bit_offset,
+            true,
+        )
+        .unwrap();
+        let PackedValueType::Collection { length_bits, .. } =
+            &sequence_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("sequence uses fixed collection descriptor");
+        };
+        set_row_bits(
+            &mut sequence_bytes,
+            sequence_descriptor.bit_offset,
+            *length_bits,
+            2,
+        )
+        .unwrap();
+        let sequence_values = sequence_descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut sequence_bytes, sequence_values + 1, true).unwrap();
+        let sequence_row = RowLayout::validate(&sequence_layout, &sequence_bytes).unwrap();
+        let sequence_field =
+            RowLayout::field(&sequence_layout, sequence_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&sequence_layout, sequence_row, &sequence_field),
+            Ok(ValueRef::FixedCollection {
+                kind: CollectionKind::Sequence,
+                length: 2,
+            })
+        );
+        let mut sequence_children = Vec::new();
+        RowLayout::visit_children(
+            &sequence_layout,
+            sequence_row,
+            &sequence_field,
+            &[],
+            |child| {
+                sequence_children.push((child.selector, child.value));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            sequence_children,
+            vec![
+                (ValueSelector::Element(0), ValueRef::Bool(false)),
+                (ValueSelector::Element(1), ValueRef::Bool(true)),
+            ]
+        );
+        let mut malformed_sequence = sequence_bytes;
+        set_row_bits(
+            &mut malformed_sequence,
+            sequence_descriptor.bit_offset,
+            *length_bits,
+            3,
+        )
+        .unwrap();
+        let malformed_sequence =
+            RowLayout::validate(&sequence_layout, &malformed_sequence).unwrap();
+        let mut callbacks = 0;
+        assert!(RowLayout::visit_children(
+            &sequence_layout,
+            malformed_sequence,
+            &sequence_field,
+            &[],
+            |_| {
+                callbacks += 1;
+                Ok(())
+            },
+        )
+        .is_err());
+        assert_eq!(callbacks, 0, "bad cardinality refuses before callbacks");
+
+        let map_type = MapType::new(
+            ValueType::Boolean,
+            ValueType::Boolean,
+            Some(filament_exact::CardinalityBound::new(0, 2).unwrap()),
+        )
+        .unwrap();
+        let map_layout = layout(ValueType::Map(admitted(map_type)));
+        let map_descriptor = map_layout.schema.field_descriptors[0];
+        let mut map_bytes = [0_u8; 8];
+        set_row_bit(&mut map_bytes, map_descriptor.object_bit_offset, true).unwrap();
+        let PackedValueType::Map { length_bits, .. } =
+            &map_layout.schema.populations[0].objects[0].variants[0].fields[0].value
+        else {
+            panic!("map uses fixed map descriptor");
+        };
+        set_row_bits(&mut map_bytes, map_descriptor.bit_offset, *length_bits, 2).unwrap();
+        let map_values = map_descriptor.bit_offset + usize::from(*length_bits);
+        set_row_bit(&mut map_bytes, map_values + 1, true).unwrap();
+        set_row_bit(&mut map_bytes, map_values + 2, true).unwrap();
+        let map_row = RowLayout::validate(&map_layout, &map_bytes).unwrap();
+        let map_field = RowLayout::field(&map_layout, map_layout.schema().field_id(0)).unwrap();
+        assert_eq!(
+            RowLayout::read(&map_layout, map_row, &map_field),
+            Ok(ValueRef::FixedMap { length: 2 })
+        );
+        let mut map_children = Vec::new();
+        RowLayout::visit_children(&map_layout, map_row, &map_field, &[], |child| {
+            map_children.push((child.selector, child.value));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            map_children,
+            vec![
+                (ValueSelector::Key(0), ValueRef::Bool(false)),
+                (ValueSelector::Mapped(0), ValueRef::Bool(true)),
+                (ValueSelector::Key(1), ValueRef::Bool(true)),
+                (ValueSelector::Mapped(1), ValueRef::Bool(false)),
+            ]
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn row_layout_reads_fixed_enum_owner_and_ordinal() {
         let red = crate::test_ids::variant_id("row-red");
         let blue = crate::test_ids::variant_id("row-blue");
@@ -10176,7 +10747,7 @@ mod tests {
                 assert!(matches!(
                     (kind, decoded),
                     (CollectionKind::Sequence, ValueRef::Sequence(_))
-                        | (CollectionKind::OrderedSet, ValueRef::Sequence(_))
+                        | (CollectionKind::OrderedSet, ValueRef::OrderedSet(_))
                         | (CollectionKind::Set, ValueRef::Set(_))
                         | (CollectionKind::Bag, ValueRef::Bag(_))
                 ));
