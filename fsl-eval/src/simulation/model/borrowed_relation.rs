@@ -19,7 +19,7 @@ use crate::simulation::runtime_contract::{
     ExpansionSummary, ObservationContext, RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink,
     TransitionLabel,
 };
-use fsl_eval_kernel::row_view::RowRef;
+use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use ix_trace_rs::implements;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -136,17 +136,12 @@ impl<'m> ModelSystem<'m> {
 
 struct Label<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
-    action: &'a bind::Action,
+    index: usize,
 }
 
 impl TransitionLabel for Label<'_, '_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        let action = self.action;
-        Ok(self
-            .relation
-            .system
-            .zero_argument_label(&self.relation.model, action.operation, action.object, ctx)?
-            .key)
+        Ok(self.relation.label(self.index, ctx)?.key)
     }
 }
 
@@ -167,7 +162,7 @@ impl BorrowedRelation<'_, '_> {
             if invariant.property == self.plan.selected
                 && !invariant
                     .condition
-                    .holds(&self.plan, row, &mut stack, &[])?
+                    .holds(&self.plan, row, &mut stack, &[], 0)?
             {
                 return Ok(false);
             }
@@ -214,7 +209,7 @@ impl BorrowedRelation<'_, '_> {
     ) -> Result<(), ExpansionFailure> {
         let mut stack = Vec::new();
         for test in &self.plan.invariants {
-            if !test.condition.holds(&self.plan, row, &mut stack, &[])? {
+            if !test.condition.holds(&self.plan, row, &mut stack, &[], 0)? {
                 emit(super::ModelFinding::InvariantViolated {
                     clause: self.model.invariants[test.property].name.clone(),
                     self_object: self.model.layout.references[test.reference]
@@ -291,7 +286,13 @@ impl BorrowedRelation<'_, '_> {
         let mut results = Vec::new();
         let mut visited = 0u64;
         for (action, positions) in self.plan.runs(None)? {
-            let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
+            let enabled = action.guard.holds(
+                &self.plan,
+                parent,
+                &mut stack,
+                &[],
+                action.binding(positions.start),
+            )?;
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
@@ -356,9 +357,35 @@ impl BorrowedRelation<'_, '_> {
         let index = occurrence
             .index_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
+        self.label(index, ctx)
+    }
+
+    fn label(
+        &self,
+        index: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<super::NativeScalarAction, ModelKeyExpansionError> {
         let action = self.plan.action(index).ok_or_else(|| stop(BROKEN))?;
+        let binding = action.binding(index);
+        let mut arguments = Vec::new();
+        arguments.try_reserve(action.arguments.len()).map_err(|_| {
+            ExpansionFailure::allocation(
+                action
+                    .arguments
+                    .len()
+                    .saturating_mul(std::mem::size_of::<String>()),
+            )
+        })?;
+        for argument in &action.arguments {
+            let filament_exact::FieldValue::Present(value) =
+                argument.domain.field_value(argument.value(binding)?)
+            else {
+                return Err(stop(BROKEN).into());
+            };
+            arguments.push(super::frames::text_of(&value, self.system.typing())?);
+        }
         self.system
-            .zero_argument_label(&self.model, action.operation, action.object, ctx)
+            .bound_action_label(&self.model, action.operation, action.object, arguments, ctx)
     }
 
     fn visit<S: SuccessorSink>(
@@ -385,6 +412,8 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut values = Vec::new();
+        let mut arguments = Vec::new();
+        let mut ranks = Vec::new();
         let out = &mut scratch.successor;
         let selected = match selection {
             Some(occurrence) => {
@@ -399,7 +428,13 @@ impl BorrowedRelation<'_, '_> {
             None => None,
         };
         for (action, positions) in self.plan.runs(selected)? {
-            let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
+            let enabled = action.guard.holds(
+                &self.plan,
+                parent,
+                &mut stack,
+                &[],
+                action.binding(positions.start),
+            )?;
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
@@ -476,20 +511,46 @@ impl BorrowedRelation<'_, '_> {
                     .map_err(|_| stop(BROKEN))?;
                 let label = Label {
                     relation: self,
-                    action,
+                    index,
                 };
+                let binding = action.binding(index);
+                arguments.clear();
+                ranks.clear();
+                let requested = action.arguments.len();
+                arguments.try_reserve(requested).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        requested.saturating_mul(std::mem::size_of::<ValueRef<'_>>()),
+                    )
+                })?;
+                ranks.try_reserve(requested).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        requested.saturating_mul(std::mem::size_of::<NativeRank>()),
+                    )
+                })?;
+                for argument in &action.arguments {
+                    let value = argument.value(binding)?;
+                    arguments.push(match argument.domain {
+                        conditions::Domain::Boolean => ValueRef::Bool(value != 0),
+                        conditions::Domain::Integer { .. } => {
+                            ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
+                        }
+                    });
+                    ranks.push(NativeRank::Present(argument.rank(binding)));
+                }
                 let step = StepRef {
                     parent,
                     post_state,
                     operation: &self.model.operations[action.operation].declaration,
                     receiver: Some(receiver),
-                    arguments: &[],
-                    argument_ranks: &[],
+                    arguments: &arguments,
+                    argument_ranks: &ranks,
                     occurrence,
-                    choice: if action.positions.len() == 1 {
+                    choice: if action.width == 1 {
                         NativeRank::Absent
                     } else {
-                        NativeRank::Present((index - action.positions.start) as u128)
+                        NativeRank::Present(
+                            ((index - action.positions.start) % action.width) as u128,
+                        )
                     },
                     result: None,
                     effects: &effects,

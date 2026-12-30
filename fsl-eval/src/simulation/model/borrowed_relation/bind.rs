@@ -6,7 +6,7 @@ use super::super::native_ir::{
 };
 use super::super::PackedLayout;
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
-use super::conditions::{Conditions, Domain, Expression, Phase};
+use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
 use filament_exact::ObjectReference;
 use fsl_eval_kernel::row_view::{FieldId, RowRef};
 
@@ -23,6 +23,8 @@ enum Source {
 
 pub(super) struct Action {
     pub(super) positions: std::ops::Range<usize>,
+    pub(super) arguments: Vec<Argument>,
+    pub(super) width: usize,
     residual: Conditions,
     pub(super) operation: usize,
     pub(super) object: usize,
@@ -45,6 +47,10 @@ pub(super) struct Plan {
 }
 
 impl Action {
+    pub(super) fn binding(&self, index: usize) -> usize {
+        (index - self.positions.start) / self.width
+    }
+
     // Compute all right-hand sides from one immutable row. A result outside
     // its finite target has no satisfying post-state.
     pub(super) fn evaluate(
@@ -65,7 +71,9 @@ impl Action {
         })?;
         for write in &self.writes {
             let value = match &write.value {
-                Source::Computed(expr) => expr.evaluate(plan, row, stack, &[])?,
+                Source::Computed(expr) => {
+                    expr.evaluate(plan, row, stack, &[], self.binding(index))?
+                }
                 Source::Dimension { stride, count } => {
                     let rank = (index - self.positions.start) / stride % count;
                     write
@@ -79,7 +87,8 @@ impl Action {
             }
             results.push(value);
         }
-        self.residual.holds(plan, row, stack, results)
+        self.residual
+            .holds(plan, row, stack, results, self.binding(index))
     }
 }
 
@@ -106,8 +115,12 @@ impl Fields<'_> {
         single: bool,
         start: usize,
     ) -> Option<Action> {
-        if !operation.parameters.is_empty() {
-            return None;
+        let mut arguments = Vec::new();
+        let mut bindings = 1usize;
+        for slot in 0..operation.parameters.len() {
+            let argument = Argument::bind(&operation.parameters, slot)?;
+            bindings = bindings.checked_mul(argument.domain.count()?)?;
+            arguments.push(argument);
         }
         let mut frame = Vec::new();
         for item in &operation.frame {
@@ -132,7 +145,13 @@ impl Fields<'_> {
         }
         let mut guard = Conditions::default();
         for clause in &operation.preconditions {
-            guard.bind(clause, Phase::Guard, |slot| self.field(slot), |_, _| None)?;
+            guard.bind(
+                clause,
+                Phase::Guard,
+                &operation.parameters,
+                |slot| self.field(slot),
+                |_, _| None,
+            )?;
         }
         let mut residual = Conditions::default();
         let mut width = 1usize;
@@ -150,6 +169,7 @@ impl Fields<'_> {
                 residual.bind(
                     clause,
                     Phase::Residual(&ids),
+                    &operation.parameters,
                     |slot| self.field(slot),
                     |_, _| None,
                 )?;
@@ -175,7 +195,9 @@ impl Fields<'_> {
             guard,
             residual,
             writes,
-            positions: start..start.checked_add(width)?,
+            positions: start..start.checked_add(bindings.checked_mul(width)?)?,
+            arguments,
+            width,
             operation: index,
             object,
             reference: self.reference,
@@ -193,6 +215,7 @@ impl Fields<'_> {
             guard.bind(
                 clause,
                 Phase::Relation,
+                &operation.parameters,
                 |slot| self.field(slot),
                 |slot, value| {
                     let field = self.index(slot)?;
@@ -234,12 +257,19 @@ impl Plan {
             None => self.actions.as_slice(),
             Some(index) => std::slice::from_ref(self.action(index).ok_or_else(|| stop(BROKEN))?),
         };
-        Ok(actions.iter().map(move |action| {
-            let positions = match selected {
-                Some(index) => index..index + 1,
-                None => action.positions.clone(),
+        Ok(actions.iter().flat_map(move |action| {
+            let groups = match selected {
+                Some(index) => action.binding(index)..action.binding(index) + 1,
+                None => 0..action.positions.len() / action.width,
             };
-            (action, positions)
+            groups.map(move |binding| {
+                let start = action.positions.start + binding * action.width;
+                let positions = match selected {
+                    Some(index) => index..index + 1,
+                    None => start..start + action.width,
+                };
+                (action, positions)
+            })
         }))
     }
 
@@ -295,6 +325,7 @@ impl Plan {
                 condition.bind(
                     property,
                     Phase::Invariant,
+                    &[],
                     |slot| fields.field(slot),
                     |_, _| None,
                 )?;

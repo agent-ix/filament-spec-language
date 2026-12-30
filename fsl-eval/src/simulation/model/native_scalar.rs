@@ -207,7 +207,7 @@ impl ModelSystem<'_> {
         if selected.identity != property.identity || selected.name != property.name {
             return false;
         }
-        self.native_actions_match(ir)
+        ir.operations.iter().all(|op| op.parameters.is_empty()) && self.native_actions_match(ir)
     }
 
     pub(super) fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
@@ -235,10 +235,9 @@ impl ModelSystem<'_> {
             let Some(op) = ir.operations.iter().find(|op| op.declaration == app.key) else {
                 return false;
             };
-            if !app.declaration.parameters().is_empty()
+            if app.declaration.parameters().len() != op.parameters.len()
                 || app.declaration.result().is_some()
                 || op.operation_text != app.text
-                || !op.parameters.is_empty()
                 || action.operation() != &op.declaration
                 || action.requires().len() != 0
                 || action.ensures().len() != 0
@@ -275,16 +274,17 @@ impl ModelSystem<'_> {
         receiver_index: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
-        self.zero_argument_label(ir, index, receiver_index, ctx)
+        self.bound_action_label(ir, index, receiver_index, Vec::new(), ctx)
     }
 
-    /// Shared label construction for a checked operation with no arguments.
+    /// Shared label construction for a checked operation and its typed arguments.
     /// This does not search, run a guard, or re-enumerate any frame.
-    pub(super) fn zero_argument_label(
+    pub(super) fn bound_action_label(
         &self,
         ir: &NativeModelIr,
         index: usize,
         receiver_index: usize,
+        arguments: Vec<String>,
         ctx: &EvalContext<'_>,
     ) -> Result<NativeScalarAction, super::ModelKeyExpansionError> {
         use super::ModelKeyError;
@@ -300,11 +300,14 @@ impl ModelSystem<'_> {
             .ok_or_else(malformed)?
             .reference;
         let op = ir.operations.get(index).ok_or_else(malformed)?;
+        if op.parameters.len() != arguments.len() {
+            return Err(malformed().into());
+        }
         let receiver = encode::bounded::reference_text(reference, self.identity_limits(), ctx)?;
         let transition = ModelTransition::new(
             op.operation_text.clone(),
             Some(receiver),
-            Vec::new(),
+            arguments,
             frames::text_limits(),
         )
         .map_err(ModelKeyError::Transition)?;

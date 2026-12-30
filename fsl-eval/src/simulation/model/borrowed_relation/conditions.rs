@@ -4,7 +4,8 @@
 
 use super::super::native_expansion::read_packed_bits;
 use super::super::native_ir::{
-    NativeClause, NativeExpression as Expr, NativeLiteral, NativeObservation, NativeValueDomain,
+    NativeClause, NativeExpression as Expr, NativeLiteral, NativeObservation, NativeParameter,
+    NativeValueDomain,
 };
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
 use super::bind::Plan;
@@ -73,11 +74,50 @@ impl Domain {
     }
 }
 
+/// The last declared parameter varies fastest. A binding can be recovered
+/// from its ordinal without allocating a parameter product.
+#[derive(Clone, Copy)]
+pub(super) struct Argument {
+    pub(super) domain: Domain,
+    count: usize,
+    stride: usize,
+}
+
+impl Argument {
+    pub(super) fn bind(parameters: &[NativeParameter], index: usize) -> Option<Self> {
+        let domain = Domain::bind(&parameters.get(index)?.domain)?;
+        if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
+            return None;
+        }
+        let stride = parameters[index + 1..]
+            .iter()
+            .try_fold(1usize, |stride, p| {
+                stride.checked_mul(Domain::bind(&p.domain)?.count()?)
+            })?;
+        Some(Self {
+            domain,
+            count: domain.count()?,
+            stride,
+        })
+    }
+
+    pub(super) fn rank(self, binding: usize) -> u128 {
+        ((binding / self.stride) % self.count) as u128
+    }
+
+    pub(super) fn value(self, binding: usize) -> Result<i128, ExpansionFailure> {
+        self.domain
+            .decode(self.rank(binding))
+            .ok_or_else(|| stop(BROKEN))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Op {
     Literal(i128),
     Field(FieldId),
     Candidate(usize),
+    Argument(Argument),
     Not,
     Modulo(i128),
     Add,
@@ -150,6 +190,7 @@ impl Expression {
         clause: &NativeClause,
         root: usize,
         phase: Phase<'_>,
+        parameters: &[NativeParameter],
         field: &impl Fn(u32) -> Option<FieldId>,
     ) -> Option<Self> {
         let mut pending = vec![Pending::Node(root, false)];
@@ -167,6 +208,15 @@ impl Expression {
             let node = clause.nodes.get(index)?;
             let domain = Domain::bind(&node.domain)?;
             let pair = match node.expression {
+                Expr::Local(slot) => {
+                    let local = clause.parameters.iter().find(|p| p.slot == slot)?;
+                    let name = local.name.as_deref()?;
+                    let index = parameters.iter().position(|p| {
+                        p.name.as_deref() == Some(name) && p.domain == local.domain
+                    })?;
+                    code.push(Op::Argument(Argument::bind(parameters, index)?));
+                    continue;
+                }
                 Expr::Literal(NativeLiteral::Integer(rank)) => {
                     code.push(Op::Literal(domain.decode(u128::from(rank))?));
                     continue;
@@ -250,6 +300,7 @@ impl Expression {
         parent: RowRef<'_>,
         stack: &mut Vec<i128>,
         candidate: &[i128],
+        binding: usize,
     ) -> Result<i128, ExpansionFailure> {
         stack.clear();
         stack.try_reserve(self.0.len()).map_err(|_| {
@@ -260,6 +311,7 @@ impl Expression {
             let mut pop = || stack.pop().ok_or_else(invalid);
             let value = match op {
                 Op::Literal(value) => value,
+                Op::Argument(argument) => argument.value(binding)?,
                 Op::Candidate(pos) => *candidate.get(pos).ok_or_else(invalid)?,
                 Op::Field(id) => {
                     let &(start, width, domain) = layout
@@ -310,9 +362,10 @@ impl Conditions {
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         candidate: &[i128],
+        binding: usize,
     ) -> Result<bool, ExpansionFailure> {
         for test in &self.0 {
-            if test.evaluate(layout, row, stack, candidate)? == 0 {
+            if test.evaluate(layout, row, stack, candidate, binding)? == 0 {
                 return Ok(false);
             }
         }
@@ -323,6 +376,7 @@ impl Conditions {
         &mut self,
         clause: &NativeClause,
         phase: Phase<'_>,
+        parameters: &[NativeParameter],
         field: impl Fn(u32) -> Option<FieldId>,
         mut assign: impl FnMut(u32, Expression) -> Option<()>,
     ) -> Option<()> {
@@ -337,17 +391,24 @@ impl Conditions {
                 }
                 Expr::Equal(left, right) if matches!(phase, Phase::Relation) => {
                     if let Some(slot) = target(clause, left) {
-                        assign(slot, Expression::bind(clause, right, phase, &field)?)?;
+                        assign(
+                            slot,
+                            Expression::bind(clause, right, phase, parameters, &field)?,
+                        )?;
                         continue;
                     }
                     if let Some(slot) = target(clause, right) {
-                        assign(slot, Expression::bind(clause, left, phase, &field)?)?;
+                        assign(
+                            slot,
+                            Expression::bind(clause, left, phase, parameters, &field)?,
+                        )?;
                         continue;
                     }
                 }
                 _ => {}
             }
-            self.0.push(Expression::bind(clause, root, phase, &field)?);
+            self.0
+                .push(Expression::bind(clause, root, phase, parameters, &field)?);
         }
         Some(())
     }

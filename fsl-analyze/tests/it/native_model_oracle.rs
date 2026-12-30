@@ -4968,3 +4968,20 @@ fn borrowed_selected_invariant_is_independent_of_ordered_findings() {
         .findings_equal(&actual, &oracle.findings, ctx.bounds(), ctx.builder())
         .unwrap());
 }
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_argument_choices_recover_typed_labels_and_post_states() {
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.operations[0].parameters = vec![
+        ("destination".into(), source.fields[0].1.clone()),
+        ("allowed".into(), fsl_bench::world::BOOLEAN.into()),
+    ];
+    source.body = concat!(
+        "pre Live using v on M::Cell::step { allowed and destination != self.v }\n",
+        "post Move using v on M::Cell::step { self.v = destination }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    compare_borrowed_positions(source, 3, 6);
+}
