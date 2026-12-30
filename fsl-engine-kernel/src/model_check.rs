@@ -13,6 +13,7 @@ pub mod refinement_kernel;
 pub mod refinement_liveness;
 pub mod refinement_protocol_system;
 pub mod refusal;
+pub mod runtime_contract;
 pub mod scc;
 
 /// Classify a state-key failure which is not a portable stop record.

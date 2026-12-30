@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, MutexGuard};
 
+use crate::row_view::{RowReadError, RowRef, RowSchema};
 use filament_exact::StorageLease;
 use ix_trace_rs::implements;
 use triomphe::Arc;
@@ -162,6 +163,14 @@ pub enum ModelRowError {
     UnknownRow,
     /// A row tile must contain at least one byte.
     EmptyTile,
+    /// The supplied schema descriptor is invalid.
+    InvalidSchema,
+    /// A retained row has a byte length different from its schema.
+    InvalidLength,
+    /// A retained row contains non-zero canonical padding bits.
+    NonCanonicalPadding,
+    /// A field view belongs to another schema.
+    WrongSchema,
 }
 
 /// A no-copy sequence of bounded byte slices over a row borrowed by an arena.
@@ -664,6 +673,27 @@ impl ModelRowArena {
             .ok_or(ModelRowError::UnknownRow)?;
         drop(data);
         Ok(use_row(bytes.as_slice()))
+    }
+
+    /// Borrow a retained row through a checked row view for the callback's lifetime.
+    #[implements("FR-1097-AC-7")]
+    pub fn with_row_view<R>(
+        &self,
+        id: &ModelRowId,
+        schema: RowSchema,
+        use_row: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        self.with_row(id, |bytes| {
+            let row = RowRef::try_from_bytes(bytes, schema).map_err(|error| match error {
+                RowReadError::InvalidSchema => ModelRowError::InvalidSchema,
+                RowReadError::InvalidLength | RowReadError::OutOfBounds => {
+                    ModelRowError::InvalidLength
+                }
+                RowReadError::NonCanonicalPadding => ModelRowError::NonCanonicalPadding,
+                RowReadError::WrongSchema => ModelRowError::WrongSchema,
+            })?;
+            Ok(use_row(row))
+        })?
     }
 
     /// Borrow a row as bounded contiguous tiles without copying its bytes.
