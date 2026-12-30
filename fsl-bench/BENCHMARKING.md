@@ -336,11 +336,13 @@ count includes the initial state, which the harness subtracts for successor
 counts.
 
 For an owner-capacity sample, build this binary with the `capacity-measure`
-feature. The QSL columns `qsl_frontier_capacity_bytes` and
-`qsl_seen_set_capacity_bytes` report the largest actual backing capacities of
-the Frontier and SeenSet Vec owners observed during that run. The remaining
-process RSS is unattributed payload and allocator overhead; it is not assigned
-to either owner.
+feature and run `safety-qsl`. Its JSON includes `frontier_capacity_bytes` and
+`seen_set_capacity_bytes`, the actual backing capacities of the Frontier and
+SeenSet Vec owners at the end of the check. Process RSS remaining after these
+owner capacities is reported as `unattributed_peak_rss_after_owner_capacities_bytes`.
+It is only a subtraction of the end-of-owner capacities from process peak RSS;
+the samples can be from different instants, and the residual is unattributed
+payload and allocator overhead.
 
 Build the release binary in a separate admitted job before running any case.
 The matrix records parent-wall columns for QSL, the byte-vector oracle,

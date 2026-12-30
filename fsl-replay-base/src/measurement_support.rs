@@ -58,3 +58,31 @@ pub fn take_spill_collection_capacities() -> SpillCollectionCapacities {
     SPILL_COLLECTION_CAPACITIES
         .with(|capacities| capacities.replace(SpillCollectionCapacities::default()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        record_spill_collection_capacity, reset_spill_collection_capacities,
+        take_spill_collection_capacities, SpillCollectionCapacities,
+    };
+
+    #[test]
+    fn collection_capacity_snapshot_keeps_owner_maxima_and_resets() {
+        reset_spill_collection_capacities();
+        record_spill_collection_capacity("frontier", 24);
+        record_spill_collection_capacity("frontier", 16);
+        record_spill_collection_capacity("seen-set", 128);
+
+        assert_eq!(
+            take_spill_collection_capacities(),
+            SpillCollectionCapacities {
+                frontier_bytes: 24,
+                seen_set_bytes: 128,
+            }
+        );
+        assert_eq!(
+            take_spill_collection_capacities(),
+            SpillCollectionCapacities::default()
+        );
+    }
+}
