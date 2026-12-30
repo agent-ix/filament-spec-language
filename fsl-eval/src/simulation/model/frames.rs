@@ -85,7 +85,7 @@ struct ResultOrderEntry {
 #[derive(Debug)]
 struct OrderedValues {
     values: Vec<Value>,
-    _lease: StorageLease,
+    _lease: Option<StorageLease>,
 }
 
 impl OrderedValues {
@@ -141,15 +141,15 @@ impl ResultOrderWorkspace {
         }
         let old_capacity = buffer.capacity();
         let capacity = old_capacity.saturating_mul(2).max(needed).max(4);
-        let growth = capacity
-            .checked_sub(old_capacity)
-            .and_then(|elements| elements.checked_mul(std::mem::size_of::<T>()))
+        let element_bytes = std::mem::size_of::<T>();
+        let new_bytes = capacity
+            .checked_mul(element_bytes)
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or_else(|| stop(EXHAUSTED))?;
-        let before_growth = reserved
-            .checked_add(growth)
+        let peak_during_reallocation = reserved
+            .checked_add(new_bytes)
             .ok_or_else(|| stop(EXHAUSTED))?;
-        Self::admit(storage, lease, before_growth)?;
+        Self::admit(storage, lease, peak_during_reallocation)?;
         buffer
             .try_reserve_exact(capacity.saturating_sub(buffer.len()))
             .map_err(|_| stop(EXHAUSTED))?;
@@ -173,6 +173,7 @@ impl ResultOrderWorkspace {
         bytes: u64,
     ) -> Result<(), ExpansionFailure> {
         match lease {
+            Some(held) if held.bytes() == bytes => Ok(()),
             Some(held) => held.resize(bytes).map_err(ExpansionFailure::from_stop),
             None => {
                 *lease = Some(
@@ -237,6 +238,7 @@ impl ResultOrderWorkspace {
                 &mut self.slots,
                 slots,
             )?;
+            self.slots.clear();
             self.slots.resize(slots, 0);
             for (index, entry) in self.entries.iter().enumerate() {
                 let mask = slots - 1;
@@ -294,6 +296,57 @@ struct KeySink<'a> {
     failure: Option<ExpansionFailure>,
 }
 
+/// The canonical writer's own nested-object scratch is a separate physical
+/// owner from the packed result-key buffers. Its reservation is held only for
+/// the duration of one encoding and comes from the same storage budget.
+struct WriterStorageAdmission<'a> {
+    storage: &'a StorageBudget,
+    lease: Option<StorageLease>,
+    reserved: u64,
+    failure: Option<filament_exact::Stop>,
+}
+
+impl<'a> WriterStorageAdmission<'a> {
+    fn new(storage: &'a StorageBudget) -> Self {
+        Self {
+            storage,
+            lease: None,
+            reserved: 0,
+            failure: None,
+        }
+    }
+}
+
+impl filament_canonical::Reservation for WriterStorageAdmission<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        let bytes = u64::try_from(bytes).map_err(|_| filament_canonical::ReservationDenied)?;
+        let needed = self
+            .reserved
+            .checked_add(bytes)
+            .ok_or(filament_canonical::ReservationDenied)?;
+        if needed == self.reserved {
+            return Ok(());
+        }
+        let admitted = match self.lease.as_mut() {
+            Some(lease) => lease.resize(needed),
+            None => self
+                .storage
+                .reserve(needed)
+                .map(|lease| self.lease = Some(lease)),
+        };
+        match admitted {
+            Ok(()) => {
+                self.reserved = needed;
+                Ok(())
+            }
+            Err(stop) => {
+                self.failure = Some(stop);
+                Err(filament_canonical::ReservationDenied)
+            }
+        }
+    }
+}
+
 impl filament_canonical::Sink for KeySink<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         let needed = self.scratch.len().checked_add(bytes.len()).ok_or(
@@ -343,11 +396,20 @@ fn order_result_candidates(
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut sink = workspace.begin_key(storage);
-        let encoded =
-            filament_canonical::encode(&mut sink, &value_enc(&value, typing), text_limits());
+        let mut writer_admission = WriterStorageAdmission::new(storage);
+        let encoded = filament_canonical::encode_with_reservation(
+            &mut sink,
+            &value_enc(&value, typing),
+            text_limits(),
+            &mut writer_admission,
+        );
+        if let Some(stop) = writer_admission.failure.take() {
+            return Err(ExpansionFailure::from_stop(stop));
+        }
         if let Some(failure) = sink.failure.take() {
             return Err(failure);
         }
+        drop(writer_admission);
         if encoded.is_err() {
             return Err(stop(BROKEN));
         }
@@ -386,9 +448,15 @@ fn order_result_candidates(
         .checked_mul(std::mem::size_of::<Value>())
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or_else(|| stop(EXHAUSTED))?;
-    let mut output_lease = storage
-        .reserve(output_bytes)
-        .map_err(ExpansionFailure::from_stop)?;
+    let mut output_lease = if output_bytes == 0 {
+        None
+    } else {
+        Some(
+            storage
+                .reserve(output_bytes)
+                .map_err(ExpansionFailure::from_stop)?,
+        )
+    };
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -398,9 +466,14 @@ fn order_result_candidates(
         .checked_mul(std::mem::size_of::<Value>())
         .and_then(|bytes| u64::try_from(bytes).ok())
         .ok_or_else(|| stop(EXHAUSTED))?;
-    output_lease
-        .resize(actual_output_bytes)
-        .map_err(ExpansionFailure::from_stop)?;
+    if let Some(lease) = output_lease
+        .as_mut()
+        .filter(|lease| lease.bytes() != actual_output_bytes)
+    {
+        lease
+            .resize(actual_output_bytes)
+            .map_err(ExpansionFailure::from_stop)?;
+    }
     values.extend(workspace.entries.into_iter().map(|entry| entry.value));
     Ok(OrderedValues {
         values,
@@ -562,6 +635,27 @@ mod result_order_tests {
             ),
             "{ordered:?}"
         );
+    }
+
+    #[trace("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+    #[test]
+    fn duplicate_index_rehash_keeps_each_result_once() {
+        use filament_exact::Integer;
+
+        let bounds = test_context::bounds();
+        let ctx = test_context::root(&bounds);
+        let source = (0_i64..12)
+            .chain(0_i64..12)
+            .map(|value| Value::Integer(Integer::from(value)));
+        let ordered = order_result_candidates(source, Typing::none(), &ctx)
+            .expect("the values remain comparable across duplicate-index growth");
+
+        assert_eq!(ordered.len(), 12);
+        assert!(ordered
+            .as_slice()
+            .iter()
+            .zip(0_i64..12)
+            .all(|(value, expected)| matches!(value, Value::Integer(value) if value == &Integer::from(expected))));
     }
 }
 
@@ -1059,56 +1153,6 @@ fn boxed(
         .map_err(ExpansionFailure::from_stop)
 }
 
-/// `values` in order, copied under the walk's bounds.
-fn copied_values(
-    walk: &Walk<'_, '_, '_>,
-    values: &[Value],
-) -> Result<Vec<Value>, ExpansionFailure> {
-    let mut copies = Vec::new();
-    copies
-        .try_reserve_exact(values.len())
-        .map_err(|_| room_stop::<Value>(values.len()))?;
-    for value in values {
-        copies.push(copied(walk, value)?);
-    }
-    Ok(copies)
-}
-
-/// Copy an already ordered cache entry into a result buffer whose actual
-/// capacity remains admitted for the lifetime of the returned values.
-fn copied_ordered_values(
-    walk: &Walk<'_, '_, '_>,
-    values: &[Value],
-) -> Result<OrderedValues, ExpansionFailure> {
-    let bytes = values
-        .len()
-        .checked_mul(std::mem::size_of::<Value>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    let mut lease = walk
-        .ctx()
-        .builder()
-        .reserve(bytes)
-        .map_err(ExpansionFailure::from_stop)?;
-    let mut copies = Vec::new();
-    copies
-        .try_reserve_exact(values.len())
-        .map_err(|_| stop(EXHAUSTED))?;
-    let actual = copies
-        .capacity()
-        .checked_mul(std::mem::size_of::<Value>())
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or_else(|| stop(EXHAUSTED))?;
-    lease.resize(actual).map_err(ExpansionFailure::from_stop)?;
-    for value in values {
-        copies.push(copied(walk, value)?);
-    }
-    Ok(OrderedValues {
-        values: copies,
-        _lease: lease,
-    })
-}
-
 /// The values of `args` in order, copied under the walk's bounds.
 fn argument_values(
     walk: &Walk<'_, '_, '_>,
@@ -1540,7 +1584,6 @@ fn apply_argument(
         operation_postconditions: &clauses.operation_postconditions,
         footprint: footprint.as_ref(),
         references: reference_arguments(&args),
-        result_order_cache: RefCell::new(None),
         frames,
         argument_origins,
         self_population,
@@ -2244,7 +2287,6 @@ struct Run<'w, 's, 'a, 'b> {
     /// the only arguments the frame decision reads.
     references: References,
     /// Canonical result values for the current post-state object universe.
-    result_order_cache: RefCell<Option<(Vec<ObjectReference>, Vec<Value>)>>,
     /// What the frame decision found for the application's argument
     /// vectors.
     frames: &'w ArgumentFrames,
@@ -3854,18 +3896,6 @@ impl Run<'_, '_, '_, '_> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
-        if self.walk.diagnostic_value_constructor.is_none() {
-            if let Some((_, values)) = self
-                .result_order_cache
-                .borrow()
-                .as_ref()
-                .filter(|(references, _)| references == post_references)
-            {
-                return Ok(Some(OrderedResults::Ordinary(copied_ordered_values(
-                    self.walk, values,
-                )?)));
-            }
-        }
         let domain = match post_populations {
             Some(populations) => {
                 self.walk
@@ -3907,8 +3937,6 @@ impl Run<'_, '_, '_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
             let values =
                 order_result_candidates(values, self.walk.system.typing(), &self.walk.ctx())?;
-            let cached = copied_values(self.walk, values.as_slice())?;
-            *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), cached));
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -3925,11 +3953,39 @@ impl Run<'_, '_, '_, '_> {
         if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let mut candidates = Vec::new();
         let room = usize::try_from(count).map_err(|_| stop(EXHAUSTED))?;
+        let candidate_bytes = room
+            .checked_mul(std::mem::size_of::<Value>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        let mut candidate_lease = if candidate_bytes == 0 {
+            None
+        } else {
+            Some(
+                self.walk
+                    .ctx()
+                    .builder()
+                    .reserve(candidate_bytes)
+                    .map_err(ExpansionFailure::from_stop)?,
+            )
+        };
+        let mut candidates = Vec::new();
         candidates
             .try_reserve_exact(room)
             .map_err(|_| room_stop::<Value>(room))?;
+        let actual_candidate_bytes = candidates
+            .capacity()
+            .checked_mul(std::mem::size_of::<Value>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        if let Some(lease) = candidate_lease
+            .as_mut()
+            .filter(|lease| lease.bytes() != actual_candidate_bytes)
+        {
+            lease
+                .resize(actual_candidate_bytes)
+                .map_err(ExpansionFailure::from_stop)?;
+        }
         for index in 0..count {
             let candidate = domain
                 .nth(index, &self.walk.ctx())
@@ -3939,8 +3995,7 @@ impl Run<'_, '_, '_, '_> {
         }
         let values =
             order_result_candidates(candidates, self.walk.system.typing(), &self.walk.ctx())?;
-        let cached = copied_values(self.walk, values.as_slice())?;
-        *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), cached));
+        drop(candidate_lease);
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
