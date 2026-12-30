@@ -213,6 +213,7 @@ mod restore;
 pub use restore::{
     ModelRestoreError, ProbabilisticKeyBudgetAdapter, ProbabilisticRestoreBudgetAdapter,
 };
+mod predicate;
 mod refine;
 mod state_predicate;
 mod symbolic;
@@ -1586,6 +1587,7 @@ struct ClauseInfo {
 #[derive(Default)]
 struct Clauses {
     invariants: Vec<ClauseInfo>,
+    invariant_receivers: predicate::InvariantReceivers,
     preconditions: Vec<ClauseInfo>,
     /// Borrowed by both footprint routes without allocating in the diagnostic walk.
     precondition_ids: Arc<BTreeSet<NodeKey>>,
@@ -4216,7 +4218,13 @@ impl<'a> ModelSystem<'a> {
             .terminals
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
-        let clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
+        let mut clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
+        clauses.invariant_receivers = predicate::InvariantReceivers::prepare(
+            &clauses.invariants,
+            types,
+            bounds,
+            storage,
+        )?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
             input.source_probabilistic,
