@@ -169,8 +169,8 @@ use crate::V2ReadLimits;
 
 mod abstraction;
 use emission::{
-    emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
-    emit_package_with_limits, protocol_results,
+    emit_checked, emit_checked_with_limits, emit_checked_with_reset_region_index,
+    emit_checked_with_typed_graph, emit_package, emit_package_with_limits, protocol_results,
 };
 mod admission_corpus;
 mod bare_world;

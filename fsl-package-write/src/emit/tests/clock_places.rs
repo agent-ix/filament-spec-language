@@ -872,6 +872,8 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
 #[trace(
     "TC-1860",
     "FR-230-AC-63",
+    "TC-3321",
+    "FR-940-AC-29",
     "FSpec-FR-322-AC-399",
     "FSpec-FR-322-AC-475"
 )]
@@ -935,10 +937,18 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
             "construct": {"identity": "value", "shape": shape, "members": members, "meaning": meaning}
         }));
     }
+    document["types"][1]["operations"][0]["frame"]["modifies"]
+        .as_array_mut()
+        .expect("operation frame")
+        .push(json!(identity("ConfigVersion/p")));
     let wire_document = crate::emit::tests::wire_bytes(&document).expect("wire document");
     let packages = crate::emit::tests::model_input([wire_document.as_slice()])
         .expect("tuple and union package input");
-    let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
+    let source = clocked_unit(
+        "post Alpha using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Armed(0 ms) }\n",
+    );
+    let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -1030,6 +1040,98 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         }
         assert_eq!(terminal.member_type, "ix://filament/native/Clock");
     }
+
+    let package = CheckedPackage::link(graph);
+    let (emission, index_events) = emit_checked_with_reset_region_index(&package, true, false);
+    let (without_ties, _) = emit_checked_with_reset_region_index(&package, false, false);
+    assert_eq!(
+        emission.package().bytes(),
+        without_ties.package().bytes(),
+        "duplicated source-region ties preserve canonical package bytes"
+    );
+    assert!(
+        index_events
+            .iter()
+            .any(|(ordered, source, merged)| { *ordered && *source >= 2 && *source > *merged }),
+        "the real emitter streams ordered rows and merges duplicate region ties"
+    );
+    let wire = wire(&emission);
+    let reset_expressions = ["self.p = Config::Phase::Armed(0 ms)"];
+    let reset_ranges = reset_expressions
+        .iter()
+        .map(|expression| {
+            let start = u64::try_from(source.find(expression).expect("reset source span"))
+                .expect("source offset fits the wire range");
+            let end = start
+                .checked_add(u64::try_from(expression.len()).expect("length fits"))
+                .expect("source range fits");
+            (start, end)
+        })
+        .collect::<Vec<_>>();
+    let source_ref = wire["source_map"]
+        .as_array()
+        .expect("the canonical source map")
+        .iter()
+        .flat_map(|entry| entry["regions"].as_array().into_iter().flatten())
+        .find(|region| {
+            reset_ranges.iter().any(|(reset_start, reset_end)| {
+                region["start"]
+                    .as_u64()
+                    .is_some_and(|start| start <= *reset_start)
+                    && region["end"].as_u64().is_some_and(|end| *reset_end <= end)
+            })
+        })
+        .map(|region| region["source"].clone())
+        .expect("the reset expression has an emitted source-map owner");
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("the real writer emits consuming-use rows");
+    assert!(
+        uses.iter().all(|row| {
+            if row["region"]["source"] != source_ref {
+                return true;
+            }
+            let start = row["region"]["start"].as_u64().expect("region start");
+            let end = row["region"]["end"].as_u64().expect("region end");
+            reset_ranges
+                .iter()
+                .all(|(reset_start, reset_end)| !(start < *reset_end && *reset_start < end))
+        }),
+        "the real clock-union reset projection removes its source region from canonical use rows"
+    );
+    assert!(
+        uses.iter().any(|row| {
+            if row["region"]["source"] != source_ref {
+                return false;
+            }
+            let start = row["region"]["start"].as_u64().expect("region start");
+            let end = row["region"]["end"].as_u64().expect("region end");
+            reset_ranges
+                .iter()
+                .all(|(reset_start, reset_end)| !(start < *reset_end && *reset_start < end))
+        }),
+        "an unaffected use in the reset source remains in the canonical output"
+    );
+
+    let (unordered_tied, unordered_events) =
+        emit_checked_with_reset_region_index(&package, true, true);
+    let (unordered_untied, _) = emit_checked_with_reset_region_index(&package, false, true);
+    assert_eq!(
+        unordered_tied.package().bytes(),
+        unordered_untied.package().bytes(),
+        "unordered source-region ties preserve canonical package bytes"
+    );
+    assert_eq!(
+        unordered_tied.package().bytes(),
+        emission.package().bytes(),
+        "ordered and unordered reset-index paths preserve canonical package bytes"
+    );
+    assert!(
+        unordered_events
+            .iter()
+            .any(|(ordered, source, _)| !ordered && *source >= 2),
+        "the real emitter sorts unordered source-region rows and preserves tie output"
+    );
 }
 
 /// FSpec FR-322-AC-148 read-back of a template slot step: the place of `s:
