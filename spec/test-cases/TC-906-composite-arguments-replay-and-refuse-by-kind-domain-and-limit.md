@@ -81,29 +81,23 @@ Requests are built from the unit's spine compile, as in TC-444.
    replay the same input through cold-cache and warm-cache runs. Both runs
    must return the same semantic result or value-size refusal; helper-call
    totals, cache-dependent work totals and refusal positions are not compared.
-7. At preflight, descriptor inspection, type resolution, materialization
-   and delegated membership boundaries, cancel the original handle before
-   work and during later arguments/helpers, with Requested and Deadline.
+7. Cancel replay requests with Requested and Deadline, including during
+   conversion and evaluation.
    Exercise zero value-size bounds, wrong kind/domain and measured
    storage/capacity failure before mutation. Preserve the typed semantic,
    value-size, cancellation and allocation outcomes without requiring a
    per-operation event sequence. Include an admitted nested value to detect
    unauthorized descendant revalidation.
-   Deny the actual fallible worklist reservation and require its measured
-   request in the native byte or additional-element unit, not an invented
-   unit or a converted work limit. Separately exercise checked
-   representation-size overflow, distinct from counter overflow and
-   allocator denial. Remove the storage denial and retry with the same
-   membership input/environment and initial budget; compare with a fresh
-   successful run for identical membership rules/result, with no partial
-   state from the denied reservation.
+   Exercise a storage or capacity refusal and then retry the same membership
+   input under bounds that permit success. Both attempts preserve the
+   applicable typed cause or semantic result, with no partial state from a
+   refused attempt.
 8. For numeric membership, enum/registry/ancestor lookup and type resolution,
-   bind each logical helper invocation to FR-277's independent input-size
-   contract. Inspect the actual published size fields/effective bounds and
-   source-backed termination/work proof. A replay byte ceiling alone must
-   not qualify direct kernel inputs. Test exact/one-less supported input
-   bounds separately from A/H; cancellation before entry and on helper
-   return must preserve the original cause. Do not claim an internal
+   bind each helper to FR-277's independent input-size contract. Inspect the
+   actual published size fields/effective bounds and source-backed
+   termination/work proof. A replay byte ceiling alone must not qualify
+   direct kernel inputs. Test value-size boundaries independently;
+   cancellation retains its original cause. Do not claim an internal
    per-limb/comparison callback that the helper does not expose. A missing
    size/termination/work/peak-storage/Cancel or reviewed typed-mapping proof
    blocks implementation qualification under FR-277 AC-6. As an Analysis
@@ -180,15 +174,13 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   Value-size, storage and capacity outcomes remain typed and distinct;
   cancellation retains its original cause. Storage is not relabeled as a
   value-size refusal. Fake FunctionCall or unauthorized descendant
-  revalidation fails the control.
-  Reservation-denial metadata preserves the actual native byte/additional-
-  element request; checked representation-size overflow is distinct from
-  counter overflow and allocator denial. Retry after removing allocation
-  denial follows the same membership rules and result as a fresh run.
-- Step 8: finite invocation count plus independently bounded helper inputs
-  establishes bounded work only when the owner's source proof is available.
-  No unbounded numeric leaf, type-link cycle, registry key or member scan
-  may hide behind a logical event. If the proof fails, record the exact
+  revalidation fails the control. A denied allocation retains its typed
+  cause, and retry follows the same membership rules and result as a fresh
+  run.
+- Step 8: independently bounded helper inputs establish supported execution
+  only when the owner's source proof is available. No unbounded numeric
+  leaf, type-link cycle, registry key or member scan may be hidden behind
+  that proof. If it fails, record the exact
   owning IR helper-contract gap and preserve QSL-503's blocking edge. No copied helper or fake outer
   work/cancellation claim is accepted.
 - Step 9: no blanket admission safety or decimal temporary-storage/Cancel

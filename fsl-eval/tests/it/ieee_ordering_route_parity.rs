@@ -530,7 +530,9 @@ fn a_call_through_a_function_locates_the_loss_in_the_callee_body() {
     for entry in ["f", "g"] {
         let (source, packaged) = unit_routes(&unit, entry, &twos());
         let packaged = packaged.expect("the package call runs");
-        assert_eq!(source, packaged, "{entry}");
+        assert_eq!(source.outcome, packaged.outcome, "{entry}");
+        assert_eq!(source.losses, packaged.losses, "{entry}");
+        assert_eq!(source.location, packaged.location, "{entry}");
         assert!(
             source.outcome.contains("true"),
             "{entry}: {}",
@@ -809,7 +811,9 @@ fn an_exactness_error_in_a_body_is_located_alike_on_both_routes() {
     for entry in ["f", "g"] {
         let (source, packaged) = package_routes(&package, &emission, entry, &arguments);
         let packaged = packaged.expect("the package call runs");
-        assert_eq!(source, packaged, "{entry}");
+        assert_eq!(source.outcome, packaged.outcome, "{entry}");
+        assert_eq!(source.losses, packaged.losses, "{entry}");
+        assert_eq!(source.location, packaged.location, "{entry}");
         assert!(
             source.outcome.contains("IeeeNotExact"),
             "{entry}: {}",

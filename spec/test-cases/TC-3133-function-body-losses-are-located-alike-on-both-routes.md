@@ -46,7 +46,7 @@ Scope: FR-531-AC-36, FR-531-AC-37, FR-531-AC-38, FR-531-AC-39, FR-531-AC-40, FR-
 9. Emit FR-531-AC-41's two separate programs (100,000 `+` applications and 100,000 genuinely incrementing nested `let`s) on a 512 KiB stack under finite explicit caller ceilings and linear bounds chosen from the checked input before emission, record each complete canonical byte length, relative entry count and charged native strict-read and lending-cursor work, compare the rows with FSpec's BL-D1 and BL-D2, admit both packages and compare each lent typed path with the checker's path without retaining all expanded paths; repeat emission with only `emit.output_bytes` changed to its published default, and admit one row rewritten with a whole `path`.
 
 Test: `fsl-eval/tests/it/ieee_ordering_route_parity.rs`
-`an_ordering_over_square_roots_evaluates_alike_on_both_routes` (steps 1 to 3),
+`a_call_through_a_function_locates_the_loss_in_the_callee_body` (steps 1 to 3),
 `a_function_body_without_its_location_rows_is_refused` (step 4),
 `every_flag_raising_ieee_operation_is_located_alike_on_both_routes` (step 5),
 `an_exactness_error_in_a_body_is_located_alike_on_both_routes` (step 6);
