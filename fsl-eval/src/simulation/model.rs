@@ -60,7 +60,7 @@ pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod borrowed_relation;
-pub use borrowed_relation::BorrowedRelation;
+pub use borrowed_relation::{compiled_rows, BorrowedRelation};
 mod native_expansion;
 mod native_scalar;
 pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
@@ -1878,6 +1878,16 @@ pub trait NativeCandidateCursor {
 
 /// Safe compiler boundary for the complete checked native-model profile.
 pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
+    /// Specialize checked borrowed operations independently. A missing compiler
+    /// leaves the general relation installed.
+    fn compile_borrowed(
+        &self,
+        _ir: Arc<native_ir::NativeModelIr>,
+        _meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Option<compiled_rows::NativeCompiledRows>, NativeKernelCompileError> {
+        Ok(None)
+    }
+
     /// Compile and retain this exact admitted IR allocation for emitted events.
     fn compile(
         &self,

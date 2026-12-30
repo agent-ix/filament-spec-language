@@ -3,6 +3,7 @@
 //! the receiver, field bindings, and the meaning of each candidate index.
 
 mod bind;
+pub mod compiled_rows;
 mod conditions;
 mod membership;
 mod results;
@@ -21,6 +22,7 @@ use crate::simulation::runtime_contract::{
     ExpansionSummary, ObservationContext, RowLayoutErrorCode, RowUpdate, StepRef, SuccessorSink,
     TransitionLabel,
 };
+use bind::Evaluation;
 use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use ix_trace_rs::implements;
 use std::sync::{
@@ -35,7 +37,8 @@ static NEXT_RELATION: AtomicU64 = AtomicU64::new(1);
 pub struct BorrowedRelation<'s, 'm> {
     system: &'s ModelSystem<'m>,
     layout: triomphe::Arc<PackedLayout>,
-    model: NativeModelIr,
+    model: Arc<NativeModelIr>,
+    compiled: Option<compiled_rows::NativeCompiledRows>,
     plan: bind::Plan,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
@@ -141,7 +144,8 @@ impl<'m> ModelSystem<'m> {
         Ok(Some(BorrowedRelation {
             system: self,
             layout,
-            model,
+            model: Arc::new(model),
+            compiled: None,
             plan,
             root_anchor,
             root,
@@ -170,16 +174,14 @@ impl BorrowedRelation<'_, '_> {
     /// Check the selected invariant once on a discovered state.
     #[implements("FR-1097-AC-10")]
     pub fn holds(&self, row: RowRef<'_>) -> Result<bool, ExpansionFailure> {
-        if self.layout.row_schema() != row.schema() {
+        if !self.admits_row(row) {
             return Err(stop(BROKEN));
         }
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
             if invariant.property == self.plan.selected
                 && membership::active(row, invariant.presence)?
-                && !invariant
-                    .condition
-                    .holds(&self.plan, row, &mut stack, &[], 0)?
+                && !self.invariant_holds(invariant, row, &mut stack)?
             {
                 return Ok(false);
             }
@@ -227,7 +229,7 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         for test in &self.plan.invariants {
             if membership::active(row, test.presence)?
-                && !test.condition.holds(&self.plan, row, &mut stack, &[], 0)?
+                && !self.invariant_holds(test, row, &mut stack)?
             {
                 emit(super::ModelFinding::InvariantViolated {
                     clause: self.model.invariants[test.property].name.clone(),
@@ -250,7 +252,7 @@ impl BorrowedRelation<'_, '_> {
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if self.layout.row_schema() != row.schema() {
+        if !self.admits_row(row) {
             return Err(stop(BROKEN));
         }
         let visit = NEXT_RELATION
@@ -311,13 +313,7 @@ impl BorrowedRelation<'_, '_> {
             }
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let enabled = action.guard.holds(
-                &self.plan,
-                parent,
-                &mut stack,
-                &[],
-                action.binding(positions.start),
-            )?;
+            let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
@@ -325,17 +321,17 @@ impl BorrowedRelation<'_, '_> {
                 candidates.advance(eval)?;
 
                 if enabled
-                    && matches!(
-                        action.evaluate(
+                    && !matches!(
+                        self.evaluate_action(
+                            action,
                             index,
-                            &self.plan,
                             parent,
                             &mut stack,
                             &mut results,
                             &mut candidates,
                             eval
                         )?,
-                        bind::Evaluation::Enabled(_)
+                        Evaluation::Disabled
                     )
                 {
                     let occurrence = ActionOccurrence::general(
@@ -477,13 +473,7 @@ impl BorrowedRelation<'_, '_> {
             }
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            let enabled = action.guard.holds(
-                &self.plan,
-                parent,
-                &mut stack,
-                &[],
-                action.binding(positions.start),
-            )?;
+            let enabled = self.guard_holds(action, positions.start, parent, &mut stack)?;
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
@@ -499,10 +489,10 @@ impl BorrowedRelation<'_, '_> {
                     .candidates
                     .checked_add(1)
                     .ok_or_else(|| stop(BROKEN))?;
-                let outcome = if enabled {
-                    action.evaluate(
+                let evaluation = if enabled {
+                    self.evaluate_action(
+                        action,
                         index,
-                        &self.plan,
                         parent,
                         &mut stack,
                         &mut results,
@@ -510,13 +500,19 @@ impl BorrowedRelation<'_, '_> {
                         eval,
                     )?
                 } else {
-                    bind::Evaluation::Disabled
+                    Evaluation::Disabled
                 };
-                let bind::Evaluation::Enabled(result) = outcome else {
-                    sink.observe(ExpansionEvent::Disabled {
-                        occurrence: occurrence.disabled(),
-                    })?;
-                    continue;
+                let result = match &evaluation {
+                    Evaluation::Enabled(result) => {
+                        result.as_ref().map(results::SelectedResult::view)
+                    }
+                    Evaluation::Packed(_) => None,
+                    Evaluation::Disabled => {
+                        sink.observe(ExpansionEvent::Disabled {
+                            occurrence: occurrence.disabled(),
+                        })?;
+                        continue;
+                    }
                 };
                 let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
@@ -559,21 +555,31 @@ impl BorrowedRelation<'_, '_> {
                     }
                     effects
                 };
-                self.layout
-                    .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
-                    .map_err(|error| match error.code {
-                        RowLayoutErrorCode::Allocation => {
-                            ExpansionFailure::allocation(parent.bytes().len())
-                        }
-                        _ => eval
-                            .bounds()
-                            .poll()
-                            .err()
-                            .map(ExpansionFailure::from_stop)
-                            .unwrap_or_else(|| stop(BROKEN)),
-                    })?;
-                let post_state = RowRef::try_from_bytes(out.as_slice(), parent.schema())
-                    .map_err(|_| stop(BROKEN))?;
+                // Every rank and origin in this specialization fits i128.
+                // A tighter ordinary value limit still uses the checked C1 writer.
+                let bytes = match &evaluation {
+                    Evaluation::Packed(word) if eval.bounds().limits().integer_bits >= 128 => {
+                        &word[..parent.bytes().len()]
+                    }
+                    _ => {
+                        self.layout
+                            .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
+                            .map_err(|error| match error.code {
+                                RowLayoutErrorCode::Allocation => {
+                                    ExpansionFailure::allocation(parent.bytes().len())
+                                }
+                                _ => eval
+                                    .bounds()
+                                    .poll()
+                                    .err()
+                                    .map(ExpansionFailure::from_stop)
+                                    .unwrap_or_else(|| stop(BROKEN)),
+                            })?;
+                        out.as_slice()
+                    }
+                };
+                let post_state =
+                    RowRef::try_from_bytes(bytes, parent.schema()).map_err(|_| stop(BROKEN))?;
                 let label = Label {
                     relation: self,
                     index,
@@ -623,7 +629,7 @@ impl BorrowedRelation<'_, '_> {
                             ((index - action.positions.start) % action.width) as u128,
                         )
                     },
-                    result: result.as_ref().map(results::SelectedResult::view),
+                    result,
                     effects: &effects,
                     label: &label,
                 };

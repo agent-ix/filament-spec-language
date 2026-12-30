@@ -417,6 +417,11 @@ pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
     fn transition_serialized(&self) {}
     /// Entered the packed model row decoder.
     fn row_unpacked(&self) {}
+    /// Actual C3 operation execution. Direct writes and compiled candidate
+    /// filters both count as compiled. Preparation alone never calls this.
+    fn borrowed_operation(&self, _compiled: bool) {}
+    /// Actual C4 predicate execution, distinct from preparation coverage.
+    fn borrowed_predicate(&self, _compiled: bool) {}
 }
 
 impl<'a> ModelCheckInput<'a> {
