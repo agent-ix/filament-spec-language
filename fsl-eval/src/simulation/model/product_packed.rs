@@ -23,13 +23,14 @@ impl PackedProductDirectory {
         &self.key
     }
 
-    /// Borrow one canonical product row while its arena remains borrowed.
-    pub fn row<'a, R: SchemaRows>(
+    /// Use one canonical product row while its arena remains borrowed.
+    pub fn row<R: SchemaRows, T>(
         &self,
-        rows: &'a R,
+        rows: &R,
         id: ModelRowId,
-    ) -> Result<RowRef<'a>, ModelRowError> {
-        rows.with_row_view(&id, Ok)?
+        visit: impl FnOnce(RowRef<'_>) -> T,
+    ) -> Result<T, ModelRowError> {
+        rows.with_row_view(&id, visit)
     }
 
     /// Compare product identity with two request-owned row stores.
@@ -40,6 +41,44 @@ impl PackedProductDirectory {
         other_rows: &R,
     ) -> Result<bool, ModelRowError> {
         self.key.structurally_eq(rows, &other.key, other_rows)
+    }
+
+    /// Compare products from independently prepared compatible layouts.
+    pub fn structurally_eq_with_layouts<R: SchemaRows>(
+        &self,
+        layout: &PackedLayout,
+        rows: &R,
+        other: &Self,
+        other_layout: &PackedLayout,
+        other_rows: &R,
+    ) -> Result<bool, ModelRowError> {
+        if self.key.rows().len() != other.key.rows().len() {
+            return Ok(false);
+        }
+        for (left, right) in self.key.rows().iter().zip(other.key.rows()) {
+            let equal = rows.with_row_view(left, |left_row| {
+                other_rows.with_row_view(right, |right_row| {
+                    layout.equivalent_rows(left_row, other_layout, right_row)
+                })
+            })??;
+            let equal = equal.map_err(|error| match error.code {
+                RowLayoutErrorCode::UnsupportedDomain => ModelRowError::UnsupportedDomain,
+                RowLayoutErrorCode::Allocation => ModelRowError::Allocation,
+                RowLayoutErrorCode::InvalidSchema => ModelRowError::InvalidSchema,
+                RowLayoutErrorCode::InvalidLength => ModelRowError::InvalidLength,
+                RowLayoutErrorCode::NonCanonicalPadding => ModelRowError::NonCanonicalPadding,
+                RowLayoutErrorCode::WrongSchema => ModelRowError::WrongSchema,
+                RowLayoutErrorCode::UnknownField => ModelRowError::UnknownField,
+                RowLayoutErrorCode::InvalidPath => ModelRowError::InvalidPath,
+                RowLayoutErrorCode::DuplicateTarget => ModelRowError::DuplicateTarget,
+                RowLayoutErrorCode::UnknownTarget => ModelRowError::UnknownTarget,
+                RowLayoutErrorCode::Stopped => ModelRowError::Stopped,
+            })?;
+            if !equal {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -72,12 +111,12 @@ impl PackedLayout {
                 RowLayoutErrorCode::Stopped => Err(ModelRowError::Stopped),
             };
         }
-        let row = buffer.try_row(self.schema())?;
-        let row_id = rows.intern_row(row)?;
         let mut product_rows = Vec::new();
         product_rows
             .try_reserve_exact(1)
             .map_err(|_| ModelRowError::Allocation)?;
+        let row = buffer.try_row(self.schema())?;
+        let row_id = rows.intern_row(row)?;
         product_rows.push(row_id);
         let key = ProductKey::new(rows, product_rows)?;
         Ok(Some(PackedProductDirectory { key }))
