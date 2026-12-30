@@ -56,12 +56,19 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
         }) else {
             return Ok(None);
         };
-        if !matches!(
-            (entry.observation, phase),
-            (Site::Current, _)
-                | (Site::Pre, ObservationPhase::Parent)
-                | (Site::Post, ObservationPhase::Successor)
-        ) {
+        let receiver_type = receiver.object_type();
+        let same = |candidate: &super::StateClauseEntry| std::ptr::eq(entry, candidate);
+        let applies = match (entry.observation, phase) {
+            (Site::Current, _) => system.bound_invariants(receiver_type).any(same),
+            (Site::Pre, ObservationPhase::Parent) => system
+                .bound_actions(receiver_type)
+                .is_some_and(|mut actions| actions.any(|action| action.preconditions().any(same))),
+            (Site::Post, ObservationPhase::Successor) => system
+                .bound_actions(receiver_type)
+                .is_some_and(|mut actions| actions.any(|action| action.postconditions().any(same))),
+            _ => false,
+        };
+        if !applies {
             return Ok(None);
         }
         let Some(clause) = system
@@ -152,6 +159,25 @@ impl<L: RowLayout> RowPredicate for DirectRowPredicate<'_, L> {
 /// Clauses with the same context share a single conformance computation.
 #[derive(Default)]
 pub(super) struct InvariantReceivers(BTreeMap<EffectiveId, BTreeSet<EffectiveId>>);
+
+impl super::ModelSystem<'_> {
+    /// Lend the original current-state clauses for one live effective type.
+    /// The input entry distinguishes ordinary constraints from invariants.
+    #[implements("FR-1097-AC-10")]
+    pub fn bound_invariants<'model>(
+        &'model self,
+        receiver: &'model EffectiveId,
+    ) -> impl Iterator<Item = &'model super::StateClauseEntry> {
+        let entries = self.input.state_clauses.as_slice();
+        let contexts = &self.clauses.invariant_receivers.0;
+        self.clauses.invariants.iter().filter_map(move |clause| {
+            contexts
+                .get(&clause.context)?
+                .contains(receiver)
+                .then(|| &entries[clause.source_index])
+        })
+    }
+}
 
 impl InvariantReceivers {
     #[implements("FR-120-AC-2", "FR-1097-AC-10")]
@@ -303,6 +329,13 @@ mod tests {
                 .collect::<Vec<_>>();
             let first = &walk.rows[0].reference;
             let second = &walk.rows[1].reference;
+            assert_eq!(
+                system
+                    .bound_invariants(first.object_type())
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["A", "Z"]
+            );
             assert_eq!(
                 clauses,
                 [("A", first), ("A", second), ("Z", first), ("Z", second)]

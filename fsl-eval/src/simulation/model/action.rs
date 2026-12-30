@@ -10,6 +10,111 @@ use ix_trace_rs::implements;
 use super::{AdmissionFailure, Application, ClauseInfo, ModelSystem};
 use crate::value::OperationClause;
 
+/// A declaration-level operation clause with its original checked body.
+/// The enclosing application keeps the evaluation authority on the model.
+#[derive(Clone, Copy)]
+pub enum BoundOperationClause<'a> {
+    /// Checked source declaration.
+    Source(&'a filament_checked::model::operation_clause::CheckedOperationClause),
+    /// Imported declaration from the admitted package.
+    Package(&'a fsl_package_read::BareImportedOperationClause),
+}
+
+impl<'a> From<OperationClause<'a>> for BoundOperationClause<'a> {
+    fn from(value: OperationClause<'a>) -> Self {
+        match value {
+            OperationClause::Source(_, clause) => Self::Source(clause),
+            OperationClause::Package { clause, .. } => Self::Package(clause),
+        }
+    }
+}
+
+/// One effective action of a checked receiver type. This view describes
+/// applicability, not the receiver's current membership or enabledness.
+#[derive(Clone, Copy)]
+pub struct BoundActionRef<'a> {
+    receiver: &'a EffectiveId,
+    application: &'a Application<'a>,
+    clauses: &'a super::Clauses,
+    entries: &'a [super::StateClauseEntry],
+}
+
+impl<'a> BoundActionRef<'a> {
+    /// Most specific receiver type for which the operation was resolved.
+    pub fn receiver_type(self) -> &'a EffectiveId {
+        self.receiver
+    }
+
+    /// Checked identity after inheritance and override resolution.
+    pub fn operation(self) -> &'a filament_checked::key::DeclarationKey {
+        &self.application.key
+    }
+
+    /// Original parameters, result and complete effect frame.
+    pub fn declaration(self) -> &'a filament_checked::model::operation::OperationDeclaration {
+        self.application.declaration
+    }
+
+    /// State preconditions in the evaluator's canonical clause order.
+    pub fn preconditions(self) -> impl ExactSizeIterator<Item = &'a super::StateClauseEntry> {
+        self.application
+            .clauses
+            .pre
+            .iter()
+            .map(move |&index| &self.entries[self.clauses.preconditions[index].source_index])
+    }
+
+    /// State postconditions in the evaluator's canonical clause order.
+    pub fn postconditions(self) -> impl ExactSizeIterator<Item = &'a super::StateClauseEntry> {
+        self.application
+            .clauses
+            .post
+            .iter()
+            .map(move |&index| &self.entries[self.clauses.postconditions[index].source_index])
+    }
+
+    /// Operation requirements in declaration order.
+    pub fn requires(self) -> impl ExactSizeIterator<Item = BoundOperationClause<'a>> {
+        self.application
+            .clauses
+            .requires
+            .iter()
+            .copied()
+            .map(Into::into)
+    }
+
+    /// Operation guarantees in declaration order.
+    pub fn ensures(self) -> impl ExactSizeIterator<Item = BoundOperationClause<'a>> {
+        self.application
+            .clauses
+            .ensures
+            .iter()
+            .copied()
+            .map(Into::into)
+    }
+}
+
+impl ModelSystem<'_> {
+    /// Borrow all checked effective operations for this receiver type in
+    /// the same order as model expansion. An unknown type has no binding.
+    #[implements("FR-1097-AC-9", "FR-120-AC-2")]
+    pub fn bound_actions<'model>(
+        &'model self,
+        receiver: &EffectiveId,
+    ) -> Option<impl ExactSizeIterator<Item = BoundActionRef<'model>>> {
+        let (receiver, applications) = self.applications.get_key_value(receiver)?;
+        let applications: &'model [Application<'model>] = applications;
+        let clauses = &self.clauses;
+        let entries = self.input.state_clauses.as_slice();
+        Some(applications.iter().map(move |application| BoundActionRef {
+            receiver,
+            application,
+            clauses,
+            entries,
+        }))
+    }
+}
+
 /// State clause indices refer to the immutable, name-ordered tables owned
 /// by this system. Imported operation clauses retain their original world.
 #[derive(Default)]

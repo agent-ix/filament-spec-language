@@ -16,6 +16,7 @@
 
 mod admission_failure;
 mod action;
+pub use action::{BoundActionRef, BoundOperationClause};
 mod application;
 pub(super) use admission_failure::fault;
 use admission_failure::refused;
@@ -1577,6 +1578,7 @@ struct Application<'a> {
 
 /// A checked state clause, resolved for evaluation.
 struct ClauseInfo {
+    source_index: usize,
     name: String,
     qualified: QualifiedName,
     identity: NodeKey,
@@ -6010,8 +6012,9 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<Clauses, AdmissionFailure> {
         let mut clauses = Clauses::default();
         let mut precondition_ids = BTreeSet::new();
-        for clause in entries {
+        for (source_index, clause) in entries.iter().enumerate() {
             let info = ClauseInfo {
+                source_index,
                 name: clause.name.clone(),
                 qualified: QualifiedName::unqualified(&clause.name, bounds, storage).map_err(
                     |error| match error {

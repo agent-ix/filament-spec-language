@@ -2502,6 +2502,25 @@ mod selected_cache_tests {
             .find(|operation| operation.name == "other")
             .expect("other");
         let all = walk.selected(first, touch, |_| true).expect("selection");
+        let bound = system
+            .bound_actions(first.type_id())
+            .expect("effective actions");
+        assert_eq!(bound.len(), 2);
+        let view = bound
+            .into_iter()
+            .find(|action| action.operation() == &touch.key)
+            .unwrap();
+        assert_eq!(view.receiver_type(), first.type_id());
+        assert!(std::ptr::eq(view.declaration(), touch.declaration));
+        assert_eq!(
+            view.preconditions()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert_eq!(view.postconditions().len(), 0);
+        assert_eq!(view.requires().len(), 0);
+        assert_eq!(view.ensures().len(), 0);
         let names = |selected: &super::Selected<'_>| {
             selected
                 .preconditions
