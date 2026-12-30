@@ -44,6 +44,8 @@ mod finite_window;
 mod input;
 mod ledger;
 mod letters;
+mod loop_admission;
+pub use loop_admission::{CompleteLoopObservation, ZeroCountProtocolAdmission};
 mod numbers;
 pub(crate) use numbers::Numbers;
 mod observed;

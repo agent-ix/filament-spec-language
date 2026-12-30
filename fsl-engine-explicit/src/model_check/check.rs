@@ -2085,7 +2085,13 @@ impl NativeScalarStoreSink<'_, '_, '_> {
 }
 
 impl SuccessorSink for NativeScalarStoreSink<'_, '_, '_> {
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         match event {
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                 self.enabled(step)

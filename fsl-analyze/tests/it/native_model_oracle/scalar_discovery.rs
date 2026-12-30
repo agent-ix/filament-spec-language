@@ -24,7 +24,13 @@ struct Discover<'a> {
 }
 
 impl SuccessorSink for Discover<'_> {
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         let step = match event {
             ExpansionEvent::Enabled(step) if !self.expect_loop => step,
             ExpansionEvent::EnabledSelfLoop(step) if self.expect_loop => step,
@@ -69,7 +75,13 @@ impl SuccessorSink for Discover<'_> {
 
 struct Reject;
 impl SuccessorSink for Reject {
-    fn observe(&mut self, _: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        _: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         Err(ExpansionFailure::allocation(123))
     }
 }

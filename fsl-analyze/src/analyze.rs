@@ -161,6 +161,7 @@ use filament_exact::{Bounds, Cancel, ObjectReference, PhysicalStop, Stop, ValueL
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+pub use fsl_engine_kernel::model_check::runtime_contract::ExecutedRouteClass;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
@@ -6606,6 +6607,9 @@ pub struct AnalyzeRouteObservation<'a> {
     pub backend: Option<&'a BackendId>,
     /// The stage actually reached.
     pub stage: AnalyzeRouteStage,
+    /// Execution class reported by the producer that ran this item.
+    /// `None` means the producer did not expose the executed route.
+    pub execution_class: Option<ExecutedRouteClass>,
 }
 
 /// A caller-owned route observer. It must leave execution controls unchanged.
@@ -7231,6 +7235,7 @@ fn run(
             request_index: item.index,
             backend: item.disposition.target().map(|candidate| candidate.id()),
             stage: AnalyzeRouteStage::Attempted,
+            execution_class: None,
         });
     }
     let diagnostic_route = item.diagnostic_applicable(engines);
@@ -7334,6 +7339,7 @@ fn run(
                 request_index: index,
                 backend: Some(&backend),
                 stage,
+                execution_class: None,
             });
         }
     };

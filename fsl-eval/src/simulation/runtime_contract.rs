@@ -683,9 +683,16 @@ pub struct ExpansionSummary {
 
 /// Receives each successor in canonical candidate order.
 pub trait SuccessorSink {
+    /// Error returned by an observer, including any typed row writer failure.
+    type Error: From<ExpansionFailure>;
+
     /// Observe one event in canonical candidate order.
     #[implements("FR-1097-AC-9")]
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure>;
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        eval: &mut EvalContext<'_>,
+    ) -> Result<(), Self::Error>;
 }
 
 /// Executes a prepared action from a borrowed row and complete context.
@@ -699,7 +706,7 @@ pub trait ActionKernel: Send + Sync {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-    ) -> Result<ExpansionSummary, ExpansionFailure>;
+    ) -> Result<ExpansionSummary, S::Error>;
 }
 
 /// Statically selected interpreted or compiled action implementation.
@@ -723,7 +730,7 @@ impl<I: ActionKernel, C: ActionKernel> ActionKernel for PreparedAction<I, C> {
         eval: &mut EvalContext<'_>,
         scratch: &mut ExpansionScratch<'_>,
         sink: &mut S,
-    ) -> Result<ExpansionSummary, ExpansionFailure> {
+    ) -> Result<ExpansionSummary, S::Error> {
         match self {
             Self::Interpreted { kernel, .. } => kernel.expand(parent, context, eval, scratch, sink),
             Self::Compiled(kernel) => kernel.expand(parent, context, eval, scratch, sink),
@@ -777,9 +784,39 @@ mod compile_controls {
     use super::*;
     use fsl_semantics::model::state::ModelState;
 
+    struct LayoutFailureSink;
+
+    impl SuccessorSink for LayoutFailureSink {
+        type Error = super::super::model::RowKeyExpansionError;
+
+        fn observe(
+            &mut self,
+            _event: ExpansionEvent<'_>,
+            _eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath).into())
+        }
+    }
+
+    fn action_kernel_accepts_typed_layout_failure<K: ActionKernel>(
+        kernel: &K,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        scratch: &mut ExpansionScratch<'_>,
+    ) -> Result<ExpansionSummary, super::super::model::RowKeyExpansionError> {
+        kernel.expand(parent, context, eval, scratch, &mut LayoutFailureSink)
+    }
+
     struct Sink;
     impl SuccessorSink for Sink {
-        fn observe(&mut self, _event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            _event: ExpansionEvent<'_>,
+            _eval: &mut EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
             Ok(())
         }
     }
@@ -793,7 +830,7 @@ mod compile_controls {
             _eval: &mut EvalContext<'_>,
             _scratch: &mut ExpansionScratch<'_>,
             _sink: &mut S,
-        ) -> Result<ExpansionSummary, ExpansionFailure> {
+        ) -> Result<ExpansionSummary, S::Error> {
             Ok(ExpansionSummary::default())
         }
     }
@@ -807,7 +844,7 @@ mod compile_controls {
             _eval: &mut EvalContext<'_>,
             _scratch: &mut ExpansionScratch<'_>,
             _sink: &mut S,
-        ) -> Result<ExpansionSummary, ExpansionFailure> {
+        ) -> Result<ExpansionSummary, S::Error> {
             Ok(ExpansionSummary::default())
         }
     }
@@ -910,6 +947,7 @@ mod compile_controls {
         fn predicate<P: RowPredicate>() {}
         fn scratch<S: Send>() {}
         action::<PreparedAction<Interpreted, Compiled>>();
+        let _typed_layout_sink = action_kernel_accepts_typed_layout_failure::<Interpreted>;
         predicate::<PreparedPredicate<DirectRead, DirectRead, DirectRead>>();
         scratch::<ExpansionScratch<'_>>();
         let mut allocation = [0; 4];

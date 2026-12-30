@@ -78,7 +78,13 @@ struct Output<'a, 'b> {
     positions: u128,
 }
 impl SuccessorSink for Output<'_, '_> {
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         let occurrence = match event {
             ExpansionEvent::Disabled { occurrence } => occurrence,
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {

@@ -53,7 +53,7 @@ pub use analyze::{
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_analyze::analyze::{
     AnalyzePhase, AnalyzePhaseObservation, AnalyzePhaseObserver, AnalyzeRouteObservation,
-    AnalyzeRouteObserver, AnalyzeRouteStage,
+    AnalyzeRouteObserver, AnalyzeRouteStage, ExecutedRouteClass,
 };
 pub use fsl_replay::spine::RouteResult;
 pub use generate::api::*;

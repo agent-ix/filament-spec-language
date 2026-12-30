@@ -103,7 +103,13 @@ fn frontier_failure(error: FrontierError) -> ExpansionFailure {
 }
 
 impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         *self.positions += 1;
         let step = match event {
             ExpansionEvent::Disabled { .. } => return Ok(()),
