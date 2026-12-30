@@ -2,7 +2,9 @@
 //! FR-283/501/504: package window evaluation and caller-source rendering.
 
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
-use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+use fsl_replay_spine::spine::trace_input::{
+    TimestampedObservationSourceRef, TimestampedReadView, TraceInputExt as _,
+};
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedTemporalClause;
@@ -432,16 +434,15 @@ pub(super) fn run(
         window,
     } = trace
     {
+        let timestamped_view = TimestampedReadView {
+            source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
+            progress: *progress,
+            validated_prefix: 0,
+            window,
+        };
         super::run_finite_window_core(
             (context.clause, context.key),
-            (
-                &super::Timestamped {
-                    observations,
-                    progress: *progress,
-                    window,
-                },
-                screened,
-            ),
+            (&timestamped_view, screened),
             &classes,
             None,
             (0, 0),

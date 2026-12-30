@@ -51,7 +51,7 @@ use fsl_replay_spine::spine::temporal_verdict::{
     trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
 };
 use fsl_replay_spine::spine::trace_input::{
-    document_identity_labels, observation_identity, ordered_timestamped_positions,
+    observation_identity, observation_identity_labels, ordered_timestamped_positions,
     ordered_timestamped_read_positions, sample_index, OverObject, Timestamped, TimestampedCover,
     TimestampedMissingValuation,
     TimestampedObservation, TimestampedObservationRef, TimestampedObservationSourceRef,
@@ -1048,9 +1048,10 @@ fn admit_carried_progress(
     let progress = match timestamped_view {
         Some(view) => view
             .progress_from(from.saturating_sub(base))
-            .map_err(native_allocation_disposition)?,
+            .map_err(native_allocation_disposition),
         None => Ok(trace.progress_from(from.saturating_sub(base))),
     };
+    let progress = progress?;
     let Some((assertion, mut positions)) = progress else {
         return Err(refused("invalid-value", BTreeMap::new()));
     };
