@@ -59,6 +59,9 @@ family's kind").
   `reduced` (FR-623), or `finite-induction`, with
   `certification` `uncertified` unless requested evidence is accepted, and
   `backend` `en-1`.
+- For this item, EN-1's `finite-induction` result settles through FR-127 as
+  `Proved{Inductive{depth: k}, certification}`. FR-127's ordinary rules for
+  certification, categories, stops and optional evidence continue to apply.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
   present only when requested. The backend is `en-1`.
 
@@ -68,12 +71,16 @@ family's kind").
   finite-induction over a finite covering set `C` of product states. A valid
   covering set SHALL contain every admitted initial product state, preserve
   the complete invariant root, and include the exact subject transition
-  relation: each enabled transition from a state in `C` has its defined target
-  in `C`. The proof SHALL establish that `I` is defined and true at every state
-  in `C`. These obligations establish the `finite-induction` basis under
-  FR-127; a finite prefix without transition closure does not. When the request
-  selects an explicit exploration ceiling, EN-1 SHALL use reachable-state
-  exploration and preserve its typed stop if that ceiling is reached.
+  relation: every admitted checked action from a state in `C` has established
+  definedness and its exact transition outcomes, and each enabled transition
+  has its defined target in `C`. The proof SHALL establish that `I` is defined
+  and true at every state in `C`. If action definedness or complete transition
+  coverage cannot be established, EN-1 SHALL use reachable-state exploration;
+  it SHALL NOT treat an undecided action as absent. These obligations establish
+  the `finite-induction` basis; a finite prefix without transition closure does
+  not. When the request selects an explicit exploration ceiling, EN-1 SHALL use
+  reachable-state exploration and preserve its typed stop if that ceiling is
+  reached.
 - Reachable-state exploration evaluates `I` at each stored state and reports
   `Violated` at the first state in canonical search order where `I` is false
   or undefined. A finite-induction result SHALL report its `finite-induction`
