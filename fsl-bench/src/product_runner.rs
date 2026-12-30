@@ -571,7 +571,7 @@ fn run_product(
             .iter()
             .all(|backend| backend == &product.expected_backend);
     let complete_result = parsed.as_ref().is_some_and(has_complete_analysis_result);
-    if !complete_result {
+    if !complete_result && !timed_out {
         if let Some(reason) = parsed.as_ref().and_then(outcome_refusal_reason) {
             refusal = Some(reason);
         } else if refusal.is_none() {
@@ -691,17 +691,26 @@ fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
         .is_some_and(|items| !items.is_empty() && items.len() == backend_count)
 }
 
+fn is_complete_result_category(value: &Value) -> bool {
+    matches!(value["category"].as_str(), Some("success" | "violation"))
+}
+
 fn has_complete_analysis_result(outcome: &Value) -> bool {
-    outcome["aggregate"]["status"] == "complete"
+    is_complete_result_category(outcome)
+        && outcome["aggregate"]["status"] == "complete"
         && outcome["aggregate"]["gaps"]
             .as_array()
             .is_some_and(Vec::is_empty)
         && outcome["items"].as_array().is_some_and(|items| {
             !items.is_empty()
                 && items.iter().all(|item| {
-                    item["record"]["settled_by"] == "result"
+                    is_complete_result_category(item)
+                        && item["record"]["settled_by"] == "result"
                         && item["record"]["result"].as_str().is_some_and(|result| {
-                            !matches!(result, "incomplete" | "unsupported" | "invalid-request")
+                            !matches!(
+                                result,
+                                "incomplete" | "unsupported" | "invalid-request" | "failed"
+                            )
                         })
                 })
         })
@@ -796,21 +805,36 @@ mod tests {
     #[test]
     fn incomplete_or_unsupported_outcomes_do_not_qualify_as_complete_results() {
         let completed = json!({
+            "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"record":{"settled_by":"result", "backend":"native", "result":"holds"}}]
+            "items": [{"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"}}]
         });
         let incomplete = json!({
+            "category":"incomplete",
             "aggregate": {"status":"incomplete", "gaps":[]},
-            "items": [{"record":{"settled_by":"result", "backend":"native", "result":"incomplete"}}]
+            "items": [{"category":"incomplete", "record":{"settled_by":"result", "backend":"native", "result":"incomplete"}}]
         });
         let unsupported = json!({
+            "category":"success",
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"record":{"settled_by":"disposition", "backend":"native", "result":"unsupported"}}]
+            "items": [{"category":"unsupported", "record":{"settled_by":"disposition", "backend":"native", "result":"unsupported"}}]
+        });
+        let inconclusive = json!({
+            "category":"inconclusive",
+            "aggregate": {"status":"complete", "gaps":[]},
+            "items": [{"category":"inconclusive", "record":{"settled_by":"result", "backend":"native", "result":"inconclusive"}}]
+        });
+        let failed = json!({
+            "category":"internal-failure",
+            "aggregate": {"status":"complete", "gaps":[]},
+            "items": [{"category":"internal-failure", "record":{"settled_by":"result", "backend":"native", "result":"failed"}}]
         });
 
         assert!(has_complete_analysis_result(&completed));
         assert!(!has_complete_analysis_result(&incomplete));
         assert!(!has_complete_analysis_result(&unsupported));
+        assert!(!has_complete_analysis_result(&inconclusive));
+        assert!(!has_complete_analysis_result(&failed));
     }
 
     #[test]
