@@ -100,7 +100,6 @@ fn unexpected_decimal(
     _: u64,
     _: &super::Integer,
     _: &Bounds,
-    _: &StorageBudget,
 ) -> Result<core::cmp::Ordering, filament_exact::Stop> {
     panic!("integer conversion entered decimal comparison")
 }

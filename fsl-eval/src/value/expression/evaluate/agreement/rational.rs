@@ -77,7 +77,6 @@ fn observe(
     op: RationalArithmetic<'_>,
     domain: Option<&RationalDomain>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Outcome<Rational> {
     let call = EXPECTED.take().unwrap();
     assert!(std::ptr::eq(call.bounds, bounds));
@@ -96,6 +95,7 @@ fn observe(
     if let Some(r) = r {
         assert!(pair(r) == call.right);
     }
+    let storage = storage();
     match call.reply {
         0 => Outcome::Completed(Rational::kani_positive_pair(call.answer.0, call.answer.1)),
         1 => Outcome::Stopped(refused(Refusal::RationalOutOfDomain {
@@ -222,7 +222,6 @@ fn observe_order(
     op: OrderingOperator,
     operands: OrderedOperands<'_>,
     bounds: &Bounds,
-    _: &StorageBudget,
 ) -> Outcome<bool> {
     let call = ORDER.take().unwrap();
     let OrderedOperands::Rationals(left, right) = operands else {
