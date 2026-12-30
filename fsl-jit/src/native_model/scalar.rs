@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
-//! One live object, one variant, mandatory Boolean or bounded integer fields.
+//! One live object, one variant, mandatory Boolean, enum or bounded integer fields.
 //! Every operation is parameterless and resultless, with no precondition and
 //! one fully determined write per modified field. Checked equalities on the
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
@@ -78,8 +78,8 @@ impl NativeScalarPlan for Plan<'_> {
         self.bits
     }
 
-    fn dense_key(&self, row: u64) -> u32 {
-        (row >> self.shift) as u32
+    fn scalar_key(&self, row: u64) -> u64 {
+        row >> self.shift
     }
 
     fn root(&self) -> u64 {
@@ -130,8 +130,25 @@ fn interval(domain: &Domain) -> Option<(i128, i128)> {
     Some((lower.parse().ok()?, upper.parse().ok()?))
 }
 
+// Enum ranks are storage codes only. They must never enter numeric coercions.
+fn codes(domain: &Domain) -> Option<(i128, i128)> {
+    match domain {
+        Domain::Enumeration { variants, .. } => {
+            Some((0, variants.len().checked_sub(1)?.try_into().ok()?))
+        }
+        _ => interval(domain),
+    }
+}
+
+fn compatible(source: &Domain, target: &Domain) -> bool {
+    matches!(
+        (source, target),
+        (Domain::Integer { .. }, Domain::Integer { .. })
+    ) || source == target
+}
+
 fn encode(field: &NativeFieldLayout, value: i128) -> Option<Bits> {
-    let (lower, upper) = interval(&field.domain)?;
+    let (lower, upper) = codes(&field.domain)?;
     if field.optional
         || !(lower..=upper).contains(&value)
         || field.bit_width == 0
@@ -198,10 +215,9 @@ fn field_operand<'a>(
     if observation == NativeObservation::Current {
         return None;
     }
-    Some((
-        wrapped || observation == NativeObservation::Pre,
-        fields.iter().find(|f| f.index == field)?,
-    ))
+    let slot = fields.iter().find(|f| f.index == field)?;
+    compatible(&clause.nodes[index].domain, &slot.domain)
+        .then_some((wrapped || observation == NativeObservation::Pre, slot))
 }
 
 fn copy_assignment(
@@ -217,12 +233,9 @@ fn copy_assignment(
         ((true, source), (false, target)) | ((false, target), (true, source)) => (source, target),
         _ => return None,
     };
-    let (low, high) = interval(&source.domain)?;
-    let (base, top) = interval(&target.domain)?;
-    if low < base
-        || high > top
-        || matches!(source.domain, Domain::Boolean) != matches!(target.domain, Domain::Boolean)
-    {
+    let (low, high) = codes(&source.domain)?;
+    let (base, top) = codes(&target.domain)?;
+    if low < base || high > top || !compatible(&source.domain, &target.domain) {
         return None;
     }
     let clear = encode(target, base)?;
@@ -254,11 +267,19 @@ fn equality(
     }
     let (pre, field) = field_operand(clause, left, fields)?;
     let literal = &clause.nodes[right.0];
-    let value = match literal.expression {
-        Expr::Literal(NativeLiteral::Integer(rank)) => {
-            interval(&literal.domain)?.0.checked_add(rank.into())?
+    if !compatible(&literal.domain, &field.domain) {
+        return None;
+    }
+    let value = match (&literal.expression, &literal.domain) {
+        (Expr::Literal(NativeLiteral::Integer(rank)), Domain::Integer { .. }) => {
+            let (lo, hi) = interval(&literal.domain)?;
+            let value = lo.checked_add((*rank).into())?;
+            (value <= hi).then_some(value)?
         }
-        Expr::Literal(NativeLiteral::Boolean(value)) => i128::from(value),
+        (Expr::Literal(NativeLiteral::Boolean(value)), Domain::Boolean) => i128::from(*value),
+        (Expr::Literal(NativeLiteral::EnumMember(rank)), Domain::Enumeration { .. }) => {
+            i128::from(*rank)
+        }
         _ => return None,
     };
     Some((pre, encode(field, value)?))
@@ -307,7 +328,7 @@ fn lower(
     Some(())
 }
 
-// Only total reads of the current receiver and total Boolean/integer
+// Only total reads of the current receiver and total scalar
 // comparisons. In particular an option unwrap, narrowing, history read or
 // additional local must never be treated as a false predicate.
 fn pure_predicate(clause: &NativeClause) -> bool {
@@ -332,6 +353,8 @@ fn pure_predicate(clause: &NativeClause) -> bool {
             matches!((source, interval(&node.domain)),
                 (Some((lo,hi)),Some((a,b))) if a <= lo && hi <= b)
         }
+        Expr::Literal(NativeLiteral::EnumMember(rank)) => matches!(&node.domain,
+            Domain::Enumeration { variants, .. } if (rank as usize) < variants.len()),
         Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
         | Expr::IntegerIdentity(_)
         | Expr::And(..)
@@ -390,7 +413,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
             return None;
         }
         end = end.checked_add(usize::from(field.bit_width))?;
-        let (lo, hi) = interval(&field.domain)?;
+        let (lo, hi) = codes(&field.domain)?;
         let max_rank = u64::try_from(hi.checked_sub(lo)?).ok()?;
         if end > 64
             || max_rank.checked_shr(field.bit_width.into())? != 0
@@ -398,7 +421,31 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
         {
             return None;
         }
-        let longest = if matches!(field.domain, Domain::Boolean)
+        let longest = if let Domain::Enumeration {
+            declaration,
+            variants,
+            ..
+        } = &field.domain
+        {
+            // Plain identifiers need no escaping in the canonical key. Refuse
+            // other spellings here rather than underestimate the witness size.
+            if variants.iter().any(|v| {
+                v.owner() != declaration
+                    || !v
+                        .case()
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }) {
+                return None;
+            }
+            variants
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, v)| v.case().len())?
+                .0
+                .try_into()
+                .ok()?
+        } else if matches!(field.domain, Domain::Boolean)
             || lo.to_string().len() > hi.to_string().len()
         {
             lo
@@ -408,7 +455,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
         let bits = encode(field, longest)?;
         largest = (largest & !bits.mask) | bits.value;
     }
-    if end != ir.layout.bit_len || end.checked_sub(shift)? > 32 {
+    if end != ir.layout.bit_len {
         return None;
     }
     u32::try_from(ir.operations.len()).ok()?;
@@ -439,7 +486,7 @@ fn lower_operation(
             return None;
         };
         let slot = fields.iter().find(|f| f.index == *field)?;
-        let mask = encode(slot, interval(&slot.domain)?.0)?.mask;
+        let mask = encode(slot, codes(&slot.domain)?.0)?.mask;
         if frame & mask != 0 {
             return None;
         }
@@ -551,3 +598,6 @@ fn reserved<T>(count: usize) -> Result<Vec<T>, ModelKeyExpansionError> {
 fn allocation(requested_bytes: usize) -> ModelKeyExpansionError {
     fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes }.into()
 }
+
+#[cfg(test)]
+mod tests;
