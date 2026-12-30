@@ -9,8 +9,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
     CollectionType, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
-    StorageBox, StorageBudget, Value, ValueType,
+    IntegerArithmetic, MapType, ObjectReference, OptionValue, OriginalDeclarationKey, Outcome,
+    PhysicalStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
 #[cfg(test)]
 use fsl_eval_kernel::model_rows::ModelRowArena;
@@ -62,7 +62,7 @@ struct PackedSchema {
         filament_semantic_value::declaration::CompositeShape,
     )>,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
-    enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
+    enum_family_bytes: Vec<(OriginalDeclarationKey, Vec<u8>)>,
     reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
@@ -884,7 +884,7 @@ fn checked_type_has_references(
                 }
                 let Some(declaration) = types
                     .composites()
-                    .find(|declaration| declaration.key() == **key)
+                    .find(|declaration| declaration.key() == key)
                 else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
@@ -927,7 +927,7 @@ fn checked_type_owner_facts(
     value_type: &ValueType,
     system: &ModelSystem<'_>,
     bounds: &Bounds,
-    declarations: &mut Vec<filament_exact::NodeKey>,
+    declarations: &mut Vec<OriginalDeclarationKey>,
     references: &mut Vec<(EffectiveId, Vec<u8>)>,
 ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
     use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
@@ -994,7 +994,8 @@ fn checked_type_owner_facts(
                     .root_types
                     .first()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let identity = PackedLayout::node_identity_bytes(root.original(), bounds)?;
+                let identity =
+                    PackedLayout::original_declaration_identity_bytes(root.original(), bounds)?;
                 if let Some((_, existing)) = references
                     .iter()
                     .find(|(known, _)| known == target)
@@ -1013,7 +1014,7 @@ fn checked_type_owner_facts(
                 let declaration = system
                     .types
                     .composites()
-                    .find(|declaration| declaration.key() == **key)
+                    .find(|declaration| declaration.key() == key)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let count = match declaration.shape() {
                     CompositeShape::Record(fields) => fields.len(),
@@ -1296,7 +1297,7 @@ impl PackedLayout {
         for declaration in enum_declarations {
             enum_family_bytes.push((
                 declaration.clone(),
-                Self::node_identity_bytes(&declaration, bounds)?,
+                Self::original_declaration_identity_bytes(&declaration, bounds)?,
             ));
         }
         let schema = SharedArc::try_new(PackedSchema {
@@ -1404,7 +1405,40 @@ impl PackedLayout {
         Ok(bytes)
     }
 
-    fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
+    fn original_declaration_identity_bytes(
+        key: &OriginalDeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let mut bytes = Vec::new();
+        let package = key.package().as_bytes();
+        let node = key.node().as_bytes();
+        let total = package
+            .len()
+            .checked_add(node.len())
+            .and_then(|length| length.checked_add(16))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        bytes
+            .try_reserve_exact(total)
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        let package_len = u64::try_from(package.len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        bytes.extend_from_slice(&package_len.to_le_bytes());
+        bytes.extend_from_slice(package);
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        let node_len = u64::try_from(node.len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        bytes.extend_from_slice(&node_len.to_le_bytes());
+        bytes.extend_from_slice(node);
+        Ok(bytes)
+    }
+
+    fn enum_family_bytes(&self, key: &OriginalDeclarationKey) -> Option<&[u8]> {
         self.schema
             .enum_family_bytes
             .iter()
@@ -1596,7 +1630,7 @@ impl PackedLayout {
             }
             Value::Reference(value) => {
                 byte(&mut bytes, 12)?;
-                sized(&mut bytes, value.object().as_bytes())?;
+                sized(&mut bytes, value.object().as_str().as_bytes())?;
                 node(&mut bytes, &value.universe().root_type(), bounds)?;
                 let object_type = value.object_type();
                 let original = object_type.original();
@@ -1710,7 +1744,7 @@ impl PackedLayout {
                 };
                 let member_ordinal = members
                     .iter()
-                    .position(|member| member.identifier().as_str() == value.member().identifier())
+                    .position(|member| member.identifier() == value.member().identifier())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if members[member_ordinal].positions().len() != value.payload().len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -3741,9 +3775,11 @@ impl PackedLayout {
                 total.checked_add(references.len())
             });
         let Some(reference_count) = reference_count else {
-            return Err(Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: usize::MAX,
-            }));
+            return Err(PackedLayoutBuildError::Model(Stop::Physical(
+                PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                },
+            )));
         };
         let mut field_count = 0usize;
         for population in &packed_populations {
@@ -4316,7 +4352,9 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 bounds
                     .poll()
                     .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                let Some(value) = objects.and_then(|objects| objects.get(&object.key)) else {
+                let Some(value) =
+                    objects.and_then(|objects| objects.get(object.key.as_str()))
+                else {
                     writer.write_bit(false);
                     writer.write(0, object.type_bits);
                     writer.write_zeroes(object.payload_bits);
@@ -7815,7 +7853,7 @@ mod tests {
             filament_exact::NodeKey,
             filament_semantic_value::declaration::CompositeShape,
         )>,
-        enum_families: Vec<filament_exact::NodeKey>,
+        enum_families: Vec<OriginalDeclarationKey>,
         bounds: &Bounds,
     ) -> PackedLayout {
         let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
@@ -7866,7 +7904,7 @@ mod tests {
             .map(|key| {
                 (
                     key.clone(),
-                    PackedLayout::node_identity_bytes(key, bounds)
+                    PackedLayout::original_declaration_identity_bytes(key, bounds)
                         .expect("test enum identity encodes"),
                 )
             })
