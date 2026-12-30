@@ -232,7 +232,7 @@ fn unlimited(world: &World, body: &CheckedBody, slots: usize) -> Value {
 
 /// A fixture interval of the given endpoints.
 fn interval(lower: i64, upper: i64) -> IntegerInterval {
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
     IntegerInterval::construct(
         Integer::from(lower),
         Integer::from(upper),

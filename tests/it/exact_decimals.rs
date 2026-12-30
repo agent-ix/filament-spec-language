@@ -888,18 +888,6 @@ fn working_scales_above_the_target_never_materialize_the_excess_power() {
             Refusal::DecimalOutOfDomain { .. }
         )))
     ));
-    let tight_bounds = Bounds::new(TIGHT, Cancel::new());
-    let no_workspace = StorageBudget::new(StorageClass::Workspace, 0);
-    assert!(matches!(
-        evaluate_decimal(
-            product,
-            &target(0, 10, 0, RoundingMode::NearestEven),
-            &tight_bounds,
-            &no_workspace,
-        ),
-        Outcome::Stopped(Stop::Physical(_))
-    ));
-
     // The loss record keeps the working-scale power factored; only the
     // explicit denominator accessor would materialize it.
     let result = completed(evaluate_with(

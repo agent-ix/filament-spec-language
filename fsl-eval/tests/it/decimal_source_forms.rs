@@ -123,11 +123,11 @@ impl Run {
             panic!("exactly one decimal loss, not {:?}", self.losses);
         };
         (
-            built(loss.exact_numerator().checked_copy(&bounds(), &storage())),
+            built(loss.exact_numerator().checked_copy(&bounds())),
             built(loss.exact_denominator(&bounds())),
             built(
                 loss.rounded_coefficient()
-                    .checked_copy(&bounds(), &storage()),
+                    .checked_copy(&bounds()),
             ),
             loss.rounded_scale(),
             loss.mode().as_str(),

@@ -20,6 +20,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse, TerminalClass,
 };
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::ModelCheckLimits;
@@ -825,6 +826,7 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
             &world.source,
             &claim,
             &form,
+            EvidenceMode::Checked,
             &TestRoot::new().exec(),
         )
         .expect("bounded deadlock selection")
@@ -877,21 +879,24 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     );
     let replay_cancel = filament_exact::Cancel::new();
     let mut replay = |item: fsl_analyze::analyze::ModelItem<'_>| {
-        item.replay.expect("the original acquisition data").model(
-            fsl_replay::ModelTraceReplaySelection {
-                selected: item
-                    .certificate
-                    .as_ref()
-                    .expect("the original acquisition includes the certificate request"),
-                identity: item.request.limits.identity,
-                clocks: &item.clocks,
-                reading: None,
-            },
-            &counterexample,
-            item.stutter_closure,
-            &mut graph_output_owner,
-            &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
-        )
+        item.replay
+            .expect("the original acquisition data")
+            .expect("the original acquisition data is replayable")
+            .model(
+                fsl_replay::ModelTraceReplaySelection {
+                    selected: item
+                        .certificate
+                        .as_ref()
+                        .expect("the original acquisition includes the certificate request"),
+                    identity: item.request.limits.identity,
+                    clocks: &item.clocks,
+                    reading: None,
+                },
+                &counterexample,
+                item.stutter_closure,
+                &mut graph_output_owner,
+                &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
+            )
     };
     let source_replay = replay(source_item()).expect("the source replays");
     let package_replay = replay(package_item()).expect("the bytes replay");
@@ -1167,6 +1172,7 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
                 &world.source,
                 &claim,
                 &form,
+                EvidenceMode::Checked,
                 &TestRoot::new().exec(),
             )
             .expect("bounded deadlock selection")
@@ -1265,6 +1271,7 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
             &world.source,
             &claim,
             &form,
+            EvidenceMode::Checked,
             &TestRoot::new().exec(),
         )
         .expect("bounded deadlock selection")
@@ -1397,6 +1404,7 @@ fn deadlock_outcome<'w>(
         source,
         &claim,
         &form,
+        EvidenceMode::Checked,
         &TestRoot::new().exec(),
     )
     .expect("bounded deadlock selection")
@@ -1688,6 +1696,7 @@ fn settled_records(
             &world.source,
             &claim,
             &form,
+            EvidenceMode::Checked,
             &TestRoot::new().exec(),
         )
         .expect("bounded deadlock selection")

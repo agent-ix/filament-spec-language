@@ -340,7 +340,6 @@ mod tests {
             supply,
             binding: &binding,
             limits,
-            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             subject: &subject,
             registry: &registry,
             explicit_items: true,

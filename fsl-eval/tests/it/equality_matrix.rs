@@ -1241,7 +1241,7 @@ fn e16_references_compare_identity_triple_only() {
         &FieldRef::new(object_type("M::Obj"), "balance"),
     ) {
         Some(FieldValue::Present(Value::Integer(value))) => {
-            built(value.checked_copy(&bounds(), &storage()))
+            built(value.checked_copy(&bounds()))
         }
         other => panic!("balance is a present integer, not {other:?}"),
     };

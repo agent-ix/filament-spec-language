@@ -699,7 +699,6 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
                 &Integer::from(7_i64),
                 &Integer::from(3_i64),
                 &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
             ).unwrap()
     ));
 

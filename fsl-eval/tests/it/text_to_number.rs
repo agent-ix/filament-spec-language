@@ -281,7 +281,7 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     assert!(matches!(
         rounded.losses.as_slice(),
         [loss] if matches!(&loss.loss, ValueLoss::Decimal(decimal_loss)
-            if built(decimal_loss.exact(&bounds(), &storage())) == built(kernel::rational(Integer::from(311_i64), Integer::from(200_i64)))
+            if built(decimal_loss.exact(&bounds())) == built(kernel::rational(Integer::from(311_i64), Integer::from(200_i64)))
                 && decimal_loss.mode() == RoundingMode::NearestEven)
     ));
 
