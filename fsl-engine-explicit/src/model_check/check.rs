@@ -894,7 +894,7 @@ pub struct ModelCheckRun<'a> {
 }
 
 struct RunSettlementBinding<'a> {
-    subject: ModelSubject<'a>,
+    subject: Option<ModelSubject<'a>>,
     claim: CheckItem<'a>,
     history: Option<super::ModelDiscoveryHistory<'a>>,
 }
@@ -922,13 +922,17 @@ impl<'a> ModelCheckRun<'a> {
     #[implements("FR-127-AC-22")]
     pub fn into_bound_outcome(self) -> Result<super::ModelBoundOutcome<'a>, Self> {
         match self {
-            Self { outcome, system: Some(system), binding: Some(binding) } => {
+            Self {
+                outcome,
+                system: Some(system),
+                binding: Some(RunSettlementBinding { subject: Some(subject), claim, history }),
+            } => {
                 Ok(super::ModelBoundOutcome::from_exploration(
-                    binding.subject,
-                    Some(binding.claim),
+                    subject,
+                    Some(claim),
                     system,
                     fsl_replay_base::model_check::outcome::RuntimeOutcome::Exploration(outcome),
-                    binding.history,
+                    history,
                 ))
             }
             run => Err(run),
@@ -1104,7 +1108,7 @@ fn decide_model<'a>(
         });
     }
     let mut native_meter = PreparationMeter::new(native_limits, ctx.bounds());
-    first_refuted_instance(request.limits, |cap, limits, listed| {
+    let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
             evidence,
@@ -1121,7 +1125,11 @@ fn decide_model<'a>(
             accounting.as_deref_mut(),
             ctx,
         )
-    })
+    })?;
+    if let Some(binding) = &mut run.binding {
+        binding.subject = Some(request.subject);
+    }
+    Ok(run)
 }
 
 /// FR-125: the reported instance of a refuted item is the first refuted
@@ -1542,10 +1550,7 @@ fn check_safety<'a>(
         if no_initial {
             binding = ModelCheckRequest::check_item(&request.item, None).map(|claim| {
                 RunSettlementBinding {
-                    subject: ModelSubject {
-                        simulation: request.subject.simulation.clone(),
-                        proof_bounds: request.subject.proof_bounds.clone(),
-                    },
+                    subject: None,
                     claim,
                     history: None,
                 }

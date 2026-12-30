@@ -121,10 +121,10 @@ mod worker_determinism_tests {
         let documents = crate::shared_world::ModelDocuments::new(document);
         let run = with_ctx(|ctx| {
             let retained = published_budget(ctx);
-            let mut accounting = Ok(fsl_replay_base::outcome::accounting::ItemAccounting::new(
+            let mut accounting = fsl_replay_base::outcome::accounting::ItemAccounting::new(
                 fsl_foundation::RequestIndex::new(0),
                 fsl_replay_base::outcome::accounting::AccountingSettlement::Result,
-            ));
+            );
             check_model_retaining_system_with_accounting(
                 ModelCheckRequest {
                     subject: counter::subject(&package, &documents, Vec::new(), &["a"]),
