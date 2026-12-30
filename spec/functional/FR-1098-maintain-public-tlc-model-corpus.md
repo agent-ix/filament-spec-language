@@ -18,7 +18,10 @@ coherence, Blocking Queue, Paxos and Raft. The Hanoi comparison reuses its
 existing model pair and adds a configuration for the selected finite size.
 Each corpus entry names the FSL input, TLA+ module, configuration and selected
 property. The corpus does not change an FSL engine or imply that all language
-constructs in an input are supported by every route.
+constructs in an input are supported by every route. The Hanoi FSL input is
+standalone and is derived from the legacy QSL-1907 builder semantics; it does
+not use the legacy family dispatch or count oracle. Its TLA+ module is reused
+with a new finite configuration.
 
 The results table records each selected configuration and property, the TLC
 release and runtime, the options, the property result and the completed
@@ -47,7 +50,7 @@ formula or copied from another tool.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-1098-AC-1 | The corpus has one explicit entry for each of the twelve named families. Each entry identifies an FSL model input, a TLA+ module, a finite TLC configuration and a selected property. Hanoi references its existing FSL and TLA+ models and uses a new configuration rather than a duplicate model. New entries do not depend on QSL-1907's legacy family dispatch or formula-based count oracle. | Corpus inspection |
+| FR-1098-AC-1 | The corpus has one explicit entry for each of the twelve named families. Each entry identifies an FSL model input, a TLA+ module, a finite TLC configuration and a selected property. Hanoi uses a standalone FSL source derived from the legacy builder semantics, reuses its existing TLA+ module with a new configuration, and does not use QSL-1907's legacy family dispatch or formula-based count oracle. | Corpus inspection |
 | FR-1098-AC-2 | The results table records the actual TLC release, runtime, options, configuration, selected property, property result, and separate generated and distinct state totals. A distinct-state count is labeled as a completed closure reference only after TLC completes. For an early property stop, the table records the partial result separately and includes a same-initial-state, same-transition, same-bound closure run with property checking adjusted only as needed; a non-completing closure run is labeled unavailable. | TLC output and table review |
 | FR-1098-AC-3 | Every FSL route result is listed separately with its actual route and result. Unsupported or unavailable routes are explicit and do not satisfy a successful comparison. Where edge or deadlock behavior is reported, an explicit no-op action remains distinct from implicit TLC stutter. | Public-route output and table review |
 

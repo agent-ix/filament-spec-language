@@ -18,10 +18,14 @@ post FillSmall using v on Jugs::fillSmall { self.small = 3 }
 post EmptyBig using v on Jugs::emptyBig { self.big = 0 }
 post EmptySmall using v on Jugs::emptySmall { self.small = 0 }
 post PourBigToSmall using v on Jugs::pourBigToSmall {
-  self.small = if pre(self.big) + pre(self.small) < 3 then pre(self.big) + pre(self.small) else 3
-  and self.big = pre(self.big) - (self.small - pre(self.small))
+  (pre(self.big) + pre(self.small) <= 3
+    and self.small = pre(self.big) + pre(self.small) and self.big = 0)
+    or (pre(self.big) + pre(self.small) > 3
+      and self.small = 3 and self.big = pre(self.big) - (3 - pre(self.small)))
 }
 post PourSmallToBig using v on Jugs::pourSmallToBig {
-  self.big = if pre(self.big) + pre(self.small) < 5 then pre(self.big) + pre(self.small) else 5
-  and self.small = pre(self.small) - (self.big - pre(self.big))
+  (pre(self.big) + pre(self.small) <= 5
+    and self.big = pre(self.big) + pre(self.small) and self.small = 0)
+    or (pre(self.big) + pre(self.small) > 5
+      and self.big = 5 and self.small = pre(self.small) - (5 - pre(self.big)))
 }

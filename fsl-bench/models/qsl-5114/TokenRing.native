@@ -12,7 +12,8 @@ object Ring {
 invariant TypeOK using v on Ring at current { self.c0 <= 2 and self.c1 <= 2 and self.c2 <= 2 }
 pre CreateToken using v on Ring::createToken { self.c0 = self.c2 }
 post CreateToken using v on Ring::createToken {
-  self.c0 = if self.c2 = 2 then 0 else self.c2 + 1
+  (pre(self.c2) = 2 and self.c0 = 0)
+    or (pre(self.c2) < 2 and self.c0 = pre(self.c2) + 1)
 }
 pre PassToken1 using v on Ring::passToken1 { self.c1 != self.c0 }
 post PassToken1 using v on Ring::passToken1 { self.c1 = pre(self.c0) }

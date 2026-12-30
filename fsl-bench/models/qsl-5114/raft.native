@@ -52,7 +52,8 @@ post TimedOut using v on Raft::timeout {
 }
 pre RequestVote using v on Raft::requestVote { self.state = 1 and not self.votesResponded and self.msg = 0 }
 post VoteRequestSent using v on Raft::requestVote {
-  self.msg = (if self.term = 1 then 1 else 2) and self.allLogsSeen
+  ((self.term = 1 and self.msg = 1) or (self.term = 2 and self.msg = 2))
+    and self.allLogsSeen
 }
 pre HandleVoteReq1Current using v on Raft::handleVoteReq1Current { self.msg = 1 and self.term = 1 }
 post VoteResp1Granted using v on Raft::handleVoteReq1Current { self.msg = 4 and self.votedFor = 1 and self.allLogsSeen }

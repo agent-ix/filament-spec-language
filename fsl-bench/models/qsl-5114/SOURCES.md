@@ -16,8 +16,10 @@ in Paxos's state variables, initialization, transition relation, or selected
 safety invariants. The executable safety relation remains the upstream
 `Paxos`/`MCPaxos` relation.
 
-`Hanoi.native` and the other `*.native` files are finite FSL domain and
-operation declarations. Their route column is recorded separately in
-`RESULTS.md`:
-the current `fsl` product has no model-state explorer request for these
-standalone finite models, so no FSL result is represented as a passing check.
+`Hanoi.native` and the other `*.native` files are standalone finite FSL
+domain, operation and property sources. Their executable initial valuations
+are the snapshot documents mapped in `INSTANCES.md`. `native-analyze/1` accepts
+program source, model `semantic-ir/2.0.0` and initial snapshot documents; the
+matching semantic-IR inputs are not present here, and the public `fsl`
+executable is absent on titan. `RESULTS.md` records the route as not run for
+those concrete reasons, separately from TLC results.

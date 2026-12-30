@@ -62,9 +62,9 @@ pre Store using v on GermanCache::store {
   (node = 1 and self.cache1State = 2) or (node = 2 and self.cache2State = 2)
 }
 post Store using v on GermanCache::store {
-  (node = 1 and self.cache1Data = data and self.cache2Data = pre(self.cache2Data))
-    or (node = 2 and self.cache2Data = data and self.cache1Data = pre(self.cache1Data))
-  and self.auxData = data
+  ((node = 1 and self.cache1Data = data and self.cache2Data = pre(self.cache2Data))
+    or (node = 2 and self.cache2Data = data and self.cache1Data = pre(self.cache1Data)))
+    and self.auxData = data
 }
 pre SendReq using v on GermanCache::sendReq {
   (node = 1 and self.chan1Cmd1 = 0 and
@@ -81,12 +81,16 @@ pre RecvGnt using v on GermanCache::recvGnt {
     or (node = 2 and (self.chan2Cmd2 = 2 or self.chan2Cmd2 = 3))
 }
 post RecvGnt using v on GermanCache::recvGnt {
-  (node = 1 and self.cache1State = if pre(self.chan2Cmd1) = 2 then 1 else 2
+  (node = 1 and ((pre(self.chan2Cmd1) = 2 and self.cache1State = 1)
+      or (pre(self.chan2Cmd1) = 3 and self.cache1State = 2))
     and self.cache1Data = pre(self.chan2Data1) and self.chan2Cmd1 = 0 and self.chan2Data1 = -1
-    and self.cache2State = pre(self.cache2State) and self.cache2Data = pre(self.cache2Data))
-    or (node = 2 and self.cache2State = if pre(self.chan2Cmd2) = 2 then 1 else 2
+    and self.cache2State = pre(self.cache2State) and self.cache2Data = pre(self.cache2Data)
+    and self.chan2Cmd2 = pre(self.chan2Cmd2) and self.chan2Data2 = pre(self.chan2Data2))
+    or (node = 2 and ((pre(self.chan2Cmd2) = 2 and self.cache2State = 1)
+      or (pre(self.chan2Cmd2) = 3 and self.cache2State = 2))
       and self.cache2Data = pre(self.chan2Data2) and self.chan2Cmd2 = 0 and self.chan2Data2 = -1
-      and self.cache1State = pre(self.cache1State) and self.cache1Data = pre(self.cache1Data))
+      and self.cache1State = pre(self.cache1State) and self.cache1Data = pre(self.cache1Data)
+      and self.chan2Cmd1 = pre(self.chan2Cmd1) and self.chan2Data1 = pre(self.chan2Data1))
 }
 pre SendInvAck using v on GermanCache::sendInvAck {
   (node = 1 and self.chan2Cmd1 = 1 and self.chan3Cmd1 = 0)
@@ -94,13 +98,15 @@ pre SendInvAck using v on GermanCache::sendInvAck {
 }
 post SendInvAck using v on GermanCache::sendInvAck {
   (node = 1 and self.chan2Cmd1 = 0 and self.chan2Data1 = -1 and self.chan3Cmd1 = 1
-    and self.chan3Data1 = if pre(self.cache1State) = 2 then pre(self.cache1Data) else -1
+    and ((pre(self.cache1State) = 2 and self.chan3Data1 = pre(self.cache1Data))
+      or (pre(self.cache1State) != 2 and self.chan3Data1 = -1))
     and self.cache1State = 0 and self.cache1Data = -1
     and self.chan2Cmd2 = pre(self.chan2Cmd2) and self.chan2Data2 = pre(self.chan2Data2)
     and self.chan3Cmd2 = pre(self.chan3Cmd2) and self.chan3Data2 = pre(self.chan3Data2)
     and self.cache2State = pre(self.cache2State) and self.cache2Data = pre(self.cache2Data))
     or (node = 2 and self.chan2Cmd2 = 0 and self.chan2Data2 = -1 and self.chan3Cmd2 = 1
-      and self.chan3Data2 = if pre(self.cache2State) = 2 then pre(self.cache2Data) else -1
+      and ((pre(self.cache2State) = 2 and self.chan3Data2 = pre(self.cache2Data))
+        or (pre(self.cache2State) != 2 and self.chan3Data2 = -1))
       and self.cache2State = 0 and self.cache2Data = -1
       and self.chan2Cmd1 = pre(self.chan2Cmd1) and self.chan2Data1 = pre(self.chan2Data1)
       and self.chan3Cmd1 = pre(self.chan3Cmd1) and self.chan3Data1 = pre(self.chan3Data1)
@@ -112,15 +118,17 @@ pre RecvReq using v on GermanCache::recvReq {
       or (node = 2 and (self.chan1Cmd2 = 1 or self.chan1Cmd2 = 2)))
 }
 post RecvReq using v on GermanCache::recvReq {
-  self.curCmd = if node = 1 then pre(self.chan1Cmd1) else pre(self.chan1Cmd2)
-    and self.curPtr = node and self.invMask = pre(self.shrMask)
-    and self.chan1Cmd1 = if node = 1 then 0 else pre(self.chan1Cmd1)
-    and self.chan1Cmd2 = if node = 2 then 0 else pre(self.chan1Cmd2)
+  (node = 1 and self.curCmd = pre(self.chan1Cmd1) and self.curPtr = 1
+    and self.invMask = pre(self.shrMask) and self.chan1Cmd1 = 0
+    and self.chan1Cmd2 = pre(self.chan1Cmd2))
+    or (node = 2 and self.curCmd = pre(self.chan1Cmd2) and self.curPtr = 2
+      and self.invMask = pre(self.shrMask) and self.chan1Cmd2 = 0
+      and self.chan1Cmd1 = pre(self.chan1Cmd1))
 }
 pre SendInv using v on GermanCache::sendInv {
-  (node = 1 and self.chan2Cmd1 = 0 and self.invMask % 2 = 1
+  (node = 1 and self.chan2Cmd1 = 0 and self.invMask mod 2 = 1
     and (self.curCmd = 2 or (self.curCmd = 1 and self.exGntd)))
-    or (node = 2 and self.chan2Cmd2 = 0 and (self.invMask / 2) % 2 = 1
+    or (node = 2 and self.chan2Cmd2 = 0 and (self.invMask div 2) mod 2 = 1
       and (self.curCmd = 2 or (self.curCmd = 1 and self.exGntd)))
 }
 post SendInv using v on GermanCache::sendInv {
@@ -134,13 +142,18 @@ pre RecvInvAck using v on GermanCache::recvInvAck {
     or (node = 2 and self.chan3Cmd2 = 1 and self.curCmd != 0)
 }
 post RecvInvAck using v on GermanCache::recvInvAck {
-  self.shrMask = if node = 1 then pre(self.shrMask) - 1 else pre(self.shrMask) - 2
-    and self.exGntd = if self.exGntd then false else pre(self.exGntd)
-    and self.memData = if pre(self.exGntd) then (if node = 1 then pre(self.chan3Data1) else pre(self.chan3Data2)) else pre(self.memData)
-    and self.chan3Cmd1 = if node = 1 then 0 else pre(self.chan3Cmd1)
-    and self.chan3Cmd2 = if node = 2 then 0 else pre(self.chan3Cmd2)
-    and self.chan3Data1 = if node = 1 and pre(self.exGntd) then -1 else pre(self.chan3Data1)
-    and self.chan3Data2 = if node = 2 and pre(self.exGntd) then -1 else pre(self.chan3Data2)
+  (node = 1 and self.shrMask = pre(self.shrMask) - 1 and not self.exGntd
+    and self.chan3Cmd1 = 0 and self.chan3Cmd2 = pre(self.chan3Cmd2)
+    and self.chan3Data2 = pre(self.chan3Data2)
+    and ((pre(self.exGntd) and self.memData = pre(self.chan3Data1) and self.chan3Data1 = -1)
+      or (not pre(self.exGntd) and self.memData = pre(self.memData)
+        and self.chan3Data1 = pre(self.chan3Data1))))
+    or (node = 2 and self.shrMask = pre(self.shrMask) - 2 and not self.exGntd
+      and self.chan3Cmd2 = 0 and self.chan3Cmd1 = pre(self.chan3Cmd1)
+      and self.chan3Data1 = pre(self.chan3Data1)
+      and ((pre(self.exGntd) and self.memData = pre(self.chan3Data2) and self.chan3Data2 = -1)
+        or (not pre(self.exGntd) and self.memData = pre(self.memData)
+          and self.chan3Data2 = pre(self.chan3Data2))))
 }
 pre SendGnt using v on GermanCache::sendGnt {
   (node = 1 and self.curPtr = 1 and self.chan2Cmd1 = 0 and not self.exGntd
@@ -150,10 +163,18 @@ pre SendGnt using v on GermanCache::sendGnt {
 }
 post SendGnt using v on GermanCache::sendGnt {
   self.curCmd = 0 and self.curPtr = 0 and self.exGntd = (pre(self.curCmd) = 2)
-    and self.shrMask = if node = 1 then (if pre(self.shrMask) % 2 = 1 then pre(self.shrMask) else pre(self.shrMask) + 1)
-      else (if (pre(self.shrMask) / 2) % 2 = 1 then pre(self.shrMask) else pre(self.shrMask) + 2)
-    and self.chan2Cmd1 = if node = 1 then (if pre(self.curCmd) = 1 then 2 else 3) else pre(self.chan2Cmd1)
-    and self.chan2Cmd2 = if node = 2 then (if pre(self.curCmd) = 1 then 2 else 3) else pre(self.chan2Cmd2)
-    and self.chan2Data1 = if node = 1 then pre(self.memData) else pre(self.chan2Data1)
-    and self.chan2Data2 = if node = 2 then pre(self.memData) else pre(self.chan2Data2)
+    and ((node = 1 and
+       ((pre(self.shrMask) mod 2 = 1 and self.shrMask = pre(self.shrMask))
+         or (pre(self.shrMask) mod 2 = 0 and self.shrMask = pre(self.shrMask) + 1))
+       and self.chan2Cmd2 = pre(self.chan2Cmd2) and self.chan2Data2 = pre(self.chan2Data2)
+       and self.chan2Data1 = pre(self.memData)
+       and ((pre(self.curCmd) = 1 and self.chan2Cmd1 = 2)
+         or (pre(self.curCmd) = 2 and self.chan2Cmd1 = 3)))
+      or (node = 2 and
+        (((pre(self.shrMask) div 2) mod 2 = 1 and self.shrMask = pre(self.shrMask))
+          or ((pre(self.shrMask) div 2) mod 2 = 0 and self.shrMask = pre(self.shrMask) + 2))
+        and self.chan2Cmd1 = pre(self.chan2Cmd1) and self.chan2Data1 = pre(self.chan2Data1)
+        and self.chan2Data2 = pre(self.memData)
+        and ((pre(self.curCmd) = 1 and self.chan2Cmd2 = 2)
+          or (pre(self.curCmd) = 2 and self.chan2Cmd2 = 3))))
 }
