@@ -1,53 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Typed product storage that preserves the native evaluator's owners.
-
-use std::mem::{swap, take};
-use std::sync::Arc;
+//! Canonical packed rows for finite typed model products.
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Value, ValueType};
-use fsl_eval_kernel::model_rows::{ModelRowArena, ProductKey};
-use fsl_semantics::model::state::{ModelState, StateObjects};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, ProductKey};
+use fsl_eval_kernel::row_view::{RowBuffer, RowRef, RowSchema, RowSchemaId};
+use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
-use super::{retained, ModelSimState, ModelSystem};
+use super::{ModelSimState, ModelSystem};
 
 const PRODUCT_RECORD_BYTES: usize = 64;
-const PRODUCT_POPULATIONS: usize = 8;
 
-/// The checked scalar record and native population handles of one product node.
-/// The retaining product keeps the state's other fields in their original owner.
+/// A product key and its owner-scoped canonical row storage.
+#[derive(Debug)]
 pub struct PackedProductDirectory {
     rows: ModelRowArena,
     key: ProductKey,
-    populations: [Option<Arc<StateObjects>>; PRODUCT_POPULATIONS],
-    population_count: usize,
 }
 
-/// Fallibly backed directory storage awaiting the original native handles.
-pub struct PreparedProductDirectory(PackedProductDirectory);
-
-impl PreparedProductDirectory {
-    /// Release the original directory and move its population handles into
-    /// the backed sidecar. The caller supplies the state used at preparation.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the state no longer has the prepared population count.
+impl PackedProductDirectory {
+    /// Ordered identity of the rows retained by this directory.
     #[must_use]
-    pub fn retain(mut self, state: &mut ModelSimState) -> PackedProductDirectory {
-        assert_eq!(state.population_directory().len(), self.0.population_count);
-        for (slot, population) in self
-            .0
-            .populations
-            .iter_mut()
-            .zip(take(state.population_directory()).into_values())
-        {
-            *slot = Some(population);
-        }
-        #[cfg(feature = "test-support")]
-        test_support::retained();
-        self.0
+    pub fn key(&self) -> &ProductKey {
+        &self.key
+    }
+
+    /// Borrow one canonical product row while its arena remains borrowed.
+    pub fn row(&self, id: ModelRowId) -> Result<RowRef<'_>, ModelRowError> {
+        self.rows.row(id)
+    }
+
+    /// Compare product identity with another owner by exact schema and row contents.
+    pub fn structurally_eq(&self, other: &Self) -> Result<bool, ModelRowError> {
+        self.key
+            .structurally_eq(&self.rows, &other.key, &other.rows)
     }
 }
 
@@ -132,172 +119,55 @@ impl ModelSystem<'_> {
         (identity.len() == schema_bytes).then_some(identity)
     }
 
-    /// The conservative backing envelope of an existing native donor directory.
-    /// The donor remains a live native node for every restoration that uses it.
+    /// Encode one finite product state into its owner-scoped canonical row.
     #[must_use]
-    fn product_packing_shell_bytes(&self, donor: &ModelSimState) -> usize {
-        let populations = &donor.state().populations;
-        populations.keys().fold(
-            retained::map::<DeclarationKey, Arc<StateObjects>>(populations.len()),
-            |bytes, key| bytes.saturating_add(retained::declaration(key)),
-        )
-    }
-
-    /// Conversion scratch plus the conservative backing envelope of an
-    /// existing native donor. The retaining engine accounts for its own
-    /// inline retained slot before passing the remaining capacity.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn product_packing_conversion_bytes(&self, donor: &ModelSimState) -> usize {
-        let Some(schema_bytes) = self.product_key_schema_bytes() else {
-            return usize::MAX;
-        };
-        self.product_packing_conversion_bytes_with_schema(donor, schema_bytes)
-    }
-
-    #[implements("FR-101-AC-22")]
-    fn product_packing_conversion_bytes_with_schema(
-        &self,
-        donor: &ModelSimState,
-        schema_bytes: usize,
-    ) -> usize {
-        self.product_packing_shell_bytes(donor)
-            .saturating_add(std::mem::size_of::<PreparedProductDirectory>())
-            .saturating_add(ModelRowArena::one_row_storage_bytes(PRODUCT_RECORD_BYTES))
-            .saturating_add(schema_bytes)
-            .saturating_add(2 * std::mem::size_of::<usize>())
-    }
-
-    /// Initialize a complete packed sidecar without changing the original state.
-    /// The product already accounts for its inline row and keeps a compatible
-    /// donor live through its last restoration. The remaining optional
-    /// capacity must also cover that donor's existing native directory.
-    #[must_use]
-    #[implements("FR-101-AC-22")]
-    pub fn prepare_product_directory(
+    #[implements("FR-101-AC-21")]
+    pub fn pack_product_directory(
         &self,
         state: &ModelSimState,
-        donor: &ModelSimState,
-        available: usize,
-    ) -> Option<PreparedProductDirectory> {
-        #[cfg(feature = "test-support")]
-        if test_support::packing_is_off() {
-            return None;
-        }
-        let schema_bytes = self.product_key_schema_bytes()?;
-        available
-            .checked_sub(self.product_packing_conversion_bytes_with_schema(donor, schema_bytes))?;
-        let schema = self.product_key_schema()?;
-        available.checked_sub(
-            self.product_packing_conversion_bytes_with_schema(donor, schema.capacity()),
-        )?;
-        let populations = &state.state().populations;
-        let donor_populations = &donor.state().populations;
-        if populations.is_empty()
-            || populations.len() > PRODUCT_POPULATIONS
-            || populations.len() != donor_populations.len()
-            || !populations
-                .keys()
-                .zip(donor_populations.keys())
-                .all(|(original, shell)| {
-                    original == shell
-                        && original.package.capacity() == shell.package.capacity()
-                        && original.node.capacity() == shell.node.capacity()
-                })
-        {
-            return None;
-        }
+    ) -> Result<Option<PackedProductDirectory>, ModelRowError> {
+        let Some(schema_bytes) = self.product_key_schema() else {
+            return Ok(None);
+        };
         let mut record = [0; PRODUCT_RECORD_BYTES];
         let mut offset = 0;
-        self.product_bits(state.state(), |word, width| {
-            for bit in 0..width {
-                let slot = record.get_mut(offset / 8)?;
-                if word & (1 << bit) != 0 {
-                    *slot |= 1 << (offset % 8);
+        if self
+            .product_bits(state.state(), |word, width| {
+                for bit in 0..width {
+                    let slot = record.get_mut(offset / 8)?;
+                    if word & (1 << bit) != 0 {
+                        *slot |= 1 << (offset % 8);
+                    }
+                    offset += 1;
                 }
-                offset += 1;
-            }
-            Some(())
-        })?;
-        let rows = ModelRowArena::try_new().ok()?;
-        let Ok(row) = rows.intern(&record) else {
-            return None;
-        };
-        let mut product_rows = Vec::new();
-        if product_rows.try_reserve_exact(1).is_err() {
-            return None;
-        }
-        product_rows.push(row);
-        let Ok(key) = ProductKey::new_scoped(&rows, product_rows, schema) else {
-            return None;
-        };
-        let prepared = PreparedProductDirectory(PackedProductDirectory {
-            rows,
-            key,
-            populations: std::array::from_fn(|_| None),
-            population_count: populations.len(),
-        });
-        #[cfg(feature = "test-support")]
-        if test_support::decline_backed(state) {
-            return None;
-        }
-        Some(prepared)
-    }
-
-    /// Lend a product node through the native evaluator interface. The donor
-    /// directory and both sets of original handles are returned on unwind.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the caller supplies an incompatible donor or mismatches the
-    /// archived directory and its original state.
-    #[implements("FR-101-AC-22")]
-    pub fn with_restored_product_state<R>(
-        &self,
-        state: &mut ModelSimState,
-        donor: &mut ModelSimState,
-        packed: &mut PackedProductDirectory,
-        use_state: impl FnOnce(&ModelSimState) -> R,
-    ) -> R {
-        let archived = packed
-            .key
-            .rows()
-            .first()
-            .and_then(|row| {
-                packed
-                    .rows
-                    .with_row(row, |bytes| {
-                        let mut archived = [0; PRODUCT_RECORD_BYTES];
-                        archived.copy_from_slice(bytes);
-                        archived
-                    })
-                    .ok()
+                Some(())
             })
-            .expect("packed product has one archived row");
-        let loan = Loan::new(state, donor, packed);
-        let mut offset = 0;
-        let agrees = self.product_bits(loan.state.state(), |word, width| {
-            for bit in 0..width {
-                let stored = *archived.get(offset / 8)? & (1 << (offset % 8)) != 0;
-                if stored != (word & (1 << bit) != 0) {
-                    return None;
-                }
-                offset += 1;
-            }
-            Some(())
-        });
-        assert!(
-            agrees.is_some(),
-            "packed product state and native custody agree"
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let schema = RowSchema::new(
+            product_row_schema_id(&schema_bytes),
+            PRODUCT_RECORD_BYTES,
+            PRODUCT_RECORD_BYTES * 8,
         );
-        #[cfg(feature = "test-support")]
-        test_support::restored();
-        use_state(loan.state)
+        let mut buffer = RowBuffer::new();
+        buffer
+            .try_extend_from_slice(&record)
+            .map_err(|_| ModelRowError::Allocation)?;
+        let row = buffer.try_row(schema)?;
+        let mut rows = ModelRowArena::try_new()?;
+        let row_id = rows.intern(row)?;
+        let mut product_rows = Vec::new();
+        product_rows
+            .try_reserve_exact(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        product_rows.push(row_id);
+        let key = ProductKey::new_scoped(&rows, product_rows, schema_bytes)?;
+        Ok(Some(PackedProductDirectory { rows, key }))
     }
 
-    /// Walk a fixed checked layout without allocating or touching evaluation
-    /// context. Product archives support monomorphic populations with Boolean
-    /// and nonnegative machine-sized bounded integer fields.
+    /// Walk the checked finite scalar shape in its canonical field order.
     fn product_bits(
         &self,
         state: &ModelState,
@@ -346,6 +216,17 @@ impl ModelSystem<'_> {
     }
 }
 
+fn product_row_schema_id(bytes: &[u8]) -> RowSchemaId {
+    use std::hash::{Hash, Hasher};
+
+    let mut first = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut first);
+    let mut second = std::collections::hash_map::DefaultHasher::new();
+    1_u8.hash(&mut second);
+    bytes.hash(&mut second);
+    RowSchemaId((u128::from(first.finish()) << 64) | u128::from(second.finish()))
+}
+
 #[implements("FR-101-AC-21")]
 fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
     identity
@@ -384,194 +265,29 @@ fn scalar(ty: &ValueType, value: Option<&Value>) -> Option<(u64, u8)> {
     }
 }
 
-struct Loan<'a> {
-    state: &'a mut ModelSimState,
-    donor: &'a mut ModelSimState,
-    packed: &'a mut PackedProductDirectory,
-}
-
-impl<'a> Loan<'a> {
-    fn new(
-        state: &'a mut ModelSimState,
-        donor: &'a mut ModelSimState,
-        packed: &'a mut PackedProductDirectory,
-    ) -> Self {
-        assert!(
-            state.population_directory().is_empty(),
-            "packed node has no native directory"
-        );
-        assert_eq!(
-            donor.population_directory().len(),
-            packed.population_count,
-            "the donor remains compatible",
-        );
-        swap(state.population_directory(), donor.population_directory());
-        let mut loan = Self {
-            state,
-            donor,
-            packed,
-        };
-        loan.swap_populations();
-        loan
-    }
-
-    fn swap_populations(&mut self) {
-        for (native, retained) in self
-            .state
-            .population_directory()
-            .values_mut()
-            .zip(&mut self.packed.populations)
-        {
-            swap(
-                native,
-                retained.as_mut().expect("occupied packed population"),
-            );
-        }
-    }
-}
-
-impl Drop for Loan<'_> {
-    fn drop(&mut self) {
-        self.swap_populations();
-        swap(
-            self.state.population_directory(),
-            self.donor.population_directory(),
-        );
-    }
-}
-
 #[cfg(feature = "test-support")]
 pub(super) mod test_support {
-    use std::cell::{Cell, RefCell};
-    use std::sync::Arc;
+    use std::cell::RefCell;
 
-    use crate::simulation::test_probe::{probe, with_seen_set_probe, Packing, SeenSetProbe};
-
-    use super::ModelSimState;
-
-    /// Observed checked product directory storage operations.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub struct ProductPackingEvents {
-        /// Native directory releases backed by the packed row.
-        pub retained: usize,
-        /// Restorations through the original evaluator state's native owners.
-        pub restored: usize,
-        /// Number of ordinary charge attempts before the first restoration
-        /// when a charge observer is active in the same execution.
-        pub charges_before_first_restore: Option<usize>,
-        /// Inline conversion attempts refused after backing and layout checks.
-        pub declined_after_backing: usize,
-        /// Native uses of the declined row under its original population owner.
-        pub declined_row_native_uses: usize,
-    }
-
-    /// A charge attempted by the ordinary typed model product route.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum ProductRouteCharge {
-        /// Retained bytes requested by the route.
-        RetainedBytes(u64),
-        /// A transition examined at the given zero-based charge ordinal.
-        Transition(usize),
-    }
-
-    /// Ordinary product-route boundaries, observed without calling its
-    /// cancellation handle or retaining any state.
+    /// Ordinary checked product dispatch boundaries observed by traversal tests.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum ProductRouteBoundary {
-        /// Entry to the checked product before optional packing.
+        /// Entry to the checked product.
         Entered,
-        /// The given discovered row is about to be expanded by its evaluator.
+        /// A discovered row is about to be expanded.
         BeforeExpansion(usize),
-        /// The checked product returned to its caller.
+        /// Return from the checked product.
         Exited,
     }
 
     type BoundaryObserver = Box<dyn Fn(ProductRouteBoundary)>;
 
-    #[derive(Clone, Copy, Default)]
-    struct Observation {
-        events: ProductPackingEvents,
-        decline_next_backed: bool,
-        declined_population: Option<usize>,
-    }
-
     thread_local! {
-        static OBSERVED: Cell<Option<Observation>> = const { Cell::new(None) };
-        static CHARGES: RefCell<Option<Vec<ProductRouteCharge>>> = const { RefCell::new(None) };
         static BOUNDARIES: RefCell<Option<BoundaryObserver>> = const { RefCell::new(None) };
     }
 
-    /// Observe the actual typed product storage operations on this thread
-    /// for the duration of the given checked product execution.
-    pub fn observe_product_packing<R>(
-        packing: Packing,
-        run: impl FnOnce() -> R,
-    ) -> (R, ProductPackingEvents) {
-        with_seen_set_probe(SeenSetProbe { packing, ..probe() }, || observe(false, run))
-    }
-
-    /// Decline the first fully backed inline conversion before releasing its
-    /// native directory. A subsequent candidate gets the same workspace.
-    pub fn observe_first_backed_product_decline<R>(
-        run: impl FnOnce() -> R,
-    ) -> (R, ProductPackingEvents) {
-        with_seen_set_probe(
-            SeenSetProbe {
-                packing: Packing::Auto,
-                ..probe()
-            },
-            || observe(true, run),
-        )
-    }
-
-    fn observe<R>(decline_next_backed: bool, run: impl FnOnce() -> R) -> (R, ProductPackingEvents) {
-        struct Restore(Option<Observation>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                OBSERVED.set(self.0);
-            }
-        }
-
-        let _restore = Restore(OBSERVED.replace(Some(Observation {
-            decline_next_backed,
-            ..Observation::default()
-        })));
-        let result = run();
-        (result, product_packing_events().unwrap_or_default())
-    }
-
-    /// Read the active observer from an ordinary caller poll callback.
+    /// Scope of one observed checked product.
     #[must_use]
-    pub fn product_packing_events() -> Option<ProductPackingEvents> {
-        OBSERVED.get().map(|observation| observation.events)
-    }
-
-    /// Observe checked product dispatch boundaries under the ordinary entry.
-    pub fn observe_product_boundaries<R>(
-        observer: impl Fn(ProductRouteBoundary) + 'static,
-        run: impl FnOnce() -> R,
-    ) -> R {
-        struct Restore(Option<BoundaryObserver>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let _ = BOUNDARIES.replace(self.0.take());
-            }
-        }
-
-        let _restore = Restore(BOUNDARIES.replace(Some(Box::new(observer))));
-        run()
-    }
-
-    /// Mark entry and exit of an ordinary checked product for a test.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn begin_product_observation() -> ProductObservation {
-        record_product_boundary(ProductRouteBoundary::Entered);
-        ProductObservation(())
-    }
-
-    /// Scope of one observed product.
-    #[doc(hidden)]
     pub struct ProductObservation(());
 
     impl Drop for ProductObservation {
@@ -580,96 +296,39 @@ pub(super) mod test_support {
         }
     }
 
-    /// Mark an ordinary evaluation boundary for a test.
-    #[doc(hidden)]
+    /// Observe checked product dispatch boundaries.
+    pub fn observe_product_boundaries<R>(
+        observer: impl Fn(ProductRouteBoundary) + 'static,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        struct Restore(Option<BoundaryObserver>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                BOUNDARIES.with_borrow_mut(|observer| {
+                    *observer = self.0.take();
+                });
+            }
+        }
+
+        let previous =
+            BOUNDARIES.with_borrow_mut(|slot| std::mem::replace(slot, Some(Box::new(observer))));
+        let _restore = Restore(previous);
+        run()
+    }
+
+    /// Mark entry and exit of an ordinary checked product for a test.
+    #[must_use]
+    pub fn begin_product_observation() -> ProductObservation {
+        record_product_boundary(ProductRouteBoundary::Entered);
+        ProductObservation(())
+    }
+
+    /// Record an ordinary evaluation boundary for a test observer.
     pub fn record_product_boundary(boundary: ProductRouteBoundary) {
         BOUNDARIES.with_borrow(|observer| {
             if let Some(observer) = observer {
                 observer(boundary);
             }
         });
-    }
-
-    /// Observe the ordinary route's ordered product charges and first attempt
-    /// refused by its product budget.
-    pub fn observe_product_charges<R>(run: impl FnOnce() -> R) -> (R, Vec<ProductRouteCharge>) {
-        struct Restore(Option<Vec<ProductRouteCharge>>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let _ = CHARGES.replace(self.0.take());
-            }
-        }
-
-        let _restore = Restore(CHARGES.replace(Some(Vec::new())));
-        let result = run();
-        (result, CHARGES.take().unwrap_or_default())
-    }
-
-    /// Record a route charge attempt for the current test observer.
-    #[doc(hidden)]
-    pub fn record_product_charge(charge: ProductRouteCharge) {
-        CHARGES.with_borrow_mut(|charges| {
-            if let Some(charges) = charges {
-                charges.push(charge);
-            }
-        });
-    }
-
-    pub(super) fn packing_is_off() -> bool {
-        probe().packing == Packing::Off
-    }
-
-    fn population_identity(state: &ModelSimState) -> Option<usize> {
-        state
-            .state()
-            .populations
-            .values()
-            .next()
-            .map(|handle| Arc::as_ptr(handle) as usize)
-    }
-
-    pub(super) fn decline_backed(state: &ModelSimState) -> bool {
-        let Some(mut test) = OBSERVED.get() else {
-            return false;
-        };
-        if !test.decline_next_backed {
-            return false;
-        }
-        test.decline_next_backed = false;
-        test.events.declined_after_backing += 1;
-        test.declined_population = population_identity(state);
-        OBSERVED.set(Some(test));
-        true
-    }
-
-    /// Observe the original owner at the native evaluation boundary.
-    #[doc(hidden)]
-    pub fn record_native_product_state(state: &ModelSimState) {
-        if let Some(mut test) = OBSERVED.get() {
-            if test.declined_population.is_some()
-                && test.declined_population == population_identity(state)
-            {
-                test.events.declined_row_native_uses += 1;
-                OBSERVED.set(Some(test));
-            }
-        }
-    }
-
-    pub(super) fn retained() {
-        if let Some(mut test) = OBSERVED.get() {
-            test.events.retained += 1;
-            OBSERVED.set(Some(test));
-        }
-    }
-
-    pub(super) fn restored() {
-        if let Some(mut test) = OBSERVED.get() {
-            if test.events.restored == 0 {
-                test.events.charges_before_first_restore =
-                    CHARGES.with_borrow(|charges| charges.as_ref().map(Vec::len));
-            }
-            test.events.restored += 1;
-            OBSERVED.set(Some(test));
-        }
     }
 }
