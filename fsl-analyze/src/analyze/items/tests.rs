@@ -195,7 +195,8 @@ fn selected_snapshot_admission_keeps_its_document_locus() {
         ("object", "worker-1".into()),
         ("member", "enabled".into()),
         ("path", "/populations/0/objects/0/fields/enabled".into()),
-    ]);
+    ])
+    .into();
     let failure = AdmissionFailure::Refused(Box::new(admission));
 
     let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, detail, diagnostic) =

@@ -923,7 +923,7 @@ mod tests {
         };
         assert_eq!(
             record.fields,
-            BTreeMap::from([("requested", "421".to_owned())])
+            BTreeMap::from([("requested", "421".to_owned())]).into()
         );
     }
 
