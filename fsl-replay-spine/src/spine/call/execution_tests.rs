@@ -210,7 +210,7 @@ fn copy_value(value: &Value) -> Value {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    value.checked_copy(&bounds, &storage).expect("fixture value copy")
+    value.checked_copy(&bounds).expect("fixture value copy")
 }
 
 fn copy_value_type(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {

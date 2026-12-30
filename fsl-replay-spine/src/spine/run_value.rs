@@ -1327,9 +1327,9 @@ impl<'a> Forms<'a> {
                 ),
                 other => self.read_stop(other, path),
             })?;
-        ObjectReference::construct(universe?, object_type?, object, self.bounds(), self.storage())
-            .map(Value::Reference)
-            .map_err(|stop| self.read_stop(stop, path))
+        Ok(Value::Reference(ObjectReference::construct(
+            universe?, object_type?, object,
+        )))
     }
 
     /// FR-650 "Population argument": `{"population": P}` names a population
@@ -1386,9 +1386,7 @@ impl<'a> Forms<'a> {
             ));
         }
         let rank = u32::try_from(position).map_err(|_| ReadStop::Fault("enum-rank"))?;
-        EnumMember::construct(variant.clone(), rank, self.bounds(), self.storage())
-            .map(Value::Enum)
-            .map_err(|stop| self.read_stop(stop, path))
+        Ok(Value::Enum(EnumMember::construct(variant.clone(), rank)))
     }
 
     /// The declared name and the variants, in rank order, of the enum `shape`:
@@ -1856,10 +1854,7 @@ impl<'a> Forms<'a> {
                             key.universe.clone(),
                             key.type_identity.clone(),
                             object,
-                            self.bounds(),
-                            self.storage(),
-                        )
-                        .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
+                        );
                         Ok(reference_form(&reference))
                     })
                     .collect::<Result<Vec<_>, WriteStop>>()?;
@@ -2268,7 +2263,7 @@ pub fn unit_bound_defect(
             }
             Err(_) => return Ok(false),
         };
-        match filament_exact::member_equal(&read, element, value_bounds, storage) {
+        match filament_exact::member_equal(&read, element, value_bounds) {
             Outcome::Completed(equal) => Ok(equal),
             Outcome::Stopped(stop) => Err(UnitBoundStop::Stopped(stop)),
         }

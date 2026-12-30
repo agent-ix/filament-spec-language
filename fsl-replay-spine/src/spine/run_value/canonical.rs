@@ -842,16 +842,11 @@ impl Forms<'_> {
                     let object =
                         ObjectId::construct(key.object.clone(), self.bounds(), self.storage())
                             .map_err(routed)?;
-                    let value = Value::Reference(
-                        ObjectReference::construct(
-                            key.universe.clone(),
-                            key.type_identity.clone(),
-                            object,
-                            self.bounds(),
-                            self.storage(),
-                        )
-                        .map_err(routed)?,
-                    );
+                    let value = Value::Reference(ObjectReference::construct(
+                        key.universe.clone(),
+                        key.type_identity.clone(),
+                        object,
+                    ));
                     self.canonical_writer
                         .ok_or(WriteStop::Fault("canonical-call-has-typed-writer"))?(
                         &value

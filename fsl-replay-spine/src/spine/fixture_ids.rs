@@ -54,14 +54,7 @@ pub(crate) fn object_reference(
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let object = ObjectId::construct(object.to_owned(), exec.bounds(), exec.storage().budget())
         .expect("a fixture object identity is nonempty");
-    ObjectReference::construct(
-        universe,
-        object_type,
-        object,
-        exec.bounds(),
-        exec.storage().budget(),
-    )
-    .expect("a fixture object reference is well formed")
+    ObjectReference::construct(universe, object_type, object)
 }
 
 /// The node of `package` named by the single text segment `text`.
