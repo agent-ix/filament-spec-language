@@ -4477,11 +4477,15 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
         ctx: &'a EvalContext<'b>,
         edges: Vec<(Vec<u8>, Vec<u8>)>,
         positions: u128,
+        disabled: Vec<fsl_eval::simulation::runtime_contract::ActionOccurrence>,
     }
     impl SuccessorSink for Edges<'_, '_> {
         fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
             let occurrence = match event {
-                ExpansionEvent::Disabled { occurrence } => occurrence,
+                ExpansionEvent::Disabled { occurrence } => {
+                    self.disabled.push(occurrence);
+                    occurrence
+                }
                 ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                     self.edges.push((
                         step.encode_transition(self.ctx).unwrap().to_vec(),
@@ -4505,7 +4509,7 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
     let keys = root.exec();
     let system =
         fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
-    let initial = system.initial_states(&ctx).unwrap().remove(0);
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
     let relation = system
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()
@@ -4528,6 +4532,7 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
         let mut actual = Edges {
             ctx: &keys,
             edges: Vec::new(),
+            disabled: Vec::new(),
             positions: 0,
         };
         packed
@@ -4566,6 +4571,9 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
                 let summary = relation
                     .expand(row, &context, &mut ctx, &mut scratch, &mut actual)
                     .unwrap();
+                for disabled in &actual.disabled {
+                    assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
+                }
                 assert_eq!(summary.candidates, source.operations.len() as u64);
                 assert_eq!(actual.positions, source.operations.len() as u128);
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
@@ -4574,6 +4582,7 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
                     let mut single = Edges {
                         ctx: &keys,
                         edges: Vec::new(),
+                        disabled: Vec::new(),
                         positions: choice.occurrence().ordinal().0,
                     };
                     let selected = relation
@@ -4607,6 +4616,36 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
     }
     assert_eq!(seen.len(), 18);
 
+    let original = system.initial_states(&ctx).unwrap()[0].clone();
+    let independent =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let foreign = independent.successors(&original, &mut ctx).unwrap();
+    let foreign_post = &foreign.successors[0].1;
+    for owner in [&system, &independent] {
+        assert!(owner
+            .borrowed_relation(foreign_post, "TypeSafety", &mut ctx)
+            .unwrap()
+            .is_none());
+    }
+    let replaced = system
+        .with_initial_states(
+            [(
+                original.state().clone(),
+                original.required_anchor().unwrap().clone(),
+            )],
+            &ctx,
+        )
+        .unwrap();
+    assert!(replaced
+        .borrowed_relation(&original, "TypeSafety", &mut ctx)
+        .unwrap()
+        .is_none());
+    let new_root = &replaced.initial_states(&ctx).unwrap()[0];
+    assert!(replaced
+        .borrowed_relation(new_root, "TypeSafety", &mut ctx)
+        .unwrap()
+        .is_some());
+
     let mut invalid = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
     let participant = invalid.objects[0]
         .1
@@ -4619,7 +4658,7 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
             .unwrap();
     let bad =
         fsl_eval::simulation::model::ModelSystem::new(bad_world.simulation(), &mut ctx).unwrap();
-    let initial = bad.initial_states(&ctx).unwrap().remove(0);
+    let initial = bad.initial_states(&ctx).unwrap()[0].clone();
     let relation = bad
         .borrowed_relation(&initial, "TypeSafety", &mut ctx)
         .unwrap()

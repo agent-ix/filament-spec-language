@@ -339,7 +339,9 @@ impl BorrowedRelation<'_, '_> {
             );
             summary.candidates += 1;
             if !action.guard.holds(&self.plan, parent)? {
-                sink.observe(ExpansionEvent::Disabled { occurrence })?;
+                sink.observe(ExpansionEvent::Disabled {
+                    occurrence: occurrence.disabled(),
+                })?;
                 continue;
             }
             effects.clear();

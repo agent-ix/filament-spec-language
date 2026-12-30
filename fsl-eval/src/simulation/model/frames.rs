@@ -4960,6 +4960,7 @@ impl Run<'_, '_, '_, '_> {
                                     .map_err(preparation_stop)?
                             };
                             self.walk.state.reached_with_origins(
+                                &self.walk.system.observation_owner,
                                 candidate.clone(),
                                 handler_anchor(&self.application.text),
                                 effect.clone(),
@@ -4967,6 +4968,7 @@ impl Run<'_, '_, '_, '_> {
                             )
                         } else {
                             self.walk.state.reached(
+                                &self.walk.system.observation_owner,
                                 candidate.clone(),
                                 handler_anchor(&self.application.text),
                                 effect.clone(),

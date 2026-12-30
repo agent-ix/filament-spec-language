@@ -330,6 +330,7 @@ enum OccurrenceSource {
         relation: u64,
         parent: super::NativeParentOrdinal,
         visit: u64,
+        enabled: bool,
         ordinal: NativeRowOrdinal,
     },
 }
@@ -338,6 +339,13 @@ impl ActionOccurrence {
     /// Bind a native occurrence only through its producer-validated post-key.
     pub fn from_projection(key: &super::NativeKeyProjection) -> Self {
         Self(OccurrenceSource::Stored(key.candidate()))
+    }
+
+    pub(super) fn disabled(mut self) -> Self {
+        if let OccurrenceSource::General { enabled, .. } = &mut self.0 {
+            *enabled = false;
+        }
+        self
     }
 
     pub(super) fn general(
@@ -350,6 +358,7 @@ impl ActionOccurrence {
             relation,
             parent,
             visit,
+            enabled: true,
             ordinal,
         })
     }
@@ -368,6 +377,7 @@ impl ActionOccurrence {
                 relation,
                 parent,
                 ordinal,
+                enabled: true,
                 ..
             } if relation == binding && parent == parent_id => usize::try_from(ordinal.0).ok(),
             _ => None,

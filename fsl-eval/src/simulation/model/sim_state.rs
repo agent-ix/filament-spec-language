@@ -284,6 +284,7 @@ impl ModelSimState {
 
     pub(super) fn reached(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
@@ -298,7 +299,7 @@ impl ModelSimState {
             },
         };
         let mut next = Self::new(state, provenance);
-        next.admission = self.admission.clone();
+        next.admission = self.admitted_by(owner).then(|| owner.clone());
         next
     }
 
@@ -306,12 +307,13 @@ impl ModelSimState {
     /// independent mask from generated roots even after unrelated writes.
     pub(super) fn reached_native(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
         indices: ReferenceOriginIndices,
     ) -> Self {
-        let mut next = self.reached_with_origins(state, anchor, effect, indices);
+        let mut next = self.reached_with_origins(owner, state, anchor, effect, indices);
         next.origin_writes = self.origin_writes.clone();
         next
     }
@@ -321,12 +323,13 @@ impl ModelSimState {
     #[implements("FR-226-AC-9")]
     pub(super) fn reached_with_origins(
         &self,
+        owner: &Arc<()>,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
         indices: ReferenceOriginIndices,
     ) -> Self {
-        let mut next = self.reached(state, anchor, effect);
+        let mut next = self.reached(owner, state, anchor, effect);
         next.origin_indices = Some(indices);
         next
     }

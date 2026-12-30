@@ -149,6 +149,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             &observation
         ));
         let synchronous = generated.reached_native(
+            &system.observation_owner,
             generated.state().clone(),
             handler_anchor("step"),
             StepEffect {

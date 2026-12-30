@@ -1839,7 +1839,10 @@ impl ModelSystem<'_> {
         let effect = self.native_effect_for_candidate(before, &post, &created, &deleted, ctx)?;
         let anchor = handler_anchor(&application.text);
         let Some((indices, _)) = predecessor.origin_custody() else {
-            return Ok((transition, predecessor.reached(post, anchor, effect)));
+            return Ok((
+                transition,
+                predecessor.reached(&self.observation_owner, post, anchor, effect),
+            ));
         };
         let indices = if candidate.writes.is_empty() {
             indices.clone()
@@ -1848,7 +1851,7 @@ impl ModelSystem<'_> {
         };
         Ok((
             transition,
-            predecessor.reached_native(post, anchor, effect, indices),
+            predecessor.reached_native(&self.observation_owner, post, anchor, effect, indices),
         ))
     }
 
