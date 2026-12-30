@@ -13,11 +13,12 @@ fn borrowed_product_and_division_rebase_nonzero_origins() {
         .profiles
         .push_str("profile d = \"filament.value.integer-division.truncating/v1\";\n");
     source.body = concat!(
-        "post Move using v on M::Cell::step { self.v = (pre(self.v) * 2 + 4) div 4 }\n",
+        "pre Live using v on M::Cell::step { self.v > 1 and (self.v * 2 + 4) div 4 < self.v }\n",
+        "post Move using v on M::Cell::step { self.v = pre(self.v) - 1 }\n",
         "invariant TypeSafety using v on M::Cell at current { self.v * self.v <= 16 }\n",
     )
     .into();
-    // 4 -> 3 -> 2 -> 2.
+    // 4 -> 3 -> 2, where the quotient equals the current value.
     super::compare_borrowed_edges(source, 3);
 }
 
