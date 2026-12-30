@@ -1517,7 +1517,7 @@ mod tests {
     fn refused() -> AdmissionFailure {
         AdmissionFailure::Refused(Box::new(AdmissionRecord {
             catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-            fields: BTreeMap::new(),
+            fields: BTreeMap::new().into(),
             path: Vec::new(),
             kernel: None,
         }))
@@ -1531,7 +1531,7 @@ mod tests {
     fn an_unsupported_admission_code_refuses_the_monitor_request_at_exit_21() {
         let failure = AdmissionFailure::Refused(Box::new(AdmissionRecord {
             catalog: CatalogCode::new("unknown_required_feature", "unsupported-feature"),
-            fields: BTreeMap::new(),
+            fields: BTreeMap::new().into(),
             path: Vec::new(),
             kernel: None,
         }));
@@ -1551,7 +1551,7 @@ mod tests {
     fn an_unsupported_trace_document_defect_is_exit_21() {
         let record = AdmissionRecord {
             catalog: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-            fields: BTreeMap::new(),
+            fields: BTreeMap::new().into(),
             path: Vec::new(),
             kernel: None,
         };

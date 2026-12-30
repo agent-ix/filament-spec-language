@@ -12371,7 +12371,8 @@ mod tests {
                 catalog: CatalogCode::new("invalid_runtime_input", "duplicate-member"),
                 fields: spelled
                     .map(|spelled| BTreeMap::from([("path", spelled.to_owned())]))
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+                    .into(),
                 path,
                 kernel: None,
             };
