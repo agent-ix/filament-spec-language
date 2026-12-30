@@ -28,7 +28,7 @@ pub enum ExecutedRouteClass {
 }
 
 /// Opaque proof that the checked protocol request admits this exact loop with
-/// zero counted progress on every closing edge.
+/// zero counted progress on every edge, including the closing edge.
 ///
 /// The checked protocol owner issues this value only after validating the
 /// request and every loop edge, including the closing edge. Consumers cannot
@@ -536,7 +536,7 @@ mod compile_controls {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1097-AC-8", "FR-1097-AC-11")]
+    #[trace("FR-1097-AC-8", "FR-1097-AC-11", "FR-127-AC-23")]
     fn assert_specialist_contracts() {
         fn store_accepted<S: StateStore<Vec<u8>>>() {}
         store_accepted::<Store<Vec<u8>>>();
