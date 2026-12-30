@@ -22,11 +22,11 @@ use super::super::super::{
     draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelRunView,
     ModelSampleError, ModelTrace, ModelTransition, SampledRuns, WalkMemo,
 };
-use super::catalog::PreparedTransitionCatalog;
+use super::catalog::{CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
-    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
+    BoundedCoverageReport, ConcreteModelEdge, ModelSystem,
 };
 use crate::context::EvalContext;
 use crate::execution::walk::SampledWalkBackend;
@@ -326,6 +326,12 @@ fn run_guided(
     };
     let mut timings = GuidedSuiteTimings::default();
     let memo = WalkMemo::new();
+    let catalog = PreparedTransitionCatalog::from_parts(
+        &suite.coverage.feasible_pairs,
+        &suite.coverage.outgoing,
+    )
+    .map_err(|_| BoundedCoverageError::ClosureInconsistent)?;
+    let mut coverage_index = CoverageIndex::empty(&catalog);
     let mut start = 0_u64;
     let runs = SampledRuns {
         seed: request.seed,
@@ -342,6 +348,8 @@ fn run_guided(
             range,
             count,
             &suite.coverage,
+            &catalog,
+            &coverage_index,
             verification,
             &memo,
             &mut timings,
@@ -354,7 +362,15 @@ fn run_guided(
         }
         match selected {
             Ok(Some(candidate)) => {
-                if !candidate.commit(&mut suite, &mut remaining) {
+                if !candidate.commit(
+                    &mut suite.coverage.observed_edges,
+                    &mut suite.coverage.observed_pairs,
+                    &mut suite.selected,
+                    &mut suite.selected_models,
+                    &mut remaining,
+                    &catalog,
+                    &mut coverage_index,
+                ) {
                     suite.stopped = Some(GuidedSuiteStop::ReportBytes(
                         request.coverage.max_report_bytes,
                     ));
@@ -382,6 +398,8 @@ fn select_window<'s, 'a>(
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
+    catalog: &PreparedTransitionCatalog<'_>,
+    coverage_index: &CoverageIndex,
     verification: &mut impl WindowVerification,
     memo: &WalkMemo,
     timings: &mut GuidedSuiteTimings,
@@ -389,7 +407,6 @@ fn select_window<'s, 'a>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
     let mut best_drawn = None::<DrawnCandidate<'s, 'a>>;
-    let catalog = PreparedTransitionCatalog::from_report(snapshot);
     let verify_candidates = verification.requires_candidate_replay();
     // The ordinary route ranks the native draw's concrete transition facts
     // and settles only the selected trace. Explicit comparison callers opt in
@@ -416,7 +433,7 @@ fn select_window<'s, 'a>(
             timings.selection += started.elapsed();
         }
         let score_started = measure_timings.then(Instant::now);
-        let score = CandidateScore::over(ordinal, &trace, snapshot, &catalog)?;
+        let score = CandidateScore::over(ordinal, &trace, snapshot, catalog, coverage_index)?;
         if let Some(started) = score_started {
             timings.selection += started.elapsed();
         }
@@ -505,8 +522,8 @@ impl DrawnCandidate<'_, '_> {
 struct CandidateScore {
     ordinal: u64,
     case: GuidedCoverageCase,
-    new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
-    new_pairs: BTreeSet<ConcreteModelPair>,
+    new_edges: BTreeSet<usize>,
+    new_pairs: BTreeSet<usize>,
     extra_edge_bytes: usize,
 }
 
@@ -517,6 +534,7 @@ impl CandidateScore {
         trace: &crate::simulation::Trace<ModelTransition, ModelFinding>,
         snapshot: &BoundedCoverageReport,
         catalog: &PreparedTransitionCatalog<'_>,
+        coverage_index: &CoverageIndex,
     ) -> Result<Self, GuidedSuiteStop> {
         let stopped = trace
             .provenance
@@ -535,7 +553,7 @@ impl CandidateScore {
         let mut new_edges = BTreeSet::new();
         let mut new_pairs = BTreeSet::new();
         let mut extra_edge_bytes = 0usize;
-        let mut previous_in_catalog = false;
+        let mut previous_catalog_edge = None;
         for step in &trace.steps {
             let source = steps
                 .last()
@@ -547,26 +565,24 @@ impl CandidateScore {
                 ordinal: step.ordinal,
                 target: step.key.clone(),
             };
-            let known = catalog.successor(&source, &edge);
+            let known = catalog.successor_id(&source, &edge);
             let edge = match known {
-                Some(known) => {
-                    if !snapshot.observed_edges.contains(known) {
-                        new_edges.insert(known.clone());
+                Some(edge_id) => {
+                    if !coverage_index.has_edge(edge_id) {
+                        new_edges.insert(edge_id);
                     }
-                    if previous_in_catalog {
-                        if let Some(previous) = steps.last() {
-                            let pair = ConcreteModelPair {
-                                first: previous.clone(),
-                                second: known.clone(),
-                            };
-                            if catalog.contains_pair(&pair.first, &pair.second)
-                                && !snapshot.observed_pairs.contains(&pair)
-                            {
-                                new_pairs.insert(pair);
+                    if let Some(previous_id) = previous_catalog_edge {
+                        if let Some(pair_id) = catalog.pair_id(previous_id, edge_id) {
+                            if !coverage_index.has_pair(pair_id) {
+                                new_pairs.insert(pair_id);
                             }
                         }
                     }
-                    known.clone()
+                    previous_catalog_edge = Some(edge_id);
+                    catalog
+                        .edge(edge_id)
+                        .cloned()
+                        .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?
                 }
                 None => {
                     if matches!(&snapshot.closure, BoundedCoverageClosure::ClosedWithinBound)
@@ -580,10 +596,10 @@ impl CandidateScore {
                         .and_then(|bytes| bytes.checked_add(edge.target.as_bytes().len()))
                         .and_then(|bytes| bytes.checked_add(edge.transition.retained_bytes()))
                         .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
+                    previous_catalog_edge = None;
                     Arc::new(edge)
                 }
             };
-            previous_in_catalog = known.is_some();
             steps.push(edge.clone());
         }
         Ok(Self {
@@ -607,8 +623,8 @@ impl CandidateScore {
 
 struct ReplayedCandidate {
     case: GuidedCoverageCase,
-    new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
-    new_pairs: BTreeSet<ConcreteModelPair>,
+    new_edges: BTreeSet<usize>,
+    new_pairs: BTreeSet<usize>,
     model: ModelTrace,
     extra_edge_bytes: usize,
 }
@@ -657,7 +673,16 @@ impl ReplayedCandidate {
         (self.new_pairs.len(), self.new_edges.len())
     }
 
-    fn commit(self, suite: &mut GuidedModelSuite, remaining: &mut usize) -> bool {
+    fn commit(
+        self,
+        observed_edges: &mut BTreeSet<Arc<ConcreteModelEdge>>,
+        observed_pairs: &mut BTreeSet<super::ConcreteModelPair>,
+        selected: &mut Vec<GuidedCoverageCase>,
+        selected_models: &mut Vec<ModelTrace>,
+        remaining: &mut usize,
+        catalog: &PreparedTransitionCatalog<'_>,
+        coverage_index: &mut CoverageIndex,
+    ) -> bool {
         let bytes = || {
             let edge_handles = self
                 .case
@@ -678,10 +703,20 @@ impl ReplayedCandidate {
             return false;
         };
         *remaining = after;
-        suite.coverage.observed_edges.extend(self.new_edges);
-        suite.coverage.observed_pairs.extend(self.new_pairs);
-        suite.selected.push(self.case);
-        suite.selected_models.push(self.model);
+        for id in self.new_edges {
+            if let Some(edge) = catalog.edge(id) {
+                coverage_index.observe_edge(id);
+                observed_edges.insert(edge.clone());
+            }
+        }
+        for id in self.new_pairs {
+            if let Some(pair) = catalog.pair(id) {
+                coverage_index.observe_pair(id);
+                observed_pairs.insert(pair.clone());
+            }
+        }
+        selected.push(self.case);
+        selected_models.push(self.model);
         true
     }
 }
