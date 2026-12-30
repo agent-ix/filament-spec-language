@@ -130,7 +130,7 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
     use std::collections::BTreeMap;
     let admission = AdmissionRecord {
         catalog: CatalogCode::new("incomplete_population", "incomplete-scope"),
-        fields: BTreeMap::from([("population", "orders".into())]),
+        fields: BTreeMap::from([("population", "orders".into())]).into(),
         path: vec![
             PathStep::Field("0".into()),
             PathStep::OptionValue,
@@ -172,7 +172,7 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
                 );
                 assert_eq!(
                     record.fields,
-                    BTreeMap::from([("population", "orders".into())])
+                    BTreeMap::from([("population", "orders".into())]).into()
                 );
                 assert_eq!(
                     record.path,
