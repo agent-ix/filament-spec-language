@@ -740,6 +740,7 @@ where
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+    use std::hash::Hash;
 
     struct FingerprintedKey {
         bytes: Vec<u8>,
