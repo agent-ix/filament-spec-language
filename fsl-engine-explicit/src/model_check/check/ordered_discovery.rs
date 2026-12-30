@@ -9,11 +9,16 @@ use fsl_engine_kernel::model_check::runtime_contract::{
     StoreProductStateId,
 };
 use fsl_engine_kernel::model_check::store::ExactStateStore;
-use fsl_eval::simulation::model::{BorrowedRelation, ModelFinding};
+#[cfg(feature = "engine-probe")]
+use fsl_eval::simulation::model::ModelKeyError;
+use fsl_eval::simulation::model::{BorrowedRelation, ModelFinding, ModelKeyExpansionError};
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ActionOccurrence, BorrowedRelationKey, ExpansionEvent, ExpansionScratch,
+    SuccessorSink,
 };
-use fsl_eval::simulation::{ExpansionFailure, ExplorationLimits, NativeParentOrdinal};
+use fsl_eval::simulation::{
+    ExpansionFailure, ExplorationLimits, InitialStateRefusal, NativeParentOrdinal,
+};
 #[cfg(feature = "engine-probe")]
 use fsl_eval::simulation::{InitialStream, SubjectSystem};
 use fsl_eval_kernel::row_view::{RowRef, RowSchema};
@@ -93,7 +98,33 @@ enum DiscoveryExit<K> {
     NoRoots,
     Exhausted,
     Stopped(StopRecord),
+    RootAdmission(RootStreamError),
     Finding(SelectedDiscovery<K>),
+}
+
+#[derive(Debug)]
+enum RootStreamError {
+    Intake(InitialStateRefusal),
+    Projection(ModelKeyExpansionError),
+    Publication(ExpansionFailure),
+}
+
+impl From<InitialStateRefusal> for RootStreamError {
+    fn from(error: InitialStateRefusal) -> Self {
+        Self::Intake(error)
+    }
+}
+
+impl From<ModelKeyExpansionError> for RootStreamError {
+    fn from(error: ModelKeyExpansionError) -> Self {
+        Self::Projection(error)
+    }
+}
+
+impl From<ExpansionFailure> for RootStreamError {
+    fn from(error: ExpansionFailure) -> Self {
+        Self::Publication(error)
+    }
 }
 
 struct SelectedDiscovery<K> {
@@ -134,6 +165,7 @@ struct DiscoveryRun<K> {
 
 struct RootPublisher<'a, K> {
     frontier: &'a mut OrderedFrontier<K>,
+    relation: BorrowedRelationKey,
     schema: RowSchema,
     selected: Option<PendingFinding>,
 }
@@ -141,10 +173,11 @@ struct RootPublisher<'a, K> {
 impl<K: RetainedKey> RootPublisher<'_, K> {
     fn observe(
         &mut self,
+        issuer: BorrowedRelationKey,
         row: RowRef<'_>,
         first_finding: impl FnOnce() -> Result<Option<ModelFinding>, ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
-        if row.schema() != self.schema {
+        if issuer != self.relation || row.schema() != self.schema {
             return Err(checkpoint_fault("borrowed-discovery-foreign-root"));
         }
         let mut retention_error = None;
@@ -173,7 +206,10 @@ impl<K: RetainedKey> RootPublisher<'_, K> {
 }
 
 fn is_selected_invariant(finding: &ModelFinding, name: &str) -> bool {
-    matches!(finding, ModelFinding::InvariantViolated { clause, .. } if clause == name)
+    matches!(finding,
+        ModelFinding::InvariantViolated { clause, .. }
+        | ModelFinding::InvariantUndetermined { clause, .. } if clause == name
+    )
 }
 
 fn checkpoint_fault(cause: &'static str) -> ExpansionFailure {
@@ -357,13 +393,7 @@ pub(super) fn measure(
     let initial = match roots.next_with(ctx) {
         Some(Ok(root)) => root,
         Some(Err(refusal)) => {
-            return model_initial_refusal(
-                refusal,
-                ctx,
-                system.max_candidates(),
-                initial_admission_stats(system),
-            )
-            .map_err(CheckpointError::Refusal);
+            return root_failure(system, refusal.into(), initial_admission_stats(system), ctx);
         }
         None => {
             return Ok(ModelCheckOutcome::Undecided {
@@ -377,13 +407,7 @@ pub(super) fn measure(
             return Err("the draft relation lends only its selected initial row".into());
         }
         Some(Err(refusal)) => {
-            return model_initial_refusal(
-                refusal,
-                ctx,
-                system.max_candidates(),
-                initial_admission_stats(system),
-            )
-            .map_err(CheckpointError::Refusal);
+            return root_failure(system, refusal.into(), initial_admission_stats(system), ctx);
         }
         None => {}
     }
@@ -408,17 +432,22 @@ pub(super) fn measure(
     relation
         .root()
         .with_row_view(|root| match root.bytes().len() {
-            8 => measure_retention::<InlineKey<8>>(&relation, root, invariant, limits, route, ctx),
-            16 => {
-                measure_retention::<InlineKey<16>>(&relation, root, invariant, limits, route, ctx)
-            }
-            _ => measure_retention::<Box<[u8]>>(&relation, root, invariant, limits, route, ctx),
+            8 => measure_retention::<InlineKey<8>>(
+                system, &relation, root, invariant, limits, route, ctx,
+            ),
+            16 => measure_retention::<InlineKey<16>>(
+                system, &relation, root, invariant, limits, route, ctx,
+            ),
+            _ => measure_retention::<Box<[u8]>>(
+                system, &relation, root, invariant, limits, route, ctx,
+            ),
         })
         .map_err(|error| format!("root row loan: {error:?}"))?
 }
 
 #[cfg(feature = "engine-probe")]
 fn measure_retention<K: RetainedKey>(
+    system: &ModelSystem<'_>,
     relation: &BorrowedRelation<'_, '_>,
     root: RowRef<'_>,
     invariant: &str,
@@ -436,16 +465,18 @@ fn measure_retention<K: RetainedKey>(
         true,
         ctx,
         |publisher, _| {
-            publisher.observe(root, || {
-                let mut first = None;
-                relation.visit_root_findings(|finding| {
-                    if first.is_none() && is_selected_invariant(&finding, invariant) {
-                        first = Some(finding);
-                    }
-                    Ok(())
-                })?;
-                Ok(first)
-            })
+            publisher
+                .observe(relation.discovery_key(), root, || {
+                    let mut first = None;
+                    relation.visit_root_findings(|finding| {
+                        if first.is_none() && is_selected_invariant(&finding, invariant) {
+                            first = Some(finding);
+                        }
+                        Ok(())
+                    })?;
+                    Ok(first)
+                })
+                .map_err(RootStreamError::from)
         },
     )?;
     let DiscoveryRun {
@@ -464,10 +495,38 @@ fn measure_retention<K: RetainedKey>(
             stats,
         }),
         DiscoveryExit::Stopped(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
+        DiscoveryExit::RootAdmission(error) => root_failure(system, error, stats, ctx),
         DiscoveryExit::Finding(selected) => probe_finding(relation, &selected, ctx),
         DiscoveryExit::Exhausted => {
             Err("borrowed traversal closed; the ordinary proof settlement gate remains open".into())
         }
+    }
+}
+
+#[cfg(feature = "engine-probe")]
+fn root_failure(
+    system: &ModelSystem<'_>,
+    error: RootStreamError,
+    stats: RunStats,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckOutcome, CheckpointError> {
+    match error {
+        RootStreamError::Intake(error) => {
+            model_initial_refusal(error, ctx, system.max_candidates(), stats)
+                .map_err(CheckpointError::Refusal)
+        }
+        RootStreamError::Projection(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)))
+        | RootStreamError::Projection(ModelKeyExpansionError::Expansion(
+            ExpansionFailure::Stopped(stop),
+        ))
+        | RootStreamError::Publication(ExpansionFailure::Stopped(stop)) => {
+            Ok(ModelCheckOutcome::Stopped { stop, stats })
+        }
+        RootStreamError::Projection(ModelKeyExpansionError::Key(error)) => Err(
+            CheckpointError::Refusal(ModelCheckRefusal::KeyConstruction(error)),
+        ),
+        RootStreamError::Projection(ModelKeyExpansionError::Expansion(error))
+        | RootStreamError::Publication(error) => Err(CheckpointError::from_expansion(error)),
     }
 }
 
@@ -481,12 +540,13 @@ fn search<K: RetainedKey>(
     visit_roots: impl FnOnce(
         &mut RootPublisher<'_, K>,
         &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), RootStreamError>,
 ) -> Result<DiscoveryRun<K>, CheckpointError> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
     let mut publisher = RootPublisher {
         frontier: &mut frontier,
+        relation: relation.discovery_key(),
         schema,
         selected: None,
     };
@@ -497,15 +557,12 @@ fn search<K: RetainedKey>(
         ..RunStats::default()
     };
     if let Err(error) = admission {
-        return match error {
-            ExpansionFailure::Stopped(stop) => Ok(DiscoveryRun {
-                exit: DiscoveryExit::Stopped(stop),
-                stats,
-                positions: 0,
-                completed_parents: 0,
-            }),
-            error => Err(CheckpointError::from_expansion(error)),
-        };
+        return Ok(DiscoveryRun {
+            exit: DiscoveryExit::RootAdmission(error),
+            stats,
+            positions: 0,
+            completed_parents: 0,
+        });
     }
     if stats.product_states == 0 {
         return Ok(DiscoveryRun {
