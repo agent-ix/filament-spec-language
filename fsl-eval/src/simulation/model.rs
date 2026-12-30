@@ -15,6 +15,7 @@
 //! probabilistic structure of a state's successors.
 
 mod admission_failure;
+mod action;
 mod application;
 pub(super) use admission_failure::fault;
 use admission_failure::refused;
@@ -1564,6 +1565,7 @@ pub enum ModelShrinkError {
 /// One operation of an object type's effective view, with the texts and keys
 /// that name it.
 struct Application<'a> {
+    clauses: action::BoundClauses<'a>,
     key: DeclarationKey,
     name: String,
     declaring: EffectiveId,
@@ -4222,7 +4224,7 @@ impl<'a> ModelSystem<'a> {
             bounds,
             storage,
         )?;
-        let system = Self {
+        let mut system = Self {
             identity: input.operation_identity_limits(),
             native_successors: std::sync::OnceLock::new(),
             shared_expansions: None,
@@ -4262,7 +4264,7 @@ impl<'a> ModelSystem<'a> {
             reference_bindings,
             admitted_types,
             split_identities,
-            applications,
+            applications: BTreeMap::new(),
             fields,
             populations,
             limits: request.limits.expansion,
@@ -4299,6 +4301,7 @@ impl<'a> ModelSystem<'a> {
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
         };
+        system.bind_applications(applications, bounds, storage)?;
         Ok(system)
     }
 
@@ -5978,6 +5981,7 @@ impl<'a> ModelSystem<'a> {
             let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
                 .map_err(|_| fault("operation-identity-text"))?;
             applications.push(Application {
+                clauses: action::BoundClauses::default(),
                 key,
                 name,
                 declaring,

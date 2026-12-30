@@ -15,8 +15,7 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::collections::BTreeSet;
 
 use super::footprints::Enforcement;
 use super::{
@@ -253,9 +252,6 @@ impl Row {
     }
 }
 
-/// Ordered, unselected clause metadata shared by receivers of one type.
-type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, Rc<Selected<'s>>>>>;
-
 /// The actual typed call accepted by the original recommendations-only
 /// precondition branch, before any result or post-state is generated.
 pub(crate) struct DiagnosticRecommendation;
@@ -402,7 +398,6 @@ pub(super) struct Walk<'s, 'a, 'b> {
     pub(super) state: &'s ModelSimState,
     pub(super) observation: Cow<'s, Observation>,
     pub(super) rows: Vec<Row>,
-    pub(super) selected_cache: SelectedCache<'s>,
     /// The footprints each step's clauses are held to, when the expansion
     /// enforces them.
     pub(super) enforcement: Option<&'s Enforcement<'s>>,
@@ -1222,18 +1217,26 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Result<Selected<'c>, ExpansionFailure> {
-        let cached = self.unselected(row, application)?;
+        let bound = &application.clauses;
+        let clauses = &self.system.clauses;
+        // Application lookup is by effective type. Instances of that type
+        // share clause positions, including newly created receivers.
+        debug_assert!(self
+            .system
+            .applications
+            .get(row.type_id())
+            .is_some_and(|operations| operations.iter().any(|op| std::ptr::eq(op, application))));
         Ok(Selected {
-            preconditions: cached
-                .preconditions
+            preconditions: bound
+                .pre
                 .iter()
-                .copied()
+                .map(|&index| &clauses.preconditions[index])
                 .filter(|clause| select(clause.identity.clone()))
                 .collect(),
-            postconditions: cached
-                .postconditions
+            postconditions: bound
+                .post
                 .iter()
-                .copied()
+                .map(|&index| &clauses.postconditions[index])
                 .filter(|clause| select(clause.identity.clone()))
                 .collect(),
             operation_preconditions: Vec::new(),
@@ -1246,110 +1249,17 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
-        application: &Application,
+        application: &Application<'c>,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Result<Selected<'c>, ExpansionFailure> {
-        let cached = self.unselected(row, application)?;
         let mut selected = self.selected(row, application, select)?;
         selected
             .operation_preconditions
-            .clone_from(&cached.operation_preconditions);
+            .clone_from(&application.clauses.requires);
         selected
             .operation_postconditions
-            .clone_from(&cached.operation_postconditions);
+            .clone_from(&application.clauses.ensures);
         Ok(selected)
-    }
-
-    /// Ordered clause metadata depends on type and actual operation, never on
-    /// the receiver, arguments or a caller's clause selection.
-    #[implements("FR-120-AC-2", "FR-120-AC-15", "FR-940-AC-85")]
-    fn unselected(
-        &self,
-        row: &Row,
-        application: &Application,
-    ) -> Result<Rc<Selected<'s>>, ExpansionFailure> {
-        use filament_semantic_value::location::OperationClauseKind;
-        if let Some(selected) = self
-            .selected_cache
-            .borrow()
-            .get(row.type_id())
-            .and_then(|operations| operations.get(&application.key))
-        {
-            return Ok(Rc::clone(selected));
-        }
-        let system: &'s ModelSystem<'a> = self.system;
-        let mut selected = Selected {
-            preconditions: self.applicable(
-                &system.clauses.preconditions,
-                row,
-                application.declaring.clone(),
-                &application.name,
-            )?,
-            postconditions: self.applicable(
-                &system.clauses.postconditions,
-                row,
-                application.declaring.clone(),
-                &application.name,
-            )?,
-            operation_preconditions: Vec::new(),
-            operation_postconditions: Vec::new(),
-        };
-        for clause in system.operation_clauses() {
-            if clause.operation() != &application.key
-                || clause.declaring() != &application.declaring
-            {
-                continue;
-            }
-            match clause.kind() {
-                OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
-                OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
-            }
-        }
-        selected
-            .operation_preconditions
-            .sort_by_key(crate::value::OperationClause::position);
-        selected
-            .operation_postconditions
-            .sort_by_key(crate::value::OperationClause::position);
-        let selected = Rc::new(selected);
-        self.selected_cache
-            .borrow_mut()
-            .entry(row.type_id().clone())
-            .or_default()
-            .insert(application.key.clone(), Rc::clone(&selected));
-        Ok(selected)
-    }
-
-    /// The clauses in `group` that apply to `row` as the receiver of the
-    /// operation `name` declared by `declaring`: the clause resolves to that
-    /// operation and the receiver's type conforms to the clause's context
-    /// (FR-120 "Contract clauses").
-    #[implements("FR-120-AC-2")]
-    pub(super) fn applicable<'c>(
-        &self,
-        group: &'c [ClauseInfo],
-        row: &Row,
-        declaring: EffectiveId,
-        name: &str,
-    ) -> Result<Vec<&'c ClauseInfo>, ExpansionFailure> {
-        let ctx = self.ctx();
-        let mut applicable = Vec::new();
-        for clause in group {
-            if clause
-                .operation
-                .as_ref()
-                .is_some_and(|(owner, operation)| owner == &declaring && operation == name)
-                && self.system.types.conforms(
-                    row.type_id(),
-                    &clause.context,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )?
-            {
-                applicable.push(clause);
-            }
-        }
-        Ok(applicable)
     }
 }
 
@@ -1813,7 +1723,6 @@ fn walk_with_prepared_rows<'s, 'a, 'b>(
         state,
         observation,
         rows,
-        selected_cache: RefCell::new(BTreeMap::new()),
         enforcement,
         clock_selectors: None,
         post_presence: None,
@@ -2538,7 +2447,20 @@ mod selected_cache_tests {
             body: "pre A using v on M::Cell::touch { true }\npre B using v on M::Cell::touch { false }\npre C using v on M::Cell::other { true }".to_owned(),
             initial: json!({"value": {"integer": "0"}}),
         }).with_universe_keys(&["a", "b"]);
-        let system = world.system();
+        #[derive(Debug, Default)]
+        struct Probe(std::sync::atomic::AtomicUsize);
+        impl super::super::NativeExecutionProbe for Probe {
+            fn preparing(&self) {}
+            fn prepared(&self, _: &str, _: u64, _: u64) {}
+            fn expanded(&self, _: u64, _: usize) {}
+            fn transition_serialized(&self) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let probe = Arc::new(Probe::default());
+        let input =
+            super::super::ModelCheckInput::source(&world.package).with_native_probe(probe.clone());
+        let system = world.admit_input(input, 1000).expect("system");
         let mut state = initial(&system);
         let objects = state
             .state_mut()
@@ -2632,18 +2554,16 @@ mod selected_cache_tests {
                 assert_eq!(successors[0].receiver, second.reference);
             }
         }
-        let first_metadata = walk.unselected(first, touch).expect("metadata");
-        let second_metadata = walk.unselected(second, touch).expect("metadata");
-        assert!(
-            std::rc::Rc::ptr_eq(&first_metadata, &second_metadata),
-            "receivers reuse the same metadata allocation"
-        );
-        let cache = walk.selected_cache.borrow();
-        assert_eq!(cache.len(), 1, "both receivers share one type");
+        assert!(std::ptr::eq(
+            all.preconditions[0],
+            filtered.preconditions[0]
+        ));
+        assert_eq!(touch.clauses.pre, [0, 1]);
+        assert_eq!(other.clauses.pre, [2]);
         assert_eq!(
-            cache.get(first.type_id()).expect("cached type").len(),
-            2,
-            "actual operations have separate metadata"
+            probe.0.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "neither a disabled guard nor a successful step needs a finding key"
         );
     }
 }
