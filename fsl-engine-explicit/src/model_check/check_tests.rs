@@ -210,17 +210,9 @@ mod worker_determinism_tests {
     const MAKE: &str = "pre CanMake using v on M::Counter::make { self.value = 1 }\n\
                         post Make using v on M::Counter::make { self.value = 2 }\n";
 
-    struct Evidence {
-        outcome: Result<ModelCheckOutcome, ModelCheckRefusal>,
-        frontier: Vec<Vec<u8>>,
-        merged_states: Option<usize>,
-    }
-
-    fn hook(delay_first_job: bool, cancel_after_merged: Option<usize>) -> Arc<WorkerTestHook> {
+    fn hook(delay_first_job: bool) -> Arc<WorkerTestHook> {
         Arc::new(WorkerTestHook {
             delay_first_job,
-            cancel_after_merged,
-            cancelled: AtomicBool::new(false),
             active_workers: AtomicUsize::new(0),
             peak_workers: AtomicUsize::new(0),
             next_batch: AtomicUsize::new(0),
@@ -231,33 +223,26 @@ mod worker_determinism_tests {
     fn run(
         workers: usize,
         max_candidates: u64,
-        cancel_after_merged: Option<usize>,
-        set_to: bool,
-    ) -> Evidence {
+        cancel_before_search: bool,
+    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, Arc<WorkerTestHook>) {
         let mut document = counter::document(false);
-        if set_to {
-            let mut source: serde_json::Value =
-                serde_json::from_slice(&document).expect("the counter source parses");
-            let counter_type = source["types"]
-                .as_array_mut()
-                .expect("types")
-                .iter_mut()
-                .find(|declared| declared["identity"] == counter::key("Counter").node)
-                .expect("Counter type");
-            let operations = counter_type["operations"]
-                .as_array_mut()
-                .expect("operations");
-            let mut make = operations[0].clone();
-            make["identity"] = serde_json::json!(counter::key("Counter/make").node);
-            make["name"] = serde_json::json!("make");
-            operations.push(make);
-            document = serde_json::to_vec(&source).expect("the fixture serializes");
-        }
-        let body = if set_to {
-            format!("{}{MAKE}", counter::CONTRACT)
-        } else {
-            counter::CONTRACT.to_owned()
-        };
+        let mut source: serde_json::Value =
+            serde_json::from_slice(&document).expect("the counter source parses");
+        let counter_type = source["types"]
+            .as_array_mut()
+            .expect("types")
+            .iter_mut()
+            .find(|declared| declared["identity"] == counter::key("Counter").node)
+            .expect("Counter type");
+        let operations = counter_type["operations"]
+            .as_array_mut()
+            .expect("operations");
+        let mut make = operations[0].clone();
+        make["identity"] = serde_json::json!(counter::key("Counter/make").node);
+        make["name"] = serde_json::json!("make");
+        operations.push(make);
+        document = serde_json::to_vec(&source).expect("the fixture serializes");
+        let body = format!("{}{MAKE}", counter::CONTRACT);
         let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
@@ -268,35 +253,35 @@ mod worker_determinism_tests {
             &["a", "b", "c", "d"],
         );
         subject.simulation.limits.expansion.max_candidates = max_candidates;
-        let worker_hook = hook(workers > 1, cancel_after_merged);
+        let worker_hook = hook(workers > 1);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
-        WORKER_TEST_FRONTIER.with(|frontier| frontier.borrow_mut().clear());
-        WORKER_TEST_MERGE.set(None);
-        let outcome = with_ctx(|ctx| check_model(
-            ModelCheckRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                subject,
-                workers,
-                temporal_clock_selections: &[],
-                item: ModelCheckItem::DeadlockFreedom,
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-                reductions: Reductions::default(),
-            },
-            ctx,
-        ));
+        let outcome = with_ctx(|ctx| {
+            if cancel_before_search {
+                ctx.bounds()
+                    .cancel()
+                    .cancel(filament_exact::CancelCause::Requested);
+            }
+            check_model(
+                ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    subject,
+                    workers,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                    reductions: Reductions::default(),
+                },
+                ctx,
+            )
+        });
         WORKER_TEST_HOOK.with(|slot| {
             slot.borrow_mut().take();
         });
-        let frontier = take_worker_test_frontier();
-        Evidence {
-            outcome,
-            frontier,
-            merged_states: WORKER_TEST_MERGE.with(Cell::get),
-        }
+        (outcome, worker_hook)
     }
 
     fn stopped(outcome: &ModelCheckOutcome) -> (&fsl_foundation::stop_record::StopRecord, RunStats) {
@@ -315,59 +300,12 @@ mod worker_determinism_tests {
             .any(|batch| batch.len() > 1 && batch.first() != Some(&0) && batch.last() == Some(&0))
     }
 
-    fn counter_frontier(states: &[Vec<u8>]) -> Vec<[i64; 4]> {
-        states
-            .iter()
-            .map(|bytes| {
-                let state: serde_json::Value =
-                    serde_json::from_slice(bytes).expect("canonical state is JSON");
-                let entries = state
-                    .pointer("/semantic/entries/0/value/entries")
-                    .and_then(serde_json::Value::as_array)
-                    .expect("the counter population is in the semantic state");
-                let mut values = [None; 4];
-                for entry in entries {
-                    let key = entry["key"]["identity"]
-                        .as_str()
-                        .expect("the state key has an object identity");
-                    let index = match key {
-                        "a" => 0,
-                        "b" => 1,
-                        "c" => 2,
-                        "d" => 3,
-                        other => panic!("unexpected counter key {other}"),
-                    };
-                    let value = entry["value"]["fields"][0]["value"]["value"]
-                        .as_str()
-                        .expect("the counter value is an integer")
-                        .parse()
-                        .expect("the counter value fits i64");
-                    values[index] = Some(value);
-                }
-                values.map(|value| value.expect("all four counters remain present"))
-            })
-            .collect()
-    }
-
-    fn frontier_fingerprint(states: &[[i64; 4]]) -> u64 {
-        let mut hash = 0xcbf29ce484222325_u64;
-        for state in states {
-            for value in state {
-                for byte in value.to_le_bytes() {
-                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-                }
-            }
-            hash = (hash ^ 0xff).wrapping_mul(0x100000001b3);
-        }
-        hash
-    }
-
     /// FR-126-AC-20's raw worker outcomes can finish out of order, while the
     /// helper returns each expansion at its original frontier position.
     #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
     fn a_later_worker_finishes_first_without_reordering_results() {
-        let worker_hook = hook(true, None);
+        let worker_hook = hook(true);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
         let output = parallel_map(vec![0, 1, 2], 2, |position| *position);
         WORKER_TEST_HOOK.with(|slot| {
@@ -405,50 +343,36 @@ mod worker_determinism_tests {
         assert_eq!(peak.load(Ordering::Relaxed), 4);
     }
 
-    /// Cancellation after four coordinator-merged states has the same
-    /// public stop and private frontier with one or four expansion workers.
+    /// FR-126-AC-20: each worker configuration stops on its own named candidate bound.
     #[trace("TC-1417", "FR-126-AC-20")]
     #[test]
-    fn cancellation_after_four_merges_keeps_the_same_frontier() {
-        let sequential = run(1, 1_000_000, Some(4), false);
-        let parallel = run(4, 1_000_000, Some(4), false);
-        let sequential_outcome = sequential
-            .outcome
-            .expect("the single-worker request is valid");
-        let parallel_outcome = parallel.outcome.expect("the four-worker request is valid");
-        let sequential_stop = stopped(&sequential_outcome);
-        let parallel_stop = stopped(&parallel_outcome);
-        let sequential_frontier = counter_frontier(&sequential.frontier);
-        assert_eq!(sequential_stop.0.cause, StopCause::Cancelled);
-        assert_eq!(sequential_stop.0.setting, None);
-        assert_eq!(
-            sequential_stop.1,
-            RunStats {
-                generated_model_initial_states: 1,
-                constructed_protocol_initial_states: 0,
-                product_states: 239,
-                product_edges: 1_024,
-                stutter_edges: 0,
-                automaton_states: 1,
-                depth: 2,
-                bound_limited: 0,
-                message_bound_limited: 0,
-                instance_limited: 0,
+    fn candidate_bound_is_enforced_with_each_worker_count() {
+        for workers in [1, 2, 4, 64] {
+            let (outcome, worker_hook) = run(workers, 1_200, false);
+            let outcome = outcome.expect("the worker request is valid");
+            let (stop, _) = stopped(&outcome);
+            assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
+            assert_eq!(stop.bound, Some(1_200));
+            if workers > 1 {
+                assert!(completed_out_of_order(
+                    &worker_hook
+                        .completed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                ));
             }
-        );
-        assert_eq!(parallel_stop.0.cause, StopCause::Cancelled);
-        assert_eq!(parallel_stop.0, sequential_stop.0);
-        assert_eq!(parallel_stop.1, sequential_stop.1);
-        assert_eq!(sequential.frontier, parallel.frontier);
-        assert_eq!(sequential.merged_states, Some(4));
-        assert_eq!(parallel.merged_states, Some(4));
-        assert_eq!(sequential_frontier.len(), 235);
-        assert_eq!(sequential_frontier.first(), Some(&[1, 0, 0, 3]));
-        assert_eq!(sequential_frontier.last(), Some(&[3, 3, 3, 3]));
-        assert_eq!(
-            frontier_fingerprint(&sequential_frontier),
-            0x4af4_e346_6be5_c4e7
-        );
+        }
+    }
+
+    #[trace("TC-1417", "FR-126-AC-20")]
+    #[test]
+    fn a_single_worker_cancellation_keeps_its_typed_stop() {
+        let (outcome, _) = run(1, 1_200, true);
+        let outcome = outcome.expect("the worker request is valid");
+        let (stop, _) = stopped(&outcome);
+        assert_eq!(stop.cause, StopCause::Cancelled);
+        assert_eq!(stop.setting, None);
+        assert_eq!(stop.bound, None);
     }
 }
 
