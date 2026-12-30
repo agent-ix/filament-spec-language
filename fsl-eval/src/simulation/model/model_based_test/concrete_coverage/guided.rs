@@ -310,15 +310,18 @@ fn run_guided(
     verification: &mut impl WindowVerification,
     measure_timings: bool,
 ) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
-    let count =
-        u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
-    let window =
-        u64::try_from(request.window_cases.get()).map_err(|_| BoundedCoverageError::SuiteLimit)?;
+    let count = u64::try_from(request.candidate_cases)
+        .map_err(|_| BoundedCoverageError::SuitePathLimit)?;
+    let window = u64::try_from(request.window_cases.get())
+        .map_err(|_| BoundedCoverageError::SuitePathLimit)?;
     let worst_steps = request.candidate_cases.checked_mul(request.walk_horizon);
-    if request.candidate_cases > request.coverage.max_suite_paths
+    if request.candidate_cases > request.coverage.max_suite_paths {
+        return Err(BoundedCoverageError::SuitePathLimit);
+    }
+    if request.walk_horizon > request.coverage.max_path_steps
         || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
     {
-        return Err(BoundedCoverageError::SuiteLimit);
+        return Err(BoundedCoverageError::SuiteStepLimit);
     }
     let (coverage, mut remaining) = assess_with_remaining(system, &[], request.coverage, ctx)?;
     let mut suite = GuidedModelSuite {

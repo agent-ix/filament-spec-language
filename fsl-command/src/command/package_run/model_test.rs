@@ -477,7 +477,8 @@ pub(crate) fn guided_error_result(
     };
 
     let cause = match error {
-        BoundedCoverageError::SuiteLimit => GuidedSuiteCause::SuitePathLimit,
+        BoundedCoverageError::SuitePathLimit => GuidedSuiteCause::SuitePathLimit,
+        BoundedCoverageError::SuiteStepLimit => GuidedSuiteCause::SuiteStepLimit,
         BoundedCoverageError::ObservedBytes(_) => GuidedSuiteCause::ReportByteLimit,
         BoundedCoverageError::UnsupportedSubject
         | BoundedCoverageError::Admission(_)

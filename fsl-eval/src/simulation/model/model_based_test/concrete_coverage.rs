@@ -151,9 +151,12 @@ pub enum BoundedCoverageError {
     /// The native finite-model admission refused.
     #[error(transparent)]
     Admission(#[from] NotSimulated),
-    /// Path count, summed steps or a single path's horizon exceeds its bound.
-    #[error("coverage suite exceeds its submitted path bounds")]
-    SuiteLimit,
+    /// Path count exceeds its submitted bound.
+    #[error("coverage suite exceeds its submitted path-count bound")]
+    SuitePathLimit,
+    /// A path horizon or total step count exceeds its submitted bound.
+    #[error("coverage suite exceeds its submitted step bound")]
+    SuiteStepLimit,
     /// The replay-covered evidence cannot fit in the report allowance.
     #[error("replayed coverage exceeds the report allowance of {0} bytes")]
     ObservedBytes(usize),
@@ -329,18 +332,18 @@ fn assess_with_remaining(
         return Err(BoundedCoverageError::UnsupportedSubject);
     }
     check_model_bounds(system, limits.position_limit, ctx)?;
-    if suite.len() > limits.max_suite_paths
-        || suite
-            .iter()
-            .try_fold(0usize, |total, path| {
-                (path.steps.len() <= limits.max_path_steps).then_some(())?;
-                total
-                    .checked_add(path.steps.len())
-                    .filter(|sum| *sum <= limits.max_suite_steps)
-            })
-            .is_none()
-    {
-        return Err(BoundedCoverageError::SuiteLimit);
+    if suite.len() > limits.max_suite_paths {
+        return Err(BoundedCoverageError::SuitePathLimit);
+    }
+    let mut total_steps = 0usize;
+    for path in suite {
+        if path.steps.len() > limits.max_path_steps {
+            return Err(BoundedCoverageError::SuiteStepLimit);
+        }
+        total_steps = total_steps
+            .checked_add(path.steps.len())
+            .filter(|sum| *sum <= limits.max_suite_steps)
+            .ok_or(BoundedCoverageError::SuiteStepLimit)?;
     }
 
     let mut remaining = limits.max_report_bytes;

@@ -1329,8 +1329,8 @@ fn run_model_subject(
         ));
     }
     let guided_result = guided.map(|guided| {
-        let candidate_cases =
-            usize::try_from(request.max_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
+        let candidate_cases = usize::try_from(request.max_cases)
+            .map_err(|_| BoundedCoverageError::SuitePathLimit)?;
         run_guided_model_suite(
             &system,
             GuidedSuiteRequest {
