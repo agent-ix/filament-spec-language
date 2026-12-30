@@ -1200,7 +1200,7 @@ impl<'a> FamilyResultOwner<'a> {
 #[derive(Debug)]
 struct WireRefusal {
     code: CatalogCode,
-    fields: BTreeMap<&'static str, String>,
+    fields: Vec<(&'static str, String)>,
 }
 
 impl CatalogCoded for WireRefusal {
@@ -1209,7 +1209,12 @@ impl CatalogCoded for WireRefusal {
     }
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(self.fields.clone())
+        Some(
+            self.fields
+                .iter()
+                .map(|(name, value)| (*name, value.clone()))
+                .collect(),
+        )
     }
 
     fn project_catalog_fields(
@@ -1225,13 +1230,21 @@ impl CatalogCoded for WireRefusal {
 
 #[derive(Debug)]
 struct WireUndefined {
-    record: UndefinedRecord,
+    reason: UndefinedReason,
+    fields: Vec<(&'static str, String)>,
     prefix: Option<&'static str>,
 }
 
 impl UndefinedCoded for WireUndefined {
     fn undefined_record(&self) -> UndefinedRecord {
-        self.record.clone()
+        UndefinedRecord {
+            reason: self.reason,
+            fields: self
+                .fields
+                .iter()
+                .map(|(name, value)| (*name, value.clone()))
+                .collect(),
+        }
     }
 
     fn catalog_prefix(&self) -> Option<&'static str> {
@@ -1242,17 +1255,17 @@ impl UndefinedCoded for WireUndefined {
         &self,
         output: &mut projection::FieldFormatter<'_>,
     ) -> Result<UndefinedReason, projection::ProjectionFailure> {
-        for (name, value) in &self.record.fields {
+        for (name, value) in &self.fields {
             output.text(name, value)?;
         }
-        Ok(self.record.reason)
+        Ok(self.reason)
     }
 }
 
 #[derive(Debug)]
 struct WireIncomplete {
     code: CatalogCode,
-    fields: BTreeMap<&'static str, String>,
+    fields: Vec<(&'static str, String)>,
     fields_available: bool,
     occurrence_index: Option<usize>,
     value_path: Option<RuntimeValuePath>,
@@ -1489,7 +1502,8 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 Ok(filament_eval::FamilyResult::Undefined(retain_box(
                     scope,
                     WireUndefined {
-                        record: UndefinedRecord { reason, fields },
+                        reason,
+                        fields,
                         prefix: definition.prefix,
                     },
                 )?))
@@ -2897,7 +2911,7 @@ fn read_fields(
     node: NodeRef<'_>,
     definition: &FamilyResultDefinition,
     scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
-) -> Result<BTreeMap<&'static str, String>, filament_eval::result_wire::ResultWireError> {
+) -> Result<Vec<(&'static str, String)>, filament_eval::result_wire::ResultWireError> {
     use filament_eval::result_wire::ResultWireError;
     let Node::Array(mut entries) = node.node() else {
         return Err(ResultWireError::Invalid);
@@ -2905,8 +2919,18 @@ fn read_fields(
     if entries.len() != definition.fields.len() {
         return Err(ResultWireError::Invalid);
     }
-    let mut fields = BTreeMap::new();
-    scope.retain_bytes(core::mem::size_of::<(&'static str, String)>() * definition.fields.len())?;
+    let field_bytes = core::mem::size_of::<(&'static str, String)>()
+        .checked_mul(definition.fields.len())
+        .ok_or(ResultWireError::Invalid)?;
+    scope.retain_bytes(field_bytes)?;
+    let mut fields = Vec::new();
+    fields.try_reserve_exact(definition.fields.len()).map_err(|_| {
+        ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: field_bytes,
+            },
+        ))
+    })?;
     for expected in definition.fields {
         scope.bounds().poll()?;
         let Some(entry) = entries.next() else {
@@ -2921,7 +2945,7 @@ fn read_fields(
         if node_text(name)? != *expected {
             return Err(ResultWireError::Invalid);
         }
-        fields.insert(*expected, retain_text(scope, node_text(value)?)?);
+        fields.push((*expected, retain_text(scope, node_text(value)?)?));
     }
     Ok(fields)
 }
