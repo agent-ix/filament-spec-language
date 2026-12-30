@@ -11,7 +11,7 @@ use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
-use filament_exact::ObjectReference;
+use filament_exact::{Bounds, ObjectReference, StorageBudget, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
@@ -39,6 +39,12 @@ pub enum RowLayoutErrorCode {
     UnknownField,
     /// An invalid selector, absent payload or position outside a collection.
     InvalidPath,
+    /// Two updates select the same object presence or field slot.
+    DuplicateTarget,
+    /// An update names an object or field outside this checked layout.
+    UnknownTarget,
+    /// Evaluation or storage stopped while applying an update.
+    Stopped,
 }
 
 /// Typed row-layout failure envelope.
@@ -105,7 +111,7 @@ pub trait RowLayout: Send + Sync {
         out.clear();
         match self
             .encode_fields(state, out)
-            .and_then(|()| self.validate(out.as_slice()).map(|_| ()))
+            .and_then(|()| out.try_row(self.schema()).map(|_| ()).map_err(Into::into))
         {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -117,6 +123,26 @@ pub trait RowLayout: Send + Sync {
 
     /// Resolve one checked field identity to its schema-bound byte range.
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError>;
+
+    /// Resolve an exact object-field identity in this checked layout.
+    fn lookup_field(
+        &self,
+        population: &DeclarationKey,
+        object: &ObjectReference,
+        field: &DeclarationKey,
+    ) -> Result<FieldId, RowLayoutError>;
+
+    /// Apply a complete ordered update set to one borrowed parent row.
+    /// Implementations validate all targets and duplicate selections before
+    /// publishing any bytes, and clear `out` on every failure.
+    fn apply_updates(
+        &self,
+        parent: RowRef<'_>,
+        updates: &[RowUpdate<'_>],
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), RowLayoutError>;
 
     /// Validate schema, exact row length, and canonical padding.
     fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
@@ -138,6 +164,27 @@ pub trait RowLayout: Send + Sync {
         path: &[ValueSelector],
         visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
     ) -> Result<(), RowLayoutError>;
+}
+
+/// One simultaneous update to a checked row.
+#[derive(Clone, Copy, Debug)]
+pub enum RowUpdate<'a> {
+    /// Replace one checked field value.
+    Field {
+        /// Field returned by this layout's checked lookup.
+        field: FieldId,
+        /// New exact value.
+        value: &'a Value,
+    },
+    /// Select a checked object variant, or remove that object from its population.
+    ObjectMembership {
+        /// Population declaration owning the object.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
+        /// Checked active variant to install, or `None` to remove the object.
+        variant: Option<&'a DeclarationKey>,
+    },
 }
 
 /// Construct a field range bound to one schema identity.
@@ -462,6 +509,27 @@ mod compile_controls {
 
         fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
             Ok(row_field(self.schema().id, field, 0, 0))
+        }
+
+        fn lookup_field(
+            &self,
+            _population: &DeclarationKey,
+            _object: &ObjectReference,
+            _field: &DeclarationKey,
+        ) -> Result<FieldId, RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField))
+        }
+
+        fn apply_updates(
+            &self,
+            _parent: RowRef<'_>,
+            _updates: &[RowUpdate<'_>],
+            out: &mut RowBuffer,
+            _bounds: &Bounds,
+            _storage: &StorageBudget,
+        ) -> Result<(), RowLayoutError> {
+            out.clear();
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
         fn visit_children<'a>(

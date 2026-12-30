@@ -13,12 +13,15 @@ use filament_exact::{
     Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
+use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowRef, RowSchema, RowSchemaId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
 
 use super::sim_state::PackedStateMetadata;
 use super::{ModelSimState, ModelStateProvenance};
+
+static NEXT_PACKED_SCHEMA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -35,6 +38,8 @@ pub struct PackedLayout {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PackedSchema {
     populations: Vec<PackedPopulation>,
+    references: BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    row: RowSchema,
     bit_len: usize,
 }
 
@@ -59,6 +64,32 @@ impl PackedModelState {
     #[implements("FR-101-AC-21")]
     pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
         self._rows.with_row(&self.id, use_row)
+    }
+
+    /// Borrow this state through its schema-checked row view for one call.
+    pub fn with_row_view<R>(
+        &self,
+        visit: impl FnOnce(RowRef<'_>) -> R,
+    ) -> Result<R, ModelRowError> {
+        self._rows.with_row(&self.id, |bytes| {
+            let row =
+                RowRef::try_from_bytes(bytes, self.schema.row).map_err(|error| match error {
+                    fsl_eval_kernel::row_view::RowReadError::InvalidSchema => {
+                        ModelRowError::InvalidSchema
+                    }
+                    fsl_eval_kernel::row_view::RowReadError::InvalidLength
+                    | fsl_eval_kernel::row_view::RowReadError::OutOfBounds => {
+                        ModelRowError::InvalidLength
+                    }
+                    fsl_eval_kernel::row_view::RowReadError::NonCanonicalPadding => {
+                        ModelRowError::NonCanonicalPadding
+                    }
+                    fsl_eval_kernel::row_view::RowReadError::WrongSchema => {
+                        ModelRowError::WrongSchema
+                    }
+                })?;
+            Ok(visit(row))
+        })?
     }
 
     /// Borrow the packed row as bounded, contiguous, no-copy tiles.
@@ -334,6 +365,27 @@ struct PackedObject {
     payload_bits: usize,
 }
 
+impl PackedObject {
+    fn first_field_occurrence(&self, variant_index: usize, field_index: usize) -> bool {
+        let Some(variant) = self.variants.get(variant_index) else {
+            return false;
+        };
+        let Some(field) = variant.fields.get(field_index) else {
+            return false;
+        };
+        !self.variants.iter().take(variant_index).any(|prior| {
+            prior
+                .fields
+                .iter()
+                .any(|candidate| candidate.key == field.key)
+        }) && !variant
+            .fields
+            .iter()
+            .take(field_index)
+            .any(|candidate| candidate.key == field.key)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PackedObjectType {
     identity: DeclarationKey,
@@ -426,6 +478,465 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Return this layout's fixed canonical row schema.
+    #[must_use]
+    pub fn row_schema(&self) -> RowSchema {
+        self.schema.row
+    }
+
+    fn field_slot(
+        &self,
+        field: FieldId,
+    ) -> Option<(&PackedPopulation, &PackedObject, &DeclarationKey)> {
+        let wanted = usize::try_from(field.ordinal()).ok()?;
+        let mut ordinal = 0usize;
+        for population in &self.schema.populations {
+            for object in &population.objects {
+                for (variant_index, variant) in object.variants.iter().enumerate() {
+                    for (field_index, packed_field) in variant.fields.iter().enumerate() {
+                        if !object.first_field_occurrence(variant_index, field_index) {
+                            continue;
+                        }
+                        if ordinal == wanted {
+                            return Some((population, object, &packed_field.key));
+                        }
+                        ordinal = ordinal.checked_add(1)?;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn object_slot(
+        &self,
+        population: &DeclarationKey,
+        object: &ObjectReference,
+    ) -> Option<(&PackedPopulation, &PackedObject)> {
+        if !self
+            .schema
+            .references
+            .values()
+            .any(|references| references.iter().any(|candidate| candidate == object))
+        {
+            return None;
+        }
+        let population = self
+            .schema
+            .populations
+            .iter()
+            .find(|candidate| &candidate.key == population)?;
+        let object_key = object.object().as_str();
+        let packed_object = population
+            .objects
+            .iter()
+            .find(|candidate| candidate.key == object_key)?;
+        Some((population, packed_object))
+    }
+
+    /// Resolve one checked population/object/field identity to its concrete
+    /// field slot in this layout.
+    #[implements("FR-1097-AC-7")]
+    pub fn lookup_field(
+        &self,
+        population: &DeclarationKey,
+        object: &ObjectReference,
+        field: &DeclarationKey,
+    ) -> Result<FieldId, super::runtime_contract::RowLayoutError> {
+        use super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let (wanted_population, wanted_object) = self
+            .object_slot(population, object)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        let mut ordinal = 0usize;
+        for candidate_population in &self.schema.populations {
+            for candidate_object in &candidate_population.objects {
+                for (variant_index, variant) in candidate_object.variants.iter().enumerate() {
+                    for (field_index, candidate_field) in variant.fields.iter().enumerate() {
+                        if !candidate_object.first_field_occurrence(variant_index, field_index) {
+                            continue;
+                        }
+                        if candidate_population.key == wanted_population.key
+                            && candidate_object.key == wanted_object.key
+                            && candidate_field.key == *field
+                        {
+                            let ordinal = u32::try_from(ordinal).map_err(|_| {
+                                RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                            })?;
+                            return Ok(FieldId::new(ordinal));
+                        }
+                        ordinal = ordinal.checked_add(1).ok_or_else(|| {
+                            RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                        })?;
+                    }
+                }
+            }
+        }
+        Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField))
+    }
+
+    /// Apply one complete ordered set of updates to a borrowed parent row.
+    /// All targets are validated against the original parent and the output
+    /// is published only after the complete updated state has encoded.
+    #[implements("FR-1097-AC-7")]
+    pub fn apply_updates(
+        &self,
+        parent: RowRef<'_>,
+        updates: &[super::runtime_contract::RowUpdate<'_>],
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), super::runtime_contract::RowLayoutError> {
+        use super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
+
+        #[derive(Clone, Eq, PartialEq)]
+        enum Target {
+            Field(usize, usize, DeclarationKey),
+            Membership(usize, usize),
+        }
+
+        out.clear();
+        let result = (|| {
+            if parent.schema() != self.schema.row {
+                return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+            }
+            let target_bytes = updates
+                .len()
+                .checked_mul(std::mem::size_of::<Target>())
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            let _target_lease = storage
+                .reserve(u64::try_from(target_bytes).unwrap_or(u64::MAX))
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+            let mut targets = Vec::new();
+            targets
+                .try_reserve_exact(updates.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            for update in updates {
+                bounds
+                    .poll()
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                let target = match update {
+                    RowUpdate::Field { field, .. } => {
+                        let (population, object, key) = self
+                            .field_slot(*field)
+                            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
+                        Target::Field(
+                            self.schema
+                                .populations
+                                .iter()
+                                .position(|candidate| candidate.key == population.key)
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                            population
+                                .objects
+                                .iter()
+                                .position(|candidate| candidate.key == object.key)
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                            key.clone(),
+                        )
+                    }
+                    RowUpdate::ObjectMembership {
+                        population,
+                        object,
+                        variant,
+                    } => {
+                        let (population_slot, object_slot) =
+                            self.object_slot(population, object).ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
+                            })?;
+                        if let Some(variant) = variant {
+                            if !object_slot
+                                .variants
+                                .iter()
+                                .any(|candidate| &candidate.identity == *variant)
+                            {
+                                return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownTarget));
+                            }
+                        }
+                        Target::Membership(
+                            self.schema
+                                .populations
+                                .iter()
+                                .position(|candidate| candidate.key == population_slot.key)
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                            population_slot
+                                .objects
+                                .iter()
+                                .position(|candidate| candidate.key == object_slot.key)
+                                .ok_or_else(|| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?,
+                        )
+                    }
+                };
+                if targets.contains(&target) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::DuplicateTarget));
+                }
+                targets.push(target);
+            }
+
+            for (update, target) in updates.iter().zip(&targets) {
+                let RowUpdate::ObjectMembership { variant: None, .. } = update else {
+                    continue;
+                };
+                if let Target::Membership(population, object) = target {
+                    if targets.iter().any(|candidate| {
+                        matches!(candidate, Target::Field(field_population, field_object, _)
+                            if field_population == population && field_object == object)
+                    }) {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                    }
+                }
+            }
+
+            for (update, target) in updates.iter().zip(&targets) {
+                let RowUpdate::ObjectMembership {
+                    variant: Some(variant),
+                    ..
+                } = update
+                else {
+                    continue;
+                };
+                let Target::Membership(population_index, object_index) = target else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                };
+                let object = self
+                    .schema
+                    .populations
+                    .get(*population_index)
+                    .and_then(|population| population.objects.get(*object_index))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let variant = object
+                    .variants
+                    .iter()
+                    .find(|candidate| &candidate.identity == *variant)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+                for field in variant.fields.iter().filter(|field| !field.optional) {
+                    let covered = updates.iter().zip(&targets).any(|(candidate, target)| {
+                        matches!(candidate, RowUpdate::Field { .. })
+                            && matches!(target, Target::Field(population, object, key)
+                                if population == population_index
+                                    && object == object_index
+                                    && key == &field.key)
+                    });
+                    if !covered {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                    }
+                }
+            }
+            let parent_bytes = parent.bytes();
+            let _row_lease = storage
+                .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(parent_bytes.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(parent_bytes);
+
+            let object_start = |wanted_population: usize, wanted_object: usize| {
+                let mut offset = 0usize;
+                for (population_index, population) in self.schema.populations.iter().enumerate() {
+                    for (object_index, object) in population.objects.iter().enumerate() {
+                        if population_index == wanted_population && object_index == wanted_object {
+                            return Some((offset, object));
+                        }
+                        offset = offset
+                            .checked_add(1)?
+                            .checked_add(usize::from(object.type_bits))?
+                            .checked_add(object.payload_bits)?;
+                    }
+                }
+                None
+            };
+            let parent_variant = |population_index: usize,
+                                  object_index: usize|
+             -> Result<Option<usize>, RowLayoutError> {
+                let (start, object) = object_start(population_index, object_index)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if !read_row_bit(parent_bytes, start)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+                {
+                    return Ok(None);
+                }
+                let tag = read_row_bits(parent_bytes, start + 1, object.type_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                let index = usize::try_from(tag)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                object
+                    .variants
+                    .get(index)
+                    .map(|_| Some(index))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))
+            };
+
+            let mut active_variants = Vec::new();
+            active_variants
+                .try_reserve_exact(targets.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            for (update, target) in updates.iter().zip(&targets) {
+                let Target::Field(population_index, object_index, field_key) = target else {
+                    active_variants.push(None);
+                    continue;
+                };
+                let selected =
+                    updates
+                        .iter()
+                        .zip(&targets)
+                        .find_map(|(candidate, candidate_target)| {
+                            match (candidate, candidate_target) {
+                                (
+                                    RowUpdate::ObjectMembership { variant, .. },
+                                    Target::Membership(candidate_population, candidate_object),
+                                ) if candidate_population == population_index
+                                    && candidate_object == object_index =>
+                                {
+                                    Some(*variant)
+                                }
+                                _ => None,
+                            }
+                        });
+                let variant_index = if let Some(selected) = selected {
+                    let Some(identity) = selected else {
+                        return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
+                    };
+                    let object = object_start(*population_index, *object_index)
+                        .map(|(_, object)| object)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    Some(
+                        object
+                            .variants
+                            .iter()
+                            .position(|variant| &variant.identity == identity)
+                            .ok_or_else(|| {
+                                RowLayoutError::new(RowLayoutErrorCode::UnknownTarget)
+                            })?,
+                    )
+                } else {
+                    parent_variant(*population_index, *object_index)?
+                };
+                let variant_index = variant_index
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+                let object = object_start(*population_index, *object_index)
+                    .map(|(_, object)| object)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                if !object.variants.get(variant_index).is_some_and(|variant| {
+                    variant.fields.iter().any(|field| &field.key == field_key)
+                }) {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+                }
+                active_variants.push(Some(variant_index));
+                let _ = update;
+            }
+
+            for (update, target) in updates.iter().zip(&targets) {
+                let RowUpdate::ObjectMembership { variant, .. } = update else {
+                    continue;
+                };
+                let Target::Membership(population_index, object_index) = target else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                };
+                let (start, object) = object_start(*population_index, *object_index)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                zero_row_bits(
+                    &mut bytes,
+                    start,
+                    1 + usize::from(object.type_bits) + object.payload_bits,
+                )
+                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                if let Some(variant) = variant {
+                    let index = object
+                        .variants
+                        .iter()
+                        .position(|candidate| &candidate.identity == *variant)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+                    set_row_bits(&mut bytes, start, 1, 1)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                    set_row_bits(&mut bytes, start + 1, object.type_bits, index as u64)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                }
+            }
+
+            for (index, (update, target)) in updates.iter().zip(&targets).enumerate() {
+                let RowUpdate::Field { value, .. } = update else {
+                    continue;
+                };
+                let Target::Field(population_index, object_index, field_key) = target else {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+                };
+                let (object_start, object) = object_start(*population_index, *object_index)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let variant_index = active_variants[index]
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let variant = object
+                    .variants
+                    .get(variant_index)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let mut field_offset = object_start
+                    .checked_add(1)
+                    .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let mut selected = None;
+                for field in &variant.fields {
+                    let width = field
+                        .bit_len()
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                    if &field.key == field_key {
+                        selected = Some((field, field_offset));
+                        break;
+                    }
+                    field_offset = field_offset
+                        .checked_add(width)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                }
+                let (field, field_offset) = selected
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownField))?;
+                let field_bits = field
+                    .value
+                    .bit_len()
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let encoded_bytes = packed_word_count(field_bits)
+                    .and_then(|words| words.checked_mul(8))
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+                let _encoded_lease = storage
+                    .reserve(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                let mut encoded = BitWriter::with_capacity(field_bits)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                if field
+                    .value
+                    .pack(value, &mut encoded, bounds, storage)
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                    .is_none()
+                    || encoded.failed
+                {
+                    return Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain));
+                }
+                let payload_offset = field_offset + usize::from(field.optional);
+                if field.optional {
+                    set_row_bits(&mut bytes, field_offset, 1, 1)
+                        .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+                }
+                set_row_bit_slice(&mut bytes, payload_offset, &encoded.bytes, field_bits)
+                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            }
+
+            out.try_extend_from_slice(&bytes)
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            RowRef::try_from_bytes(out.as_slice(), self.schema.row)
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            out.clear();
+        }
+        result
+    }
+
     /// Logical byte length of a packed state, excluding row-arena alignment.
     #[must_use]
     pub fn logical_byte_len(&self) -> usize {
@@ -794,8 +1305,24 @@ impl PackedLayout {
                 objects,
             });
         }
+        let row_bytes = packed_word_count(bit_len)
+            .and_then(|words| words.checked_mul(8))
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                })
+            })?;
+        let schema_id = NEXT_PACKED_SCHEMA
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |next| next.checked_add(1),
+            )
+            .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes: 0 }))?;
         let schema = SharedArc::try_new(PackedSchema {
             populations: packed_populations,
+            references: references.clone(),
+            row: RowSchema::new(RowSchemaId(u128::from(schema_id)), row_bytes, bit_len),
             bit_len,
         })
         .map_err(|_| {
@@ -2197,6 +2724,55 @@ struct BitWriter {
     failed: bool,
 }
 
+fn read_row_bit(bytes: &[u8], bit: usize) -> Option<bool> {
+    let byte = *bytes.get(bit / 8)?;
+    Some(byte & (1 << (bit % 8)) != 0)
+}
+
+fn read_row_bits(bytes: &[u8], start: usize, width: u8) -> Option<u64> {
+    let mut value = 0_u64;
+    for offset in 0..usize::from(width) {
+        if read_row_bit(bytes, start.checked_add(offset)?)? {
+            value |= 1_u64.checked_shl(u32::try_from(offset).ok()?)?;
+        }
+    }
+    Some(value)
+}
+
+fn set_row_bit(bytes: &mut [u8], bit: usize, value: bool) -> Option<()> {
+    let byte = bytes.get_mut(bit / 8)?;
+    let mask = 1_u8.checked_shl(u32::try_from(bit % 8).ok()?)?;
+    if value {
+        *byte |= mask;
+    } else {
+        *byte &= !mask;
+    }
+    Some(())
+}
+
+fn set_row_bits(bytes: &mut [u8], start: usize, width: u8, value: u64) -> Option<()> {
+    for offset in 0..usize::from(width) {
+        let bit = value & (1_u64.checked_shl(u32::try_from(offset).ok()?)?) != 0;
+        set_row_bit(bytes, start.checked_add(offset)?, bit)?;
+    }
+    Some(())
+}
+
+fn zero_row_bits(bytes: &mut [u8], start: usize, width: usize) -> Option<()> {
+    for offset in 0..width {
+        set_row_bit(bytes, start.checked_add(offset)?, false)?;
+    }
+    Some(())
+}
+
+fn set_row_bit_slice(bytes: &mut [u8], start: usize, source: &[u8], width: usize) -> Option<()> {
+    for offset in 0..width {
+        let source_bit = read_row_bit(source, offset)?;
+        set_row_bit(bytes, start.checked_add(offset)?, source_bit)?;
+    }
+    Some(())
+}
+
 impl BitWriter {
     #[implements("FR-101-AC-21")]
     fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
@@ -2538,6 +3114,25 @@ mod tests {
         }
     }
 
+    fn object_reference() -> ObjectReference {
+        let target = EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("packed-test", "object-type"),
+        );
+        ObjectReference::new(
+            filament_exact::UniverseId::new(
+                filament_exact::NodeKey::new(
+                    "packed-test",
+                    vec![filament_exact::PathSegment::Text("root".to_owned())],
+                    0,
+                )
+                .expect("valid universe root"),
+            ),
+            target,
+            filament_exact::ObjectId::new("member").expect("nonempty object id"),
+        )
+    }
+
     fn state_with_value(value: Value) -> ModelState {
         ModelState {
             populations: BTreeMap::from([(
@@ -2556,6 +3151,198 @@ mod tests {
 
     fn state(value: i64) -> ModelState {
         state_with_value(Value::Integer(Integer::from(value)))
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_field_lookup_and_updates_preserve_omitted_parent_fields() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let layout = layout_with_references(
+            ValueType::Boolean,
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        let field = layout
+            .lookup_field(
+                &declaration("population"),
+                &reference,
+                &declaration("field"),
+            )
+            .expect("checked field resolves");
+        let parent_state = state_with_value(Value::Boolean(false));
+        let parent = pack(&layout, &parent_state).expect("parent packs");
+        let parent_bytes = parent
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("parent row remains retained");
+        let expected =
+            pack(&layout, &state_with_value(Value::Boolean(true))).expect("updated state packs");
+        let mut output = RowBuffer::new();
+        let updated = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[super::super::runtime_contract::RowUpdate::Field {
+                            field,
+                            value: &Value::Boolean(true),
+                        }],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained");
+        updated.expect("one field update applies");
+        let expected_bytes = expected
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("expected row remains retained");
+        assert_eq!(output.as_slice(), expected_bytes);
+        assert_eq!(
+            parent
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("parent row remains retained"),
+            parent_bytes,
+            "the borrowed parent remains unchanged"
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_duplicate_update_refuses_and_clears_output() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let layout = layout_with_references(
+            ValueType::Boolean,
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        let field = layout
+            .lookup_field(
+                &declaration("population"),
+                &reference,
+                &declaration("field"),
+            )
+            .expect("checked field resolves");
+        let parent = pack(&layout, &state_with_value(Value::Boolean(false))).expect("parent packs");
+        let mut output = RowBuffer::new();
+        output
+            .try_extend_from_slice(&[0xff])
+            .expect("initial output grows");
+        let error = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[
+                            super::super::runtime_contract::RowUpdate::Field {
+                                field,
+                                value: &Value::Boolean(true),
+                            },
+                            super::super::runtime_contract::RowUpdate::Field {
+                                field,
+                                value: &Value::Boolean(false),
+                            },
+                        ],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("duplicate target is rejected");
+        assert_eq!(
+            error.code,
+            super::super::runtime_contract::RowLayoutErrorCode::DuplicateTarget
+        );
+        assert!(
+            output.as_slice().is_empty(),
+            "refusal clears pending output"
+        );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_membership_update_requires_and_applies_active_fields() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let layout = layout_with_references(
+            ValueType::Boolean,
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        let field = layout
+            .lookup_field(
+                &declaration("population"),
+                &reference,
+                &declaration("field"),
+            )
+            .expect("checked field resolves");
+        let parent_state = ModelState {
+            populations: BTreeMap::from([(declaration("population"), Arc::new(BTreeMap::new()))]),
+            extents: Vec::new(),
+        };
+        let parent = pack(&layout, &parent_state).expect("empty population packs");
+        let mut output = RowBuffer::new();
+        let updated = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[
+                            super::super::runtime_contract::RowUpdate::ObjectMembership {
+                                population: &declaration("population"),
+                                object: &reference,
+                                variant: Some(&declaration("object-type")),
+                            },
+                            super::super::runtime_contract::RowUpdate::Field {
+                                field,
+                                value: &Value::Boolean(true),
+                            },
+                        ],
+                        &mut output,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained");
+        updated.expect("membership plus complete field update applies");
+        let expected = pack(&layout, &state_with_value(Value::Boolean(true)))
+            .expect("expected populated state packs");
+        let expected_bytes = expected
+            .with_row_bytes(<[u8]>::to_vec)
+            .expect("expected row remains retained");
+        assert_eq!(output.as_slice(), expected_bytes);
+
+        let mut refused = RowBuffer::new();
+        let error = parent
+            .with_row_view(|row| {
+                roomy(|bounds, storage| {
+                    layout.apply_updates(
+                        row,
+                        &[
+                            super::super::runtime_contract::RowUpdate::ObjectMembership {
+                                population: &declaration("population"),
+                                object: &reference,
+                                variant: Some(&declaration("object-type")),
+                            },
+                        ],
+                        &mut refused,
+                        bounds,
+                        storage,
+                    )
+                })
+            })
+            .expect("parent row remains retained")
+            .expect_err("active nonoptional field cannot be left uninitialized");
+        assert_eq!(
+            error.code,
+            super::super::runtime_contract::RowLayoutErrorCode::InvalidPath
+        );
+        assert!(
+            refused.as_slice().is_empty(),
+            "refusal clears pending output"
+        );
     }
 
     fn field_value(state: &ModelState) -> &Value {
