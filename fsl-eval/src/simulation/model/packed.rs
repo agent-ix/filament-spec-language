@@ -644,7 +644,7 @@ impl PackedLayout {
                 .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             let _target_lease = storage
                 .reserve(u64::try_from(target_bytes).unwrap_or(u64::MAX))
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                .map_err(RowLayoutError::stopped)?;
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
@@ -652,7 +652,7 @@ impl PackedLayout {
             for update in updates {
                 bounds
                     .poll()
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    .map_err(RowLayoutError::stopped)?;
                 let target = match update {
                     RowUpdate::Field {
                         population,
@@ -776,7 +776,7 @@ impl PackedLayout {
                         if field
                             .value
                             .validate_bits(&mut parent_reader, bounds, storage)
-                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                            .map_err(RowLayoutError::stopped)?
                             .is_none()
                         {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -796,7 +796,7 @@ impl PackedLayout {
             }
             let _row_lease = storage
                 .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                .map_err(RowLayoutError::stopped)?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
@@ -1064,7 +1064,7 @@ impl PackedLayout {
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let _encoded_lease = storage
                     .reserve(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    .map_err(RowLayoutError::stopped)?;
                 let mut encoded = BitWriter::with_capacity(field_bits)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 let payload_offset = field_offset + usize::from(field.optional);
@@ -1073,7 +1073,7 @@ impl PackedLayout {
                         if field
                             .value
                             .pack(value, &mut encoded, bounds, storage)
-                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                            .map_err(RowLayoutError::stopped)?
                             .is_none()
                             || encoded.failed
                         {

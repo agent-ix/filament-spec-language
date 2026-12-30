@@ -7,6 +7,8 @@ pub mod compiled_rows;
 mod conditions;
 mod membership;
 mod results;
+mod scalar;
+pub use scalar::NativeScalarRelation;
 
 use super::{
     native_ir::{
@@ -31,6 +33,30 @@ use std::sync::{
 };
 
 static NEXT_RELATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_binding() -> Option<u64> {
+    NEXT_RELATION
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        .ok()
+}
+
+fn issue_context<'a>(
+    owner: &'a Arc<()>,
+    binding: u64,
+    parent: NativeParentOrdinal,
+    row: RowRef<'a>,
+    candidate_limit: u64,
+) -> Result<ObservationContext<'a>, ExpansionFailure> {
+    let visit = next_binding().ok_or_else(|| stop(BROKEN))?;
+    Ok(ObservationContext {
+        owner,
+        relation: Some((binding, parent, visit, row)),
+        observations: &[],
+        history: &[],
+        clocks: &[],
+        candidate_limit,
+    })
+}
 
 /// A checked relation with a fixed universe and simultaneous row updates.
 /// No compiler or scalar exploration plan is installed by preparation.
@@ -133,9 +159,7 @@ impl<'m> ModelSystem<'m> {
         if !present && !plan.dynamic_membership {
             return Ok(None);
         }
-        let binding = NEXT_RELATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+        let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
         Ok(Some(BorrowedRelation {
             system: self,
             layout,
@@ -255,17 +279,13 @@ impl BorrowedRelation<'_, '_> {
         if !self.admits_row(row) {
             return Err(stop(BROKEN));
         }
-        let visit = NEXT_RELATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| stop(BROKEN))?;
-        Ok(ObservationContext {
-            owner: &self.system.observation_owner,
-            relation: Some((self.binding, parent, visit, row)),
-            observations: &[],
-            history: &[],
-            clocks: &[],
-            candidate_limit: self.system.native_candidate_meter().limit(),
-        })
+        issue_context(
+            &self.system.observation_owner,
+            self.binding,
+            parent,
+            row,
+            self.system.native_candidate_meter().limit(),
+        )
     }
 }
 
@@ -514,68 +534,19 @@ impl BorrowedRelation<'_, '_> {
                         continue;
                     }
                 };
-                let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
                 // Both the writer and the sink borrow this same ordered slice.
                 // Keep small frames inline, including writes that left a field unchanged.
-                const INLINE_WRITES: usize = 4;
-                let single;
-                let mut inline;
-                let mut owned;
+                let writes;
+                let owned;
                 let effects: &[RowUpdate<'_>] = if let Some(frame) = &action.membership {
                     let rank = (index - action.positions.start) % action.width;
                     let choice = frame.select(parent, rank)?;
                     owned = frame.updates(&self.model, &choice, &mut values, eval)?;
                     &owned
                 } else {
-                    values.clear();
-                    values.try_reserve(results.len()).map_err(|_| {
-                        ExpansionFailure::allocation(
-                            results
-                                .len()
-                                .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-                        )
-                    })?;
-                    for (assignment, &result) in action.writes.iter().zip(&results) {
-                        values.push(assignment.domain.field_value(
-                            result,
-                            &object.variants[0].fields[assignment.field].domain,
-                            eval,
-                        )?);
-                    }
-                    let mut updates =
-                        action
-                            .writes
-                            .iter()
-                            .zip(&values)
-                            .map(|(assignment, value)| RowUpdate::Field {
-                                population: &object.identity.population,
-                                object: receiver,
-                                field: &object.variants[0].fields[assignment.field].declaration,
-                                value,
-                            });
-                    let count = updates.len();
-                    if count == 0 {
-                        &[]
-                    } else if count == 1 {
-                        single = updates.next().ok_or_else(|| stop(BROKEN))?;
-                        std::slice::from_ref(&single)
-                    } else if count <= INLINE_WRITES {
-                        inline = [updates.next().ok_or_else(|| stop(BROKEN))?; INLINE_WRITES];
-                        for (slot, update) in inline[1..].iter_mut().zip(updates) {
-                            *slot = update;
-                        }
-                        &inline[..count]
-                    } else {
-                        owned = Vec::new();
-                        owned.try_reserve(count).map_err(|_| {
-                            ExpansionFailure::allocation(
-                                count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
-                            )
-                        })?;
-                        owned.extend(updates);
-                        &owned
-                    }
+                    writes = action.field_updates(&self.model, &results, &mut values, eval)?;
+                    writes.as_slice()
                 };
                 // Every rank and origin in this specialization fits i128.
                 // A tighter ordinary value limit still uses the checked C1 writer.
@@ -584,19 +555,7 @@ impl BorrowedRelation<'_, '_> {
                         &word[..parent.bytes().len()]
                     }
                     _ => {
-                        self.layout
-                            .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
-                            .map_err(|error| match error.code {
-                                RowLayoutErrorCode::Allocation => {
-                                    ExpansionFailure::allocation(parent.bytes().len())
-                                }
-                                _ => eval
-                                    .bounds()
-                                    .poll()
-                                    .err()
-                                    .map(ExpansionFailure::from_stop)
-                                    .unwrap_or_else(|| stop(BROKEN)),
-                            })?;
+                        checked_write(&self.layout, parent, effects, out, eval)?;
                         out.as_slice()
                     }
                 };
@@ -665,4 +624,100 @@ impl BorrowedRelation<'_, '_> {
         }
         Ok(summary)
     }
+}
+
+impl bind::Action {
+    fn field_updates<'a>(
+        &'a self,
+        model: &'a NativeModelIr,
+        results: &[i128],
+        values: &'a mut Vec<filament_exact::FieldValue>,
+        eval: &EvalContext<'_>,
+    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
+        let object = &model.layout.objects[self.object];
+        let receiver = &model.layout.references[self.reference].reference;
+        values.clear();
+        values.try_reserve(results.len()).map_err(|_| {
+            ExpansionFailure::allocation(
+                results
+                    .len()
+                    .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
+            )
+        })?;
+        for (assignment, &result) in self.writes.iter().zip(results) {
+            values.push(assignment.domain.field_value(
+                result,
+                &object.variants[0].fields[assignment.field].domain,
+                eval,
+            )?);
+        }
+        let updates = self
+            .writes
+            .iter()
+            .zip(values.iter())
+            .map(move |(assignment, value)| RowUpdate::Field {
+                population: &object.identity.population,
+                object: receiver,
+                field: &object.variants[0].fields[assignment.field].declaration,
+                value,
+            });
+        FieldUpdates::collect(updates)
+    }
+}
+
+enum FieldUpdates<'a> {
+    Inline([RowUpdate<'a>; 4], usize),
+    Owned(Vec<RowUpdate<'a>>),
+}
+
+impl<'a> FieldUpdates<'a> {
+    fn collect(
+        mut updates: impl ExactSizeIterator<Item = RowUpdate<'a>>,
+    ) -> Result<Self, ExpansionFailure> {
+        let count = updates.len();
+        if (1..=4).contains(&count) {
+            let mut inline = [updates.next().ok_or_else(|| stop(BROKEN))?; 4];
+            for (slot, update) in inline[1..].iter_mut().zip(updates) {
+                *slot = update;
+            }
+            return Ok(Self::Inline(inline, count));
+        }
+        let mut owned = Vec::new();
+        owned.try_reserve_exact(count).map_err(|_| {
+            ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<RowUpdate<'_>>()))
+        })?;
+        owned.extend(updates);
+        Ok(Self::Owned(owned))
+    }
+
+    fn as_slice(&self) -> &[RowUpdate<'a>] {
+        match self {
+            Self::Inline(rows, count) => &rows[..*count],
+            Self::Owned(rows) => rows,
+        }
+    }
+}
+
+fn checked_write(
+    layout: &PackedLayout,
+    parent: RowRef<'_>,
+    effects: &[RowUpdate<'_>],
+    out: &mut fsl_eval_kernel::row_view::RowBuffer,
+    eval: &EvalContext<'_>,
+) -> Result<(), ExpansionFailure> {
+    layout
+        .apply_updates(parent, effects, out, eval.bounds(), eval.builder())
+        .map_err(|error| match error.code {
+            RowLayoutErrorCode::Stopped => error
+                .stop
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
+            RowLayoutErrorCode::Allocation => ExpansionFailure::allocation(parent.bytes().len()),
+            _ => eval
+                .bounds()
+                .poll()
+                .err()
+                .map(ExpansionFailure::from_stop)
+                .unwrap_or_else(|| stop(BROKEN)),
+        })
 }

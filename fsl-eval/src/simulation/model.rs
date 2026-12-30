@@ -60,7 +60,7 @@ pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod borrowed_relation;
-pub use borrowed_relation::{compiled_rows, BorrowedRelation};
+pub use borrowed_relation::{compiled_rows, BorrowedRelation, NativeScalarRelation};
 mod native_expansion;
 mod native_scalar;
 pub use native_scalar::{NativeScalarAction, NativeScalarPlan};

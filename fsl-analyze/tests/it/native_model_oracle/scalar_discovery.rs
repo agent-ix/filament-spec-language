@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Exercise the real scalar producer and first-predecessor store together.
+
+use super::{NativeParentOrdinal, PreparationMeter, TestRoot, TransitionSystem};
+use fsl_engine_kernel::model_check::{
+    runtime_contract::{Insertion, StateStore, StoreErrorCode, StoreProductStateId},
+    store::ExactStateStore,
+};
+use fsl_eval::simulation::{
+    model::ModelSystem,
+    runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, RowRef, RowUpdate, SuccessorSink,
+    },
+    ExpansionFailure,
+};
+use ix_trace_rs::trace;
+
+struct Discover<'a> {
+    store: &'a mut ExactStateStore<Vec<u8>>,
+    id: StoreProductStateId,
+    row: RowRef<'a>,
+    insertion: Option<Insertion>,
+    expect_loop: bool,
+}
+
+impl SuccessorSink for Discover<'_> {
+    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        let step = match event {
+            ExpansionEvent::Enabled(step) if !self.expect_loop => step,
+            ExpansionEvent::EnabledSelfLoop(step) if self.expect_loop => step,
+            other => panic!("unexpected emission {other:?}"),
+        };
+        assert!(self.insertion.is_none());
+        assert!(step.receiver().is_some());
+        let mut fields = 0;
+        step.visit_effects(|update| {
+            let RowUpdate::Field { object, value, .. } = update else {
+                panic!()
+            };
+            assert_eq!(Some(object), step.receiver());
+            let filament_exact::FieldValue::Present(filament_exact::Value::Integer(n)) = value
+            else {
+                panic!()
+            };
+            assert_eq!(n.to_u64(), Some(3));
+            fields += 1;
+            Ok(())
+        })?;
+        assert_eq!(fields, 1);
+        let other = self.row.bytes().to_vec();
+        let copy = RowRef::try_from_bytes(&other, self.row.schema()).unwrap();
+        assert_eq!(
+            self.store
+                .discover_step(self.id, copy, step, || panic!())
+                .unwrap_err()
+                .code,
+            StoreErrorCode::UnknownId
+        );
+        self.insertion = Some(
+            self.store
+                .discover_step(self.id, self.row, step, || {
+                    Ok(step.post_state().bytes().to_vec())
+                })
+                .unwrap(),
+        );
+        Ok(())
+    }
+}
+
+struct Reject;
+impl SuccessorSink for Reject {
+    fn observe(&mut self, _: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        Err(ExpansionFailure::allocation(123))
+    }
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1097-AC-8", "FR-1070-AC-1")]
+fn scalar_discovery_retains_only_the_issuing_relations_checked_step() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { self.v = 3 }\n",
+        "invariant Safe using v on M::Cell at current { self.v != 2 }\n",
+    )
+    .to_owned();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut simulation = world.simulation();
+    simulation.input = simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(simulation, &mut ctx).unwrap();
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let relation = system
+        .native_scalar_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let other = system
+        .native_scalar_relation(initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut store = ExactStateStore::for_relation(2, relation.discovery_key());
+    let bytes = relation.plan().root().to_le_bytes();
+    let row = RowRef::try_from_bytes(&bytes, relation.schema()).unwrap();
+    let Insertion::New(id) = store
+        .discover_root(row.bytes(), || Ok(bytes.to_vec()))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let parent = NativeParentOrdinal(store.discovery_ordinal(id).unwrap() as u128);
+    assert_eq!(relation.plan().holds(relation.plan().root()), Some(true));
+    let context = relation.context(parent, row).unwrap();
+    let mut scratch = ExpansionScratch::new(&mut []);
+    let failure = ExpansionFailure::allocation(123);
+    let tight = TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
+    );
+    let limit = relation
+        .expand(row, &context, &mut tight.exec(), &mut scratch, &mut Reject)
+        .unwrap_err();
+    assert!(
+        matches!(&limit, ExpansionFailure::Stopped(record)
+        if record.setting == Some("value.integer_bits")),
+        "unexpected failure {limit:?}"
+    );
+    let copy = bytes;
+    let detached = RowRef::try_from_bytes(&copy, relation.schema()).unwrap();
+    assert_ne!(
+        relation
+            .expand(detached, &context, &mut ctx, &mut scratch, &mut Reject)
+            .unwrap_err(),
+        failure
+    );
+    assert_ne!(
+        other
+            .expand(row, &context, &mut ctx, &mut scratch, &mut Reject)
+            .unwrap_err(),
+        failure
+    );
+    assert_eq!(
+        relation
+            .expand(row, &context, &mut ctx, &mut scratch, &mut Reject)
+            .unwrap_err(),
+        failure
+    );
+    let mut sink = Discover {
+        store: &mut store,
+        id,
+        row,
+        insertion: None,
+        expect_loop: false,
+    };
+    let summary = relation
+        .expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+        .unwrap();
+    assert!(summary.enabled);
+    assert_eq!(summary.candidates, 1);
+    let Some(Insertion::New(child)) = sink.insertion else {
+        panic!()
+    };
+    let occurrence = store
+        .with_predecessor(child, |view| {
+            let step = view.step().unwrap();
+            assert_eq!(step.parent, id);
+            step.occurrence
+        })
+        .unwrap();
+    assert!(other.retained_label(parent, occurrence).is_err());
+    assert!(relation
+        .retained_label(NativeParentOrdinal(1), occurrence)
+        .is_err());
+    let reference = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let ordinary = reference
+        .successors(&reference.initial_states(&ctx).unwrap()[0], &mut ctx)
+        .unwrap();
+    assert_eq!(ordinary.successors.len(), 1);
+    assert_eq!(
+        relation.retained_label(parent, occurrence).unwrap().key,
+        reference
+            .shared_transition_key(&ordinary.successors[0].0)
+            .unwrap()
+    );
+    let post = store.with_key(child, Clone::clone).unwrap();
+    assert_eq!(
+        relation
+            .plan()
+            .holds(u64::from_le_bytes(post.as_slice().try_into().unwrap())),
+        Some(true)
+    );
+    let row = RowRef::try_from_bytes(&post, relation.schema()).unwrap();
+    let context = relation
+        .context(
+            NativeParentOrdinal(store.discovery_ordinal(child).unwrap() as u128),
+            row,
+        )
+        .unwrap();
+    let mut sink = Discover {
+        store: &mut store,
+        id: child,
+        row,
+        insertion: None,
+        expect_loop: true,
+    };
+    relation
+        .expand(row, &context, &mut ctx, &mut scratch, &mut sink)
+        .unwrap();
+    assert_eq!(sink.insertion, Some(Insertion::Existing(child)));
+    assert_eq!(store.len(), 2);
+    assert_eq!(
+        store
+            .with_predecessor(child, |view| view.step().unwrap().occurrence)
+            .unwrap(),
+        occurrence
+    );
+}
+
+use fsl_eval::simulation::{
+    model::ModelKeyExpansionError, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelPreparationMeter, NativeKernelProviderFailure, NativeModelIr, NativeScalarAction,
+    NativeScalarPlan, NativeSuccessorKernel,
+};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    Root,
+    Membership,
+    Disabled,
+}
+
+struct Kernel(Arc<NativeModelIr>, Fault);
+struct Plan(u64, NativeScalarAction, Fault);
+
+impl NativeKernelCompiler for Fault {
+    fn compile(
+        &self,
+        ir: Arc<NativeModelIr>,
+        _: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
+        Ok(Arc::new(Kernel(ir, *self)))
+    }
+}
+
+impl NativeSuccessorKernel for Kernel {
+    fn prepared_model(&self) -> Option<&Arc<NativeModelIr>> {
+        Some(&self.0)
+    }
+    fn scalar_plan<'a>(
+        &'a self,
+        system: &ModelSystem<'_>,
+        root: u64,
+        _: &str,
+        ctx: &super::EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+        Ok(Some(Box::new(Plan(
+            root,
+            system.native_scalar_action(&self.0, 0, 0, ctx)?,
+            self.1,
+        ))))
+    }
+}
+
+impl NativeScalarPlan for Plan {
+    fn root(&self) -> u64 {
+        if matches!(self.2, Fault::Root) {
+            self.0 ^ 2
+        } else {
+            self.0
+        }
+    }
+    fn key_bits(&self) -> u32 {
+        2
+    }
+    fn scalar_key(&self, row: u64) -> u64 {
+        row >> 1
+    }
+    fn action_count(&self) -> u32 {
+        1
+    }
+    fn action(&self, index: u32) -> Option<&NativeScalarAction> {
+        (index == 0).then_some(&self.1)
+    }
+    fn holds(&self, _: u64) -> Option<bool> {
+        Some(true)
+    }
+    fn visit_positions(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, Option<u64>) -> bool,
+    ) -> Result<u32, NativeKernelProviderFailure> {
+        match self.2 {
+            Fault::Root => panic!("wrong root must fail at preparation"),
+            Fault::Membership => {
+                emit(0, Some(parent ^ 1));
+            }
+            Fault::Disabled => assert!(!emit(0, None), "disabled rejection must stop the provider"),
+        }
+        Ok(1)
+    }
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-1070-AC-1")]
+fn scalar_discovery_checks_provider_root_frame_and_disabled_stop() {
+    let mut source = fsl_bench::mc::ring(1, 4, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source.body = concat!(
+        "post Step using v on M::Cell::step { self.v = 3 }\n",
+        "invariant Safe using v on M::Cell at current { self.v != 2 }\n",
+    )
+    .to_owned();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    for fault in [Fault::Root, Fault::Membership, Fault::Disabled] {
+        let mut simulation = world.simulation();
+        simulation.input = simulation
+            .input
+            .with_native_kernel_compiler(Arc::new(fault));
+        let system = ModelSystem::new(simulation, &mut ctx).unwrap();
+        assert!(system
+            .prepare_native_successors(&ctx, &mut PreparationMeter)
+            .unwrap());
+        let initial = &system.initial_states(&ctx).unwrap()[0];
+        let prepared = system.native_scalar_relation(initial, "Safe", &mut ctx);
+        if matches!(fault, Fault::Root) {
+            assert!(prepared.is_err());
+            continue;
+        }
+        let relation = prepared.unwrap().unwrap();
+        let bytes = relation.plan().root().to_le_bytes();
+        let row = RowRef::try_from_bytes(&bytes, relation.schema()).unwrap();
+        let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+        let error = relation
+            .expand(
+                row,
+                &context,
+                &mut ctx,
+                &mut ExpansionScratch::new(&mut []),
+                &mut Reject,
+            )
+            .unwrap_err();
+        assert_eq!(
+            error == ExpansionFailure::allocation(123),
+            matches!(fault, Fault::Disabled)
+        );
+    }
+}

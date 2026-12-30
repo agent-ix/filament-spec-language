@@ -129,35 +129,7 @@ impl BorrowedRelation<'_, '_> {
         if self.layout.row_schema() != row.schema() {
             return false;
         }
-        // A RowRef checks length and padding only. Check the same finite
-        // codes for both execution modes, including rows with no live action
-        // on which an update could detect a malformed parent.
-        let mut fields = self.plan.fields.iter();
-        for object in &self.model.layout.objects {
-            let present = match read_packed_bits(row.bytes(), object.presence_bit, 1) {
-                Some(1) => true,
-                Some(0) if self.plan.dynamic_membership => false,
-                _ => return false,
-            };
-            if read_packed_bits(row.bytes(), object.variant_bit, object.variant_width.into())
-                != Some(0)
-            {
-                return false;
-            }
-            // Plan::bind requires one variant and fields in C1 order.
-            for _ in &object.variants[0].fields {
-                let Some(&(offset, width, domain)) = fields.next() else {
-                    return false;
-                };
-                let Some(rank) = read_packed_bits(row.bytes(), offset, width.into()) else {
-                    return false;
-                };
-                if (present && domain.decode(rank).is_none()) || (!present && rank != 0) {
-                    return false;
-                }
-            }
-        }
-        fields.next().is_none()
+        self.plan.admits_row(&self.model, row)
     }
 
     /// Ask the injected compiler for independent action and predicate plans.
@@ -267,13 +239,7 @@ impl BorrowedRelation<'_, '_> {
                 {
                     return Err(Error::MalformedIr);
                 }
-                let fields = &self.model.layout.objects[action.object].variants[0].fields;
-                let mut frame = 0;
-                for w in &action.writes {
-                    let field = &fields[w.field];
-                    frame |=
-                        word_mask(field.bit_offset, field.bit_width).ok_or(Error::MalformedIr)?;
-                }
+                let frame = action.frame_mask(&self.model).ok_or(Error::MalformedIr)?;
                 if write.frame != frame
                     || write.literal & !frame != 0
                     || write.test & !write.test_mask != 0
@@ -418,17 +384,70 @@ impl BorrowedRelation<'_, '_> {
         if (parent ^ post) & !write.frame != 0 {
             return Err(stop(BROKEN));
         }
-        let fields = &self.model.layout.objects[action.object].variants[0].fields;
+        action.read_results(&self.model, post, results)?;
+        Ok(Evaluation::Packed(post.to_le_bytes()))
+    }
+}
+
+impl bind::Plan {
+    pub(super) fn admits_row(&self, model: &NativeModelIr, row: RowRef<'_>) -> bool {
+        // A RowRef checks length and padding only. Check the same finite
+        // codes for both execution modes, including rows with no live action
+        // on which an update could detect a malformed parent.
+        let mut fields = self.fields.iter();
+        for object in &model.layout.objects {
+            let present = match read_packed_bits(row.bytes(), object.presence_bit, 1) {
+                Some(1) => true,
+                Some(0) if self.dynamic_membership => false,
+                _ => return false,
+            };
+            if read_packed_bits(row.bytes(), object.variant_bit, object.variant_width.into())
+                != Some(0)
+            {
+                return false;
+            }
+            // Plan::bind requires one variant and fields in C1 order.
+            for _ in &object.variants[0].fields {
+                let Some(&(offset, width, domain)) = fields.next() else {
+                    return false;
+                };
+                let Some(rank) = read_packed_bits(row.bytes(), offset, width.into()) else {
+                    return false;
+                };
+                if (present && domain.decode(rank).is_none()) || (!present && rank != 0) {
+                    return false;
+                }
+            }
+        }
+        fields.next().is_none()
+    }
+}
+
+impl bind::Action {
+    pub(super) fn frame_mask(&self, model: &NativeModelIr) -> Option<u64> {
+        let fields = &model.layout.objects[self.object].variants[0].fields;
+        self.writes.iter().try_fold(0, |mask, write| {
+            let field = &fields[write.field];
+            Some(mask | word_mask(field.bit_offset, field.bit_width)?)
+        })
+    }
+
+    pub(super) fn read_results(
+        &self,
+        model: &NativeModelIr,
+        post: u64,
+        results: &mut Vec<i128>,
+    ) -> Result<(), ExpansionFailure> {
+        let fields = &model.layout.objects[self.object].variants[0].fields;
         results.clear();
-        results.try_reserve(action.writes.len()).map_err(|_| {
+        results.try_reserve(self.writes.len()).map_err(|_| {
             ExpansionFailure::allocation(
-                action
-                    .writes
+                self.writes
                     .len()
                     .saturating_mul(std::mem::size_of::<i128>()),
             )
         })?;
-        for w in &action.writes {
+        for w in &self.writes {
             let field = &fields[w.field];
             let value = read_packed_bits(
                 &post.to_le_bytes(),
@@ -439,6 +458,6 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
             results.push(value);
         }
-        Ok(Evaluation::Packed(post.to_le_bytes()))
+        Ok(())
     }
 }
