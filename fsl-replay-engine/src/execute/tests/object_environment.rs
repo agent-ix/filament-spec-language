@@ -1159,7 +1159,7 @@ fn an_admission_fault_stays_a_fault() {
             Code::WrongSnapshot.as_str(),
             "wrong-observation",
         ),
-        fields: BTreeMap::new(),
+        fields: filament_semantic_value::admission::AdmissionFields::default(),
         path: Vec::new(),
         kernel: None,
     })), &context);
