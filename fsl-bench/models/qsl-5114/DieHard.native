@@ -12,7 +12,7 @@ object Jugs {
   operation pourSmallToBig() modifies self.big, self.small;
 }
 invariant TypeOK using v on Jugs at current { self.big >= 0 and self.big <= 5 and self.small >= 0 and self.small <= 3 }
-invariant GoalNotReached using v on Jugs at current { self.big != 4 }
+invariant NotSolved using v on Jugs at current { self.big != 4 }
 post FillBig using v on Jugs::fillBig { self.big = 5 }
 post FillSmall using v on Jugs::fillSmall { self.small = 3 }
 post EmptyBig using v on Jugs::emptyBig { self.big = 0 }

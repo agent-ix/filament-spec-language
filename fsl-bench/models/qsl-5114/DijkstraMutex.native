@@ -8,7 +8,100 @@ object Mutex {
   k: Int[1, 2];
   pc1: Int[0, 12];
   pc2: Int[0, 12];
+  temp1: Int[0, 2];
+  temp2: Int[0, 2];
   population systems;
-  operation step(p: Int[1, 2]) modifies self.b1, self.b2, self.c1, self.c2, self.k, self.pc1, self.pc2;
+  operation li0_1() modifies self.b1, self.pc1;
+  operation li0_2() modifies self.b2, self.pc2;
+  operation li1_1() modifies self.pc1;
+  operation li1_2() modifies self.pc2;
+  operation li2_1() modifies self.c1, self.pc1;
+  operation li2_2() modifies self.c2, self.pc2;
+  operation li3a_1() modifies self.temp1, self.pc1;
+  operation li3a_2() modifies self.temp2, self.pc2;
+  operation li3b_true_1() modifies self.pc1;
+  operation li3b_false_1() modifies self.pc1;
+  operation li3b_true_2() modifies self.pc2;
+  operation li3b_false_2() modifies self.pc2;
+  operation li3c_1() modifies self.k, self.pc1;
+  operation li3c_2() modifies self.k, self.pc2;
+  operation li3d_1() modifies self.pc1;
+  operation li3d_2() modifies self.pc2;
+  operation li4a_1() modifies self.c1, self.temp1, self.pc1;
+  operation li4a_2() modifies self.c2, self.temp2, self.pc2;
+  operation li4b_1() modifies self.temp1, self.pc1;
+  operation li4b_2() modifies self.temp2, self.pc2;
+  operation cs_1() modifies self.pc1;
+  operation cs_2() modifies self.pc2;
+  operation li5_1() modifies self.c1, self.pc1;
+  operation li5_2() modifies self.c2, self.pc2;
+  operation li6_1() modifies self.b1, self.pc1;
+  operation li6_2() modifies self.b2, self.pc2;
+  operation ncs_1() modifies self.pc1;
+  operation ncs_2() modifies self.pc2;
 }
-invariant MutualExclusion using v on Mutex at current { not (self.pc1 = 5 and self.pc2 = 5) }
+pre Li0_1 using v on Mutex::li0_1 { self.pc1 = 0 }
+post Li0_1 using v on Mutex::li0_1 { not self.b1 and self.pc1 = 1 }
+pre Li0_2 using v on Mutex::li0_2 { self.pc2 = 0 }
+post Li0_2 using v on Mutex::li0_2 { not self.b2 and self.pc2 = 1 }
+pre Li1_1 using v on Mutex::li1_1 { self.pc1 = 1 }
+post Li1_1 using v on Mutex::li1_1 { self.pc1 = if self.k != 1 then 2 else 7 }
+pre Li1_2 using v on Mutex::li1_2 { self.pc2 = 1 }
+post Li1_2 using v on Mutex::li1_2 { self.pc2 = if self.k != 2 then 2 else 7 }
+pre Li2_1 using v on Mutex::li2_1 { self.pc1 = 2 }
+post Li2_1 using v on Mutex::li2_1 { self.c1 and self.pc1 = 3 }
+pre Li2_2 using v on Mutex::li2_2 { self.pc2 = 2 }
+post Li2_2 using v on Mutex::li2_2 { self.c2 and self.pc2 = 3 }
+pre Li3a_1 using v on Mutex::li3a_1 { self.pc1 = 3 }
+post Li3a_1 using v on Mutex::li3a_1 { self.temp1 = pre(self.k) and self.pc1 = 4 }
+pre Li3a_2 using v on Mutex::li3a_2 { self.pc2 = 3 }
+post Li3a_2 using v on Mutex::li3a_2 { self.temp2 = pre(self.k) and self.pc2 = 4 }
+pre Li3bTrue1 using v on Mutex::li3b_true_1 { self.pc1 = 4 and (if self.temp1 = 1 then self.b1 else self.b2) }
+post Li3bTrue1 using v on Mutex::li3b_true_1 { self.pc1 = 5 }
+pre Li3bFalse1 using v on Mutex::li3b_false_1 { self.pc1 = 4 and not (if self.temp1 = 1 then self.b1 else self.b2) }
+post Li3bFalse1 using v on Mutex::li3b_false_1 { self.pc1 = 6 }
+pre Li3bTrue2 using v on Mutex::li3b_true_2 { self.pc2 = 4 and (if self.temp2 = 1 then self.b1 else self.b2) }
+post Li3bTrue2 using v on Mutex::li3b_true_2 { self.pc2 = 5 }
+pre Li3bFalse2 using v on Mutex::li3b_false_2 { self.pc2 = 4 and not (if self.temp2 = 1 then self.b1 else self.b2) }
+post Li3bFalse2 using v on Mutex::li3b_false_2 { self.pc2 = 6 }
+pre Li3c_1 using v on Mutex::li3c_1 { self.pc1 = 5 }
+post Li3c_1 using v on Mutex::li3c_1 { self.k = 1 and self.pc1 = 6 }
+pre Li3c_2 using v on Mutex::li3c_2 { self.pc2 = 5 }
+post Li3c_2 using v on Mutex::li3c_2 { self.k = 2 and self.pc2 = 6 }
+pre Li3d_1 using v on Mutex::li3d_1 { self.pc1 = 6 }
+post Li3d_1 using v on Mutex::li3d_1 { self.pc1 = 1 }
+pre Li3d_2 using v on Mutex::li3d_2 { self.pc2 = 6 }
+post Li3d_2 using v on Mutex::li3d_2 { self.pc2 = 1 }
+pre Li4a_1 using v on Mutex::li4a_1 { self.pc1 = 7 }
+post Li4a_1 using v on Mutex::li4a_1 { not self.c1 and self.temp1 = 2 and self.pc1 = 8 }
+pre Li4a_2 using v on Mutex::li4a_2 { self.pc2 = 7 }
+post Li4a_2 using v on Mutex::li4a_2 { not self.c2 and self.temp2 = 1 and self.pc2 = 8 }
+pre Li4b_1 using v on Mutex::li4b_1 { self.pc1 = 8 }
+post Li4b_1 using v on Mutex::li4b_1 {
+  (pre(self.temp1) = 0 and self.temp1 = 0 and self.pc1 = 9)
+    or (pre(self.temp1) = 2 and self.temp1 = 0 and (not self.c2 implies self.pc1 = 1)
+      and (self.c2 implies self.pc1 = 8))
+}
+pre Li4b_2 using v on Mutex::li4b_2 { self.pc2 = 8 }
+post Li4b_2 using v on Mutex::li4b_2 {
+  (pre(self.temp2) = 0 and self.temp2 = 0 and self.pc2 = 9)
+    or (pre(self.temp2) = 1 and self.temp2 = 0 and (not self.c1 implies self.pc2 = 1)
+      and (self.c1 implies self.pc2 = 8))
+}
+pre Cs1 using v on Mutex::cs_1 { self.pc1 = 9 }
+post Cs1 using v on Mutex::cs_1 { self.pc1 = 10 }
+pre Cs2 using v on Mutex::cs_2 { self.pc2 = 9 }
+post Cs2 using v on Mutex::cs_2 { self.pc2 = 10 }
+pre Li5_1 using v on Mutex::li5_1 { self.pc1 = 10 }
+post Li5_1 using v on Mutex::li5_1 { self.c1 and self.pc1 = 11 }
+pre Li5_2 using v on Mutex::li5_2 { self.pc2 = 10 }
+post Li5_2 using v on Mutex::li5_2 { self.c2 and self.pc2 = 11 }
+pre Li6_1 using v on Mutex::li6_1 { self.pc1 = 11 }
+post Li6_1 using v on Mutex::li6_1 { self.b1 and self.pc1 = 12 }
+pre Li6_2 using v on Mutex::li6_2 { self.pc2 = 11 }
+post Li6_2 using v on Mutex::li6_2 { self.b2 and self.pc2 = 12 }
+pre Ncs1 using v on Mutex::ncs_1 { self.pc1 = 12 }
+post Ncs1 using v on Mutex::ncs_1 { self.pc1 = 0 }
+pre Ncs2 using v on Mutex::ncs_2 { self.pc2 = 12 }
+post Ncs2 using v on Mutex::ncs_2 { self.pc2 = 0 }
+invariant MutualExclusion using v on Mutex at current { not (self.pc1 = 9 and self.pc2 = 9) }

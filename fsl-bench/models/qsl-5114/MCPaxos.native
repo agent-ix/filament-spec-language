@@ -4,7 +4,73 @@ object Paxos {
   maxBal: Int[-1, 1];
   maxVBal: Int[-1, 1];
   maxVal: Int[0, 1];
+  p1a0: Boolean; p1a1: Boolean;
+  p1b0_n1_none: Boolean; p1b0_n1_v: Boolean;
+  p1b0_z_none: Boolean; p1b0_z_v: Boolean;
+  p1b0_p1_none: Boolean; p1b0_p1_v: Boolean;
+  p1b1_n1_none: Boolean; p1b1_n1_v: Boolean;
+  p1b1_z_none: Boolean; p1b1_z_v: Boolean;
+  p1b1_p1_none: Boolean; p1b1_p1_v: Boolean;
+  p2a0: Boolean; p2a1: Boolean;
+  p2b0: Boolean; p2b1: Boolean;
   population systems;
-  operation next() modifies self.maxBal, self.maxVBal, self.maxVal;
+  operation phase1a0() modifies self.p1a0;
+  operation phase1a1() modifies self.p1a1;
+  operation phase1b0_n1_none() modifies self.maxBal, self.p1b0_n1_none;
+  operation phase1b0_n1_v() modifies self.maxBal, self.p1b0_n1_v;
+  operation phase1b0_z_none() modifies self.maxBal, self.p1b0_z_none;
+  operation phase1b0_z_v() modifies self.maxBal, self.p1b0_z_v;
+  operation phase1b0_p1_none() modifies self.maxBal, self.p1b0_p1_none;
+  operation phase1b0_p1_v() modifies self.maxBal, self.p1b0_p1_v;
+  operation phase1b1_n1_none() modifies self.maxBal, self.p1b1_n1_none;
+  operation phase1b1_n1_v() modifies self.maxBal, self.p1b1_n1_v;
+  operation phase1b1_z_none() modifies self.maxBal, self.p1b1_z_none;
+  operation phase1b1_z_v() modifies self.maxBal, self.p1b1_z_v;
+  operation phase1b1_p1_none() modifies self.maxBal, self.p1b1_p1_none;
+  operation phase1b1_p1_v() modifies self.maxBal, self.p1b1_p1_v;
+  operation phase2a0() modifies self.p2a0;
+  operation phase2a1() modifies self.p2a1;
+  operation phase2b0() modifies self.maxBal, self.maxVBal, self.maxVal, self.p2b0;
+  operation phase2b1() modifies self.maxBal, self.maxVBal, self.maxVal, self.p2b1;
 }
-invariant BallotRanges using v on Paxos at current { self.maxBal >= -1 and self.maxBal <= 1 and self.maxVBal >= -1 and self.maxVBal <= 1 }
+pre Phase1a0 using v on Paxos::phase1a0 { true }
+post Phase1a0 using v on Paxos::phase1a0 { self.p1a0 }
+pre Phase1a1 using v on Paxos::phase1a1 { true }
+post Phase1a1 using v on Paxos::phase1a1 { self.p1a1 }
+pre Phase1b0_n1_none using v on Paxos::phase1b0_n1_none { self.p1a0 and self.maxBal < 0 and self.maxVBal = -1 and self.maxVal = 0 }
+post Phase1b0_n1_none using v on Paxos::phase1b0_n1_none { self.maxBal = 0 and self.p1b0_n1_none }
+pre Phase1b0_n1_v using v on Paxos::phase1b0_n1_v { self.p1a0 and self.maxBal < 0 and self.maxVBal = -1 and self.maxVal = 1 }
+post Phase1b0_n1_v using v on Paxos::phase1b0_n1_v { self.maxBal = 0 and self.p1b0_n1_v }
+pre Phase1b0_z_none using v on Paxos::phase1b0_z_none { self.p1a0 and self.maxBal < 0 and self.maxVBal = 0 and self.maxVal = 0 }
+post Phase1b0_z_none using v on Paxos::phase1b0_z_none { self.maxBal = 0 and self.p1b0_z_none }
+pre Phase1b0_z_v using v on Paxos::phase1b0_z_v { self.p1a0 and self.maxBal < 0 and self.maxVBal = 0 and self.maxVal = 1 }
+post Phase1b0_z_v using v on Paxos::phase1b0_z_v { self.maxBal = 0 and self.p1b0_z_v }
+pre Phase1b0_p1_none using v on Paxos::phase1b0_p1_none { self.p1a0 and self.maxBal < 0 and self.maxVBal = 1 and self.maxVal = 0 }
+post Phase1b0_p1_none using v on Paxos::phase1b0_p1_none { self.maxBal = 0 and self.p1b0_p1_none }
+pre Phase1b0_p1_v using v on Paxos::phase1b0_p1_v { self.p1a0 and self.maxBal < 0 and self.maxVBal = 1 and self.maxVal = 1 }
+post Phase1b0_p1_v using v on Paxos::phase1b0_p1_v { self.maxBal = 0 and self.p1b0_p1_v }
+pre Phase1b1_n1_none using v on Paxos::phase1b1_n1_none { self.p1a1 and self.maxBal < 1 and self.maxVBal = -1 and self.maxVal = 0 }
+post Phase1b1_n1_none using v on Paxos::phase1b1_n1_none { self.maxBal = 1 and self.p1b1_n1_none }
+pre Phase1b1_n1_v using v on Paxos::phase1b1_n1_v { self.p1a1 and self.maxBal < 1 and self.maxVBal = -1 and self.maxVal = 1 }
+post Phase1b1_n1_v using v on Paxos::phase1b1_n1_v { self.maxBal = 1 and self.p1b1_n1_v }
+pre Phase1b1_z_none using v on Paxos::phase1b1_z_none { self.p1a1 and self.maxBal < 1 and self.maxVBal = 0 and self.maxVal = 0 }
+post Phase1b1_z_none using v on Paxos::phase1b1_z_none { self.maxBal = 1 and self.p1b1_z_none }
+pre Phase1b1_z_v using v on Paxos::phase1b1_z_v { self.p1a1 and self.maxBal < 1 and self.maxVBal = 0 and self.maxVal = 1 }
+post Phase1b1_z_v using v on Paxos::phase1b1_z_v { self.maxBal = 1 and self.p1b1_z_v }
+pre Phase1b1_p1_none using v on Paxos::phase1b1_p1_none { self.p1a1 and self.maxBal < 1 and self.maxVBal = 1 and self.maxVal = 0 }
+post Phase1b1_p1_none using v on Paxos::phase1b1_p1_none { self.maxBal = 1 and self.p1b1_p1_none }
+pre Phase1b1_p1_v using v on Paxos::phase1b1_p1_v { self.p1a1 and self.maxBal < 1 and self.maxVBal = 1 and self.maxVal = 1 }
+post Phase1b1_p1_v using v on Paxos::phase1b1_p1_v { self.maxBal = 1 and self.p1b1_p1_v }
+pre Phase2a0 using v on Paxos::phase2a0 {
+  not self.p2a0 and (self.p1b0_n1_none or self.p1b0_n1_v or self.p1b0_z_none or self.p1b0_z_v or self.p1b0_p1_none or self.p1b0_p1_v)
+}
+post Phase2a0 using v on Paxos::phase2a0 { self.p2a0 }
+pre Phase2a1 using v on Paxos::phase2a1 {
+  not self.p2a1 and (self.p1b1_n1_none or self.p1b1_n1_v or self.p1b1_z_none or self.p1b1_z_v or self.p1b1_p1_none or self.p1b1_p1_v)
+}
+post Phase2a1 using v on Paxos::phase2a1 { self.p2a1 }
+pre Phase2b0 using v on Paxos::phase2b0 { self.p2a0 and 0 >= self.maxBal }
+post Phase2b0 using v on Paxos::phase2b0 { self.maxBal = 0 and self.maxVBal = 0 and self.maxVal = 1 and self.p2b0 }
+pre Phase2b1 using v on Paxos::phase2b1 { self.p2a1 and 1 >= self.maxBal }
+post Phase2b1 using v on Paxos::phase2b1 { self.maxBal = 1 and self.maxVBal = 1 and self.maxVal = 1 and self.p2b1 }
+invariant TypeOK using v on Paxos at current { true }

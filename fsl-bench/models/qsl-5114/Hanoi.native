@@ -17,6 +17,10 @@ pre Move2Guard using v on Hanoi::move2 {
   self.disk2 != destination and self.disk0 != self.disk2 and self.disk0 != destination
     and self.disk1 != self.disk2 and self.disk1 != destination
 }
+invariant HanoiInvariant using v on Hanoi at current {
+  self.disk0 >= 0 and self.disk0 <= 2 and self.disk1 >= 0 and self.disk1 <= 2
+    and self.disk2 >= 0 and self.disk2 <= 2
+}
 post Move0 using v on Hanoi::move0 { self.disk0 = destination }
 post Move1 using v on Hanoi::move1 { self.disk1 = destination }
 post Move2 using v on Hanoi::move2 { self.disk2 = destination }
