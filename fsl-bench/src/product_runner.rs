@@ -26,8 +26,10 @@ pub struct ProductCommand {
 /// One full-request observation from a fresh product process.
 #[derive(Clone, Debug, Serialize)]
 pub struct ProductObservation {
-    /// Side label in the paired campaign.
+    /// Observation label: `baseline`/`candidate` for paired campaigns, or `observation` standalone.
     pub side: String,
+    /// Scorecard or one-shot row identity, present for standalone observations.
+    pub row_id: Option<String>,
     /// Counterbalanced round, starting at zero.
     pub round: usize,
     /// Product executable path supplied by the caller.
@@ -472,7 +474,7 @@ pub fn observe_product_request(
     timeout: Duration,
 ) -> io::Result<ProductObservation> {
     let mut observation = run_product("observation", 0, product, request, timeout)?;
-    observation.side = row_id.into();
+    observation.row_id = Some(row_id.into());
     Ok(observation)
 }
 
@@ -678,6 +680,7 @@ fn run_product(
 
     Ok(ProductObservation {
         side: side.to_owned(),
+        row_id: None,
         round,
         executable: product.executable.clone(),
         product_version,
@@ -1110,7 +1113,8 @@ mod tests {
         let observation =
             observe_product_request("rss-control", &product, &request, Duration::from_secs(5))
                 .expect("test child can be observed");
-        assert_eq!(observation.side, "rss-control");
+        assert_eq!(observation.side, "observation");
+        assert_eq!(observation.row_id.as_deref(), Some("rss-control"));
         let sampled = observation.sampled_peak_rss_lower_bound_bytes.unwrap();
         let reported = observation.linux_os_reported_peak_rss_bytes.unwrap();
         assert!(
