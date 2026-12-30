@@ -3822,7 +3822,6 @@ impl PackedLayout {
                         let Some(value) = PackedValueType::new_metered(
                             &field.value_type,
                             &field.value_type,
-                            references,
                             binary64,
                             0,
                             bounds,
@@ -5239,7 +5238,6 @@ impl PackedValueType {
     #[cfg(test)]
     fn new(
         value_type: &StorageBox<ValueType>,
-        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         binary64: bool,
         depth: usize,
         bounds: &Bounds,
@@ -5248,7 +5246,6 @@ impl PackedValueType {
         match Self::new_metered(
             value_type,
             value_type,
-            references,
             binary64,
             depth,
             bounds,
@@ -5264,7 +5261,6 @@ impl PackedValueType {
     fn new_metered<E>(
         value_type: &ValueType,
         dynamic_type: &StorageBox<ValueType>,
-        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
         binary64: bool,
         depth: usize,
         bounds: &Bounds,
@@ -5344,29 +5340,14 @@ impl PackedValueType {
                     return Ok(Some(Self::dynamic(dynamic_type, meter)?));
                 }
             }
-            ValueType::Reference(target) => {
-                let Some(source) = references.get(target) else {
-                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
-                };
-                let mut copied = fallible_vec(source.len())?;
-                for reference in source {
-                    meter().map_err(PackedLayoutBuildError::Meter)?;
-                    copied.push(reference.clone());
-                }
-                let Some(bits) = bits_for_count(copied.len()) else {
-                    return Ok(Some(Self::dynamic(dynamic_type, meter)?));
-                };
-                Some(Self::Reference {
-                    bits,
-                    target: target.clone(),
-                    references: copied,
-                })
-            }
+            // Reference identity is read from the full canonical payload,
+            // not reduced to an object-name ordinal. The same representation
+            // then serves fixed headers and nested values.
+            ValueType::Reference(_) => Some(Self::dynamic(dynamic_type, meter)?),
             ValueType::Option(payload) => {
                 let Some(inner) = Self::new_metered(
                     payload,
                     dynamic_type,
-                    references,
                     binary64,
                     depth + 1,
                     bounds,
@@ -5403,7 +5384,6 @@ impl PackedValueType {
                 let Some(element) = Self::new_metered(
                     collection.element(),
                     dynamic_type,
-                    references,
                     binary64,
                     depth + 1,
                     bounds,
@@ -5440,7 +5420,6 @@ impl PackedValueType {
                 let Some(key) = Self::new_metered(
                     map.key(),
                     dynamic_type,
-                    references,
                     binary64,
                     depth + 1,
                     bounds,
@@ -5456,7 +5435,6 @@ impl PackedValueType {
                 let Some(value) = Self::new_metered(
                     map.values(),
                     dynamic_type,
-                    references,
                     binary64,
                     depth + 1,
                     bounds,
@@ -8872,6 +8850,36 @@ mod tests {
 
     #[trace("FR-1097-AC-7")]
     #[test]
+    fn row_layout_reads_the_complete_reference_identity() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let layout = layout_with_references(
+            ValueType::Reference(target.clone()),
+            &BTreeMap::from([(target, vec![reference.clone()])]),
+        );
+        let state = state_with_value(Value::Reference(reference.clone()));
+        let packed = pack(&layout, &state).expect("reference state packs");
+        roomy(|bounds, _storage| {
+            let expected = layout
+                .payload_for_value(&Value::Reference(reference), 0, bounds)
+                .expect("reference identity encodes");
+            packed
+                .with_row_view(|row| {
+                    let field = RowLayout::field(&layout, layout.schema().field_id(0))
+                        .expect("field handle resolves");
+                    let ValueRef::Reference(identity) =
+                        RowLayout::read(&layout, row, &field).expect("reference reads")
+                    else {
+                        panic!("reference reads retain the canonical identity");
+                    };
+                    assert_eq!(identity, &expected[5..]);
+                })
+                .expect("reference row remains retained");
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
     fn row_payload_codec_preserves_option_none_and_some_distinction() {
         use fsl_eval_kernel::row_view::ValueRef;
 
@@ -9696,7 +9704,6 @@ mod tests {
             let value = PackedValueType::new(
                 &StorageBox::admitted(ValueType::Integer, bounds, storage)
                     .expect("roomy test owner"),
-                &BTreeMap::new(),
                 true,
                 0,
                 bounds,
@@ -9715,10 +9722,9 @@ mod tests {
             let value_type =
                 StorageBox::admitted(ValueType::String, bounds, storage).expect("roomy test owner");
             let retained_before = storage.live();
-            let descriptor =
-                PackedValueType::new(&value_type, &BTreeMap::new(), true, 0, bounds, storage)
-                    .expect("roomy bounds")
-                    .expect("string uses the dynamic payload codec");
+            let descriptor = PackedValueType::new(&value_type, true, 0, bounds, storage)
+                .expect("roomy bounds")
+                .expect("string uses the dynamic payload codec");
             assert!(matches!(descriptor, PackedValueType::Dynamic(_)));
             assert_eq!(storage.live(), retained_before);
         });
