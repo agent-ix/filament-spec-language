@@ -847,9 +847,8 @@ impl<L: NativeResultLeafAuthorities>
     ) -> Result<(), filament_eval::result_wire::ResultWireError> {
         let limits = WireLimits::new(self.family.bounds, self.family.storage);
         let projected = value.try_wire(|location| project_stop_location(location, &limits))?;
-        let json = serde_json::to_string(&projected)
-            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-        write_json_text(&json, self.family.bounds, writer)
+        writer.serialize(&projected)?;
+        Ok(())
     }
 
     fn read(
