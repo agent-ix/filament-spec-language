@@ -62,6 +62,8 @@ fsl-proptest-policy = { path = "../fsl-proptest-policy", optional = true }
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31.3", default-features = false, features = ["resource"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["process"] }
 
 # Off by default: the workload counters of `src/counters.rs`.
 [features]

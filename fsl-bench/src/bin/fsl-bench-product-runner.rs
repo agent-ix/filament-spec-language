@@ -3,7 +3,7 @@
 
 use fsl_bench::product_runner::{
     compare_product_requests, observe_product_request, run_tlc_reference, ProductCommand,
-    TlcCommand,
+    ProductExecutionClass, TlcCommand,
 };
 use fsl_bench::qsl5114::write_hanoi_bundle;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner hanoi-bundle <output-directory> <disks>"
+        "usage: fsl-bench-product-runner <row-id> <baseline-fsl> <baseline-backend> <candidate-fsl> <candidate-backend> <native-analyze-request.json> <pairs>=5+ <timeout-ms> <expected-exit-code> [baseline-class candidate-class]\n       fsl-bench-product-runner observe <row-id> <fsl> <expected-backend> <request.json> <timeout-ms> <expected-exit-code> [expected-class]\n       fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> <timeout-ms> <expected-exit-code>\n       fsl-bench-product-runner hanoi-bundle <output-directory> <disks>\nexpected-class: any | general | compiled | mixed"
     );
     std::process::exit(2);
 }
@@ -33,21 +33,29 @@ fn main() {
     if arguments.first().is_some_and(|argument| argument == "tlc") {
         run_tlc(&arguments[1..]);
     }
-    if arguments.len() != 9 {
+    if !matches!(arguments.len(), 9 | 11) {
         usage();
     }
     let text = |index: usize| arguments[index].to_str().unwrap_or_else(|| usage());
     let pairs = text(6).parse::<usize>().unwrap_or_else(|_| usage());
     let timeout_ms = text(7).parse::<u64>().unwrap_or_else(|_| usage());
     let expected_exit_code = text(8).parse::<i32>().unwrap_or_else(|_| usage());
+    let baseline_class = (arguments.len() == 11)
+        .then(|| expected_class(text(9)).unwrap_or_else(|| usage()))
+        .flatten();
+    let candidate_class = (arguments.len() == 11)
+        .then(|| expected_class(text(10)).unwrap_or_else(|| usage()))
+        .flatten();
     let baseline = ProductCommand {
         executable: PathBuf::from(&arguments[1]),
         expected_backend: text(2).to_owned(),
+        expected_execution_class: baseline_class,
         expected_exit_code,
     };
     let candidate = ProductCommand {
         executable: PathBuf::from(&arguments[3]),
         expected_backend: text(4).to_owned(),
+        expected_execution_class: candidate_class,
         expected_exit_code,
     };
     let request = PathBuf::from(&arguments[5]);
@@ -108,15 +116,19 @@ fn run_hanoi_bundle(arguments: &[std::ffi::OsString]) -> ! {
 }
 
 fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
-    if arguments.len() != 6 {
+    if !matches!(arguments.len(), 6 | 7) {
         usage();
     }
     let text = |index: usize| arguments[index].to_str().unwrap_or_else(|| usage());
     let timeout_ms = text(4).parse::<u64>().unwrap_or_else(|_| usage());
     let expected_exit_code = text(5).parse::<i32>().unwrap_or_else(|_| usage());
+    let expected_execution_class = (arguments.len() == 7)
+        .then(|| expected_class(text(6)).unwrap_or_else(|| usage()))
+        .flatten();
     let product = ProductCommand {
         executable: PathBuf::from(&arguments[1]),
         expected_backend: text(2).to_owned(),
+        expected_execution_class,
         expected_exit_code,
     };
     let observation = match observe_product_request(
@@ -132,7 +144,7 @@ fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
         }
     };
     let complete = observation.route_qualified
-        && observation.complete_result
+        && observation.settled_result
         && observation.expected_exit
         && observation.outcome_present;
     if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &observation) {
@@ -141,6 +153,16 @@ fn run_observation(arguments: &[std::ffi::OsString]) -> ! {
     }
     println!();
     std::process::exit(if complete { 0 } else { 1 });
+}
+
+fn expected_class(value: &str) -> Option<Option<ProductExecutionClass>> {
+    match value {
+        "any" => Some(None),
+        "general" => Some(Some(ProductExecutionClass::General)),
+        "compiled" => Some(Some(ProductExecutionClass::Compiled)),
+        "mixed" => Some(Some(ProductExecutionClass::Mixed)),
+        _ => None,
+    }
 }
 
 fn run_tlc(arguments: &[std::ffi::OsString]) -> ! {
