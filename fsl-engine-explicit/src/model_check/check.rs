@@ -4180,7 +4180,6 @@ thread_local! {
     static WORKER_TEST_HOOK: RefCell<Option<Arc<WorkerTestHook>>> = const { RefCell::new(None) };
     static WORKER_TEST_FRONTIER: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     static WORKER_TEST_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
-    static WORKER_TEST_STOP_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "test-support")]
@@ -4215,11 +4214,6 @@ fn cancel_at_test_merge(cancel: &filament_exact::Cancel, merged: usize) {
 #[cfg(test)]
 fn take_worker_test_frontier() -> Vec<Vec<u8>> {
     WORKER_TEST_FRONTIER.with(|frontier| std::mem::take(&mut *frontier.borrow_mut()))
-}
-
-#[cfg(test)]
-fn take_worker_test_stop_merge() -> Option<usize> {
-    WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -7974,8 +7968,6 @@ where
     }
 
     fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
-        #[cfg(test)]
-        WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {
             Ok(Some(stop)) => Finish::Stopped(Box::new(stop)).into(),
             Ok(None) => fault("model-expansion-invariant").into(),

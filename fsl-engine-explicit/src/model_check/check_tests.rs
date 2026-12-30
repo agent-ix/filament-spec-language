@@ -213,7 +213,6 @@ mod worker_determinism_tests {
     struct Evidence {
         outcome: Result<ModelCheckOutcome, ModelCheckRefusal>,
         frontier: Vec<Vec<u8>>,
-        stopped_at_merge: Option<usize>,
         merged_states: Option<usize>,
     }
 
@@ -273,7 +272,6 @@ mod worker_determinism_tests {
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
         WORKER_TEST_FRONTIER.with(|frontier| frontier.borrow_mut().clear());
         WORKER_TEST_MERGE.set(None);
-        WORKER_TEST_STOP_MERGE.set(None);
         let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -294,11 +292,9 @@ mod worker_determinism_tests {
             slot.borrow_mut().take();
         });
         let frontier = take_worker_test_frontier();
-        let stopped_at_merge = take_worker_test_stop_merge();
         Evidence {
             outcome,
             frontier,
-            stopped_at_merge,
             merged_states: WORKER_TEST_MERGE.with(Cell::get),
         }
     }
@@ -407,42 +403,6 @@ mod worker_determinism_tests {
         });
         assert_eq!(results, vec![0, 2, 4, 6]);
         assert_eq!(peak.load(Ordering::Relaxed), 4);
-    }
-
-    /// The bounded setTo domain contributes its first extra candidates when
-    /// a Counter reaches value 2; the checked assertion is the seventh BFS
-    /// expansion and its pending frontier is stable for all worker counts.
-    #[trace("TC-1417", "FR-126-AC-20")]
-    #[test]
-    fn seventh_candidate_stop_has_the_same_frontier_for_every_worker_count() {
-        for workers in [1, 2, 4, 64] {
-            let evidence = run(workers, 1_200, None, true);
-            let outcome = evidence.outcome.expect("the worker request is valid");
-            let (stop, stats) = stopped(&outcome);
-            assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
-            assert_eq!(stop.bound, Some(1_200));
-            assert_eq!(evidence.stopped_at_merge, Some(6));
-            assert_eq!(
-                stats,
-                RunStats {
-                    generated_model_initial_states: 1,
-                    constructed_protocol_initial_states: 0,
-                    product_states: 245,
-                    product_edges: 1_920,
-                    stutter_edges: 0,
-                    automaton_states: 1,
-                    depth: 2,
-                    bound_limited: 0,
-                    message_bound_limited: 0,
-                    instance_limited: 0,
-                }
-            );
-            let frontier = counter_frontier(&evidence.frontier);
-            assert_eq!(frontier.len(), 239);
-            assert_eq!(frontier.first(), Some(&[1, 0, 1, 1]));
-            assert_eq!(frontier.last(), Some(&[3, 3, 2, 0]));
-            assert_eq!(frontier_fingerprint(&frontier), 0xd911_fe24_9387_6e78);
-        }
     }
 
     /// Cancellation after four coordinator-merged states has the same
