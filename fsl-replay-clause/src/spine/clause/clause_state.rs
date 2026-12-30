@@ -7037,7 +7037,7 @@ mod tests {
                 .flatten()
                 .expect("the state form reads back");
             assert_eq!(
-                filament_exact::compare_keys(&read, &value, ctx.bounds(), ctx.builder())
+                filament_exact::compare_keys_bounded(&read, &value, ctx.bounds())
                     .ok()
                     .flatten(),
                 Some(std::cmp::Ordering::Equal),

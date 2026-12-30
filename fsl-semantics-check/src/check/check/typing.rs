@@ -43,7 +43,7 @@ use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedBody;
 use filament_exact::{
-    compare_keys, ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType,
+    compare_keys_bounded, ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType,
     IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerInterval, MapType, NodeKey,
     OrderingOperator, Rational, RationalDomain, RoundingMode, Value, ValueType,
 };
@@ -4907,7 +4907,7 @@ impl<'a> Typer<'a> {
                                 continue;
                             };
                             let order =
-                                compare_keys(value, previous_value, self.bounds(), self.storage())
+                                compare_keys_bounded(value, previous_value, self.bounds())
                                     .map_err(|stop| self.stopped(&typed.location, &stop))?;
                             if order == Some(std::cmp::Ordering::Equal) {
                                 return Err(refuse(

@@ -308,7 +308,7 @@ pub(super) fn map_references<T>(
                     if stopped.is_some() {
                         return Ordering::Equal;
                     }
-                    match filament_exact::compare_keys(left, right, bounds, storage) {
+                    match filament_exact::compare_keys_bounded(left, right, bounds) {
                         Ok(Some(ordering)) => ordering,
                         Ok(None) => {
                             incomparable = true;

@@ -707,12 +707,7 @@ fn order_result_candidates_generic(
             (Value::Float(left), Value::Float(right)) => {
                 Some(left.total_order_key().cmp(&right.total_order_key()))
             }
-            _ => filament_exact::compare_keys(
-                &left.value,
-                &right.value,
-                ctx.bounds(),
-                ctx.builder(),
-            )?,
+            _ => filament_exact::compare_keys_bounded(&left.value, &right.value, ctx.bounds())?,
         };
         incomparable |= value_order.is_none();
         let left_key = &keys[left.start..left.start + left.length];

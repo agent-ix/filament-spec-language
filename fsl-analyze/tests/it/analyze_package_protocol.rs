@@ -3752,11 +3752,10 @@ fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, 
             })
             .expect("delivery names an actual send occurrence");
         assert_eq!(
-            filament_exact::compare_keys(
+            filament_exact::compare_keys_bounded(
                 received.binder_record().expect("received payload"),
                 sent.binder_record().expect("sent payload"),
                 exec.bounds(),
-                exec.builder(),
             ),
             Ok(Some(std::cmp::Ordering::Equal)),
             "receive preserves the exact sent payload"

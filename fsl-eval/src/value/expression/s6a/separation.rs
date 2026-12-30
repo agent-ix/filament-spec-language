@@ -29,7 +29,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// Whether two step sequences are equal, typed map keys compared by the
-/// exact key relation under `bounds` and `storage`.
+/// exact key relation under `bounds`.
 fn steps_match(
     left: &[ValuePathStep],
     right: &[ValuePathStep],
@@ -46,7 +46,7 @@ fn steps_match(
             (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                filament_exact::compare_keys(left, right, bounds, storage)? == Some(Ordering::Equal)
+                filament_exact::compare_keys_bounded(left, right, bounds)? == Some(Ordering::Equal)
             }
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             _ => false,

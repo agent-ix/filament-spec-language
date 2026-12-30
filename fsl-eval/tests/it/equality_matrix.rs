@@ -1769,11 +1769,10 @@ fn native_timestamp(text: &str) -> Value {
 
 /// The key relation of two values under the roomy fixture limits.
 fn keys(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
-    built(filament_exact::compare_keys(
+    built(filament_exact::compare_keys_bounded(
         left,
         right,
         &bounds(),
-        &storage(),
     ))
 }
 

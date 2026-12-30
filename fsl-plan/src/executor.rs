@@ -2697,11 +2697,10 @@ impl Executor<'_, '_> {
                 for index in 1..order.len() {
                     let mut cursor = index;
                     while cursor > 0 {
-                        let ordering = filament_exact::compare_keys(
+                        let ordering = filament_exact::compare_keys_bounded(
                             &produced[order[cursor - 1]],
                             &produced[order[cursor]],
                             exec.bounds(),
-                            exec.builder(),
                         )
                         .map_err(Halt::Stop)?
                         .unwrap_or(std::cmp::Ordering::Equal);
@@ -2728,11 +2727,10 @@ impl Executor<'_, '_> {
             for element in collection.elements() {
                 let mut found = None;
                 for (offset, candidate) in order[candidate_cursor..].iter().enumerate() {
-                    if filament_exact::compare_keys(
+                    if filament_exact::compare_keys_bounded(
                         &produced[*candidate],
                         element,
                         exec.bounds(),
-                        exec.builder(),
                     )
                     .map_err(Halt::Stop)?
                         == Some(std::cmp::Ordering::Equal)

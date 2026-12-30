@@ -124,11 +124,10 @@ fn tc_740_a_member_domain_records_the_stored_member() {
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
     assert_eq!(
-        filament_exact::compare_keys(
+        filament_exact::compare_keys_bounded(
             witness.deciding_element.value().expect("a kernel value"),
             &Value::Integer(filament_exact::Integer::from(600_i64)),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture value comparison completes"),
         Some(std::cmp::Ordering::Equal)

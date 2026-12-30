@@ -49,7 +49,7 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         crate::check::test_exact::bounds(),
         crate::check::test_exact::storage(),
     )
-        .expect("the original owner is indexed by its declared population");
+    .expect("the original owner is indexed by its declared population");
     let owner = references
         .admitted
         .get(&(population.as_str(), "c1"))
@@ -117,11 +117,10 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
     let retry = admit_leaf(&mut references, input.form(), &ValueType::ClockReference)
         .expect("the retry returns the same authenticated native value");
     assert_eq!(
-        filament_exact::compare_keys(
+        filament_exact::compare_keys_bounded(
             &retry,
             &expected,
             crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage()
         )
         .expect("within the fixture limits"),
         Some(std::cmp::Ordering::Equal)

@@ -412,11 +412,7 @@ pub(super) fn rational_literal_domain(
         return Ok(None);
     };
     let point = |end: &Integer| {
-        IntegerInterval::construct(
-            exact.copy(end)?,
-            exact.copy(end)?,
-            exact.bounds(),
-        )
+        IntegerInterval::construct(exact.copy(end)?, exact.copy(end)?, exact.bounds())
     };
     RationalDomain::construct(
         point(value.numerator())?,
@@ -581,11 +577,10 @@ fn join(
                     for key in left.iter() {
                         let held = right.iter().try_fold(false, |held, other| {
                             Ok::<_, Stop>(
-                                held || filament_exact::compare_keys(
+                                held || filament_exact::compare_keys_bounded(
                                     key,
                                     other,
                                     exact.bounds(),
-                                    exact.storage(),
                                 )? == Some(std::cmp::Ordering::Equal),
                             )
                         });
@@ -2062,8 +2057,7 @@ impl<'a> Definedness<'a> {
                     return Err(Self::refuse(node, Obligation::Nonzero));
                 }
                 let (bounds, storage) = (self.exact.bounds(), self.exact.storage());
-                let result =
-                    Self::completed(node, left.result_of(*operator, right, bounds))?;
+                let result = Self::completed(node, left.result_of(*operator, right, bounds))?;
                 if Self::completed(node, domain.contains_domain(&result, bounds))? {
                     Ok(())
                 } else {
@@ -2280,11 +2274,10 @@ impl<'a> Definedness<'a> {
                             for literal in literals {
                                 if Self::completed(
                                     node,
-                                    filament_exact::compare_keys(
+                                    filament_exact::compare_keys_bounded(
                                         literal,
                                         &index,
                                         self.exact.bounds(),
-                                        self.exact.storage(),
                                     ),
                                 )? == Some(std::cmp::Ordering::Equal)
                                 {

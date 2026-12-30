@@ -180,6 +180,34 @@ pub struct RowObject {
     id: RowObjectId,
 }
 
+/// Active variant selected for a present object in one issuing schema.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowVariant {
+    schema: RowSchemaId,
+    object: RowObjectId,
+    ordinal: u32,
+}
+
+impl RowVariant {
+    /// Object whose variant is selected by this handle.
+    #[must_use]
+    pub const fn object(self) -> RowObjectId {
+        self.object
+    }
+
+    /// Variant ordinal in the issuing object's checked declaration order.
+    #[must_use]
+    pub const fn ordinal(self) -> u32 {
+        self.ordinal
+    }
+
+    /// Schema identity that issued this active variant handle.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+}
+
 impl RowObject {
     /// Object identity selected by this descriptor.
     #[must_use]
@@ -250,6 +278,18 @@ impl PayloadIssuer {
         Ok(RowObject {
             schema: self.0.id(),
             id,
+        })
+    }
+
+    /// Issue an active-variant handle for an object in this exact schema.
+    pub fn variant(&self, object: RowObjectId, ordinal: u32) -> Result<RowVariant, RowReadError> {
+        if object.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(RowVariant {
+            schema: self.0.id(),
+            object,
+            ordinal,
         })
     }
 
