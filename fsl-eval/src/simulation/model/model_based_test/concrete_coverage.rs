@@ -525,7 +525,7 @@ fn close(
             }
         };
         let edges = feasible.append_model_expansion(
-            &super::catalog::CatalogBinding {
+            &catalog::CatalogBinding {
                 source_key: &current.key,
                 incoming: current.incoming.as_ref(),
                 publish_row: new_row,
@@ -534,7 +534,7 @@ fn close(
             &current.state,
             expansion.as_ref(),
             ctx,
-            &mut super::catalog::CatalogBuildBudget {
+            &mut catalog::CatalogBuildBudget {
                 remaining_bytes: bytes,
                 transition_visits: &mut visits,
                 limits,

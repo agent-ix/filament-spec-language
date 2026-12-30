@@ -4,13 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::super::super::ModelFinding;
 use super::{
     BoundedCoverageLimits, BoundedCoverageStop, ConcreteModelEdge, ConcreteModelPair, CoverageSet,
-    ModelFinding, ModelSimState, ModelSystem, ModelTransition, OutgoingRows,
+    ModelSimState, ModelSystem, ModelTransition, OutgoingRows,
 };
 use crate::context::EvalContext;
+use crate::simulation::order;
 use crate::simulation::StateKey;
-use crate::simulation::{order, StateKey};
 use ix_trace_rs::implements;
 
 /// The exact source row and incoming edge whose ordered expansion is appended.
@@ -44,7 +45,7 @@ impl CoverageSet {
         budget: &mut CatalogBuildBudget<'_>,
     ) -> Result<Vec<Arc<ConcreteModelEdge>>, BoundedCoverageStop> {
         let (_, predecessor_key) = source
-            .state_key(predecessor, super::super::identity_limits(), ctx)
+            .state_key(predecessor, super::super::super::identity_limits(), ctx)
             .map_err(|error| match error {
                 crate::simulation::StateKeyError::Encoding(refusal) => {
                     BoundedCoverageStop::Ordering(refusal)
