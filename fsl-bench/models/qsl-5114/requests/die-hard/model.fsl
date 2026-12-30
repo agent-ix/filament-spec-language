@@ -1,9 +1,9 @@
 language "ix:native" edition "1-draft";
-domain "example/qsl-5114/die-hard";
+domain "qsl-5114/die-hard";
 
 object Jugs {
-  big: Int[0, 5];
-  small: Int[0, 3];
+  big: Integer;
+  small: Integer;
   operation fillBig() modifies self.big;
   operation fillSmall() modifies self.small;
   operation emptyBig() modifies self.big;

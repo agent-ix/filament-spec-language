@@ -1,16 +1,18 @@
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
-model M = "example/qsl-5114/hanoi";
+model M = "qsl-5114/hanoi";
 
 pre Move0Guard using v on M::Hanoi::move0 {
-  self.disk0 != destination
+  destination >= 0 and destination <= 2 and self.disk0 != destination
 }
 pre Move1Guard using v on M::Hanoi::move1 {
-  self.disk1 != destination and self.disk0 != self.disk1
+  destination >= 0 and destination <= 2 and self.disk1 != destination
+    and self.disk0 != self.disk1
     and self.disk0 != destination
 }
 pre Move2Guard using v on M::Hanoi::move2 {
-  self.disk2 != destination and self.disk0 != self.disk2
+  destination >= 0 and destination <= 2 and self.disk2 != destination
+    and self.disk0 != self.disk2
     and self.disk0 != destination and self.disk1 != self.disk2
     and self.disk1 != destination
 }

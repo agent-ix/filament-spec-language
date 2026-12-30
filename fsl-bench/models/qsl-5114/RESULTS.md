@@ -12,18 +12,18 @@ reference only for a completed search.
 
 | Family | FSL input | TLA module / config | Selected property | TLC result | TLC exit | Generated | Distinct closure states | FSL public route |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | request prepared; not run: public `fsl` executable is absent on titan |
-| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | request prepared; not run: public `fsl` executable is absent on titan |
-| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | request prepared; not run: public `fsl` executable is absent on titan |
-| Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| PaxosCommit, 1 RM, 1 acceptor, 2 ballots | `PaxosCommit.native` + initial doc | `PaxosCommit.tla` / `PaxosCommit.cfg` | `PCTypeOK` | holds; completed | 0 | 167 | 45 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Resource Allocator, 2 clients, 1 resource | `SimpleAllocator.native` + initial doc | `SimpleAllocator.tla` / `SimpleAllocator.cfg` | `TypeInvariant`, `ResourceMutex` | hold; completed | 0 | 15 | 8 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| German cache, 2 nodes, 2 data values | `MCGermanData.native` + initial docs | `MCGermanData.tla` / `MCGermanData.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 9,914 | 3,390 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Blocking Queue, 2 producers, 2 consumers, capacity 1 | `BlockingQueue.native` + initial doc | `BlockingQueue.tla` / `BlockingQueue.cfg` | `Invariant`, `TypeInv` (safety subset) | hold; completed | 0 | 97 | 36 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Paxos, finite one-acceptor safety instance | `MCPaxos.native` + initial doc | `MCPaxos.tla` / `MCPaxos.cfg` | `Inv1` (`TypeOK`) | holds; completed | 0 | 82 | 25 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
-| Raft, 1 server, empty value set, term/message bounded | `raft.native` + initial doc | `raft.tla` / `raft.cfg` | `ServerStateTypeOK` | holds; completed | 0 | 57 | 16 | not run: no successful native-analyze/1 request or admission for these inputs; public `fsl` executable is absent on titan |
+| Hanoi, N=3 | `requests/hanoi/{model.fsl,program.fsl,analyze.json}` | `../qsl-1907/Hanoi.tla` / `Hanoi.cfg` | `HanoiInvariant` | holds; completed | 0 | 79 | 27 | refused, request `r49466`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/hanoi/towers` |
+| Die Hard, 5/3 gallon | `requests/die-hard/{model.fsl,program.fsl,analyze.json}` | `DieHard.tla` / `DieHard.cfg` | `TypeOK`, `NotSolved` | TypeOK holds; NotSolved violated (goal reached); early run | 12 | 73 (partial) | 16, from separate closure run | refused, request `r49482`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/die-hard/states` |
+| Coffee Can, max 4 beans | `requests/coffee-can/{model.fsl,program.fsl,analyze.json}` | `CoffeeCan.tla` / `CoffeeCan.cfg` | `TypeInvariant` | holds; completed | 0 | 34 | 14 | refused, request `r49483`, exit 20: `wrong-role-mapping` for preserved population `ix://example/qsl-5114/coffee-can/cans` |
+| Dining Philosophers, N=3 | `DiningPhilosophers.native` + initial doc | `DiningPhilosophers.tla` / `DiningPhilosophers.cfg` | `TypeOK`, `NoDeadlock` | hold; completed | 0 | 23 | 12 | not run: no native-analyze/1 request in the accepted model-source form |
+| Dijkstra mutual exclusion, 2 processes | `DijkstraMutex.native` + initial docs | `DijkstraMutex.tla` / `DijkstraMutex.cfg` | `MutualExclusion` | holds; completed | 0 | 1,322 | 660 | not run: no native-analyze/1 request in the accepted model-source form |
+| EWD426 token stabilization, N=3, M=3 | `TokenRing.native` + initial docs | `TokenRing.tla` / `TokenRing.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 72 | 27 | not run: no native-analyze/1 request in the accepted model-source form |
+| PaxosCommit, 1 RM, 1 acceptor, 2 ballots | `PaxosCommit.native` + initial doc | `PaxosCommit.tla` / `PaxosCommit.cfg` | `PCTypeOK` | holds; completed | 0 | 167 | 45 | not run: no native-analyze/1 request in the accepted model-source form |
+| Resource Allocator, 2 clients, 1 resource | `SimpleAllocator.native` + initial doc | `SimpleAllocator.tla` / `SimpleAllocator.cfg` | `TypeInvariant`, `ResourceMutex` | hold; completed | 0 | 15 | 8 | not run: no native-analyze/1 request in the accepted model-source form |
+| German cache, 2 nodes, 2 data values | `MCGermanData.native` + initial docs | `MCGermanData.tla` / `MCGermanData.cfg` | `TypeOK` (safety subset) | holds; completed | 0 | 9,914 | 3,390 | not run: no native-analyze/1 request in the accepted model-source form |
+| Blocking Queue, 2 producers, 2 consumers, capacity 1 | `BlockingQueue.native` + initial doc | `BlockingQueue.tla` / `BlockingQueue.cfg` | `Invariant`, `TypeInv` (safety subset) | hold; completed | 0 | 97 | 36 | not run: no native-analyze/1 request in the accepted model-source form |
+| Paxos, finite one-acceptor safety instance | `MCPaxos.native` + initial doc | `MCPaxos.tla` / `MCPaxos.cfg` | `Inv1` (`TypeOK`) | holds; completed | 0 | 82 | 25 | not run: no native-analyze/1 request in the accepted model-source form |
+| Raft, 1 server, empty value set, term/message bounded | `raft.native` + initial doc | `raft.tla` / `raft.cfg` | `ServerStateTypeOK` | holds; completed | 0 | 57 | 16 | not run: no native-analyze/1 request in the accepted model-source form |
 
 The TLC invocation for each row was:
 
@@ -42,14 +42,18 @@ docker run --rm -v "$PWD:/work" \
 `domain` declaration immediately after the language declaration, a separate
 rule-program source that imports that domain, and initial snapshot documents.
 Hanoi, Die Hard and Coffee Can have requests in that shape, with the existing
-initial snapshots selected as documents. They were not run: the public `fsl`
-executable is absent on titan; `fsl-command` in this repository is a library
-crate, not a binary. The attempted command
-`fsl analyze fsl-bench/models/qsl-5114/requests/hanoi/analyze.json` exited 127
-with `fsl: command not found`, before reading the request. No FSL admission or
-result is claimed. The other nine families remain as combined `.native`
-domain and rule sources with snapshot sidecars and have no prepared request
-in the accepted model-source form.
+initial snapshots selected as documents. The public `fsl` CLI was built from
+the filament-driver checkout and each request was run separately through
+`ix-build`. Hanoi (`r49466`), Die Hard (`r49482`) and Coffee Can (`r49483`)
+were refused at S4 with `invalid_runtime_input/wrong-role-mapping`. Each
+refusal names the preserved snapshot population URI shown in the table. The
+initial three-part domain identities were rejected by FCD schema validation;
+the two-component model-unit domains required by FCD cannot bind these preserved
+`example/qsl-5114/<family>` package, population and type identities. No FSL
+admission, execution result or state count is claimed. The other nine families
+remain as combined `.native` domain and rule sources with snapshot sidecars
+and have no prepared request in the accepted model-source form. The public
+CLI is available, but those requests have not been prepared or run.
 
 For Hanoi, the working directory was `fsl-bench/models/qsl-1907` and the
 configuration path was `/work/fsl-bench/models/qsl-5114/Hanoi.cfg`. The

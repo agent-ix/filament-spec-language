@@ -1,6 +1,6 @@
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
-model M = "example/qsl-5114/coffee-can";
+model M = "qsl-5114/coffee-can";
 
 pre BlackPair using v on M::Can::pickBlackPair {
   self.black >= 2 and self.black + self.white > 1
