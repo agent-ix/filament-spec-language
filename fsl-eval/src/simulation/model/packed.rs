@@ -717,7 +717,7 @@ impl PackedLayout {
             let parent_variant = |population_index: usize,
                                   object_index: usize|
              -> Result<Option<usize>, RowLayoutError> {
-                let (start, object) = object_start(population_index, object_index)
+                let (start, object) = object_start(*population_index, *object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !read_row_bit(parent_bytes, start)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
@@ -865,7 +865,7 @@ impl PackedLayout {
                 let Target::Membership(population_index, object_index) = target else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
-                let (start, object) = object_start(population_index, object_index)
+                let (start, object) = object_start(*population_index, *object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 zero_row_bits(
                     &mut bytes,
