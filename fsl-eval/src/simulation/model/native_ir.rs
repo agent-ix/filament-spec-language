@@ -1369,6 +1369,8 @@ pub enum NativeLiteral {
     EnumMember(u32),
     /// Fixed object identity ordinal.
     ObjectIdentity(u32),
+    /// Explicit null for a nullable option slot.
+    Null,
     /// Absent optional value.
     None,
     /// Present optional payload.
@@ -2743,7 +2745,9 @@ pub enum NativeFiniteValue {
 /// One optional layer with presence represented independently of its payload.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeOptionalValue {
-    /// No payload is present at this nesting level.
+    /// Explicit null, distinct from a present option with no payload.
+    Null,
+    /// An option value is present with no inner payload.
     Absent,
     /// The payload is present and retains its own typed value and rank.
     Present(Box<NativeCandidateValue>),
@@ -2763,7 +2767,7 @@ pub struct NativeCandidateValue {
 pub struct NativeCandidateValueError;
 
 impl NativeCandidateValue {
-    /// Construct a finite value while enforcing outer optional rank/presence
+    /// Construct a finite value while enforcing optional rank/presence
     /// agreement. A nested optional payload carries its own independent rank.
     pub fn new(
         rank: NativeRank,
@@ -2777,6 +2781,9 @@ impl NativeCandidateValue {
 
     fn rank_presence_matches(rank: NativeRank, value: &NativeFiniteValue) -> bool {
         match value {
+            NativeFiniteValue::Optional(NativeOptionalValue::Null) => {
+                matches!(rank, NativeRank::Present(0))
+            }
             NativeFiniteValue::Optional(NativeOptionalValue::Absent) => {
                 matches!(rank, NativeRank::Absent)
             }
@@ -4256,6 +4263,17 @@ mod packed_view_tests {
 
     #[test]
     fn candidate_values_keep_nested_presence_and_binary64_bits_exact() {
+        let null = NativeCandidateValue::new(
+            NativeRank::Present(0),
+            NativeFiniteValue::Optional(NativeOptionalValue::Null),
+        )
+        .expect("Null has a typed zero-rank optional tag");
+        assert_eq!(null.rank(), NativeRank::Present(0));
+        assert!(matches!(
+            null.value(),
+            NativeFiniteValue::Optional(NativeOptionalValue::Null)
+        ));
+
         let nested_none = NativeCandidateValue::new(
             NativeRank::Absent,
             NativeFiniteValue::Optional(NativeOptionalValue::Absent),
