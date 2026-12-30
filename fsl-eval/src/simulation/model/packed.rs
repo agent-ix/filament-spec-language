@@ -2035,7 +2035,8 @@ impl PackedValueType {
             }
             Self::Option { payload, .. } => payload.supports_exact_key(),
             Self::Collection { element, .. } => element.supports_exact_key(),
-            Self::Binary64 | Self::Map { .. } => false,
+            Self::Binary64 => true,
+            Self::Map { .. } => false,
         }
     }
 
@@ -2578,7 +2579,6 @@ impl PackedValueType {
                 let Some(element_bits) = element.bit_len() else {
                     return Ok(None);
                 };
-                let mut valid = Some(());
                 let elements_start = reader.bit_index;
                 for index in 0..count_usize {
                     bounds.poll()?;
@@ -2635,8 +2635,7 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    valid = element.validate_bits(reader, bounds, storage)?;
-                    if valid.is_none() {
+                    if element.validate_bits(reader, bounds, storage)?.is_none() {
                         return Ok(None);
                     }
                 }
@@ -2646,8 +2645,7 @@ impl PackedValueType {
                 let Some(unused_bits) = unused_bits else {
                     return Ok(None);
                 };
-                valid = read_zero_bits(reader, unused_bits);
-                valid
+                read_zero_bits(reader, unused_bits)
             }
             Self::Map {
                 minimum,
@@ -2679,7 +2677,8 @@ impl PackedValueType {
                 for index in 0..count_usize {
                     bounds.poll()?;
                     if index > 0 {
-                        if !matches!(&**key, PackedValueType::Binary64) && !key.supports_exact_key()
+                        if !matches!(key.as_ref(), PackedValueType::Binary64)
+                            && !key.supports_exact_key()
                         {
                             return Ok(None);
                         }
@@ -2735,22 +2734,36 @@ impl PackedValueType {
                 .zip(right.read_bit())
                 .map(|(left, right)| left.cmp(&right)),
             Self::Binary64 => left.read(64).zip(right.read(64)).map(|(left, right)| {
-                let left = if left & (1 << 63) != 0 {
-                    !left
-                } else {
-                    left ^ (1 << 63)
-                };
-                let right = if right & (1 << 63) != 0 {
-                    !right
-                } else {
-                    right ^ (1 << 63)
-                };
-                left.cmp(&right)
+                IeeeValue::binary64(left)
+                    .total_order_key()
+                    .cmp(&IeeeValue::binary64(right).total_order_key())
             }),
-            Self::Integer { bits, .. } | Self::Enum { bits, .. } | Self::Reference { bits, .. } => {
-                left.read(*bits)
-                    .zip(right.read(*bits))
-                    .map(|(left, right)| left.cmp(&right))
+            Self::Integer { bits, .. } => left
+                .read(*bits)
+                .zip(right.read(*bits))
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Enum { variants, bits, .. } => {
+                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
+                let right = right
+                    .read(*bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right).and_then(|(left, right)| {
+                    variants.get(left)?;
+                    variants.get(right)?;
+                    // Exact orders admitted enum keys by their declared rank.
+                    Some(left.cmp(&right))
+                })
+            }
+            Self::Reference {
+                references, bits, ..
+            } => {
+                let left = left.read(*bits).and_then(|rank| usize::try_from(rank).ok());
+                let right = right
+                    .read(*bits)
+                    .and_then(|rank| usize::try_from(rank).ok());
+                left.zip(right)
+                    .and_then(|(left, right)| Some((references.get(left)?, references.get(right)?)))
+                    .map(|(left, right)| left.cmp(right))
             }
             Self::Option { payload, .. } => {
                 let (Some(left_present), Some(right_present)) = (left.read_bit(), right.read_bit())
@@ -3688,6 +3701,10 @@ mod tests {
     }
 
     fn object_reference_to(type_name: &str) -> ObjectReference {
+        object_reference_named(type_name, "member")
+    }
+
+    fn object_reference_named(type_name: &str, object_name: &str) -> ObjectReference {
         roomy(|bounds, storage| {
             let target = EffectiveId::construct(
                 None,
@@ -3705,7 +3722,7 @@ mod tests {
             ObjectReference::construct(
                 crate::test_ids::universe_id("packed-test"),
                 target,
-                filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
+                filament_exact::ObjectId::construct(object_name.to_owned(), bounds, storage)
                     .expect("valid object id"),
                 bounds,
                 storage,
@@ -4718,13 +4735,12 @@ mod tests {
             let set_layout = layout(ValueType::Collection(admitted(set_type)));
             let set_state = state_with_value(set_value);
             let set_row = pack(&set_layout, &set_state).expect("set row packs");
-            let set_field = set_layout.view().expect("schema projects").objects[0].variants[0]
-                .fields[0]
-                .clone();
+            let set_object = &set_layout.schema.populations[0].objects[0];
+            let set_field_offset = 1 + usize::from(set_object.type_bits);
             let mut reversed_set = set_row
                 .with_row_bytes(<[u8]>::to_vec)
                 .expect("row retained");
-            let elements = set_field.bit_offset + 2;
+            let elements = set_field_offset + 2;
             set_row_bits(&mut reversed_set, elements, 3, 2).expect("first key fits");
             set_row_bits(&mut reversed_set, elements + 3, 3, 1).expect("second key fits");
             let invalid_set = RowRef::try_from_bytes(&reversed_set, set_layout.row_schema())
@@ -4738,6 +4754,18 @@ mod tests {
                 RowLayoutErrorCode::InvalidSchema
             );
             assert!(output.as_slice().is_empty());
+            let mut duplicate_set = reversed_set.clone();
+            set_row_bits(&mut duplicate_set, elements, 3, 1).expect("first key fits");
+            set_row_bits(&mut duplicate_set, elements + 3, 3, 1).expect("second key fits");
+            let invalid_set = RowRef::try_from_bytes(&duplicate_set, set_layout.row_schema())
+                .expect("outer row shape is valid");
+            assert_eq!(
+                set_layout
+                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .expect_err("duplicate set members are noncanonical")
+                    .code,
+                RowLayoutErrorCode::InvalidSchema
+            );
 
             let map_type = MapType::new(range(), range(), maximum).expect("map key type");
             let map_value = from_admitted_map(
@@ -4760,13 +4788,12 @@ mod tests {
             .expect("map is admitted");
             let map_layout = layout(ValueType::Map(admitted(map_type)));
             let map_row = pack(&map_layout, &state_with_value(map_value)).expect("map packs");
-            let map_field = map_layout.view().expect("schema projects").objects[0].variants[0]
-                .fields[0]
-                .clone();
+            let map_object = &map_layout.schema.populations[0].objects[0];
+            let map_field_offset = 1 + usize::from(map_object.type_bits);
             let mut reversed_map = map_row
                 .with_row_bytes(<[u8]>::to_vec)
                 .expect("row retained");
-            let entries = map_field.bit_offset + 2;
+            let entries = map_field_offset + 2;
             set_row_bits(&mut reversed_map, entries, 3, 2).expect("first key fits");
             set_row_bits(&mut reversed_map, entries + 6, 3, 1).expect("second key fits");
             let invalid_map = RowRef::try_from_bytes(&reversed_map, map_layout.row_schema())
@@ -4779,6 +4806,70 @@ mod tests {
                 RowLayoutErrorCode::InvalidSchema
             );
             assert!(output.as_slice().is_empty());
+            let mut duplicate_map = reversed_map.clone();
+            set_row_bits(&mut duplicate_map, entries, 3, 1).expect("first key fits");
+            set_row_bits(&mut duplicate_map, entries + 6, 3, 1).expect("second key fits");
+            let invalid_map = RowRef::try_from_bytes(&duplicate_map, map_layout.row_schema())
+                .expect("outer row shape is valid");
+            assert_eq!(
+                map_layout
+                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .expect_err("duplicate map keys are noncanonical")
+                    .code,
+                RowLayoutErrorCode::InvalidSchema
+            );
+            assert!(output.as_slice().is_empty());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_key_validation_uses_exact_float_and_reference_order() {
+        let negative_zero = 0x8000_0000_0000_0000_u64.to_le_bytes();
+        let positive_zero = 0_u64.to_le_bytes();
+        let mut negative = BitReader {
+            bytes: &negative_zero,
+            bit_len: 64,
+            bit_index: 0,
+        };
+        let mut positive = BitReader {
+            bytes: &positive_zero,
+            bit_len: 64,
+            bit_index: 0,
+        };
+
+        let low = object_reference_named("object-type", "a");
+        let high = object_reference_named("object-type", "z");
+        let reference_code = PackedValueType::Reference {
+            target: low.object_type().clone(),
+            references: vec![high, low],
+            bits: 1,
+        };
+        let high_rank = [0_u8];
+        let low_rank = [1_u8];
+        let mut high_reader = BitReader {
+            bytes: &high_rank,
+            bit_len: 1,
+            bit_index: 0,
+        };
+        let mut low_reader = BitReader {
+            bytes: &low_rank,
+            bit_len: 1,
+            bit_index: 0,
+        };
+        roomy(|bounds, _storage| {
+            assert_eq!(
+                PackedValueType::Binary64
+                    .compare_bits(&mut negative, &mut positive, bounds)
+                    .expect("float comparison is bounded"),
+                Some(Ordering::Less)
+            );
+            assert_eq!(
+                reference_code
+                    .compare_bits(&mut high_reader, &mut low_reader, bounds)
+                    .expect("reference comparison is bounded"),
+                Some(Ordering::Greater)
+            );
         });
     }
 
