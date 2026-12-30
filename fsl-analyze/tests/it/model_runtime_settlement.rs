@@ -108,6 +108,38 @@ fn ordinary_fingerprint_completion_is_not_a_proof() {
         .expect("inexact completion has an admitted non-proof shape");
 }
 
+/// A fingerprint candidate takes the existing exact confirmation path even
+/// when independent checking was not requested.
+#[trace("FR-126-AC-33", "FR-127-AC-21")]
+#[test]
+fn ordinary_fingerprint_candidate_is_exactly_confirmed() {
+    let ws = Workspace::new("qsl5118-fingerprint-candidate-confirmation");
+    let path = counter_request(
+        &ws,
+        "invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }\n",
+        json!([{"claim": "AtMostTwo"}]),
+    );
+    let run = native_with_search_checkpoint_evidence(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"cd".repeat(32)).expect("valid fingerprint seed"),
+        }),
+        None,
+        &filament_exact::Cancel::new(),
+        &mut Fr290,
+        &|_| None,
+        fsl_foundation::evidence::EvidenceMode::Off,
+    );
+    let item = &run["items"][0];
+    assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(item["checking"], "checked", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&run).expect("outcome encodes"))
+        .expect("confirmed fingerprint candidate has an admitted result shape");
+}
+
 /// The C6 claim binding does not take ownership of source or package
 /// counterexample projection for an ordinary temporal refutation.
 #[trace("FR-127-AC-21", "FR-951-AC-1", "FR-951-AC-2")]
