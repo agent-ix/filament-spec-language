@@ -286,6 +286,8 @@ impl BorrowedRelation<'_, '_> {
         let mut results = Vec::new();
         let mut visited = 0u64;
         for (action, positions) in self.plan.runs(None)? {
+            // Argument groups may be separated by arbitrarily wide skipped frames.
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let enabled = action.guard.holds(
                 &self.plan,
                 parent,
@@ -296,8 +298,8 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for index in positions.take(count) {
-                if index == action.positions.start || index % 1024 == 0 {
+            for (offset, index) in positions.take(count).enumerate() {
+                if offset != 0 && offset % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
                 if visited >= context.candidate_limit {
@@ -428,6 +430,8 @@ impl BorrowedRelation<'_, '_> {
             None => None,
         };
         for (action, positions) in self.plan.runs(selected)? {
+            // Argument groups may be separated by arbitrarily wide skipped frames.
+            eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let enabled = action.guard.holds(
                 &self.plan,
                 parent,
@@ -438,8 +442,8 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for index in positions.take(count) {
-                if index == action.positions.start || index % 1024 == 0 {
+            for (offset, index) in positions.take(count).enumerate() {
+                if offset != 0 && offset % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
                 if summary.candidates >= context.candidate_limit {

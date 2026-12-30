@@ -4727,6 +4727,16 @@ fn compare_borrowed_positions(
                     occurrence
                 }
                 ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                    if !step.arguments().is_empty() {
+                        use fsl_eval::simulation::NativeRank;
+                        let ordinal = step.occurrence().ordinal().0;
+                        assert_eq!(step.arguments().len(), 2);
+                        assert_eq!(ordinal % 2, 1);
+                        assert_eq!(
+                            step.argument_ranks(),
+                            &[NativeRank::Present(ordinal / 2), NativeRank::Present(1)]
+                        );
+                    }
                     self.edges.push((
                         step.encode_transition(self.ctx).unwrap().to_vec(),
                         step.post_state().bytes().to_vec(),
