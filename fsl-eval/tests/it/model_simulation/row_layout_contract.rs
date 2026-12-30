@@ -788,6 +788,14 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
     assert!(equal_layout
         .equivalent_rows(equal_row, &first_layout, first_row)
         .expect("compatible exact rows compare by payload contents"));
+    assert_eq!(
+        first_layout
+            .equivalent_rows(equal_row, &equal_layout, equal_row)
+            .unwrap_err()
+            .code,
+        RowLayoutErrorCode::WrongSchema,
+        "a retained row cannot be compared through the wrong layout owner"
+    );
     assert!(!different_layout
         .equivalent_rows(different_row, &first_layout, first_row)
         .expect("different exact payloads compare unequal"));
