@@ -20,8 +20,9 @@ use fsl_foundation::stop_record::StopRecord;
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness;
 use super::{
-    native_preparation_refusal, native_prepare, widen, EvalContext, ModelCheckLimit,
-    ModelCheckOutcome, ModelCheckRefusal, ModelSystem, NativePreparationLimits, RunStats,
+    initial_admission_stats, model_initial_refusal, native_preparation_refusal, native_prepare,
+    widen, EvalContext, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelCheckRefusal,
+    ModelSystem, NativePreparationLimits, RunStats, UndecidedCause,
 };
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
@@ -256,17 +257,44 @@ impl CheckpointError {
 pub(super) fn measure(
     system: &ModelSystem<'_>,
     invariant: &str,
-    limits: ExplorationLimits,
+    limits: ModelCheckLimits,
     compilation: Option<NativePreparationLimits>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
-    let mut roots = system.initial_for_search(limits.max_states, None, None, None);
-    let initial = roots
-        .next_with(ctx)
-        .ok_or("the borrowed probe needs an initial state")?
-        .map_err(|error| format!("initial admission: {error:?}"))?;
-    if roots.next_with(ctx).is_some() {
-        return Err("the draft relation lends only its selected initial row".into());
+    let mut roots =
+        system.initial_for_search(limits.limits.max_states, None, Some(limits.identity), None);
+    let initial = match roots.next_with(ctx) {
+        Some(Ok(root)) => root,
+        Some(Err(refusal)) => {
+            return model_initial_refusal(
+                refusal,
+                ctx,
+                system.max_candidates(),
+                initial_admission_stats(system),
+            )
+            .map_err(CheckpointError::Refusal);
+        }
+        None => {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: RunStats::default(),
+            });
+        }
+    };
+    match roots.next_with(ctx) {
+        Some(Ok(_)) => {
+            return Err("the draft relation lends only its selected initial row".into());
+        }
+        Some(Err(refusal)) => {
+            return model_initial_refusal(
+                refusal,
+                ctx,
+                system.max_candidates(),
+                initial_admission_stats(system),
+            )
+            .map_err(CheckpointError::Refusal);
+        }
+        None => {}
     }
     let mut relation = system
         .borrowed_relation(&initial, invariant, ctx)
@@ -285,6 +313,7 @@ pub(super) fn measure(
     } else {
         "borrowed-interpreted"
     };
+    let limits = limits.limits;
     relation
         .root()
         .with_row_view(|root| match root.bytes().len() {
