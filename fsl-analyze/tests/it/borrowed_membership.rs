@@ -97,6 +97,7 @@ fn world_with_clauses(kind: Frame, predicate: &str, clauses: &str) -> World {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Edge {
+    self_loop: bool,
     created: Vec<String>,
     occurrence: ActionOccurrence,
     row: Vec<u8>,
@@ -117,6 +118,7 @@ impl SuccessorSink for Capture<'_, '_, '_> {
         event: ExpansionEvent<'_>,
         _eval: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), Self::Error> {
+        let self_loop = matches!(&event, ExpansionEvent::EnabledSelfLoop(_));
         match event {
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                 let mut violations = 0;
@@ -133,6 +135,7 @@ impl SuccessorSink for Capture<'_, '_, '_> {
                     Ok(())
                 })?;
                 self.edges.push(Edge {
+                    self_loop,
                     created,
                     occurrence: step.occurrence(),
                     row: step.post_state().bytes().to_vec(),
@@ -195,6 +198,9 @@ fn compare(world: &World, expected: (usize, usize)) {
                         .unwrap();
                 }
                 assert_eq!(capture.edges, selected.edges);
+                for edge in &capture.edges {
+                    assert_eq!(edge.self_loop, edge.row.as_slice() == row.bytes());
+                }
             })
             .unwrap();
         let oracle = system.successors(&state, &mut ctx).unwrap();

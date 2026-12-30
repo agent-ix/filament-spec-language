@@ -531,6 +531,14 @@ impl BorrowedRelation<'_, '_> {
         }
     }
 
+    // C1 compares the full row, including any owner-local payloads. A
+    // malformed directory cannot be treated as a different valid state.
+    fn same_row(&self, left: RowRef<'_>, right: RowRef<'_>) -> Result<bool, ExpansionFailure> {
+        self.layout
+            .equivalent_rows(left, &self.layout, right)
+            .map_err(|_| stop(BROKEN))
+    }
+
     fn visit<S: SuccessorSink>(
         &self,
         parent: RowRef<'_>,
@@ -545,8 +553,7 @@ impl BorrowedRelation<'_, '_> {
         };
         if !Arc::ptr_eq(context.owner, &self.system.observation_owner)
             || binding != self.binding
-            || expected.bytes() != parent.bytes()
-            || self.layout.row_schema() != parent.schema()
+            || !self.same_row(expected, parent)?
         {
             return Err(stop(BROKEN).into());
         }
@@ -699,7 +706,7 @@ impl BorrowedRelation<'_, '_> {
                 };
                 summary.enabled = true;
                 sink.observe(
-                    if post_state.bytes() == parent.bytes() {
+                    if self.same_row(post_state, parent)? {
                         ExpansionEvent::EnabledSelfLoop(step)
                     } else {
                         ExpansionEvent::Enabled(step)
