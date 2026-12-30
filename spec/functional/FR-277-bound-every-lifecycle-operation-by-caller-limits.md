@@ -88,19 +88,10 @@ stopped before completion establishes nothing.
 
 ### Diagnostic step counter (S1)
 
-A build-specific local `u64` counter may be maintained within an evaluator
-context. It starts at 1 and increments once immediately before each evaluator
-task or node is dispatched; it is not one counter shared across nested or
-resumed contexts. It may be shown in progress output and as build-specific
-diagnostic data. Deadline and cancellation may be observed at coarse
-checkpoints; the counter's value does not itself cause a stop. Candidate
-exploration remains bounded by the caller's candidate limit; the step count
-does not add another limit or stop condition. The counter is diagnostic only:
-it is not a limit, contract, verdict input or parity requirement, and no other
-behavior may depend on its value. A common `StopRecord` may carry its value in
-the optional build-specific `steps` field; `steps` is excluded from standard
-portable fields and every contract comparison, including certificates,
-identity and parity.
+An evaluator context may keep a build-specific local u64 count of selected
+evaluation events. A route may use periodic checkpoints to observe deadline or
+cancellation, but the count itself is not a limit, stop condition or verdict
+input.
 
 ## Supplied-value phase contract
 
