@@ -173,6 +173,25 @@ pub enum ModelRowError {
     WrongSchema,
 }
 
+/// Storage of canonical variable-size values. The segment owner checks each
+/// location, including the complete range, before lending any bytes.
+pub trait CanonicalSegments {
+    /// Resolve only a location issued by this owner.
+    #[implements("FR-1097-AC-7")]
+    fn with_segment<R>(
+        &self,
+        location: crate::row_view::SegmentSlice,
+        visit: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, ModelRowError>;
+
+    /// Intern the exact semantic value and issue an owner-scoped location.
+    #[implements("FR-1097-AC-7")]
+    fn intern_value(
+        &mut self,
+        value: crate::row_view::ValueRef<'_>,
+    ) -> Result<crate::row_view::SegmentSlice, ModelRowError>;
+}
+
 /// Arena interface bound to a single immutable schema at construction.
 /// Only the publication owner interns rows. A reader cannot relabel a stored
 /// ID with an arbitrary schema, even one with the same byte length.

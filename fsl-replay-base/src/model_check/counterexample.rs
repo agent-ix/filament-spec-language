@@ -29,14 +29,68 @@ use crate::witness_payload::FamilyPayload;
 
 pub mod refinement;
 
+/// Concrete selection requested from the owning discovery history. Its
+/// identifiers must be checked against that history before issuing an end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WitnessSelection<State, Edge> {
+    /// A concrete root or reached state.
+    State(State),
+    /// A particular transition occurrence, including duplicate edges.
+    Transition(Edge),
+    /// The prefix endpoint and the closing edge of a temporal loop.
+    Loop {
+        /// First state of the repeating segment.
+        entry: State,
+        /// Last transition, which returns to the entry state.
+        closing: Edge,
+    },
+}
+
+/// A validated endpoint borrowed from a particular live history. The
+/// history implementation keeps the local selection type opaque.
+pub struct WitnessEnd<'h, H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition = ModelTransition> {
+    history: &'h H,
+    end: H::End,
+}
+
+impl<H: DiscoveryHistory<T> + ?Sized, T: SubjectTransition> WitnessEnd<'_, H, T> {
+    /// Reconstruct only through the history that validated the selection.
+    #[implements("FR-127-AC-22")]
+    pub fn reconstruct(self) -> Result<TemporalCounterexample<T>, H::Error> {
+        self.history.reconstruct(self.end)
+    }
+}
+
 /// Borrow the selected predecessor history before the discovery owner
 /// releases it. The engine supplies its own end identifier so replay base
 /// does not depend on a particular graph implementation.
 pub trait DiscoveryHistory<T: SubjectTransition = ModelTransition> {
+    /// Store-issued state identity.
+    type State;
+    /// Store-issued transition occurrence.
+    type Edge;
     /// Identifier validated by this history owner.
     type End;
     /// Typed history, witness construction or cancellation failure.
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Check membership, connectivity and the loop boundary in this history.
+    fn validate_end(
+        &self,
+        selection: WitnessSelection<Self::State, Self::Edge>,
+    ) -> Result<Self::End, Self::Error>;
+
+    /// Pin a validated selection to its issuing history.
+    #[implements("FR-127-AC-22")]
+    fn select(
+        &self,
+        selection: WitnessSelection<Self::State, Self::Edge>,
+    ) -> Result<WitnessEnd<'_, Self, T>, Self::Error> {
+        Ok(WitnessEnd {
+            history: self,
+            end: self.validate_end(selection)?,
+        })
+    }
 
     /// Lift the original root, concrete occurrences, choices, exact keys
     /// and loop boundary into the existing witness representation.

@@ -189,11 +189,44 @@ Construction and growth are fallible. Boundary errors have stable typed codes
 and retain their source. A reader SHALL reject unknown fields, invalid tags,
 out-of-range ordinals and stale ownership before interpreting a payload.
 
+### Owner-scoped identity
+
+A compact integer is meaningful only within the owner that issued it. Every
+cross-interface handle SHALL therefore be opaque and owner-bound, or be a
+borrowed view whose constructor verifies its owner. Constructors for layout,
+field, segment, candidate, store, product-machine, graph, and history IDs SHALL
+be private to their issuing owner. A consumer SHALL NOT pair independently
+constructed handles because their local ordinals happen to match.
+
+The owner token is a process-local guard, not persisted semantic identity.
+Persistence and cross-process handoff SHALL use the existing canonical schema,
+model, claim, operation, and property identities, then validate and rebind
+local handles on import. A type-level lifetime or shared borrow alone does not
+prove that rows, references, clocks, history, or products came from the same
+owner. Owner checks SHALL occur at each boundary that can exchange such data.
+
+| Contract | Owner-bound data crossing its boundary |
+| --- | --- |
+| C1 | `RowRef`, field and nested-field handles, variable-value locations, model references, and schema-compatible row comparisons. |
+| C2 | Product-state IDs, root ordinals, predecessor parents, candidate occurrences, permutations, retained edges, and store visits. |
+| C3 | A producer-issued step occurrence and all of its post-state, operation, receiver, arguments, choice, result, effects, and origin custody. |
+| C4 | Current and pre-state rows, operation bindings, receiver instances, related rows, history, clocks, and predicate occurrences. |
+| C5 | Ordered model-row tuples, property-machine state, edge labels, and product-owned witness or acceptance data. |
+| C6 | A concrete witness endpoint, its discovery history, originating subject and claim, and the paired evidence mode. |
+
 ### C1. Rows and values
 
 The evaluator owns the semantic layout. Its lower kernel owns immutable row
 segments, owner-scoped indices and borrowed row and value views. The layout
 SHALL validate schema, length, alignment and zero padding before access.
+`RowSchemaId` SHALL be opaque and issued by the validated layout. `RowRef`
+SHALL be obtainable only through a schema-bound owner view or a checked import
+that validates schema identity, exact length, alignment, and padding; raw
+bytes SHALL not be relabeled as another schema. A field handle SHALL retain
+the schema owner that resolved it, including at every nested record or tuple
+boundary. Segment IDs and slices SHALL be owner-scoped; variable values SHALL
+be resolved through their owning immutable segment table rather than assembled
+from an unrelated location and payload.
 Fixed words use little-endian order, least significant chunk first. Presence
 is independent of payload, including nested options and absent fields.
 Ranks retain their checked integer offset or enumeration declaration and
@@ -205,6 +238,10 @@ semantic equality on collision. Preserve membership, dynamic variant, object
 identity, reference targets and closure, origin shadows and required history.
 Read inline, multiword and indirect values without decoding an entire state.
 Across arenas compare compatible schemas and contents, never index numbers.
+Context-dependent references, origins, variants, and dynamic values SHALL
+carry or resolve through the checked model and family that define them. A
+value selector or nested field ordinal from one schema SHALL be rejected by
+another schema even when both rows have the same physical length.
 The layout constructor SHALL reject unsupported domains explicitly. Encoding
 fills a caller-owned buffer. Each indirect field names a checked segment,
 offset and length. Its value view borrows the immutable segment for the visit.
@@ -214,6 +251,41 @@ and present zero values retain their own codes. Interning SHALL return an
 owner-scoped compact index without a per-handle lock. The arena releases
 segments only after their last borrower and retained history owner finish.
 No visit requires restoration from a donor object.
+
+The semantic layout SHALL expose these consumer operations:
+
+```rust
+fn field_id(
+    &self,
+    population: &DeclarationKey,
+    object: &ObjectReference,
+    field: &DeclarationKey,
+) -> Result<FieldId, RowLayoutError>;
+
+fn apply_updates(
+    &self,
+    parent: RowRef<'_>,
+    updates: &[RowUpdate<'_>],
+    out: &mut RowBuffer,
+    bounds: &Bounds,
+) -> Result<(), RowLayoutError>;
+
+fn with_segment<R>(
+    &self,
+    location: SegmentSlice,
+    visit: impl FnOnce(&[u8]) -> R,
+) -> Result<R, ModelRowError>;
+
+fn intern_value(&mut self, value: ValueRef<'_>) -> Result<SegmentSlice, ModelRowError>;
+```
+
+`apply_updates` SHALL apply the complete ordered update list to the borrowed
+parent in one layout operation, preserving creation, removal, presence,
+variants, and canonical padding. The production `PackedLayout` SHALL implement
+`RowLayout`, including checked field resolution and borrowed nested traversal.
+`SchemaRows::equivalent` SHALL compare exact schema compatibility and semantic
+contents, resolving indirect values through each owner; it SHALL not compare
+owner-local segment or row indices.
 
 ### C2. Discovery
 
@@ -228,10 +300,56 @@ stores SHALL visit in discovery order, pin spilled data only during borrowed
 access, and retain history through witness selection. Failure publishes no
 partial entry. Approximate fingerprint completion cannot prove closure.
 
+`ProductStateId` SHALL be opaque and store-scoped. The store SHALL construct
+predecessors from an admitted root stream or an already-published parent and
+producer-issued transition occurrence; callers SHALL not submit arbitrary
+parent IDs, roots, or ranks as if they were validated. Discovery SHALL probe
+the borrowed candidate before calling its retained-key constructor. A spill
+read failure SHALL be an error, never a missing key. Key and predecessor
+visitors SHALL lend from the store for the callback lifetime and preserve
+stable discovery order.
+
+The store owner SHALL support:
+
+```rust
+fn discover<Q>(
+    &mut self,
+    key: &Q,
+    retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
+) -> Result<Insertion, StoreError>;
+
+fn lookup_projection(
+    &self,
+    key: &NativeKeyProjection,
+) -> Result<Option<ProductStateId>, StoreError>;
+
+fn append_edge(&mut self, source: ProductStateId, target: ProductStateId, edge: E)
+    -> Result<(), StoreError>;
+
+fn visit_outgoing(
+    &self,
+    source: ProductStateId,
+    visit: impl FnMut(ProductStateId, &E) -> Result<(), StoreError>,
+) -> Result<(), StoreError>;
+```
+
+`discover` SHALL invoke `retain` only after exact lookup reports absence. It
+SHALL validate the predecessor against the same store and publish the key,
+first predecessor, and ID atomically. Edge append SHALL preserve duplicate
+occurrences, labels, and self-loops. The explorer's queue owner SHALL expose
+`next_parent` and `finish_parent`; only a completed parent may release its
+successor batch for ordered publication.
+
 ### C3. Actions
 
 A prepared action SHALL select an interpreter or an injected compiler using
 checked operation identity and typed capability assessment before execution.
+The prepared relation SHALL issue an opaque candidate identity bound to its
+model, session, operation, receiver universe, and argument domain. `StepRef`
+and its origin custody SHALL be created by that relation as one occurrence;
+public fields SHALL not permit a caller to combine a post-state from one
+candidate with the operation or origin of another. Interpreted occurrences
+SHALL use the same prepared-relation owner as compiled occurrences.
 Expand once from a borrowed parent and full observation context. Preserve
 candidate ordinal independently of committed edge order, including equal
 occurrences. Each step lends canonical post-state bytes, operation, receiver,
@@ -244,6 +362,39 @@ does. Preserve undefined, refusal, findings and provider failure separately.
 Enforce actual candidate and search limits. Never invent a semantic finding
 from a provider fault.
 
+The producer SHALL also support these consumer operations without repeating
+candidate enumeration:
+
+```rust
+fn retain(&self, owner: &mut RowOwner) -> Result<RetainedStep, ExpansionFailure>;
+
+fn execute_choice<S: SuccessorSink>(
+    &self,
+    parent: RowRef<'_>,
+    choice: BoundChoice<'_>,
+    context: &ObservationContext<'_>,
+    eval: &mut EvalContext<'_>,
+    scratch: &mut ExpansionScratch<'_>,
+    sink: &mut S,
+) -> Result<(), ExpansionFailure>;
+
+fn visit_effects(
+    &self,
+    visit: impl FnMut(BoundEffect<'_>) -> Result<(), ExpansionFailure>,
+) -> Result<(), ExpansionFailure>;
+
+fn encode_transition(&self, out: &mut RowBuffer) -> Result<(), ExpansionFailure>;
+```
+
+`retain` SHALL use the producer's checked candidate adoption path and return a
+custody handle bound to the session and candidate. Choice execution SHALL run
+only the selected legal choice. Exhaustive enumeration consumes no draw; a
+single legal alternative consumes no draw. Seeded and recorded choices SHALL
+share the existing `RecordedDraws` choice-position and weight interpretation
+through a typed draw source. Parent preflight completion SHALL be delivered
+before discovery admissions, including ordered continuation for oversized
+parents.
+
 ### C4. Predicates
 
 Bind every applicable clause occurrence and conforming receiver in semantic
@@ -253,6 +404,30 @@ clock selection and constraint context where applicable. Preserve exact
 arithmetic, comparison domains, definedness and short-circuit precedence.
 True, false, undefined and refusal are distinct readings. Execution failure
 escapes separately. Cache a reading only under the complete observation key.
+
+An `ObservationContext` SHALL be created by one prepared model and carry an
+opaque owner shared by its current rows, pre-state, checked operation binding,
+receiver instances, result, choices, ordered history, clocks, and relevant
+constraints. It SHALL provide checked selectors:
+
+```rust
+fn pre_state(&self) -> Result<RowRef<'_>, ObservationError>;
+fn binding(&self) -> Option<BoundActionRef<'_>>;
+fn historical(&self, occurrence: &OccurrenceKey, offset: u64)
+    -> Result<Observation<'_>, ObservationError>;
+fn clock(&self, declaration: &DeclarationKey) -> Result<ValueRef<'_>, ObservationError>;
+fn visit_predicates(
+    &self,
+    row: RowRef<'_>,
+    phase: ObservationPhase,
+    visit: impl FnMut(BoundPredicate<'_>) -> Result<(), ExpansionFailure>,
+) -> Result<(), ExpansionFailure>;
+```
+
+Historical and clock selectors SHALL reject foreign occurrences and owners.
+Predicate visitation SHALL select every applicable clause and receiver over
+actual model membership in semantic order. Reuse of a reading SHALL require
+the same complete owner-bound context; equal row bytes alone are insufficient.
 
 ### C5. Products
 
@@ -264,6 +439,22 @@ ordered copies, aliasing, alignment, hidden candidates, scheduler choices,
 objective state, exact weights, rewards, zones and clock history. Specialists
 own their mathematics. TL consumes its own discrete input and imports no FSL.
 FR-127 owns C6 settlement and witness reconstruction.
+
+Each `PreparedProduct` SHALL own its property-machine identity and issue every
+position handle. A product SHALL validate all ordered model-row owners and its
+property state before insertion. Product position identity SHALL not be
+assembled by pairing local residual, scheduler, zone, witness, or binding
+indices from unrelated machines. Multi-row products SHALL preserve tuple
+order and permit a model component that is an ordered row tuple. Initial and
+successor visitors SHALL allow zero emissions as a successful result.
+
+Product advancement SHALL retain product-owned edge information separately
+from position identity. The successor sink SHALL emit a property state and
+its edge data in order; initial emission remains separate. Products SHALL
+provide `finish_parent` for completed raw enabledness, deadlock, and synthetic
+stutter decisions, and `classify` for terminal observations and acceptance
+conditions when their mathematics requires those readings. These operations
+SHALL preserve duplicate edges and the complete context owner.
 
 ## Compatibility and fallback
 
@@ -292,11 +483,11 @@ profile has separate parity evidence and explicit admission.
 | FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result equal to its isolated run. | Test (TC-3319) |
 | FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, search-bound stops, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
 | FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, value-size refusals and search-bound stops for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
-| FR-1097-AC-7 | Borrow inline, multiword and indirect values. Reject foreign IDs and nonzero padding. Equal semantic values in distinct compatible arenas compare equal despite different indices. | Interface inspection and Rust compile controls |
-| FR-1097-AC-8 | Forced collisions keep distinct keys. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order. A failed insertion publishes nothing. | Interface inspection and Rust compile controls |
-| FR-1097-AC-9 | Interpreter and compiler can emit the same ordered borrowed duplicate occurrences and parent findings. A disabled action, a self-loop and a provider fault have distinct dispositions. | Interface inspection and Rust compile controls |
-| FR-1097-AC-10 | Each predicate route accepts the full observation and distinguishes all four readings from execution failure. Changing a relevant binding or phase prevents reuse. | Interface inspection and Rust compile controls |
-| FR-1097-AC-11 | Ordered branching visitors can represent every specialist product. Equal rows with unequal relevant components stay distinct. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
+| FR-1097-AC-7 | Borrow inline, fixed multiword and indirect values through owner-bound schema views. Reject a field, segment, reference, or row ID from another owner, including equal-length layouts with different schemas, and reject nonzero padding. Resolve and compare exact semantic contents across compatible owners, including variable-sized values, without equating local indices. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-8 | Forced collisions keep distinct keys. IDs and predecessor parents from another store are rejected. Duplicate roots, reordered worker completion and spill preserve first predecessor and discovery order; key and predecessor visitors are fallible and borrowed. A failed insertion publishes nothing and does not materialize an existing candidate. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-9 | Interpreter and compiler emit the same ordered borrowed duplicate occurrences and parent findings from a common prepared-relation owner. A step assembled from another candidate, disabled action, self-loop, undefined/refused result, or provider fault has a distinct typed disposition. Choice execution uses the existing draw source and does not draw for exhaustive or single-choice execution. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-10 | Each predicate route accepts an owner-validated complete observation with current rows, pre-state, binding, history, clocks, result and choice, and distinguishes all four readings from execution failure. Changing an owner, relevant binding, occurrence, or phase prevents reuse. | Interface inspection, owner-mismatch tests, and Rust compile controls |
+| FR-1097-AC-11 | Owner-bound ordered branching visitors represent single-row and multi-row specialist products, multiple or zero initial and successor positions, product-owned edge data, completed-parent decisions, and terminal classifications. Equal rows with unequal relevant product components stay distinct. No TL production dependency points at FSL. | Rust compile controls and dependency inspection |
 
 ## Dependencies
 

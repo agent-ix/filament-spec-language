@@ -15,8 +15,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::{StateKey, SubjectTransition, SymmetryClass};
-use fsl_foundation::{evidence::EvidenceMode, stop_record::StopRecord};
 use fsl_foundation::ReductionKind;
+use fsl_foundation::{evidence::EvidenceMode, stop_record::StopRecord};
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
@@ -606,14 +606,16 @@ impl Serialize for HyperTransitionTuple {
     }
 }
 
-/// C6 verification choices. Persisting a payload does not certify a result.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct VerificationOptions {
-    /// Independently check the proof or replay the selected witness.
-    pub independent_check: bool,
-    /// Write the requested evidence outside ordinary execution.
-    pub write_evidence: bool,
+/// Engine-issued result for a particular checked subject and claim. Each
+/// settlement adapter accepts only its own engine's opaque implementation.
+/// Implementations validate the original admission owner before publishing.
+pub trait BoundRuntimeOutcome<T: SubjectTransition = ModelTransition> {
+    /// Original checked subject including the admitted populations.
+    fn subject(&self) -> &fsl_eval::model_subject::ModelSubject<'_>;
+    /// Original checked claim, never a reconstructed index.
+    fn claim(&self) -> &super::item::ModelCheckItem<'_>;
+    /// The exact method disposition and its applicable statistics.
+    fn outcome(&self) -> &RuntimeOutcome<T>;
 }
 
 /// Method result at the shared settlement boundary. Exploration keeps its
@@ -663,12 +665,12 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
         }
     }
 
-    /// Select verification independently of output retention. The original
+    /// Select work using the request's paired evidence setting. The original
     /// outcome remains authoritative for ordinary settlement and diagnostics.
     #[must_use]
     #[implements("FR-127-AC-22")]
-    pub fn independent_work(&self, options: VerificationOptions) -> IndependentWork {
-        if !options.independent_check {
+    pub fn independent_work(&self, mode: EvidenceMode) -> IndependentWork {
+        if !mode.is_checked() {
             return IndependentWork::Disabled;
         }
         match self {
@@ -702,15 +704,8 @@ mod verification_tests {
 
     #[test]
     #[trace("FR-127-AC-22")]
-    fn checking_and_output_are_independent_and_strict() {
-        let ordinary: VerificationOptions = serde_json::from_str("{}").unwrap();
-        assert!(!ordinary.independent_check && !ordinary.write_evidence);
-        for invalid in [
-            r#"{"check":true}"#,
-            r#"{"write_evidence":true,"write_evidence":false}"#,
-        ] {
-            assert!(serde_json::from_str::<VerificationOptions>(invalid).is_err());
-        }
+    fn ordinary_skips_verification_and_checked_uses_the_original_method() {
+        assert_eq!(EvidenceMode::default(), EvidenceMode::Off);
         let proof: RuntimeOutcome = RuntimeOutcome::FiniteInduction {
             depth: std::num::NonZeroU64::MIN,
         };
@@ -728,37 +723,23 @@ mod verification_tests {
         let closure: RuntimeOutcome = RuntimeOutcome::Exhaustive {
             stats: RunStats::default(),
         };
-        for write_evidence in [false, true] {
-            for independent_check in [false, true] {
-                let options = VerificationOptions {
-                    independent_check,
-                    write_evidence,
-                };
-                assert_eq!(
-                    closure.independent_work(options),
-                    if independent_check {
-                        IndependentWork::Unavailable
-                    } else {
-                        IndependentWork::Disabled
-                    }
-                );
-                assert_eq!(
-                    proof.independent_work(options),
-                    if independent_check {
-                        IndependentWork::Induction
-                    } else {
-                        IndependentWork::Disabled
-                    }
-                );
-                assert_eq!(
-                    search.independent_work(options),
-                    if independent_check {
-                        IndependentWork::Inapplicable
-                    } else {
-                        IndependentWork::Disabled
-                    }
-                );
-            }
+        for result in [&closure, &proof, &search] {
+            assert_eq!(
+                result.independent_work(EvidenceMode::Off),
+                IndependentWork::Disabled
+            );
         }
+        assert_eq!(
+            closure.independent_work(EvidenceMode::Checked),
+            IndependentWork::Unavailable
+        );
+        assert_eq!(
+            proof.independent_work(EvidenceMode::Checked),
+            IndependentWork::Induction
+        );
+        assert_eq!(
+            search.independent_work(EvidenceMode::Checked),
+            IndependentWork::Inapplicable
+        );
     }
 }

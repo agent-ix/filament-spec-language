@@ -215,11 +215,55 @@ pub trait StateStore<K> {
     ) -> Result<(), StoreError>;
 }
 
+/// Exact discovery from a borrowed candidate. Retention runs once on a miss,
+/// under the same store owner as lookup and publication.
+pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
+    /// Reject a foreign parent or an inconsistent retained key before publication.
+    #[implements("FR-1097-AC-8")]
+    fn discover(
+        &mut self,
+        key: &Q,
+        retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
+    ) -> Result<Insertion, StoreError>;
+
+    /// Use the same exact index for segmented canonical identities.
+    #[implements("FR-1097-AC-8")]
+    fn lookup_projection(
+        &self,
+        key: &fsl_eval::simulation::NativeKeyProjection,
+    ) -> Result<Option<ProductStateId>, StoreError>;
+}
+
+/// Ordered edge retention is optional for products that only need discovery.
+pub trait OrderedEdges<E> {
+    /// Both endpoints must have been published by this store. Preserve duplicates.
+    fn append_edge(
+        &mut self,
+        source: ProductStateId,
+        target: ProductStateId,
+        edge: E,
+    ) -> Result<(), StoreError>;
+    /// Visit in the original edge order, including self-loops.
+    fn visit_outgoing(
+        &self,
+        source: ProductStateId,
+        visit: impl FnMut(ProductStateId, &E) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError>;
+}
+
+/// The queue owner validates discovery IDs and completes each parent exactly once.
+pub trait DiscoveryFrontier {
+    /// First unfinished parent in discovery order.
+    fn next_parent(&mut self) -> Result<Option<ProductStateId>, StoreError>;
+    /// Commit a completed parent only after its findings are settled.
+    fn finish_parent(&mut self, parent: ProductStateId) -> Result<(), StoreError>;
+}
+
 /// Worker-owned scratch for advancing one property product.
 pub use fsl_eval::simulation::runtime_contract::ExpansionScratch as ProductScratch;
 
 /// A state identity combining a retained model row and property state.
-pub type Position<P> = super::product::ProductState<ModelRowId, P>;
+pub type Position<P, Rows = ModelRowId> = super::product::ProductState<Rows, P>;
 
 /// Receives ordered property states, including a successful zero-state result.
 pub trait ProductPositionSink<P, E> {
@@ -228,10 +272,24 @@ pub trait ProductPositionSink<P, E> {
     fn emit(&mut self, state: P) -> Result<(), E>;
 }
 
+/// Successor edges have a separate payload from the deduplicated position.
+pub trait ProductEdgeSink<P, Edge, Error> {
+    /// Publish one ordered successor with its product-specific edge.
+    fn emit(&mut self, state: P, edge: Edge) -> Result<(), Error>;
+}
+
 /// Property product that advances from the actual borrowed model step.
 pub trait RowProduct: Send + Sync {
     /// Complete property state included in product identity.
     type State: Eq + Hash + Send + Sync;
+    /// Product-specific transition metadata, excluded from state identity.
+    type Edge;
+    /// A terminal or acceptance reading for this property.
+    type Reading;
+    /// Ordered, owner-validated steps issued by this prepared product.
+    type Steps<'a>: AsRef<[StepRef<'a>]>
+    where
+        Self: 'a;
     /// Typed failure that preserves the consumer's semantic outcome.
     type Error: std::error::Error + Send + Sync + 'static;
 
@@ -245,12 +303,27 @@ pub trait RowProduct: Send + Sync {
         sink: &mut S,
     ) -> Result<(), Self::Error>;
 
-    /// Advance and emit zero or more successor property states in order.
-    #[implements("FR-1097-AC-11")]
-    fn advance<S: ProductPositionSink<Self::State, Self::Error>>(
+    /// Classify a live position against its bound observation.
+    fn classify(
         &self,
         state: &Self::State,
-        step: StepRef<'_>,
+        context: &ObservationContext<'_>,
+    ) -> Result<Self::Reading, Self::Error>;
+
+    /// Complete raw enabledness before product-specific deadlock or stutter handling.
+    fn finish_parent<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+        &self,
+        state: &Self::State,
+        summary: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
+        sink: &mut S,
+    ) -> Result<(), Self::Error>;
+
+    /// Advance and emit zero or more successor property states in order.
+    #[implements("FR-1097-AC-11")]
+    fn advance<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+        &self,
+        state: &Self::State,
+        steps: Self::Steps<'_>,
         context: &ObservationContext<'_>,
         scratch: &mut ProductScratch<'_>,
         sink: &mut S,
@@ -306,6 +379,24 @@ mod compile_controls {
             struct $name;
             impl RowProduct for $name {
                 type State = $state;
+                type Edge = ();
+                type Reading = ();
+                type Steps<'a> = &'a [StepRef<'a>];
+                fn classify(
+                    &self,
+                    _: &Self::State,
+                    _: &ObservationContext<'_>,
+                ) -> Result<(), Self::Error> {
+                    Ok(())
+                }
+                fn finish_parent<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
+                    &self,
+                    _: &Self::State,
+                    _: &fsl_eval::simulation::runtime_contract::ExpansionSummary,
+                    _: &mut S,
+                ) -> Result<(), Self::Error> {
+                    Ok(())
+                }
                 type Error = std::convert::Infallible;
 
                 fn initial<S: ProductPositionSink<Self::State, Self::Error>>(
@@ -318,10 +409,10 @@ mod compile_controls {
                     Ok(())
                 }
 
-                fn advance<S: ProductPositionSink<Self::State, Self::Error>>(
+                fn advance<S: ProductEdgeSink<Self::State, Self::Edge, Self::Error>>(
                     &self,
                     _state: &Self::State,
-                    _step: StepRef<'_>,
+                    _steps: Self::Steps<'_>,
                     _context: &ObservationContext<'_>,
                     _scratch: &mut ProductScratch<'_>,
                     _sink: &mut S,
