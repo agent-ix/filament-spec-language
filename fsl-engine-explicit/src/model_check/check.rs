@@ -1932,10 +1932,8 @@ fn native_scalar_invariant(
                 },
             )));
         }
-        let parent_bytes = store
-            .with_key(parent_id, |key| <[u8; 8]>::try_from(key).ok())
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-parent-width-mismatch"))?;
+        let parent_bytes =
+            native_scalar_store_row_bytes(store, parent_id, "native-scalar-parent-width-mismatch")?;
         let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
             .map_err(|_| fault("native-scalar-parent-schema-mismatch"))?;
         let parent_ordinal = NativeParentOrdinal(
@@ -2245,6 +2243,32 @@ fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
     }
 }
 
+fn native_scalar_store_row_bytes(
+    store: &ExactStateStore<Vec<u8>>,
+    id: StoreProductStateId,
+    refusal_code: &'static str,
+) -> Result<[u8; 8], ModelCheckRefusal> {
+    let mut row = [0_u8; 8];
+    let mut length = 0_usize;
+    store
+        .with_key(id, |chunk| {
+            let end = length
+                .checked_add(chunk.len())
+                .ok_or(fsl_eval_kernel::exact_key_index::ExactKeyAccessError::Read)?;
+            let output = row
+                .get_mut(length..end)
+                .ok_or(fsl_eval_kernel::exact_key_index::ExactKeyAccessError::Read)?;
+            output.copy_from_slice(chunk);
+            length = end;
+            Ok(())
+        })
+        .map_err(native_scalar_store_refusal)?;
+    if length != row.len() {
+        return Err(fault(refusal_code));
+    }
+    Ok(row)
+}
+
 fn native_scalar_plan_refusal(
     error: fsl_eval::simulation::model::ModelKeyExpansionError,
 ) -> ModelCheckRefusal {
@@ -2522,10 +2546,11 @@ fn scalar_invariant_violation(
         let action = relation
             .retained_label(NativeParentOrdinal(parent_ordinal), occurrence)
             .map_err(ModelCheckRefusal::StateUnobservable)?;
-        let row = store
-            .with_key(child, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
-            .map_err(native_scalar_store_refusal)?
-            .ok_or_else(|| fault("native-scalar-witness-row-width-mismatch"))?;
+        let row = native_scalar_store_row_bytes(
+            store,
+            child,
+            "native-scalar-witness-row-width-mismatch",
+        )?;
         let post_state = match system.native_scalar_state_key(u64::from_le_bytes(row), ctx) {
             Ok(Some(key)) => key,
             Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
