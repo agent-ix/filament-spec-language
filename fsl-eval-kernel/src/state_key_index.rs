@@ -118,6 +118,34 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         None
     }
 
+    /// Find a handle using caller-owned comparison for a borrowed key.
+    ///
+    /// This supports compact arenas where a handle identifies a range rather
+    /// than a directly borrowable key object. The comparator must check the
+    /// complete identity; the stored hash is only a probe filter.
+    pub fn get_by<Q: Hash + ?Sized>(
+        &self,
+        key: &Q,
+        mut matches: impl FnMut(usize, &Q) -> bool,
+    ) -> Option<usize> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let hash = self.hash(key);
+        let mask = self.slots.len() - 1;
+        let mut slot = hash as usize & mask;
+        for _ in 0..self.slots.len() {
+            let Some(entry) = self.slots[slot] else {
+                return None;
+            };
+            if entry.hash == hash && matches(entry.index, key) {
+                return Some(entry.index);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
+    }
+
     /// Test membership using full key equality.
     pub fn contains_key<'a, Q, K>(&self, key: &Q, key_at: impl Fn(usize) -> &'a K) -> bool
     where
@@ -153,6 +181,30 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         Ok(true)
     }
 
+    /// Add a handle after fallible reservation, using caller-owned key
+    /// comparison for compact or segmented key storage.
+    ///
+    /// Returns `false` when the comparator finds an exactly equal key. Hashes
+    /// only select probe candidates and never settle key identity.
+    pub fn try_insert_by<Q: Hash + ?Sized>(
+        &mut self,
+        key: &Q,
+        index: usize,
+        matches: impl FnMut(usize, &Q) -> bool,
+    ) -> Result<bool, StateKeyIndexError> {
+        if self.get_by(key, matches).is_some() {
+            return Ok(false);
+        }
+        self.ensure_capacity()?;
+        Entry {
+            hash: self.hash(key),
+            index,
+        }
+        .place(&mut self.slots);
+        self.len += 1;
+        Ok(true)
+    }
+
     /// Number of indexed exact keys.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -163,6 +215,12 @@ impl<S: BuildHasher> StateKeyIndex<S> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// Remove all handles while retaining the slot allocation.
+    pub fn clear(&mut self) {
+        self.slots.fill(None);
+        self.len = 0;
     }
 
     /// Minimum power-of-two slot count required for this index to hold
@@ -293,6 +351,21 @@ mod tests {
         assert_eq!(index.get(&b"third"[..], |at| &keys[at]), None);
         assert!(!index.try_insert(&b"first"[..], 2, |at| &keys[at]).unwrap());
         assert_eq!(index.get(&b"first"[..], |at| &keys[at]), Some(0));
+    }
+
+    #[test]
+    #[trace("TC-1417", "FR-1097-AC-8")]
+    fn borrowed_comparator_checks_complete_arena_keys() {
+        let keys = [b"first".to_vec(), b"second".to_vec()];
+        let matches = |handle: usize, query: &[u8]| keys[handle].as_slice() == query;
+        let mut index = StateKeyIndex::with_hasher(ConstantHash);
+        assert!(index.try_insert_by(&b"first"[..], 0, matches).unwrap());
+        assert!(index.try_insert_by(&b"second"[..], 1, matches).unwrap());
+        assert_eq!(index.get_by(&b"first"[..], matches), Some(0));
+        assert_eq!(index.get_by(&b"second"[..], matches), Some(1));
+        assert_eq!(index.get_by(&b"third"[..], matches), None);
+        assert!(!index.try_insert_by(&b"first"[..], 2, matches).unwrap());
+        assert_eq!(index.get_by(&b"first"[..], matches), Some(0));
     }
 
     #[test]

@@ -5,7 +5,6 @@ use ix_trace_rs::implements;
 use std::collections::hash_map::RandomState;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
 use std::os::unix::fs::FileExt;
@@ -15,6 +14,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fsl_eval::simulation::StateKey;
+use fsl_eval_kernel::state_key_index::StateKeyIndex;
 
 mod journal;
 mod resident;
@@ -104,11 +104,13 @@ impl Drop for SeenSet {
     fn drop(&mut self) {
         crate::measurement_support::record_spill_collection_capacity(
             "seen-set",
-            usize_bytes(
-                self.memory.slots.capacity(),
-                std::mem::size_of::<Option<MemorySeenEntry>>(),
-            )
-            .saturating_add(usize_bytes(self.memory.keys.capacity(), 1)),
+            u64::try_from(self.memory.index.resident_capacity_bytes())
+                .unwrap_or(u64::MAX)
+                .saturating_add(usize_bytes(
+                    self.memory.ranges.capacity(),
+                    size_of::<MemorySeenKey>(),
+                ))
+                .saturating_add(usize_bytes(self.memory.keys.capacity(), 1)),
         );
     }
 }
@@ -124,22 +126,20 @@ const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 
 #[derive(Clone, Copy, Debug)]
-struct MemorySeenEntry {
-    hash: u64,
+struct MemorySeenKey {
     offset: usize,
     len: usize,
     index: usize,
 }
 
-/// Exact in-memory identities use one slot array and one byte arena. This
-/// makes their retained capacities measurable at collection growth instead
-/// of charging each `Vec<u8>` key separately.
+/// Exact in-memory identities use the shared handle index, a compact range
+/// table and one byte arena. Their retained capacities are measurable at
+/// collection growth without charging each `Vec<u8>` key separately.
 #[derive(Debug, Default)]
 struct MemorySeenSet {
-    slots: Vec<Option<MemorySeenEntry>>,
+    index: StateKeyIndex,
+    ranges: Vec<MemorySeenKey>,
     keys: Vec<u8>,
-    entries: usize,
-    hash_builder: RandomState,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,52 +151,34 @@ enum MemoryReserveFailure {
 
 impl MemorySeenSet {
     fn is_empty(&self) -> bool {
-        self.entries == 0
+        self.index.is_empty()
     }
 
     fn clear(&mut self) {
-        self.slots.fill(None);
+        self.index.clear();
+        self.ranges.clear();
         self.keys.clear();
-        self.entries = 0;
     }
 
     #[cfg(feature = "test-support")]
     fn capacity(&self) -> usize {
-        self.slots.capacity().saturating_add(self.keys.capacity())
-    }
-
-    fn hash(&self, identity: &[u8]) -> u64 {
-        let mut hasher = self.hash_builder.build_hasher();
-        hasher.write(identity);
-        hasher.finish()
+        self.index
+            .capacity()
+            .saturating_add(self.ranges.capacity())
+            .saturating_add(self.keys.capacity())
     }
 
     fn get(&self, identity: &[u8]) -> Option<usize> {
-        self.find_slot(identity)
-            .and_then(|slot| self.slots[slot].map(|entry| entry.index))
+        let handle = self.index.get_by(identity, |handle, query| {
+            memory_key_matches(&self.keys, &self.ranges, handle, query)
+        })?;
+        self.ranges.get(handle).map(|range| range.index)
     }
 
     fn find_slot(&self, identity: &[u8]) -> Option<usize> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let hash = self.hash(identity);
-        let mut slot = hash as usize % self.slots.len();
-        for _ in 0..self.slots.len() {
-            let Some(entry) = self.slots[slot] else {
-                return None;
-            };
-            if entry.hash == hash
-                && self
-                    .keys
-                    .get(entry.offset..entry.offset.saturating_add(entry.len))
-                    == Some(identity)
-            {
-                return Some(slot);
-            }
-            slot = (slot + 1) % self.slots.len();
-        }
-        None
+        self.index.get_by(identity, |handle, query| {
+            memory_key_matches(&self.keys, &self.ranges, handle, query)
+        })
     }
 
     fn reserve_insert(
@@ -204,68 +186,143 @@ impl MemorySeenSet {
         key_len: usize,
         resident: Option<&Resident>,
     ) -> Result<(), MemoryReserveFailure> {
-        let needs_rehash = self.slots.is_empty()
-            || self.entries.saturating_add(1).saturating_mul(10)
-                > self.slots.len().saturating_mul(7);
-        if needs_rehash {
-            let target_slots = if self.slots.is_empty() {
-                64
-            } else {
-                self.slots
-                    .len()
-                    .checked_mul(2)
-                    .ok_or(MemoryReserveFailure::Capacity)?
-            };
-            let target_bytes = target_slots
-                .checked_mul(size_of::<Option<MemorySeenEntry>>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
+        let next_index_capacity = self
+            .index
+            .planned_capacity_for(1)
+            .map_err(|_| MemoryReserveFailure::Capacity)?;
+        if next_index_capacity > self.index.capacity() {
+            let indexed = self
+                .ranges
+                .len()
+                .checked_add(1)
                 .ok_or(MemoryReserveFailure::Capacity)?;
-            let old_bytes = self
-                .slots
-                .capacity()
-                .checked_mul(size_of::<Option<MemorySeenEntry>>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or(MemoryReserveFailure::Capacity)?;
-            if resident.is_some_and(|owner| !owner.reserve_capacity(target_bytes)) {
+            let requested =
+                StateKeyIndex::<RandomState>::resident_bytes_for_capacity(next_index_capacity)
+                    .map_err(|_| MemoryReserveFailure::Capacity)?;
+            let requested = u64::try_from(requested).map_err(|_| MemoryReserveFailure::Capacity)?;
+            if resident.is_some_and(|owner| !owner.reserve_capacity(requested)) {
                 return Err(MemoryReserveFailure::Limit);
             }
-
-            let mut replacement = Vec::new();
-            if replacement.try_reserve_exact(target_slots).is_err() {
+            let mut replacement = StateKeyIndex::default();
+            if replacement.try_reserve(indexed).is_err() {
                 if let Some(owner) = resident {
-                    owner.release_capacity(target_bytes);
+                    owner.release_capacity(requested);
                 }
-                return Err(MemoryReserveFailure::Allocation(target_bytes));
+                return Err(MemoryReserveFailure::Allocation(requested));
             }
-            replacement.resize_with(target_slots, || None);
-            let Some(actual_bytes) = replacement
-                .capacity()
-                .checked_mul(size_of::<Option<MemorySeenEntry>>())
-                .and_then(|bytes| u64::try_from(bytes).ok())
-            else {
+            for handle in 0..self.ranges.len() {
+                let range = self.ranges[handle];
+                let Some(key) = self
+                    .keys
+                    .get(range.offset..range.offset.saturating_add(range.len))
+                else {
+                    if let Some(owner) = resident {
+                        owner.release_capacity(requested);
+                    }
+                    return Err(MemoryReserveFailure::Capacity);
+                };
+                let inserted = match replacement.try_insert_by(key, handle, |stored, query| {
+                    memory_key_matches(&self.keys, &self.ranges, stored, query)
+                }) {
+                    Ok(inserted) => inserted,
+                    Err(_) => {
+                        if let Some(owner) = resident {
+                            owner.release_capacity(requested);
+                        }
+                        return Err(MemoryReserveFailure::Allocation(requested));
+                    }
+                };
+                if !inserted {
+                    if let Some(owner) = resident {
+                        owner.release_capacity(requested);
+                    }
+                    return Err(MemoryReserveFailure::Capacity);
+                }
+                debug_assert!(inserted);
+            }
+            let Ok(actual_bytes) = u64::try_from(replacement.resident_capacity_bytes()) else {
                 if let Some(owner) = resident {
-                    owner.release_capacity(target_bytes);
+                    owner.release_capacity(requested);
                 }
                 return Err(MemoryReserveFailure::Capacity);
             };
-            if actual_bytes > target_bytes
-                && resident
-                    .is_some_and(|owner| !owner.reserve_capacity(actual_bytes - target_bytes))
+            if actual_bytes > requested
+                && resident.is_some_and(|owner| !owner.reserve_capacity(actual_bytes - requested))
             {
                 if let Some(owner) = resident {
-                    owner.release_capacity(target_bytes);
+                    owner.release_capacity(requested);
                 }
                 return Err(MemoryReserveFailure::Limit);
             }
-            if actual_bytes < target_bytes {
+            if actual_bytes < requested {
                 if let Some(owner) = resident {
-                    owner.release_capacity(target_bytes - actual_bytes);
+                    owner.release_capacity(requested - actual_bytes);
                 }
             }
-            for entry in self.slots.iter().flatten().copied() {
-                place_memory_seen(&mut replacement, entry);
+            let Ok(old_bytes) = u64::try_from(self.index.resident_capacity_bytes()) else {
+                if let Some(owner) = resident {
+                    owner.release_capacity(actual_bytes);
+                }
+                return Err(MemoryReserveFailure::Capacity);
+            };
+            self.index = replacement;
+            if let Some(owner) = resident {
+                owner.release_capacity(old_bytes);
             }
-            self.slots = replacement;
+        }
+
+        let required_ranges = self
+            .ranges
+            .len()
+            .checked_add(1)
+            .ok_or(MemoryReserveFailure::Capacity)?;
+        if required_ranges > self.ranges.capacity() {
+            let target_capacity = required_ranges.max(self.ranges.capacity().saturating_mul(2));
+            let requested = target_capacity
+                .checked_mul(size_of::<MemorySeenKey>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or(MemoryReserveFailure::Capacity)?;
+            let old_bytes = self
+                .ranges
+                .capacity()
+                .checked_mul(size_of::<MemorySeenKey>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or(MemoryReserveFailure::Capacity)?;
+            if resident.is_some_and(|owner| !owner.reserve_capacity(requested)) {
+                return Err(MemoryReserveFailure::Limit);
+            }
+            let mut replacement = Vec::new();
+            if replacement.try_reserve_exact(target_capacity).is_err() {
+                if let Some(owner) = resident {
+                    owner.release_capacity(requested);
+                }
+                return Err(MemoryReserveFailure::Allocation(requested));
+            }
+            replacement.extend_from_slice(&self.ranges);
+            let Some(actual_bytes) = replacement
+                .capacity()
+                .checked_mul(size_of::<MemorySeenKey>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+            else {
+                if let Some(owner) = resident {
+                    owner.release_capacity(requested);
+                }
+                return Err(MemoryReserveFailure::Capacity);
+            };
+            if actual_bytes > requested
+                && resident.is_some_and(|owner| !owner.reserve_capacity(actual_bytes - requested))
+            {
+                if let Some(owner) = resident {
+                    owner.release_capacity(requested);
+                }
+                return Err(MemoryReserveFailure::Limit);
+            }
+            if actual_bytes < requested {
+                if let Some(owner) = resident {
+                    owner.release_capacity(requested - actual_bytes);
+                }
+            }
+            self.ranges = replacement;
             if let Some(owner) = resident {
                 owner.release_capacity(old_bytes);
             }
@@ -322,38 +379,54 @@ impl MemorySeenSet {
         Ok(())
     }
 
-    fn insert_reserved(&mut self, identity: &[u8], index: usize) {
-        debug_assert!(!self.slots.is_empty());
-        if let Some(slot) = self.find_slot(identity) {
-            self.slots[slot]
-                .as_mut()
-                .expect("the matching slot remains occupied")
+    fn insert_reserved(
+        &mut self,
+        identity: &[u8],
+        index: usize,
+    ) -> Result<(), MemoryReserveFailure> {
+        if let Some(handle) = self.find_slot(identity) {
+            self.ranges
+                .get_mut(handle)
+                .ok_or(MemoryReserveFailure::Capacity)?
                 .index = index;
-            return;
+            return Ok(());
         }
         debug_assert!(self.keys.capacity().saturating_sub(self.keys.len()) >= identity.len());
         let offset = self.keys.len();
         self.keys.extend_from_slice(identity);
-        let entry = MemorySeenEntry {
-            hash: self.hash(identity),
+        let handle = self.ranges.len();
+        self.ranges.push(MemorySeenKey {
             offset,
             len: identity.len(),
             index,
-        };
-        place_memory_seen(&mut self.slots, entry);
-        self.entries = self.entries.saturating_add(1);
+        });
+        let keys = &self.keys;
+        let ranges = &self.ranges;
+        match self.index.try_insert_by(identity, handle, |stored, query| {
+            memory_key_matches(keys, ranges, stored, query)
+        }) {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.keys.truncate(offset);
+                self.ranges.pop();
+                Err(MemoryReserveFailure::Capacity)
+            }
+            Err(_) => {
+                self.keys.truncate(offset);
+                self.ranges.pop();
+                Err(MemoryReserveFailure::Allocation(
+                    u64::try_from(self.index.resident_capacity_bytes()).unwrap_or(u64::MAX),
+                ))
+            }
+        }
     }
 }
 
-fn place_memory_seen(slots: &mut [Option<MemorySeenEntry>], entry: MemorySeenEntry) {
-    let mut slot = entry.hash as usize % slots.len();
-    loop {
-        if slots[slot].is_none() {
-            slots[slot] = Some(entry);
-            return;
-        }
-        slot = (slot + 1) % slots.len();
-    }
+fn memory_key_matches(keys: &[u8], ranges: &[MemorySeenKey], handle: usize, query: &[u8]) -> bool {
+    let Some(range) = ranges.get(handle) else {
+        return false;
+    };
+    keys.get(range.offset..range.offset.saturating_add(range.len)) == Some(query)
 }
 
 impl SeenSet {
@@ -435,17 +508,21 @@ impl SeenSet {
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
             self.store(Identity::Bytes(identity), index, scratch)?;
         } else if self.memory.find_slot(identity).is_some() {
-            self.memory.insert_reserved(identity, index);
+            self.memory
+                .insert_reserved(identity, index)
+                .map_err(memory_reserve_error)?;
         } else {
             self.memory
                 .reserve_insert(identity.len(), None)
                 .map_err(memory_reserve_error)?;
-            self.memory.insert_reserved(identity, index);
+            self.memory
+                .insert_reserved(identity, index)
+                .map_err(memory_reserve_error)?;
         }
         Ok(())
     }
 
-    /// Reserve the in-memory slot table and key arena before a retained
+    /// Reserve the in-memory index, range table and key arena before a retained
     /// product is admitted. Disk-backed sets need no resident capacity.
     pub fn reserve_memory_insert(
         &mut self,
@@ -507,7 +584,10 @@ impl SeenSet {
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
         // Check before creating any file, so a refusal leaves no segment.
-        if self.memory.slots.capacity() != 0 || self.memory.keys.capacity() != 0 {
+        if self.memory.index.capacity() != 0
+            || self.memory.ranges.capacity() != 0
+            || self.memory.keys.capacity() != 0
+        {
             return Err(invalid_segment("seen-set", "verify"));
         }
         let scratch = match scratch {
