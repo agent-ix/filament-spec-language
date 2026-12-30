@@ -1990,7 +1990,7 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 sink.name("nanoseconds")?;
                 sink.scalar(Scalar::Timestamp(value))
             }),
-            Value::Enum(value) => project_enum(sink, typing, value.variant())?,
+            Value::Enum(value) => project_enum(sink, typing, value.variant()),
             Value::Population(_) => sink.scalar(Scalar::Unencodable("a population value")),
             Value::UnavailableSequenceOccurrence => {
                 sink.scalar(Scalar::Unencodable("an unavailable sequence occurrence"))
