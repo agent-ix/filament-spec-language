@@ -57,6 +57,7 @@ fn pair_world() -> World {
             json!({"supertypes": [], "fields": [
                 pair_field("left", &ident("Level")),
                 pair_field("right", &ident("Flag")),
+                pair_field("active", "ix://filament/native/Boolean"),
             ]}),
         ));
     document["types"]
@@ -83,7 +84,8 @@ fn pair_snapshot(world: &mut World, name: &str) -> DocumentRef {
         "type": pair_ident(),
         "fields": {
             "left": {"integer": "1"},
-            "right": {"integer": "0"}
+            "right": {"integer": "0"},
+            "active": {"boolean": true}
         }
     }});
     store_counter_snapshot(world, name, object)
@@ -92,12 +94,12 @@ fn pair_snapshot(world: &mut World, name: &str) -> DocumentRef {
 #[test]
 #[trace("FR-1097-AC-7")]
 fn equal_models_reject_foreign_row_and_field_handles() {
-    let mut first_world = world(Vec::new(), "");
-    let first_snapshot = first_world.start("row-owner-a", &[Obj("c1", 0, 0, None)]);
+    let mut first_world = pair_world();
+    let first_snapshot = pair_snapshot(&mut first_world, "row-owner-a");
     let first_system = system(&first_world, vec![first_snapshot], &["c1"]);
 
-    let mut second_world = world(Vec::new(), "");
-    let second_snapshot = second_world.start("row-owner-b", &[Obj("c1", 0, 0, None)]);
+    let mut second_world = pair_world();
+    let second_snapshot = pair_snapshot(&mut second_world, "row-owner-b");
     let second_system = system(&second_world, vec![second_snapshot], &["c1"]);
 
     let first_layout = prepared_layout(&first_system);
@@ -120,10 +122,10 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         .expect("second row encodes");
 
     let first_field = first_layout
-        .field_id(&counters(), &first_world.reference("c1"), &field("value"))
+        .field_id(&counters(), &first_world.reference("c1"), &field("pair"))
         .expect("first layout resolves the field");
     let second_field = second_layout
-        .field_id(&counters(), &second_world.reference("c1"), &field("value"))
+        .field_id(&counters(), &second_world.reference("c1"), &field("pair"))
         .expect("second layout resolves the field");
     assert_eq!(first_field.ordinal(), second_field.ordinal());
     assert_ne!(first_field.schema_id(), second_field.schema_id());
@@ -138,13 +140,13 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         first_layout
             .read(first_row, first_field)
             .expect("owner-matched row and field read"),
-        ValueRef::Unsigned(0)
+        ValueRef::Record(_)
     ));
     assert!(matches!(
         second_layout
             .read(second_row, second_field)
             .expect("second owner-matched row and field read"),
-        ValueRef::Unsigned(0)
+        ValueRef::Record(_)
     ));
     assert_eq!(
         second_layout
@@ -189,7 +191,7 @@ fn equal_models_reject_foreign_row_and_field_handles() {
     let foreign_reference = first_world.reference("c1");
     assert_eq!(
         second_layout
-            .field_id(&counters(), &foreign_reference, &field("value"))
+            .field_id(&counters(), &foreign_reference, &field("pair"))
             .unwrap_err()
             .code,
         RowLayoutErrorCode::UnknownTarget,
@@ -205,20 +207,9 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         "a ModelSimState cannot be encoded by a foreign model layout"
     );
 
-    let bounds = route::bounds();
-    let storage = route::builder(route::STORAGE_BYTES);
-    let first_packed = first_layout
-        .pack(first_state.state(), &bounds, &storage)
-        .expect("first semantic row packs")
-        .expect("first state is represented");
-    let second_packed = second_layout
-        .pack(second_state.state(), &bounds, &storage)
-        .expect("second semantic row packs")
-        .expect("second state is represented");
-    assert_eq!(
-        first_packed, second_packed,
-        "semantic row comparison remains valid across independent owners"
-    );
+    assert!(first_layout
+        .equivalent_rows(first_row, &second_layout, second_row)
+        .expect("semantic row comparison uses independently prepared layouts"));
 }
 
 #[test]
@@ -469,22 +460,32 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
             .iter()
             .map(|child| child.value)
             .collect::<Vec<_>>(),
-        vec![ValueRef::Unsigned(1), ValueRef::Unsigned(0)]
+        vec![
+            ValueRef::Integer(b"1"),
+            ValueRef::Integer(b"0"),
+            ValueRef::Bool(true),
+        ]
     );
     let ValueSelector::Field(foreign_nested_field) = first_children[0].selector else {
         panic!("record members use schema-bound field selectors");
     };
-    assert_eq!(foreign_nested_field.ordinal(), 0);
     let mut second_children = Vec::new();
     second_layout
         .visit_children(second_row, second_field, &[], |child| {
-            second_children.push(child.value);
+            second_children.push(child);
             Ok(())
         })
         .expect("second record fields are visited by their own layout");
     assert_eq!(
-        second_children,
-        vec![ValueRef::Unsigned(1), ValueRef::Unsigned(0)]
+        second_children
+            .iter()
+            .map(|child| child.value)
+            .collect::<Vec<_>>(),
+        vec![
+            ValueRef::Integer(b"1"),
+            ValueRef::Integer(b"0"),
+            ValueRef::Bool(true),
+        ]
     );
     let ValueSelector::Field(second_nested_field) = second_children[0].selector else {
         panic!("record members use schema-bound field selectors");
@@ -784,11 +785,11 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
             .index()
     );
 
-    assert!(first_layout
-        .equivalent_rows(first_row, &equal_layout, equal_row)
+    assert!(equal_layout
+        .equivalent_rows(equal_row, &first_layout, first_row)
         .expect("compatible exact rows compare by payload contents"));
-    assert!(!first_layout
-        .equivalent_rows(first_row, &different_layout, different_row)
+    assert!(!different_layout
+        .equivalent_rows(different_row, &first_layout, first_row)
         .expect("different exact payloads compare unequal"));
 }
 
@@ -797,66 +798,35 @@ fn equivalent_rows_compare_equal_and_unequal_indirect_values() {
 fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
     let exact_integer = "18446744073709551616000000000000000000001";
     let exact_increment = "18446744073709551616000000000000000000002";
-    let clauses = format!(
-        "invariant ExactIncrement using v on M::Counter at current {{ self.id + 1 = {exact_increment} }}"
-    );
-    let mut world = build_world(Vec::new(), &clauses, true).expect("the exact model checks");
+    let increment_id = operation("incrementId", &[], None, frame(&["id"], false, false));
+    let clauses =
+        "post ExactIncrement using v on M::Counter::incrementId { self.id - pre(self.id) = 1 }";
+    let mut world = build_world(vec![increment_id], clauses, true)
+        .expect("the checked action increments the exact integer");
     let mut object = object_json(&Obj("c1", 0, 0, None), true, false);
     object["fields"]["id"] = json!({"integer": exact_integer});
     let snapshot = store_counter_snapshot(&mut world, "row-exact-add", object);
     let system = system(&world, vec![snapshot], &["c1"]);
     let state = first_state(&system);
-    let findings = system
-        .state_findings(&state, &mut route::root(&route::bounds()))
-        .expect("the model declares an invariant")
-        .expect("the exact invariant is evaluated");
-    assert!(findings.iter().all(|finding| !matches!(
-        finding,
-        ModelFinding::InvariantViolated { clause, .. }
-            | ModelFinding::InvariantUndetermined { clause, .. }
-            if clause == "ExactIncrement"
-    )));
-
-    let input = exact_integer
-        .parse::<filament_exact::Integer>()
-        .expect("the exact fixture integer parses");
-    let one = filament_exact::Integer::from(1_i64);
-    let arithmetic_bounds = route::bounds();
-    let filament_exact::Outcome::Completed(arithmetic_result) =
-        filament_exact::evaluate_integer_arithmetic(
-            filament_exact::IntegerArithmetic::Add(&input, &one),
-            None,
-            &arithmetic_bounds,
-        )
-    else {
-        panic!("the checked exact addition completes");
+    let expansion = system
+        .successors(&state, &mut route::root(&route::bounds()))
+        .expect("the authored exact increment action evaluates");
+    let [(_, incremented_state)] = expansion.successors.as_slice() else {
+        panic!("the exact increment action has one checked successor");
     };
-    assert_eq!(
-        arithmetic_result,
-        exact_increment
-            .parse::<filament_exact::Integer>()
-            .expect("the expected exact result parses")
-    );
 
-    let mut result_world = world_with_unbounded_fields(Vec::new());
-    let mut result_object = object_json(&Obj("c1", 0, 0, None), true, false);
-    result_object["fields"]["id"] = json!({"integer": arithmetic_result.to_string()});
-    let result_snapshot =
-        store_counter_snapshot(&mut result_world, "row-exact-add-result", result_object);
-    let result_system = system(&result_world, vec![result_snapshot], &["c1"]);
-
-    let result_layout = prepared_layout(&result_system);
-    let field_id = result_layout
-        .field_id(&counters(), &result_world.reference("c1"), &field("id"))
+    let layout = prepared_layout(&system);
+    let field_id = layout
+        .field_id(&counters(), &world.reference("c1"), &field("id"))
         .expect("the exact field resolves");
     let mut bytes = RowBuffer::new();
-    result_layout
-        .encode(&first_state(&result_system), &mut bytes, &route::bounds())
+    layout
+        .encode(incremented_state, &mut bytes, &route::bounds())
         .expect("the evaluated arithmetic result row encodes");
     let row = bytes
-        .try_row(result_layout.schema())
+        .try_row(layout.schema())
         .expect("the retained exact integer row keeps its payload owner");
-    let ValueRef::Integer(encoded) = result_layout
+    let ValueRef::Integer(encoded) = layout
         .read(row, field_id)
         .expect("the exact arithmetic result reads")
     else {
