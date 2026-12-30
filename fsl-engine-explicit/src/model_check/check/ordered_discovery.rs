@@ -661,8 +661,10 @@ mod tests {
             panic!("root did not publish");
         };
         let cancel = filament_exact::Cancel::new();
-        let bounds =
-            filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel.clone());
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
         let resolve = |_, _, _, _: PredecessorStep<'_>| -> Result<ModelStep, ModelWitnessError> {
             panic!("a root has no edge to resolve");
         };
