@@ -13,7 +13,8 @@ fn borrowed_product_and_division_rebase_nonzero_origins() {
         .profiles
         .push_str("profile d = \"filament.value.integer-division.truncating/v1\";\n");
     source.body = concat!(
-        "pre Live using v on M::Cell::step { self.v > 1 and (self.v * 2 + 4) div 4 < self.v }\n",
+        "pre Positive using v on M::Cell::step { self.v > 1 }\n",
+        "pre Live using v on M::Cell::step { (self.v * 2 + 4) div 4 < self.v }\n",
         "post Move using v on M::Cell::step { self.v = pre(self.v) - 1 }\n",
         "invariant TypeSafety using v on M::Cell at current { self.v * self.v <= 16 }\n",
     )
