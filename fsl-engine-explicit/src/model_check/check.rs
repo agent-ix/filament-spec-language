@@ -172,6 +172,10 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
 mod lanes;
+mod ordered_frontier;
+mod ordered_witness;
+#[cfg(feature = "engine-probe")]
+mod borrowed_checkpoint;
 mod product;
 pub(super) mod scalar_seen;
 use super::ample::{Atoms, Por};
@@ -1507,6 +1511,22 @@ fn check_safety<'a>(
             return Ok(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInstance,
                 stats: run.stats(),
+            });
+        }
+        #[cfg(feature = "engine-probe")]
+        if let Ok(cap) = std::env::var("QSL_5107_BORROWED_CHECKPOINT") {
+            let Item::Invariant { name } = &item else {
+                return Err(fault("borrowed-checkpoint-requires-invariant"));
+            };
+            if request.workers != 1 || run.independent_evidence {
+                return Err(fault("borrowed-checkpoint-route-unavailable"));
+            }
+            let cap: usize = cap.parse().map_err(|_| fault("borrowed-checkpoint-cap"))?;
+            let mut probe_limits = limits.limits;
+            probe_limits.max_states = probe_limits.max_states.min(cap);
+            return borrowed_checkpoint::measure(&system, name, probe_limits, ctx).map_err(|error| {
+                eprintln!("QSL-5107 checkpoint stopped: {error}");
+                fault("borrowed-checkpoint-incomplete")
             });
         }
         match native_prepare::prepare(request, &system, native_meter, retained, ctx)

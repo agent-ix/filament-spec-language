@@ -89,6 +89,47 @@ impl<K> ExactStateStore<K> {
         (!self.keys.is_empty()).then(|| self.retained_capacity_bytes() / self.keys.len())
     }
 
+    /// Inline predecessor bytes for each allocated position. Exceptional
+    /// provenance and noncompact occurrences are measured in the sidecar.
+    pub const fn predecessor_record_bytes(&self) -> usize {
+        std::mem::size_of::<PredecessorRecord>()
+    }
+
+    /// Stable discovery position after checking that this store owns the ID.
+    pub fn discovery_ordinal(&self, id: StoreProductStateId) -> Result<usize, StoreError> {
+        self.validate_id(id)
+    }
+
+    /// Discover a successful checked model step. The borrowed parent must be
+    /// the producer's actual parent loan and its key must match this store.
+    /// The complete successor row is compared before retention runs.
+    pub fn discover_step(
+        &mut self,
+        parent: StoreProductStateId,
+        parent_row: fsl_eval_kernel::row_view::RowRef<'_>,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+        build_key: impl FnOnce() -> Result<K, StoreError>,
+    ) -> Result<Insertion, StoreError>
+    where
+        K: Borrow<[u8]> + Eq + Hash,
+    {
+        let index = self.validate_id(parent)?;
+        if self.keys[index].borrow() != parent_row.bytes()
+            || !step.is_successor_of(
+                parent_row,
+                fsl_eval::simulation::NativeParentOrdinal(index as u128),
+            )
+        {
+            return Err(StoreError::new(StoreErrorCode::UnknownId));
+        }
+        self.discover(step.post_state().bytes(), |store| {
+            let key = build_key()?;
+            let predecessor =
+                store.step_predecessor(parent, step.occurrence(), step.choice(), None, None)?;
+            Ok((key, predecessor))
+        })
+    }
+
     fn id(&self, index: usize) -> StoreProductStateId {
         StoreProductStateId::new(self.owner, index)
     }
@@ -175,7 +216,9 @@ impl<K> ExactStateStore<K> {
                 .checked_add(1)
                 .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
         }
-        if let PredecessorRecord::Step { parent, .. } = predecessor.record() {
+        if let PredecessorRecord::Step { parent } | PredecessorRecord::GeneralStep { parent, .. } =
+            predecessor.record()
+        {
             if *parent >= self.keys.len() {
                 return Err(StoreError::new(StoreErrorCode::UnknownId));
             }
@@ -224,19 +267,29 @@ impl<K> ExactStateStore<K> {
         permutation: Option<fsl_eval::simulation::Permutation>,
     ) -> Result<Predecessor, StoreError> {
         let parent = self.validate_id(parent)?;
+        if matches!(
+            choice,
+            fsl_eval::simulation::model::native_ir::NativeRank::Absent
+        ) && origin_delta.is_none()
+            && permutation.is_none()
+        {
+            if let Some(occurrence) = occurrence.retain_general() {
+                return Ok(Predecessor {
+                    owner: self.owner,
+                    record: PredecessorRecord::GeneralStep { parent, occurrence },
+                    details: None,
+                });
+            }
+        }
         Ok(Predecessor {
             owner: self.owner,
-            record: PredecessorRecord::Step {
-                parent,
+            record: PredecessorRecord::Step { parent },
+            details: Some(PredecessorDetails {
                 occurrence,
                 choice,
-            },
-            details: (origin_delta.is_some() || permutation.is_some()).then_some(
-                PredecessorDetails {
-                    origin_delta,
-                    permutation,
-                },
-            ),
+                origin_delta,
+                permutation,
+            }),
         })
     }
 

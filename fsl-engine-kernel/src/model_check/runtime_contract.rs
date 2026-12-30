@@ -55,15 +55,19 @@ pub struct Predecessor {
 #[derive(Clone, Debug)]
 pub(super) enum PredecessorRecord {
     Root(RootOrdinal),
+    GeneralStep {
+        parent: usize,
+        occurrence: fsl_eval::simulation::runtime_contract::RetainedGeneralOccurrence,
+    },
     Step {
         parent: usize,
-        occurrence: ActionOccurrence,
-        choice: NativeRank,
     },
 }
 
 #[derive(Debug)]
 pub(super) struct PredecessorDetails {
+    pub occurrence: ActionOccurrence,
+    pub choice: NativeRank,
     pub origin_delta: Option<std::sync::Arc<NativeCandidateOriginDelta>>,
     pub permutation: Option<Permutation>,
 }
@@ -90,26 +94,27 @@ impl PredecessorView<'_> {
     pub fn root_ordinal(&self) -> Option<RootOrdinal> {
         match self.record {
             PredecessorRecord::Root(ordinal) => Some(*ordinal),
-            PredecessorRecord::Step { .. } => None,
+            PredecessorRecord::GeneralStep { .. } | PredecessorRecord::Step { .. } => None,
         }
     }
 
     /// Compact first-discovery edge, with exceptional witness data borrowed
     /// from the store's separate sidecar.
     pub fn step(&self) -> Option<PredecessorStep<'_>> {
-        let PredecessorRecord::Step {
-            parent,
+        let (parent, occurrence, choice, details) = match self.record {
+            PredecessorRecord::Root(_) => return None,
+            PredecessorRecord::GeneralStep { parent, occurrence } => {
+                (*parent, occurrence.occurrence(), NativeRank::Absent, None)
+            }
+            PredecessorRecord::Step { parent } => {
+                let details = self.details?;
+                (*parent, details.occurrence, details.choice, Some(details))
+            }
+        };
+        Some(PredecessorStep {
+            parent: StoreProductStateId::new(self.owner, parent),
             occurrence,
             choice,
-        } = self.record
-        else {
-            return None;
-        };
-        let details = self.details;
-        Some(PredecessorStep {
-            parent: StoreProductStateId::new(self.owner, *parent),
-            occurrence: *occurrence,
-            choice: *choice,
             origin_delta: details.and_then(|details| details.origin_delta.as_deref()),
             permutation: details.and_then(|details| details.permutation.as_ref()),
         })
@@ -229,10 +234,7 @@ pub trait CandidateDiscovery<K, Q: ?Sized>: StateStore<K> {
     /// Use the same exact index for a complete borrowed query. Only a model-only
     /// store may use NativeKeyProjection directly. Products include their residual.
     #[implements("FR-1097-AC-8")]
-    fn lookup_projection(
-        &self,
-        key: &Q,
-    ) -> Result<Option<StoreProductStateId>, StoreError>;
+    fn lookup_projection(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>;
 }
 
 /// Ordered edge retention is optional for products that only need discovery.

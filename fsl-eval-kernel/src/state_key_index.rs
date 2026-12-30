@@ -7,6 +7,7 @@ use std::collections::hash_map::RandomState;
 #[cfg(any(test, feature = "test-support"))]
 use std::hash::Hasher;
 use std::hash::{BuildHasher, Hash};
+use std::num::NonZeroU64;
 
 /// A fallible growth failure for an exact state-key index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -61,14 +62,14 @@ impl Hasher for CallbackHasher {
 
 #[derive(Clone, Copy, Debug)]
 struct Entry {
-    hash: u64,
+    hash: NonZeroU64,
     index: usize,
 }
 
 impl Entry {
     fn place(self, slots: &mut [Option<Self>]) {
         let mask = slots.len() - 1;
-        let mut slot = self.hash as usize & mask;
+        let mut slot = self.hash.get() as usize & mask;
         while slots[slot].is_some() {
             slot = (slot + 1) & mask;
         }
@@ -117,7 +118,7 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         }
         let hash = self.hash(key);
         let mask = self.slots.len() - 1;
-        let mut slot = hash as usize & mask;
+        let mut slot = hash.get() as usize & mask;
         for _ in 0..self.slots.len() {
             let Some(entry) = self.slots[slot] else {
                 return None;
@@ -145,7 +146,7 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         }
         let hash = self.hash(key);
         let mask = self.slots.len() - 1;
-        let mut slot = hash as usize & mask;
+        let mut slot = hash.get() as usize & mask;
         for _ in 0..self.slots.len() {
             let Some(entry) = self.slots[slot] else {
                 return None;
@@ -308,8 +309,11 @@ impl<S: BuildHasher> StateKeyIndex<S> {
             .ok_or(StateKeyIndexError)
     }
 
-    fn hash<Q: Hash + ?Sized>(&self, key: &Q) -> u64 {
-        self.hasher.hash_one(key)
+    fn hash<Q: Hash + ?Sized>(&self, key: &Q) -> NonZeroU64 {
+        // Use zero for the empty slot without a separate discriminant.
+        // Mapping a zero hash to one only adds a probe collision; lookup
+        // still requires equality of the complete key.
+        NonZeroU64::new(self.hasher.hash_one(key)).unwrap_or(NonZeroU64::MIN)
     }
 }
 
