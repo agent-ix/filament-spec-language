@@ -876,7 +876,7 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
         ([], [parameter], Terminator::Return(returned)) if parameter == returned
     ));
     let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind call plan");
-    let boxed = interpreted_over(&package, "boxed", &[], &value_bounds, None)
+    let boxed = interpreted_over(&package, "boxed", &[], &value_bounds)
         .expect("interpreter constructs the argument");
     let FamilyOutcome::Evaluated(Outcome::Completed(value)) = boxed.outcome else {
         panic!("the interpreter constructs the boxed field");
