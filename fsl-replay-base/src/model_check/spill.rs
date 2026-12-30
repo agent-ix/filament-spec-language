@@ -1130,11 +1130,11 @@ impl SeenSet {
         identity: Identity<'_, Q>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
+        let hash = self.fingerprint_override().unwrap_or(identity.hash()?);
         let keys = self.key_segment.as_mut().expect("key segment exists");
         let handles = self.handle_segment.as_mut().expect("handle segment exists");
         let index = self.index_segment.as_mut().expect("index segment exists");
         let segment = self.next_index_segment - 1;
-        let hash = self.fingerprint_override().unwrap_or(identity.hash()?);
         let (slot, prior) = find_seen_slot(index, self.slots, segment, hash, self.entries)?;
         let key_start = keys
             .metadata()
