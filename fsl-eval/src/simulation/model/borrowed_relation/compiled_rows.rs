@@ -3,8 +3,8 @@
 //! supplies plans only. Ordinals, effects, labels and fallback stay with C3.
 
 use super::super::{
-    native_expansion::read_packed_bits, NativeKernelCompileError as Error,
-    NativeKernelPreparationMeter, NativeKernelProviderFailure,
+    native_expansion::read_packed_bits, native_ir::NativeFrameAction,
+    NativeKernelCompileError as Error, NativeKernelPreparationMeter, NativeKernelProviderFailure,
 };
 use super::{bind, stop, Arc, BorrowedRelation, ExpansionFailure, NativeModelIr, RowRef, BROKEN};
 use ix_trace_rs::implements;
@@ -115,6 +115,18 @@ impl BorrowedRelation<'_, '_> {
         let Some(compiler) = self.system.input().native_kernel_compiler() else {
             return Ok(None);
         };
+        // Compiled reads assume every receiver stays live with its initial
+        // variant. Membership-changing relations use the ordinary evaluator.
+        if !self.system.native_fixed_population_preflight()
+            || self
+                .model
+                .operations
+                .iter()
+                .flat_map(|op| &op.frame)
+                .any(|effect| !matches!(effect, NativeFrameAction::WriteField { .. }))
+        {
+            return Ok(None);
+        }
         let Some(mut rows) = compiler.compile_borrowed(Arc::clone(&self.model), meter)? else {
             return Ok(None);
         };
