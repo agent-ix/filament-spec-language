@@ -2028,6 +2028,17 @@ fn unsupported_native_field<E>(
 }
 
 impl PackedValueType {
+    fn supports_exact_key(&self) -> bool {
+        match self {
+            Self::Boolean | Self::Integer { .. } | Self::Enum { .. } | Self::Reference { .. } => {
+                true
+            }
+            Self::Option { payload, .. } => payload.supports_exact_key(),
+            Self::Collection { element, .. } => element.supports_exact_key(),
+            Self::Binary64 | Self::Map { .. } => false,
+        }
+    }
+
     #[implements("FR-101-AC-21")]
     fn try_shared(value: Self) -> Result<SharedArc<Self>, Stop> {
         SharedArc::try_new(value).map_err(|_| {
@@ -2545,6 +2556,7 @@ impl PackedValueType {
                 }
             }
             Self::Collection {
+                kind,
                 minimum,
                 maximum,
                 length_bits,
@@ -2567,17 +2579,74 @@ impl PackedValueType {
                     return Ok(None);
                 };
                 let mut valid = Some(());
-                for index in 0..maximum_usize {
+                let elements_start = reader.bit_index;
+                for index in 0..count_usize {
                     bounds.poll()?;
-                    valid = if index < count_usize {
-                        element.validate_bits(reader, bounds, storage)?
-                    } else {
-                        read_zero_bits(reader, element_bits)
-                    };
+                    if matches!(kind, CollectionKind::Set | CollectionKind::Bag) && index > 0 {
+                        if !element.supports_exact_key() {
+                            return Ok(None);
+                        }
+                        let Some(previous_offset) = (index - 1).checked_mul(element_bits) else {
+                            return Ok(None);
+                        };
+                        let Some(previous_start) = elements_start.checked_add(previous_offset)
+                        else {
+                            return Ok(None);
+                        };
+                        let mut previous = BitReader {
+                            bytes: reader.bytes,
+                            bit_len: reader.bit_len,
+                            bit_index: previous_start,
+                        };
+                        let mut current = BitReader {
+                            bytes: reader.bytes,
+                            bit_len: reader.bit_len,
+                            bit_index: reader.bit_index,
+                        };
+                        let Some(ordering) =
+                            element.compare_bits(&mut previous, &mut current, bounds)?
+                        else {
+                            return Ok(None);
+                        };
+                        if ordering.is_gt() || (kind == &CollectionKind::Set && ordering.is_eq()) {
+                            return Ok(None);
+                        }
+                    } else if *kind == CollectionKind::OrderedSet {
+                        for previous_index in 0..index {
+                            let Some(previous_offset) = previous_index.checked_mul(element_bits)
+                            else {
+                                return Ok(None);
+                            };
+                            let Some(previous_start) = elements_start.checked_add(previous_offset)
+                            else {
+                                return Ok(None);
+                            };
+                            let Some(equal) = equal_bit_ranges(
+                                reader.bytes,
+                                previous_start,
+                                reader.bit_index,
+                                element_bits,
+                            ) else {
+                                return Ok(None);
+                            };
+                            if !equal {
+                                continue;
+                            }
+                            return Ok(None);
+                        }
+                    }
+                    valid = element.validate_bits(reader, bounds, storage)?;
                     if valid.is_none() {
-                        break;
+                        return Ok(None);
                     }
                 }
+                let unused_bits = maximum_usize
+                    .checked_sub(count_usize)
+                    .and_then(|unused| unused.checked_mul(element_bits));
+                let Some(unused_bits) = unused_bits else {
+                    return Ok(None);
+                };
+                valid = read_zero_bits(reader, unused_bits);
                 valid
             }
             Self::Map {
@@ -2603,24 +2672,139 @@ impl PackedValueType {
                 let (Some(key_bits), Some(value_bits)) = (key.bit_len(), value.bit_len()) else {
                     return Ok(None);
                 };
-                let mut valid = Some(());
-                for index in 0..maximum_usize {
+                let Some(slot_bits) = key_bits.checked_add(value_bits) else {
+                    return Ok(None);
+                };
+                let entries_start = reader.bit_index;
+                for index in 0..count_usize {
                     bounds.poll()?;
-                    valid = if index < count_usize {
-                        match key.validate_bits(reader, bounds, storage)? {
-                            Some(()) => value.validate_bits(reader, bounds, storage)?,
-                            None => None,
+                    if index > 0 {
+                        if !matches!(key, PackedValueType::Binary64) && !key.supports_exact_key() {
+                            return Ok(None);
                         }
-                    } else {
-                        read_zero_bits(reader, key_bits)
-                            .and_then(|()| read_zero_bits(reader, value_bits))
-                    };
-                    if valid.is_none() {
-                        break;
+                        let Some(previous_offset) = (index - 1).checked_mul(slot_bits) else {
+                            return Ok(None);
+                        };
+                        let Some(previous_start) = entries_start.checked_add(previous_offset)
+                        else {
+                            return Ok(None);
+                        };
+                        let mut previous = BitReader {
+                            bytes: reader.bytes,
+                            bit_len: reader.bit_len,
+                            bit_index: previous_start,
+                        };
+                        let mut current = BitReader {
+                            bytes: reader.bytes,
+                            bit_len: reader.bit_len,
+                            bit_index: reader.bit_index,
+                        };
+                        if key.compare_bits(&mut previous, &mut current, bounds)?
+                            != Some(Ordering::Less)
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    if key.validate_bits(reader, bounds, storage)?.is_none()
+                        || value.validate_bits(reader, bounds, storage)?.is_none()
+                    {
+                        return Ok(None);
                     }
                 }
-                valid
+                let unused_bits = maximum_usize
+                    .checked_sub(count_usize)
+                    .and_then(|unused| unused.checked_mul(slot_bits));
+                let Some(unused_bits) = unused_bits else {
+                    return Ok(None);
+                };
+                read_zero_bits(reader, unused_bits)
             }
+        })
+    }
+
+    fn compare_bits(
+        &self,
+        left: &mut BitReader<'_>,
+        right: &mut BitReader<'_>,
+        bounds: &Bounds,
+    ) -> Result<Option<Ordering>, Stop> {
+        Ok(match self {
+            Self::Boolean => left
+                .read_bit()
+                .zip(right.read_bit())
+                .map(|(left, right)| left.cmp(&right)),
+            Self::Binary64 => left.read(64).zip(right.read(64)).map(|(left, right)| {
+                let left = if left & (1 << 63) != 0 {
+                    !left
+                } else {
+                    left ^ (1 << 63)
+                };
+                let right = if right & (1 << 63) != 0 {
+                    !right
+                } else {
+                    right ^ (1 << 63)
+                };
+                left.cmp(&right)
+            }),
+            Self::Integer { bits, .. } | Self::Enum { bits, .. } | Self::Reference { bits, .. } => {
+                left.read(*bits)
+                    .zip(right.read(*bits))
+                    .map(|(left, right)| left.cmp(&right))
+            }
+            Self::Option { payload, .. } => {
+                let (Some(left_present), Some(right_present)) = (left.read_bit(), right.read_bit())
+                else {
+                    return Ok(None);
+                };
+                match (left_present, right_present) {
+                    (false, false) => Some(Ordering::Equal),
+                    (false, true) => Some(Ordering::Less),
+                    (true, false) => Some(Ordering::Greater),
+                    (true, true) => payload.compare_bits(left, right, bounds)?,
+                }
+            }
+            Self::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => {
+                let (Some(left_count), Some(right_count)) =
+                    (left.read(*length_bits), right.read(*length_bits))
+                else {
+                    return Ok(None);
+                };
+                if left_count < *minimum
+                    || right_count < *minimum
+                    || left_count > *maximum
+                    || right_count > *maximum
+                {
+                    return Ok(None);
+                }
+                let common = left_count.min(right_count);
+                let Ok(common) = usize::try_from(common) else {
+                    return Ok(None);
+                };
+                let mut ordering = Ordering::Equal;
+                for _ in 0..common {
+                    bounds.poll()?;
+                    match element.compare_bits(left, right, bounds)? {
+                        Some(Ordering::Equal) => {}
+                        Some(found) => {
+                            ordering = found;
+                            break;
+                        }
+                        None => return Ok(None),
+                    }
+                }
+                if ordering.is_eq() {
+                    Some(left_count.cmp(&right_count))
+                } else {
+                    Some(ordering)
+                }
+            }
+            Self::Map { .. } => None,
         })
     }
 
@@ -3087,6 +3271,17 @@ struct BitWriter {
 fn read_row_bit(bytes: &[u8], bit: usize) -> Option<bool> {
     let byte = *bytes.get(bit / 8)?;
     Some(byte & (1 << (bit % 8)) != 0)
+}
+
+fn equal_bit_ranges(bytes: &[u8], left: usize, right: usize, len: usize) -> Option<bool> {
+    for offset in 0..len {
+        let left_bit = left.checked_add(offset)?;
+        let right_bit = right.checked_add(offset)?;
+        if read_row_bit(bytes, left_bit)? != read_row_bit(bytes, right_bit)? {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn read_row_bits(bytes: &[u8], start: usize, width: u8) -> Option<u64> {
@@ -4489,6 +4684,100 @@ mod tests {
                 .pack(&reversed_state, bounds, &bounded)
                 .expect("optional map sort refusal does not stop execution")
                 .is_none());
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_updates_reject_noncanonical_set_and_map_order() {
+        roomy(|bounds, storage| {
+            let range = || {
+                ValueType::Int(
+                    filament_exact::IntegerInterval::construct(
+                        Integer::from(0_i64),
+                        Integer::from(7_i64),
+                        bounds,
+                        storage,
+                    )
+                    .expect("nonempty integer range"),
+                )
+            };
+            let maximum = Some(filament_exact::CardinalityBound::new(0, 3).expect("bound"));
+            let set_type = CollectionType::new(CollectionKind::Set, range(), maximum);
+            let set_value = completed(form_collection(
+                &set_type,
+                vec![
+                    Value::Integer(Integer::from(2_i64)),
+                    Value::Integer(Integer::from(1_i64)),
+                ],
+                bounds,
+                storage,
+            ))
+            .expect("set is admitted");
+            let set_layout = layout(ValueType::Collection(admitted(set_type)));
+            let set_state = state_with_value(set_value);
+            let set_row = pack(&set_layout, &set_state).expect("set row packs");
+            let set_field = set_layout.view().expect("schema projects").objects[0].variants[0]
+                .fields[0]
+                .clone();
+            let mut reversed_set = set_row
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("row retained");
+            let elements = set_field.bit_offset + 2;
+            set_row_bits(&mut reversed_set, elements, 3, 2).expect("first key fits");
+            set_row_bits(&mut reversed_set, elements + 3, 3, 1).expect("second key fits");
+            let invalid_set = RowRef::try_from_bytes(&reversed_set, set_layout.row_schema())
+                .expect("outer row shape is valid");
+            let mut output = RowBuffer::new();
+            assert_eq!(
+                set_layout
+                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .expect_err("reordered set entries are noncanonical")
+                    .code,
+                RowLayoutErrorCode::InvalidSchema
+            );
+            assert!(output.as_slice().is_empty());
+
+            let map_type = MapType::new(range(), range(), maximum).expect("map key type");
+            let map_value = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("map type copy"),
+                vec![
+                    (
+                        Value::Integer(Integer::from(2_i64)),
+                        Value::Integer(Integer::from(4_i64)),
+                    ),
+                    (
+                        Value::Integer(Integer::from(1_i64)),
+                        Value::Integer(Integer::from(3_i64)),
+                    ),
+                ],
+                bounds,
+                storage,
+            )
+            .expect("map is admitted");
+            let map_layout = layout(ValueType::Map(admitted(map_type)));
+            let map_row = pack(&map_layout, &state_with_value(map_value)).expect("map packs");
+            let map_field = map_layout.view().expect("schema projects").objects[0].variants[0]
+                .fields[0]
+                .clone();
+            let mut reversed_map = map_row
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("row retained");
+            let entries = map_field.bit_offset + 2;
+            set_row_bits(&mut reversed_map, entries, 3, 2).expect("first key fits");
+            set_row_bits(&mut reversed_map, entries + 6, 3, 1).expect("second key fits");
+            let invalid_map = RowRef::try_from_bytes(&reversed_map, map_layout.row_schema())
+                .expect("outer row shape is valid");
+            assert_eq!(
+                map_layout
+                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .expect_err("reordered map keys are noncanonical")
+                    .code,
+                RowLayoutErrorCode::InvalidSchema
+            );
+            assert!(output.as_slice().is_empty());
         });
     }
 
