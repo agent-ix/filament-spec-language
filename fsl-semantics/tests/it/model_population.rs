@@ -328,10 +328,7 @@ fn reference_value(object: &str) -> Value {
             UniverseId::construct(node, bounds, storage).expect("universe"),
             EffectiveId::construct(None, original, bounds, storage).expect("effective id"),
             ObjectId::construct(object.to_owned(), bounds, storage).expect("object identity"),
-            bounds,
-            storage,
         )
-        .expect("reference"),
     )
 }
 
@@ -4514,7 +4511,6 @@ fn copy_member(member: &PopulationMember) -> PopulationMember {
                             crate::kernel::built(
                                 value.checked_copy(
                                     &crate::kernel::bounds(),
-                                    &crate::kernel::storage(),
                                 ),
                             )
                         })

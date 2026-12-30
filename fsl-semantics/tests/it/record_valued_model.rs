@@ -335,7 +335,7 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .body();
     assert_eq!(
         read.value_type(),
-        &crate::kernel::option_type(address.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
+        &crate::kernel::option_type(address.checked_copy(&crate::kernel::bounds()).expect("copied")),
         "reading Account.previous exposes Option<Address> while the raw declaration keeps presence separate"
     );
 
@@ -979,7 +979,7 @@ fn k2_string_and_uuid_members_map_to_distinct_value_leaves() {
 fn copy_slot(slot: &FieldValue) -> FieldValue {
     match slot {
         FieldValue::Present(value) => FieldValue::Present(crate::kernel::built(
-            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            value.checked_copy(&crate::kernel::bounds()),
         )),
         FieldValue::Absent => FieldValue::Absent,
         FieldValue::Null => FieldValue::Null,

@@ -2334,7 +2334,7 @@ fn elements_of(value: &Datum) -> Vec<Datum> {
         .iter()
         .map(|element| {
             crate::kernel::built(
-                element.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+                element.checked_copy(&crate::kernel::bounds()),
             )
         })
         .collect()
@@ -3945,7 +3945,7 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
 fn copy_slot(slot: &FieldValue) -> FieldValue {
     match slot {
         FieldValue::Present(value) => FieldValue::Present(crate::kernel::built(
-            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            value.checked_copy(&crate::kernel::bounds()),
         )),
         FieldValue::Absent => FieldValue::Absent,
         FieldValue::Null => FieldValue::Null,

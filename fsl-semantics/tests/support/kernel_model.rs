@@ -75,13 +75,7 @@ pub(crate) fn object_reference(
     object_type: EffectiveId,
     object: ObjectId,
 ) -> ObjectReference {
-    built(ObjectReference::construct(
-        universe,
-        object_type,
-        object,
-        &bounds(),
-        &storage(),
-    ))
+    ObjectReference::construct(universe, object_type, object)
 }
 
 pub(crate) fn type_environment(
