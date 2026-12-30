@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! External measurements through the public Driver CLI.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Digest;
 use std::fs::{self, File};
@@ -11,6 +11,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub mod scorecard;
 
 /// One public `fsl analyze` executable and its expected executed route.
 #[derive(Clone, Debug)]
@@ -26,7 +28,8 @@ pub struct ProductCommand {
 }
 
 /// One full-request observation from a fresh product process.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductObservation {
     /// Observation label: `baseline`/`candidate` for paired campaigns, or `observation` standalone.
     pub side: String,
@@ -88,7 +91,8 @@ pub struct ProductObservation {
 }
 
 /// Route and search evidence published for one requested analysis item.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductRouteEvidence {
     /// Request item index, when the product emitted one.
     pub request_index: Option<u64>,
@@ -117,7 +121,7 @@ pub struct ProductRouteEvidence {
 }
 
 /// Public execution class, or the explicit absence of enough route evidence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProductExecutionClass {
     /// General explicit-state exploration route.
@@ -133,7 +137,8 @@ pub enum ProductExecutionClass {
 }
 
 /// Typed refusal for a route that was requested but did not run.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductRouteDecline {
     /// Public diagnostic code.
     pub code: Option<String>,
@@ -144,7 +149,8 @@ pub struct ProductRouteDecline {
 }
 
 /// One matched baseline/candidate scorecard row.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductCampaign {
     /// Stable workload identity supplied by the scorecard caller.
     pub row_id: String,
@@ -354,8 +360,37 @@ pub fn compare_product_requests(
         }
     }
 
-    let baseline_times = eligible_times(&observations, "baseline");
-    let candidate_times = eligible_times(&observations, "candidate");
+    let mut campaign = ProductCampaign {
+        row_id: row_id.into(),
+        request_path: request.to_owned(),
+        request_sha256,
+        requested_pairs: pairs,
+        observations,
+        baseline_median_ns: None,
+        candidate_median_ns: None,
+        baseline_iqr_ns: None,
+        candidate_iqr_ns: None,
+        session_noise_ppm: None,
+        faster_beyond_noise: false,
+        candidate_to_baseline: None,
+        qualified: false,
+        failures: Vec::new(),
+    };
+    evaluate_campaign(&mut campaign, |candidate, baseline, _noise| {
+        (!meets_median_target(candidate, baseline))
+            .then_some("candidate median exceeds the live baseline median")
+    });
+    Ok(campaign)
+}
+
+fn evaluate_campaign(
+    campaign: &mut ProductCampaign,
+    timing_failure: impl FnOnce(u128, u128, u32) -> Option<&'static str>,
+) {
+    let pairs = campaign.requested_pairs;
+    let observations = &campaign.observations;
+    let baseline_times = eligible_times(observations, "baseline");
+    let candidate_times = eligible_times(observations, "candidate");
     let baseline_median_ns = median(&baseline_times);
     let candidate_median_ns = median(&candidate_times);
     let baseline_iqr_ns = interquartile_range(&baseline_times);
@@ -389,7 +424,7 @@ pub fn compare_product_requests(
     if observations.len() != pairs.saturating_mul(2) {
         failures.push("one or more process observations could not be collected".to_owned());
     }
-    for observation in &observations {
+    for observation in observations {
         if let Some(reason) = &observation.refusal {
             failures.push(format!(
                 "{} round {}: {reason}",
@@ -437,38 +472,27 @@ pub fn compare_product_requests(
     {
         failures.push("product executable digest is unavailable".to_owned());
     }
-    if outcomes_differ(&observations) {
+    if outcomes_differ(observations) {
         failures.push("baseline and candidate semantic outcomes differ".to_owned());
     }
-    if candidate_median_ns
-        .zip(baseline_median_ns)
-        .is_some_and(|(cand, base)| !meets_median_target(cand, base))
-    {
-        failures.push("candidate median exceeds the live baseline median".to_owned());
-    }
-    if baseline_median_ns == Some(0)
-        || candidate_median_ns.is_none()
-        || baseline_median_ns.is_none()
-    {
-        failures.push("no valid positive paired wall distribution".to_owned());
+    match (candidate_median_ns, baseline_median_ns, session_noise_ppm) {
+        (Some(candidate @ 1..), Some(baseline @ 1..), Some(noise)) => {
+            if let Some(reason) = timing_failure(candidate, baseline, noise) {
+                failures.push(reason.to_owned());
+            }
+        }
+        _ => failures.push("no valid positive paired wall distribution".to_owned()),
     }
 
-    Ok(ProductCampaign {
-        row_id: row_id.into(),
-        request_path: request.to_owned(),
-        request_sha256,
-        requested_pairs: pairs,
-        observations,
-        baseline_median_ns,
-        candidate_median_ns,
-        baseline_iqr_ns,
-        candidate_iqr_ns,
-        session_noise_ppm,
-        faster_beyond_noise,
-        candidate_to_baseline,
-        qualified: failures.is_empty(),
-        failures,
-    })
+    campaign.baseline_median_ns = baseline_median_ns;
+    campaign.candidate_median_ns = candidate_median_ns;
+    campaign.baseline_iqr_ns = baseline_iqr_ns;
+    campaign.candidate_iqr_ns = candidate_iqr_ns;
+    campaign.session_noise_ppm = session_noise_ppm;
+    campaign.faster_beyond_noise = faster_beyond_noise;
+    campaign.candidate_to_baseline = candidate_to_baseline;
+    campaign.failures.extend(failures);
+    campaign.qualified = campaign.failures.is_empty();
 }
 
 /// Observe one fresh public product request without establishing an A/B row.
@@ -685,18 +709,15 @@ fn run_product(
                 },
             )]
         });
-    let route_qualified = parsed
-        .as_ref()
-        .is_some_and(|value| has_complete_route_evidence(value, observed_backends.len()))
-        && route_evidence_is_qualified_for_class(
+    let route_qualified = parsed.as_ref().is_some_and(|value| {
+        has_qualified_product_route(
+            value,
+            &observed_backends,
             &route_evidence,
             &product.expected_backend,
             product.expected_execution_class,
         )
-        && !observed_backends.is_empty()
-        && observed_backends
-            .iter()
-            .all(|backend| backend == &product.expected_backend);
+    });
     let complete_result = parsed.as_ref().is_some_and(has_complete_analysis_result);
     let settled_result = parsed.as_ref().is_some_and(has_terminal_analysis_result);
     if !settled_result && !timed_out {
@@ -1230,6 +1251,21 @@ fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
         .is_some_and(|items| !items.is_empty() && items.len() == backend_count)
 }
 
+fn has_qualified_product_route(
+    outcome: &Value,
+    observed_backends: &[String],
+    evidence: &[ProductRouteEvidence],
+    expected_backend: &str,
+    expected_class: Option<ProductExecutionClass>,
+) -> bool {
+    has_complete_route_evidence(outcome, observed_backends.len())
+        && evidence.len() == observed_backends.len()
+        && route_evidence_is_qualified_for_class(evidence, expected_backend, expected_class)
+        && observed_backends
+            .iter()
+            .all(|backend| backend == expected_backend)
+}
+
 fn route_evidence_is_qualified(evidence: &[ProductRouteEvidence], expected_backend: &str) -> bool {
     route_evidence_is_qualified_for_class(evidence, expected_backend, None)
 }
@@ -1345,10 +1381,20 @@ fn project_outcome(outcome: &Value) -> Value {
         for item in items {
             if let Some(object) = item.as_object_mut() {
                 object.remove("accounting");
+                object.remove("route");
+            }
+            if let Some(execution) = item.get_mut("execution").and_then(Value::as_object_mut) {
+                execution.remove("class");
+                execution.remove("predicate_method");
+                if execution.is_empty() {
+                    item.as_object_mut()
+                        .map(|object| object.remove("execution"));
+                }
             }
             if let Some(record) = item["record"].as_object_mut() {
                 record.remove("backend");
                 record.remove("settled_by");
+                record.remove("execution_class");
             }
         }
     }

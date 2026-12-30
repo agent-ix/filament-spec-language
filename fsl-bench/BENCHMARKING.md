@@ -713,3 +713,41 @@ greater than the larger relative MAD measured on the two sides in that same
 session. This tool measures fresh-process cold requests; preparation-separated
 warm measurements are labeled independently and cannot replace complete
 product rows.
+
+### Release scorecard gate
+
+Run fresh complete-request campaigns on the matched benchmark host when the
+product, dependencies, compiler or configuration changes, and in scheduled
+matched-host sessions. Save each campaign's JSON report even when that command
+exits unsuccessfully. Evaluate the full required row list in one command:
+
+```sh
+fsl-bench-product-runner gate release-scorecard.json > release-decision.json
+```
+
+The release declaration has format `product-release-scorecard/1` and a nonempty
+`rows` array. Each row declares:
+
+| Field | Meaning |
+| --- | --- |
+| `row_id` | Unique row ID expected in the captured campaign |
+| `campaign` | JSON report path relative to the declaration |
+| `request_sha256` | Digest of the frozen public request |
+| `baseline`, `candidate` | Each arm declares `executable_sha256`, `backend` and `execution_class` (`general`, `compiled` or `mixed`) |
+| `expected_exit_code` | Required exit code for every product process |
+| `minimum_pairs` | Number of matched pairs the row needs, at least five |
+| `maximum_noise_ppm` | Ceiling for the larger of the two relative median absolute deviations. Set it before the campaign using paired unchanged controls |
+| `maximum_candidate_to_baseline_ppm` | Optional hard ratio limit. For example, `1000000` requires a candidate median no greater than the baseline median |
+
+The gate checks the declared routes against each observation and verifies the
+exact semantic outcomes. It recalculates the timing summary from the retained
+observations. A regression greater than both 5% and measured session noise
+fails qualification. A declared ratio limit applies even if the comparison
+falls within the noise, and excessive noise fails the row.
+
+Exit `0` means every required row passed, `1` means one or more required rows
+failed, and `2` means the declaration or report output could not be processed.
+Save the gate decision alongside the declaration, requests and referenced
+inputs, and raw campaign reports in the run's immutable artifact store. The
+decision records the SHA-256 digests of the declaration and each report it
+read, including failed rows.

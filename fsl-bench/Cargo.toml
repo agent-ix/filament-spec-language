@@ -171,3 +171,7 @@ required-features = ["test-support"]
 name = "property_generators"
 path = "tests/it/main.rs"
 required-features = ["property-generators"]
+
+[[test]]
+name = "product_scorecard"
+path = "tests/it/product_scorecard.rs"
