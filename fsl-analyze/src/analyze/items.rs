@@ -144,6 +144,11 @@ struct BoundModelOutcome<'a> {
     outcome: RuntimeOutcome,
 }
 
+enum ModelSettlementInput<'a> {
+    Bound(fsl_engine_explicit::model_check::ModelBoundOutcome<'a>),
+    Legacy(ModelCheckOutcome, Option<ModelSystem<'a>>),
+}
+
 impl<'a> BoundRuntimeOutcome for BoundModelOutcome<'a> {
     type Subject = ModelSubject<'a>;
     type Claim = Option<fsl_replay::CheckItem<'a>>;
@@ -188,9 +193,32 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
         &mut self,
         subject: Option<ModelSubject<'a>>,
         claim: Option<fsl_replay::CheckItem<'a>>,
-        outcome: RuntimeOutcome,
+        mut outcome: RuntimeOutcome,
         mode: fsl_foundation::evidence::EvidenceMode,
+        history: Option<&fsl_engine_explicit::model_check::ModelDiscoveryHistory<'a>>,
     ) -> Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError> {
+        if let (Some(history), RuntimeOutcome::Exploration(found)) = (history, &mut outcome) {
+            let witness = match found {
+                ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
+                    Some(
+                        history
+                            .selected_end()
+                            .and_then(|end| end.reconstruct())
+                            .map_err(|_| bound_outcome_fault("history-owned-witness-reconstruction"))?,
+                    )
+                }
+                _ => None,
+            };
+            if let Some(witness) = witness {
+                match found {
+                    ModelCheckOutcome::Violated { counterexample, .. }
+                    | ModelCheckOutcome::ViolatedUnchecked { counterexample, .. } => {
+                        *counterexample = Box::new(witness);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let work = outcome.independent_work(mode);
         let outcome = match outcome {
             RuntimeOutcome::Exploration(outcome) => outcome,
@@ -300,7 +328,7 @@ impl<'a, 'run, 'ctx> fsl_replay::RuntimeSettlement for ModelRuntimeSettlement<'a
             claim,
             outcome,
         } = bound;
-        self.settle_outcome(Some(subject), claim, outcome, mode)
+        self.settle_outcome(Some(subject), claim, outcome, mode, None)
     }
 }
 
@@ -331,7 +359,7 @@ mod runtime_settlement_tests {
             phases: None,
         };
         settlement
-            .settle_outcome(None, None, outcome, mode)
+            .settle_outcome(None, None, outcome, mode, None)
             .expect("the C6 result settles")
     }
 
@@ -629,7 +657,13 @@ fn settle_model_item_inner(
             &mut accounting,
             &mut exec,
         )
-        .map(fsl_engine_explicit::model_check::ModelCheckRun::into_legacy_parts)
+        .map(|run| match run.into_bound_outcome() {
+            Ok(bound) => ModelSettlementInput::Bound(bound),
+            Err(run) => {
+                let (outcome, system) = run.into_legacy_parts();
+                ModelSettlementInput::Legacy(outcome, system)
+            }
+        })
     } else {
         check_model_with_stutter_closure_with_accounting(
             request,
@@ -640,61 +674,92 @@ fn settle_model_item_inner(
             &mut accounting,
             &mut exec,
         )
-        .map(|outcome| (outcome, None))
+        .map(|outcome| ModelSettlementInput::Legacy(outcome, None))
     };
-    let explored = checked.as_ref().ok().map(|(outcome, _)| outcome.stats());
+    let explored = checked.as_ref().ok().map(|run| match run {
+        ModelSettlementInput::Bound(bound) => bound.outcome().stats(),
+        ModelSettlementInput::Legacy(outcome, _) => outcome.stats(),
+    });
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
-            Ok((outcome, _system)) => {
-                let outcome = match (evidence_mode.is_checked(), outcome) {
-                    (
-                        false,
-                        ModelCheckOutcome::ViolatedUnchecked {
+            Ok(run) => {
+                let mut settle = |subject,
+                                  claim,
+                                  outcome: RuntimeOutcome,
+                                  history: Option<&fsl_engine_explicit::model_check::ModelDiscoveryHistory<'_>>| {
+                    let outcome = match (evidence_mode.is_checked(), outcome) {
+                        (
+                            false,
+                            RuntimeOutcome::Exploration(
+                                ModelCheckOutcome::ViolatedUnchecked {
+                                    counterexample,
+                                    stats,
+                                },
+                            ),
+                        ) => RuntimeOutcome::Exploration(ModelCheckOutcome::Violated {
                             counterexample,
                             stats,
+                        }),
+                        (_, outcome) => outcome,
+                    };
+                    let mut settlement = ModelRuntimeSettlement {
+                        clocks,
+                        stutter_closure,
+                        certificate,
+                        replay,
+                        limits,
+                        owner,
+                        exec: &mut exec,
+                        phases,
+                    };
+                    let record = settlement.settle_outcome(
+                        subject,
+                        claim,
+                        outcome,
+                        evidence_mode,
+                        history,
+                    );
+                    let record = match record {
+                        Ok(record) => record,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(model_settlement_refusal(stop)?));
+                        }
+                    };
+                    let mut record = match record.into_canonical() {
+                        Ok(record) => record,
+                        Err(error) => {
+                            return Ok(EngineReport::Refused(Refusal::Identity(error)));
+                        }
+                    };
+                    record.method = method;
+                    super::accounting::update(&mut accounting, |core| {
+                        super::settlement::accounting::model_parameters(
+                            core, &record, owner, &exec,
+                        )?;
+                        if let Some(constraint) = &constraint {
+                            core.set_constraint(fsl_package_base::wire_id::structural_id(
+                                constraint,
+                            ))?;
+                        }
+                        Ok(())
+                    });
+                    // The checked claim binds settlement. Source and package
+                    // callers retain ownership of their reference projection.
+                    Ok(EngineReport::Model(Box::new(record)))
+                };
+                match run {
+                    ModelSettlementInput::Bound(bound) => bound.with_parts(
+                        |subject, claim, _system, outcome, history| {
+                            settle(Some(subject), claim, outcome, history)
                         },
-                    ) => ModelCheckOutcome::Violated {
-                        counterexample,
-                        stats,
-                    },
-                    (_, outcome) => outcome,
-                };
-                let bound = BoundModelOutcome {
-                    subject: bound_subject,
-                    claim: bound_claim,
-                    outcome: RuntimeOutcome::Exploration(outcome),
-                };
-                let mut settlement = ModelRuntimeSettlement {
-                    clocks,
-                    stutter_closure,
-                    certificate,
-                    replay,
-                    limits,
-                    owner,
-                    exec: &mut exec,
-                    phases,
-                };
-                let record =
-                    fsl_replay::RuntimeSettlement::settle(&mut settlement, bound, evidence_mode);
-                let record = match record {
-                    Ok(record) => record,
-                    Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
-                };
-                let mut record = match record.into_canonical() {
-                    Ok(record) => record,
-                    Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
-                };
-                record.method = method;
-                super::accounting::update(&mut accounting, |core| {
-                    super::settlement::accounting::model_parameters(core, &record, owner, &exec)?;
-                    if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
-                    }
-                    Ok(())
-                });
-                // The checked claim binds settlement. Source and package
-                // callers retain ownership of their reference projection.
-                EngineReport::Model(Box::new(record))
+                    )?,
+                    ModelSettlementInput::Legacy(outcome, _system) => settle(
+                        Some(bound_subject),
+                        bound_claim,
+                        RuntimeOutcome::Exploration(outcome),
+                        None,
+                    )?,
+                }
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
         })
