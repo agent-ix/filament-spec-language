@@ -210,16 +210,11 @@ pub(super) fn run_model_item_with_finite_induction(
                 if let ModelCheckItem::Invariant { clause } = &item.request.item {
                     let root = super::RouteRoot::new(item.value, cancel);
                     let mut exec = root.exec();
-                    let proof = match ModelSystem::new(
+                    let system = match ModelSystem::new(
                         item.request.subject.simulation.clone(),
                         &mut exec,
                     ) {
-                        Ok(system) => match system.proves_finite_induction(clause.node, &exec) {
-                            Ok(proof) => proof,
-                            Err(stop) => {
-                                return Ok(EngineReport::Refused(native_construction(stop)))
-                            }
-                        },
+                        Ok(system) => system,
                         Err(failure) => {
                             return Ok(EngineReport::Refused(model_refusal(
                                 ModelCheckRefusal::Admission(Box::new(failure)),
@@ -227,10 +222,17 @@ pub(super) fn run_model_item_with_finite_induction(
                             )));
                         }
                     };
+                    let proof = match system.proves_finite_induction(clause.node, &exec) {
+                        Ok(proof) => proof,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(native_construction(stop)))
+                        }
+                    };
                     if let Some(proof) = proof {
                         use fsl_replay::{FiniteInductionSettlement, RuntimeSettlement};
                         let mut settlement = FiniteInductionSettlement::from(&item.request.limits);
                         let bound = match settlement.bind(
+                            &system,
                             &item.request.subject,
                             item.request.item,
                             proof,

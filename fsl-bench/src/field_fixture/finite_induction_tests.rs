@@ -136,6 +136,9 @@ fn public_commit_finite_induction_measurement_cases() {
             .unwrap()
             .unwrap();
         assert_eq!(proof.invariant(), &invariant.identity);
+        let other_system = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+        assert!(proof.belongs_to(&system));
+        assert!(!proof.belongs_to(&other_system));
         let cells: Vec<_> = proof.cells().collect();
         assert_eq!(cells.len(), 4);
         for ((cell, masks), expected) in cells.iter().copied().zip([1, 3, 6, 11]) {

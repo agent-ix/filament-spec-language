@@ -149,6 +149,7 @@ impl<T> DerefMut for Buffer<T> {
 /// Observations of the completed finite induction, separate from search counts.
 #[derive(Debug)]
 pub struct FiniteInductionObservation {
+    owner: std::sync::Arc<()>,
     /// Checked invariant node this observation establishes.
     invariant: NodeKey,
     /// Discriminator index in checked field order.
@@ -169,6 +170,11 @@ pub struct FiniteInductionObservation {
 }
 
 impl FiniteInductionObservation {
+    /// Whether this observation was admitted by the exact model system.
+    pub fn belongs_to(&self, system: &ModelSystem<'_>) -> bool {
+        std::sync::Arc::ptr_eq(&self.owner, &system.observation_owner)
+    }
+
     /// The checked invariant node this observation establishes.
     #[implements("FR-951-AC-6")]
     pub fn invariant(&self) -> &NodeKey {
@@ -984,6 +990,7 @@ fn verify(
         total.checked_add(count)
     });
     Ok(Some(FiniteInductionObservation {
+        owner: checked.system.observation_owner.clone(),
         invariant: invariant.clone(),
         discriminator,
         rounds,
