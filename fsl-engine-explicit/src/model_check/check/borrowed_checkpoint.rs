@@ -7,9 +7,9 @@ use std::hash::{Hash, Hasher};
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, StateStore, StoreError, StoreErrorCode,
 };
-use fsl_eval::simulation::model::BorrowedRelation;
+use fsl_eval::simulation::model::{BorrowedRelation, ModelFinding};
 use fsl_eval::simulation::runtime_contract::{
-    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+    ActionKernel, ActionOccurrence, ExpansionEvent, ExpansionScratch, SuccessorSink,
 };
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStream, NativeParentOrdinal, SubjectSystem,
@@ -68,13 +68,25 @@ impl<const N: usize> Hash for InlineKey<N> {
 
 struct Successors<'a, 's, 'm, K> {
     relation: &'a BorrowedRelation<'s, 'm>,
+    invariant: &'a str,
     frontier: &'a mut OrderedFrontier<K>,
     parent: PendingState,
     parent_row: RowRef<'a>,
+    parent_ordinal: NativeParentOrdinal,
     limits: ExplorationLimits,
     stats: &'a mut RunStats,
     positions: &'a mut u64,
-    selected: Option<PendingState>,
+    selected: &'a mut Option<PendingFinding>,
+}
+
+struct PendingFinding {
+    end: PendingState,
+    finding: ModelFinding,
+    occurrence: Option<ActionOccurrence>,
+}
+
+fn is_selected_invariant(finding: &ModelFinding, name: &str) -> bool {
+    matches!(finding, ModelFinding::InvariantViolated { clause, .. } if clause == name)
 }
 
 fn checkpoint_fault(cause: &'static str) -> ExpansionFailure {
@@ -101,12 +113,41 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         let step = match event {
             ExpansionEvent::Disabled { .. } => return Ok(()),
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => step,
+            ExpansionEvent::Finding {
+                occurrence,
+                finding,
+            } => {
+                if self
+                    .selected
+                    .as_ref()
+                    .is_none_or(|pending| pending.end != self.parent)
+                {
+                    *self.selected = Some(PendingFinding {
+                        end: self.parent,
+                        finding: finding.clone(),
+                        occurrence: Some(occurrence),
+                    });
+                }
+                return Ok(());
+            }
             _ => {
                 return Err(checkpoint_fault(
                     "borrowed-checkpoint-needs-finding-settlement",
                 ))
             }
         };
+        // The producer still validates the ordered suffix. No later state
+        // may enter the FIFO once its first finding is pending.
+        if self.selected.is_some() {
+            if !step.is_successor_of(
+                self.relation.discovery_key(),
+                self.parent_row,
+                self.parent_ordinal,
+            ) {
+                return Err(checkpoint_fault("borrowed-discovery-foreign-successor"));
+            }
+            return Ok(());
+        }
         if self.stats.product_edges >= widen(self.limits.max_transitions) {
             return Err(ModelCheckLimit::MaxTransitions
                 .stop_record(widen(self.limits.max_transitions), None)
@@ -114,14 +155,26 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         }
         self.stats.product_edges += 1;
         let row = step.post_state();
-        let mut holds = true;
+        let mut finding = None;
         let mut retention_error = None;
         let relation = self.relation;
+        let invariant = self.invariant;
+        let parent_ordinal = self.parent_ordinal;
         let insertion = self
             .frontier
             .admit_step(self.parent.id, self.parent_row, step, || {
-                let retained = relation.holds(row).and_then(|value| {
-                    holds = value;
+                let retained = relation.holds(row).and_then(|holds| {
+                    if !holds {
+                        relation.visit_step_findings(parent_ordinal, step, |candidate| {
+                            if finding.is_none() && is_selected_invariant(&candidate, invariant) {
+                                finding = Some(candidate);
+                            }
+                            Ok(())
+                        })?;
+                        if finding.is_none() {
+                            return Err(checkpoint_fault("borrowed-discovery-missing-finding"));
+                        }
+                    }
                     K::retain(row.bytes())
                 });
                 retained.map_err(|error| {
@@ -138,14 +191,15 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         };
         self.stats.product_states = widen(self.frontier.discovered());
         self.stats.depth = self.stats.depth.max(widen(self.parent.depth + 1));
-        if !holds {
-            self.selected = Some(PendingState {
-                id,
-                depth: self.parent.depth + 1,
+        if let Some(finding) = finding {
+            *self.selected = Some(PendingFinding {
+                end: PendingState {
+                    id,
+                    depth: self.parent.depth + 1,
+                },
+                finding,
+                occurrence: Some(step.occurrence()),
             });
-            // End the producer visit. The coordinator handles the retained
-            // finding before interpreting the sink's terminating result.
-            return Err(checkpoint_fault("borrowed-checkpoint-selected-finding"));
         }
         if matches!(
             self.stats.product_states,
@@ -195,11 +249,7 @@ impl From<&str> for CheckpointError {
 
 impl CheckpointError {
     fn from_expansion(error: ExpansionFailure) -> Self {
-        if matches!(error, ExpansionFailure::Allocation { .. }) {
-            Self::Refusal(ModelCheckRefusal::StateUnobservable(error))
-        } else {
-            Self::Diagnostic(format!("borrowed expansion: {error:?}"))
-        }
+        Self::Refusal(ModelCheckRefusal::StateUnobservable(error))
     }
 }
 
@@ -235,43 +285,42 @@ pub(super) fn measure(
     } else {
         "borrowed-interpreted"
     };
-    let (schema, root) = relation
+    relation
         .root()
-        .with_row_view(|row| {
-            if !relation.holds(row).map_err(|error| error.to_string())? {
-                return Err("initial invariant finding requires the shared witness path".to_owned());
+        .with_row_view(|root| match root.bytes().len() {
+            8 => measure_retention::<InlineKey<8>>(&relation, root, invariant, limits, route, ctx),
+            16 => {
+                measure_retention::<InlineKey<16>>(&relation, root, invariant, limits, route, ctx)
             }
-            Ok((row.schema(), Box::<[u8]>::from(row.bytes())))
+            _ => measure_retention::<Box<[u8]>>(&relation, root, invariant, limits, route, ctx),
         })
-        .map_err(|error| format!("root row loan: {error:?}"))??;
-    match root.len() {
-        8 => measure_retention::<InlineKey<8>>(&relation, schema, &root, limits, route, ctx),
-        16 => measure_retention::<InlineKey<16>>(&relation, schema, &root, limits, route, ctx),
-        _ => measure_retention::<Box<[u8]>>(&relation, schema, &root, limits, route, ctx),
-    }
+        .map_err(|error| format!("root row loan: {error:?}"))?
 }
 
 fn measure_retention<K: RetainedKey>(
     relation: &BorrowedRelation<'_, '_>,
-    schema: fsl_eval_kernel::row_view::RowSchema,
-    root: &[u8],
+    root: RowRef<'_>,
+    invariant: &str,
     limits: ExplorationLimits,
     route: &str,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
-    if let Err(error) = frontier.admit_root(root, || {
-        K::retain(root).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
+    let root_id = match frontier.admit_root(root.bytes(), || {
+        K::retain(root.bytes()).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
     }) {
-        return match frontier_failure(error) {
-            ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
-                stop,
-                stats: RunStats::default(),
-            }),
-            error => Err(CheckpointError::from_expansion(error)),
-        };
-    }
+        Ok(Insertion::New(id) | Insertion::Existing(id)) => id,
+        Err(error) => {
+            return match frontier_failure(error) {
+                ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
+                    stop,
+                    stats: RunStats::default(),
+                }),
+                error => Err(CheckpointError::from_expansion(error)),
+            }
+        }
+    };
     let mut stats = RunStats {
         product_states: 1,
         ..RunStats::default()
@@ -281,7 +330,26 @@ fn measure_retention<K: RetainedKey>(
     let mut parent_bytes = Vec::new();
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut stop: Option<StopRecord> = None;
+    let mut selected = None;
+    relation
+        .visit_root_findings(|finding| {
+            if selected.is_none() && is_selected_invariant(&finding, invariant) {
+                selected = Some(PendingFinding {
+                    end: PendingState {
+                        id: root_id,
+                        depth: 0,
+                    },
+                    finding,
+                    occurrence: None,
+                });
+            }
+            Ok(())
+        })
+        .map_err(CheckpointError::from_expansion)?;
     while let Some(parent) = frontier.pop() {
+        if let Some(finding) = selected.as_ref().filter(|pending| pending.end == parent) {
+            return probe_finding(relation, &frontier, finding, stats, ctx);
+        }
         parent_bytes.clear();
         frontier
             .store()
@@ -300,53 +368,36 @@ fn measure_retention<K: RetainedKey>(
             .map_err(|error| error.to_string())??;
         // The bytes are a private copy from this relation's exact store.
         // Reopen them under the immutable schema lent by the original root.
-        let row = RowRef::try_from_bytes(&parent_bytes, schema)
+        let row = RowRef::try_from_bytes(&parent_bytes, root.schema())
             .map_err(|error| format!("retained row: {error:?}"))?;
-        let ordinal = frontier
-            .store()
-            .discovery_ordinal(parent.id)
-            .map_err(|error| error.to_string())?;
+        let ordinal = NativeParentOrdinal(
+            frontier
+                .store()
+                .discovery_ordinal(parent.id)
+                .map_err(|error| error.to_string())? as u128,
+        );
         let context = relation
-            .context(NativeParentOrdinal(ordinal as u128), row)
+            .context(ordinal, row)
             .map_err(|error| format!("borrowed parent context: {error:?}"))?;
         let mut successors = Successors {
             relation,
+            invariant,
             frontier: &mut frontier,
             parent,
             parent_row: row,
+            parent_ordinal: ordinal,
             limits,
             stats: &mut stats,
             positions: &mut positions,
-            selected: None,
+            selected: &mut selected,
         };
-        let expansion = relation.expand(row, &context, ctx, &mut scratch, &mut successors);
-        if let Some(end) = successors.selected {
-            let (_, root, labels) = ordered_witness::fold(
-                frontier.store(),
-                end.id,
-                end.depth,
-                |_, _, selected_parent, _, occurrence, _, _, _| {
-                    let ordinal = frontier
-                        .store()
-                        .discovery_ordinal(selected_parent)
-                        .map_err(std::io::Error::other)?;
-                    relation
-                        .retained_label(occurrence, NativeParentOrdinal(ordinal as u128), ctx)
-                        .map_err(|error| std::io::Error::other(format!("{error:?}")))
-                },
-            )
-            .map_err(|error| format!("selected occurrence: {error}"))?;
-            eprintln!(
-                "QSL-5107 retained finding root={} selected_labels={}",
-                root.0,
-                labels.len(),
-            );
-            return Err(
-                "selected labels recovered; ordinary witness settlement remains open".into(),
-            );
-        }
-        match expansion {
-            Ok(_) => completed_parents += 1,
+        match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
+            Ok(_) => {
+                completed_parents += 1;
+                if let Some(finding) = selected.as_ref().filter(|pending| pending.end == parent) {
+                    return probe_finding(relation, &frontier, finding, stats, ctx);
+                }
+            }
             Err(ExpansionFailure::Stopped(record)) => {
                 stop = Some(record);
                 break;
@@ -364,6 +415,44 @@ fn measure_retention<K: RetainedKey>(
             Err("borrowed traversal closed; the ordinary proof settlement gate remains open".into())
         }
     }
+}
+
+fn probe_finding<K: RetainedKey>(
+    relation: &BorrowedRelation<'_, '_>,
+    frontier: &OrderedFrontier<K>,
+    finding: &PendingFinding,
+    stats: RunStats,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckOutcome, CheckpointError> {
+    if let Err(error) = ctx.bounds().poll() {
+        return match ExpansionFailure::from_stop(error) {
+            ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
+            error => Err(CheckpointError::from_expansion(error)),
+        };
+    }
+    let (_, root, labels) = ordered_witness::fold(
+        frontier.store(),
+        finding.end.id,
+        finding.end.depth,
+        |_, _, selected_parent, _, occurrence, _, _, _| {
+            let ordinal = frontier
+                .store()
+                .discovery_ordinal(selected_parent)
+                .map_err(std::io::Error::other)?;
+            relation
+                .retained_label(occurrence, NativeParentOrdinal(ordinal as u128), ctx)
+                .map_err(|error| std::io::Error::other(format!("{error:?}")))
+        },
+    )
+    .map_err(|error| format!("selected occurrence: {error}"))?;
+    eprintln!(
+        "QSL-5107 retained finding root={} selected_labels={} finding={:?} occurrence={:?}",
+        root.0,
+        labels.len(),
+        finding.finding,
+        finding.occurrence,
+    );
+    Err("selected labels recovered; ordinary witness settlement remains open".into())
 }
 
 fn resident_sample() -> (Option<u64>, Option<u64>) {
