@@ -60,10 +60,11 @@ family's kind").
   `certification` `uncertified` unless requested evidence is accepted, and
   `backend` `en-1`.
 - For this item, an established finite-induction proof settles `proved`,
-  `closed-scope`, with proof basis `ProofBasis::FiniteInduction` and
-  certification `uncertified` under the ordinary EN-1 route. The result
-  reports `checking: not-checked` and omits induction depth, exploration
-  statistics, certificates and replay data. If the effective policy requires
+  `closed-scope`, with proof basis `ProofBasis::FiniteInduction` carrying the
+  actual propagation rounds and total initial, preservation and invariant
+  obligations checked at closure. Certification is `uncertified` under the
+  ordinary EN-1 route. The result reports `checking: not-checked` and omits
+  search depth and exploration statistics. If the effective policy requires
   certification, FR-1052 withholds the proof as `proof-not-certified`.
   FR-127 continues to govern typed stops and requested evidence outcomes.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
@@ -90,8 +91,9 @@ family's kind").
 - Reachable-state exploration evaluates `I` at each stored state and reports
   `Violated` at the first state in canonical search order where `I` is false
   or undefined. A finite-induction result SHALL report its `finite-induction`
-  basis without inventing reachable-state counts or exploration completion
-  that the proof route did not compute. If exploration finds a counterexample,
+  basis with its actual rounds and final obligation count, without inventing
+  reachable-state counts or exploration completion that the proof route did
+  not compute. If exploration finds a counterexample,
   the canonical first reached false or undefined state remains the semantic
   refutation regardless of optional evidence work.
 - The closure checker SHALL resolve the invariant root in the recompiled
@@ -158,7 +160,7 @@ mathematical result and do not require those artifacts.
 | FR-951-AC-3 | With replay evidence requested, a negative control formed by truncating AC-2's counterexample to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed. With certificate checking requested, AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state, and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
 | FR-951-AC-5 | Over the Counter subject, an ordinary explicit-state proof of `invariant AtMostThree` settles `proved`, basis `exhaustive`, and certification `uncertified` when no certificate is produced and checked. The directly reached semantic result is unchanged; optional evidence work does not change it. | Test |
-| FR-951-AC-6 | The ordinary public TypeSafety request for the split-action commit model settles `proved` by `finite-induction`, with no exploration counts or independent evidence. Weakening the all-ready guard, changing an update, adding a root whose invariant is false, adding undefined contract evaluation, changing the no-op to an unsupported contract, or using an unsupported invariant causes exact exploration. Its verdict and any concrete counterexample come from that exploration. Explicit bounds and checking also select exploration. | Test |
+| FR-951-AC-6 | The ordinary public TypeSafety request for the split-action commit model settles `proved` by `finite-induction`, reporting actual rounds and closure obligations with no exploration counts or independent evidence. Weakening the all-ready guard, changing an update, adding a root whose invariant is false, changing the no-op to an unsupported contract, or using an unsupported invariant causes exact exploration. An undefined partial helper is refused during linked admission; with the admitted kernel package, finite induction declines it and ordinary exact exploration reports its undefined contract witness. Explicit bounds and checking also select exploration. | Test |
 
 ## Dependencies
 

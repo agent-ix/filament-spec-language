@@ -223,31 +223,6 @@ have different native scale-expansion charges despite equal coordinates.
 Production admission of such inputs remains gated unless their original
 representations and typed resource stops are covered by qualification.
 
-### Parameterized transition-system induction
-
-For a selected FSpec FR-347 transition-system proof, the proof planner SHALL
-admit a distinct checked selection binding the original subject, universal
-positive finite population, named strengthening invariant and target safety
-claim. It SHALL derive the initial obligation, one preservation obligation
-per original action schema, an identity stutter obligation and the target
-implication. Preserve action occurrence, binding and evaluation order, the
-whole guard, simultaneous writes and every frame condition. Establish
-definedness wherever initialization, guards, selected effects or the
-strengthening and target predicates demand evaluation.
-
-The checker SHALL reconstruct the obligations from that selection. It SHALL
-validate each action's directed acyclic derivation through its checked root,
-and validate the separate initialization, stutter and implication roots.
-Certification requires acceptance of all roots under the universally bound
-scope. Failure of an obligation withholds certification. A concrete
-refutation requires a separately established source behaviour.
-
-FR-620 and FR-621 carry the checked selection and scope through their
-versioned request and result contracts. The checked selection distinguishes
-the universal positive finite population from a fixed population. Preserve
-that distinction at admission and in the result. A fixed-population result
-reader SHALL refuse a universal scope.
-
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -266,7 +241,6 @@ reader SHALL refuse a universal scope.
 | FR-1064-AC-12 | The checked source and admitted package reconstruct the same canonical Base and Step queries for the selected integer induction, including all guards, predecessor coverage and nonnegative strict rank. An unsupported domain, expression or missing affine predecessor is named before solver dispatch. | Test |
 | FR-1064-AC-13 | A dedicated search can recover a replayable strictly descending step witness when a grouped result supplies only a nondecreasing edge. Native replay rejects substituted assignments and nondecreasing edges, and a coverage or rank failure alone does not refute the property. | Test |
 | FR-1064-AC-14 | Rational and exact Decimal qualification candidates reconstruct both proof queries from the admitted package, decode exact checked coordinates, and agree with native execution over the complete bounded domain. One fewer allowed native pair refuses the oracle. Removing the known rank-failing pair can change satisfiability but leaves the native failure. A holding case verifies only with both independently checked proof parts. Altering a carried query refuses it, and the ordinary provider rejects the unqualified family. | Test |
-| FR-1064-AC-15 | The original mutex selection discharges initial, action, stutter and implication roots over every positive finite population. Replacing the `Enter` frame, dropping its root or its demanded definedness proof, substituting the source selection, or substituting fixed population scope refuses certification. | Test |
 
 ## Dependencies
 
