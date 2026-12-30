@@ -1300,7 +1300,8 @@ where
                     };
                 }
                 transitions += 1;
-                let target = if let Some(id) = known.get(&state_identity)? {
+                let identity = state_identity.as_deref().unwrap_or(&key);
+                let target = if let Some(id) = known.get(identity)? {
                     graph.id(id)
                 } else {
                     if graph.states.len() >= limits.max_states {
@@ -1337,7 +1338,7 @@ where
                             Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
                         };
                     let (stored_key, stored_identity) = if fingerprint_options.is_some() {
-                        (None, Some(state_identity))
+                        (None, state_identity)
                     } else {
                         (Some(key), None)
                     };
@@ -1393,7 +1394,7 @@ where
 type CanonicalSuccessor<S> = (
     Vec<u8>,
     Vec<u8>,
-    Vec<u8>,
+    Option<Vec<u8>>,
     <S as TransitionSystem>::TransitionId,
     <S as TransitionSystem>::State,
     Permutation,
@@ -1445,10 +1446,7 @@ where
                 });
             }
         }
-        let state_identity = fingerprint_options.map_or_else(
-            || state_key.clone(),
-            |options| fingerprint(options, &state_key),
-        );
+        let state_identity = fingerprint_options.map(|options| fingerprint(options, &state_key));
         successors.push((
             order,
             state_key,
@@ -1474,8 +1472,9 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
         return Ok(Ok(()));
     };
     let mut candidates = Vec::with_capacity(successors.len());
-    for (_, _, state_identity, transition, ..) in successors.iter() {
-        candidates.push((transition, known.get(state_identity)?.is_none()));
+    for (_, state_key, state_identity, transition, ..) in successors.iter() {
+        let identity = state_identity.as_deref().unwrap_or(state_key);
+        candidates.push((transition, known.get(identity)?.is_none()));
     }
     match ample.choose(source_state, findings, &candidates, ctx) {
         Ok(Choice::All) => Ok(Ok(())),
