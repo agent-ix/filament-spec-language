@@ -3,16 +3,14 @@
 //! The reserved action width is static so retained labels need no parent.
 //! Only the leading row-dependent legal ranks are actually enumerated.
 
-use super::super::native_expansion::read_packed_bits;
 use super::super::native_ir::{
     NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
 };
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
-use super::conditions::Domain;
+use super::conditions::RegisterRange;
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::RowUpdate;
 use filament_exact::FieldValue;
-use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 
 impl super::ModelSystem<'_> {
@@ -180,30 +178,16 @@ pub(super) fn literal_targets_are_live(model: &NativeModelIr, fixed: Option<u64>
     true
 }
 
-pub(super) fn active(row: RowRef<'_>, presence: usize) -> Result<bool, ExpansionFailure> {
-    Ok(read_packed_bits(row.bytes(), presence, 1).ok_or_else(|| stop(BROKEN))? != 0)
-}
-
-pub(super) fn live_mask(model: &NativeModelIr, row: RowRef<'_>) -> Result<u64, ExpansionFailure> {
-    let mut live = 0u64;
-    for (index, object) in model.layout.objects.iter().enumerate() {
-        if active(row, object.presence_bit)? {
-            live |= 1u64.checked_shl(index as u32).ok_or_else(|| stop(BROKEN))?;
-        }
-    }
-    Ok(live)
-}
-
 impl super::BorrowedRelation<'_, '_> {
     pub(super) fn live_positions(
         &self,
         action: &super::bind::Action,
         mut positions: std::ops::Range<usize>,
-        row: RowRef<'_>,
+        live: u64,
     ) -> Result<std::ops::Range<usize>, ExpansionFailure> {
         if let Some(frame) = &action.membership {
             let base = positions.start - (positions.start - action.positions.start) % action.width;
-            positions.end = positions.end.min(base + frame.count(row)?);
+            positions.end = positions.end.min(base + frame.choices(live));
         }
         Ok(positions)
     }
@@ -212,7 +196,7 @@ impl super::BorrowedRelation<'_, '_> {
 struct Slot {
     object: usize,
     reference: usize,
-    presence: usize,
+
     delete: bool,
     create: bool,
 }
@@ -221,7 +205,7 @@ pub(super) struct Membership {
     slots: Vec<Slot>,
     creation_order: Vec<usize>,
     receiver: usize,
-    fields: Vec<Domain>,
+    fields: Vec<RegisterRange>,
     variants: usize,
     width: usize,
 }
@@ -255,7 +239,7 @@ impl Membership {
                     .references
                     .iter()
                     .position(|r| layout.contains_reference(r))?,
-                presence: layout.presence_bit,
+
                 delete: false,
                 create: false,
             });
@@ -308,7 +292,7 @@ impl Membership {
             let schema = &objects[receiver].variants[0].fields;
             fields.try_reserve_exact(schema.len()).ok()?;
             for field in schema {
-                let domain = Domain::bind(&field.domain)?;
+                let domain = RegisterRange::bind(&field.domain)?;
                 variants = variants.checked_mul(domain.count()?)?;
                 fields.push(domain);
             }
@@ -341,7 +325,6 @@ impl Membership {
         model: &'a NativeModelIr,
         choice: &Selection,
         values: &'a mut Vec<FieldValue>,
-        eval: &EvalContext<'_>,
     ) -> Result<Vec<RowUpdate<'a>>, ExpansionFailure> {
         let field_count = (choice.created.count_ones() as usize)
             .checked_mul(self.fields.len())
@@ -357,7 +340,7 @@ impl Membership {
         })?;
         self.visit_fields(choice, |object, field, domain, value| {
             let ty = &model.layout.objects[object].variants[0].fields[field].domain;
-            values.push(domain.field_value(value, ty, eval)?);
+            values.push(domain.field_value(value, ty)?);
             Ok(())
         })?;
         let mut effects = Vec::new();
@@ -389,20 +372,6 @@ impl Membership {
         Ok(effects)
     }
 
-    fn present(&self, row: RowRef<'_>) -> Result<u64, ExpansionFailure> {
-        let mut live = 0;
-        for slot in &self.slots {
-            if read_packed_bits(row.bytes(), slot.presence, 1).ok_or_else(|| stop(BROKEN))? != 0 {
-                live |= 1 << slot.object;
-            }
-        }
-        Ok(live)
-    }
-
-    pub(super) fn count(&self, row: RowRef<'_>) -> Result<usize, ExpansionFailure> {
-        Ok(self.choices(self.present(row)?))
-    }
-
     // Each factor is bounded by the corresponding checked width factor.
     fn choices(&self, live: u64) -> usize {
         if live & (1 << self.receiver) == 0 {
@@ -422,13 +391,8 @@ impl Membership {
             .product()
     }
 
-    pub(super) fn select(
-        &self,
-        row: RowRef<'_>,
-        rank: usize,
-    ) -> Result<Selection, ExpansionFailure> {
-        self.unrank(self.present(row)?, rank)
-            .ok_or_else(|| stop(BROKEN))
+    pub(super) fn select(&self, live: u64, rank: usize) -> Result<Selection, ExpansionFailure> {
+        self.unrank(live, rank).ok_or_else(|| stop(BROKEN))
     }
 
     // Deletions are the outer odometer. For each creation digit, the block
@@ -474,7 +438,7 @@ impl Membership {
     pub(super) fn visit_fields(
         &self,
         selection: &Selection,
-        mut emit: impl FnMut(usize, usize, Domain, i128) -> Result<(), ExpansionFailure>,
+        mut emit: impl FnMut(usize, usize, RegisterRange, i128) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let mut stride = selection.field_count;
         for slot in &self.slots {
@@ -489,7 +453,7 @@ impl Membership {
                     slot.object,
                     index,
                     domain,
-                    domain.decode(rank as u128).ok_or_else(|| stop(BROKEN))?,
+                    domain.at(rank as u128).ok_or_else(|| stop(BROKEN))?,
                 )?;
             }
         }
@@ -513,13 +477,16 @@ mod tests {
                 .map(|object| Slot {
                     object,
                     reference: object,
-                    presence: object,
+
                     delete: true,
                     create: object != 1,
                 })
                 .collect(),
             receiver: 1,
-            fields: vec![Domain::Boolean],
+            fields: vec![RegisterRange::bind(
+                &super::super::super::native_ir::NativeValueDomain::Boolean,
+            )
+            .unwrap()],
             variants: 2,
             width: 18,
         };

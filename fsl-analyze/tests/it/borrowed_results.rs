@@ -107,8 +107,13 @@ impl SuccessorSink for Capture<'_, '_> {
                     row: step.post_state().bytes().to_vec(),
                     answer: match answer {
                         ValueRef::Bool(value) => Answer::Boolean(value),
-                        ValueRef::Unsigned(value) => Answer::Unsigned(value),
-                        ValueRef::Integer(bytes) => Answer::Signed(bytes.to_vec()),
+                        ValueRef::BoundedInteger { lower, offset } => {
+                            let number = lower.to_i128().unwrap() + i128::from(offset);
+                            match u128::try_from(number) {
+                                Ok(value) => Answer::Unsigned(value),
+                                Err(_) => Answer::Signed(number.to_string().into_bytes()),
+                            }
+                        }
                         ValueRef::Enumeration { family, ordinal } => {
                             let ValueRef::Enumeration { family: hint, .. } = step.arguments()[0]
                             else {

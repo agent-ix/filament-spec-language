@@ -26,6 +26,17 @@ pub struct NativeScalarRelation<'a> {
     bound: bind::Plan,
 }
 
+impl bind::Plan {
+    fn admits_all_live(&self, model: &NativeModelIr, row: RowRef<'_>) -> bool {
+        let required = model
+            .layout
+            .objects
+            .iter()
+            .fold(0u64, |bits, _| (bits << 1) | 1);
+        self.admits_row(model, row, Some(required))
+    }
+}
+
 impl ModelSystem<'_> {
     /// Prepare a scalar producer for relation-bound discovery. A capability
     /// miss declines before any root or successor has been published.
@@ -48,11 +59,15 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?
             .model;
         let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
-        let Some(mut bound) = bind::Plan::bind(model, &layout, invariant, &Default::default())
+        let Some(mut bound) =
+            bind::Plan::bind(model, &layout, invariant, &Default::default(), ctx.bounds())
         else {
             return Ok(None);
         };
-        if bound.dynamic_membership
+        if bound
+            .actions
+            .iter()
+            .any(|action| action.membership.is_some())
             || bound
                 .actions
                 .iter()
@@ -96,7 +111,7 @@ impl ModelSystem<'_> {
         }
         let word = plan.root().to_le_bytes();
         let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
-        if !bound.admits_row(model, row) {
+        if !bound.admits_all_live(model, row) {
             return Err(stop(BROKEN).into());
         }
         Ok(Some(NativeScalarRelation {
@@ -139,7 +154,8 @@ impl NativeScalarRelation<'_> {
         parent: NativeParentOrdinal,
         row: RowRef<'a>,
     ) -> Result<ObservationContext<'a>, ExpansionFailure> {
-        if row.schema() != self.layout.row_schema() || !self.bound.admits_row(self.model, row) {
+        if row.schema() != self.layout.row_schema() || !self.bound.admits_all_live(self.model, row)
+        {
             return Err(stop(BROKEN));
         }
         issue_context(self.owner, self.binding, parent, row, self.limit)
@@ -215,15 +231,15 @@ impl ActionKernel for NativeScalarRelation<'_> {
                 .ok_or_else(|| stop(BROKEN))?;
             // The admitted parent supplies every untouched field, tag and membership bit.
             // read_results below validates each written rank, including unchanged writes.
-            if (word ^ post) & !action.frame_mask(self.model).ok_or_else(|| stop(BROKEN))? != 0 {
+            if (word ^ post) & !action.frame_mask(&self.bound).ok_or_else(|| stop(BROKEN))? != 0 {
                 return Err(stop(BROKEN).into());
             }
             let bytes = post.to_le_bytes();
             let post_state = RowRef::try_from_bytes(&bytes, self.layout.row_schema())
                 .map_err(|_| stop(BROKEN))?;
-            action.read_results(self.model, post, &mut effects.results)?;
+            action.read_results(&self.bound, post_state, &mut effects.results)?;
             let updates =
-                action.field_updates(self.model, &effects.results, &mut effects.values, eval)?;
+                action.field_updates(self.model, &effects.results, &mut effects.values)?;
             if eval.bounds().limits().integer_bits < 128 {
                 super::checked_write(
                     &self.layout,

@@ -73,6 +73,7 @@ pub struct BorrowedRelation<'s, 'm> {
     constraints: std::collections::BTreeMap<String, usize>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
+    root_source: super::sim_state::StateVersion,
     binding: u64,
 }
 
@@ -109,6 +110,9 @@ impl<'m> ModelSystem<'m> {
             .required_anchor()
             .map_err(NativeIrExportError::Model)?
             .clone();
+        if root_anchor.kind != super::AnchorKind::Initialization {
+            return Ok(None);
+        }
         let Some(layout) = self
             .packed_layout(ctx)
             .map_err(NativeIrExportError::Model)?
@@ -125,7 +129,8 @@ impl<'m> ModelSystem<'m> {
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
+        let Some(mut plan) = bind::Plan::bind(&model, &layout, invariant, &domains, ctx.bounds())
+        else {
             return Ok(None);
         };
         if !self
@@ -160,6 +165,7 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         }
         drop(bound);
+        let root_source = root.version();
         let Some(root) = layout
             .pack_strict(root.state(), ctx.bounds(), ctx.builder())
             .map_err(|e| NativeIrExportError::Model(ExpansionFailure::from_stop(e)))?
@@ -174,7 +180,7 @@ impl<'m> ModelSystem<'m> {
             None
         } else {
             let mask = root
-                .with_row_view(|row| membership::live_mask(&model, row))
+                .with_row_view(|row| plan.live_mask(row))
                 .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?
                 .map_err(NativeIrExportError::Model)?;
             // A predicate specialized over every initial member cannot bind
@@ -217,6 +223,7 @@ impl<'m> ModelSystem<'m> {
             plan,
             fixed_receivers,
             root_anchor,
+            root_source,
             root,
             binding,
         }))
@@ -278,7 +285,7 @@ impl BorrowedRelation<'_, '_> {
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
             if invariant.property == property
-                && membership::active(row, invariant.presence)?
+                && self.plan.active(row, invariant.object)?
                 && !self.invariant_holds(invariant, row, &mut stack)?
             {
                 return Ok(false);
@@ -294,7 +301,7 @@ impl BorrowedRelation<'_, '_> {
         emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         self.root
-            .with_row_view(|row| self.visit_findings(row, None, emit))
+            .with_row_view(|row| self.visit_findings(row, &self.root_anchor, emit))
             .map_err(|_| stop(BROKEN))?
     }
 
@@ -313,7 +320,7 @@ impl BorrowedRelation<'_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
         self.visit_findings(
             step.post_state(),
-            Some(&self.model.operations[action.operation].operation_text),
+            &super::handler_anchor(&self.model.operations[action.operation].operation_text),
             emit,
         )
     }
@@ -321,12 +328,12 @@ impl BorrowedRelation<'_, '_> {
     fn visit_findings(
         &self,
         row: RowRef<'_>,
-        handler: Option<&str>,
+        anchor: &super::SelectedAnchor,
         mut emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
     ) -> Result<(), ExpansionFailure> {
         let mut stack = Vec::new();
         for test in &self.plan.invariants {
-            if membership::active(row, test.presence)?
+            if self.plan.active(row, test.object)?
                 && !self.invariant_holds(test, row, &mut stack)?
             {
                 emit(super::ModelFinding::InvariantViolated {
@@ -334,10 +341,7 @@ impl BorrowedRelation<'_, '_> {
                     self_object: self.model.layout.references[test.reference]
                         .reference
                         .clone(),
-                    anchor: match handler {
-                        Some(name) => super::handler_anchor(name),
-                        None => self.root_anchor.clone(),
-                    },
+                    anchor: anchor.clone(),
                 })?;
             }
         }
@@ -399,9 +403,12 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut stack = Vec::new();
         let mut results = Vec::new();
+        let mut values = Vec::new();
+        let mut out = fsl_eval_kernel::row_view::RowBuffer::new();
         let mut candidates = self.system.native_candidate_meter();
-        for (action, positions) in self.plan.runs(None, self.live_receivers(parent)?)? {
-            let positions = self.live_positions(action, positions, parent)?;
+        let live = self.live_receivers(parent)?;
+        for (action, positions) in self.plan.runs(None, live)? {
+            let positions = self.live_positions(action, positions, live)?;
             if positions.is_empty() {
                 continue;
             }
@@ -422,6 +429,8 @@ impl BorrowedRelation<'_, '_> {
                             parent,
                             &mut stack,
                             &mut results,
+                            &mut values,
+                            &mut out,
                             &mut candidates,
                             eval
                         )?,
@@ -497,7 +506,6 @@ impl BorrowedRelation<'_, '_> {
             let filament_exact::FieldValue::Present(value) = argument.domain.field_value(
                 argument.value(binding)?,
                 &self.model.operations[action.operation].parameters[slot].domain,
-                ctx,
             )?
             else {
                 return Err(stop(BROKEN).into());
@@ -513,7 +521,7 @@ impl BorrowedRelation<'_, '_> {
     fn live_receivers(&self, parent: RowRef<'_>) -> Result<u64, ExpansionFailure> {
         match self.fixed_receivers {
             Some(mask) => Ok(mask),
-            None => membership::live_mask(&self.model, parent),
+            None => self.plan.live_mask(parent),
         }
     }
 
@@ -557,8 +565,9 @@ impl BorrowedRelation<'_, '_> {
             }
             None => None,
         };
-        for (action, positions) in self.plan.runs(selected, self.live_receivers(parent)?)? {
-            let positions = self.live_positions(action, positions, parent)?;
+        let live = self.live_receivers(parent)?;
+        for (action, positions) in self.plan.runs(selected, live)? {
+            let positions = self.live_positions(action, positions, live)?;
             if positions.is_empty() {
                 continue;
             }
@@ -587,6 +596,8 @@ impl BorrowedRelation<'_, '_> {
                         parent,
                         &mut stack,
                         &mut results,
+                        &mut values,
+                        out,
                         &mut candidates,
                         eval,
                     )?
@@ -594,10 +605,8 @@ impl BorrowedRelation<'_, '_> {
                     Evaluation::Disabled
                 };
                 let result = match &evaluation {
-                    Evaluation::Enabled(result) => {
-                        result.as_ref().map(results::SelectedResult::view)
-                    }
-                    Evaluation::Packed(_) => None,
+                    Evaluation::Enabled(result) => *result,
+                    Evaluation::Packed(_) | Evaluation::Filtered => None,
                     Evaluation::Disabled => {
                         sink.observe(
                             ExpansionEvent::Disabled {
@@ -615,26 +624,31 @@ impl BorrowedRelation<'_, '_> {
                 let owned;
                 let effects: &[RowUpdate<'_>] = if let Some(frame) = &action.membership {
                     let rank = (index - action.positions.start) % action.width;
-                    let choice = frame.select(parent, rank)?;
-                    owned = frame.updates(&self.model, &choice, &mut values, eval)?;
+                    let choice = frame.select(live, rank)?;
+                    owned = frame.updates(&self.model, &choice, &mut values)?;
                     &owned
+                } else if matches!(evaluation, Evaluation::Filtered) {
+                    writes = action.prepared_updates(&self.model, &values)?;
+                    writes.as_slice()
                 } else {
-                    writes = action.field_updates(&self.model, &results, &mut values, eval)?;
+                    writes = action.field_updates(&self.model, &results, &mut values)?;
                     writes.as_slice()
                 };
                 // Every rank and origin in this specialization fits i128.
                 // A tighter ordinary value limit still uses the checked C1 writer.
-                let bytes = match &evaluation {
+                let post_state = match &evaluation {
+                    Evaluation::Filtered => {
+                        out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
+                    }
                     Evaluation::Packed(word) if eval.bounds().limits().integer_bits >= 128 => {
-                        &word[..parent.bytes().len()]
+                        RowRef::try_from_bytes(&word[..parent.bytes().len()], parent.schema())
+                            .map_err(|_| stop(BROKEN))?
                     }
                     _ => {
                         checked_write(&self.layout, parent, effects, out, eval)?;
-                        out.as_slice()
+                        out.try_row(parent.schema()).map_err(|_| stop(BROKEN))?
                     }
                 };
-                let post_state =
-                    RowRef::try_from_bytes(bytes, parent.schema()).map_err(|_| stop(BROKEN))?;
                 let label = Label {
                     relation: self,
                     index,
@@ -655,18 +669,7 @@ impl BorrowedRelation<'_, '_> {
                 })?;
                 for (slot, argument) in action.arguments.iter().enumerate() {
                     let value = argument.value(binding)?;
-                    arguments.push(match argument.domain {
-                        conditions::Domain::Boolean => ValueRef::Bool(value != 0),
-                        conditions::Domain::Enumeration(_) => ValueRef::Enumeration {
-                            family: action.families[slot]
-                                .as_deref()
-                                .ok_or_else(|| stop(BROKEN))?,
-                            ordinal: argument.rank(binding),
-                        },
-                        conditions::Domain::Integer { .. } => {
-                            ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
-                        }
-                    });
+                    arguments.push(action.parameters[slot].select(value)?);
                     ranks.push(NativeRank::Present(argument.rank(binding)));
                 }
                 let step = StepRef {
@@ -709,10 +712,8 @@ impl bind::Action {
         model: &'a NativeModelIr,
         results: &[i128],
         values: &'a mut Vec<filament_exact::FieldValue>,
-        eval: &EvalContext<'_>,
     ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
         let object = &model.layout.objects[self.object];
-        let receiver = &model.layout.references[self.reference].reference;
         values.clear();
         values.try_reserve(results.len()).map_err(|_| {
             ExpansionFailure::allocation(
@@ -722,12 +723,22 @@ impl bind::Action {
             )
         })?;
         for (assignment, &result) in self.writes.iter().zip(results) {
-            values.push(assignment.domain.field_value(
-                result,
-                &object.variants[0].fields[assignment.field].domain,
-                eval,
-            )?);
+            values.push(
+                assignment
+                    .domain
+                    .field_value(result, &object.variants[0].fields[assignment.field].domain)?,
+            );
         }
+        self.prepared_updates(model, values)
+    }
+
+    fn prepared_updates<'a>(
+        &'a self,
+        model: &'a NativeModelIr,
+        values: &'a [filament_exact::FieldValue],
+    ) -> Result<FieldUpdates<'a>, ExpansionFailure> {
+        let object = &model.layout.objects[self.object];
+        let receiver = &model.layout.references[self.reference].reference;
         let updates = self
             .writes
             .iter()

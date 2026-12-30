@@ -62,16 +62,51 @@ impl BorrowedRelation<'_, '_> {
     /// The publisher owns order, deduplication and retention. Its return value
     /// cannot borrow the temporary row or the deferred finding visitor.
     ///
-    /// Contract only until the C1 projection is available. An unavailable
-    /// producer never calls the publisher or reports a successful empty stream.
+    /// Owner, provenance, universe and field bounds are checked before
+    /// publication. Findings run only if the publisher requests them.
     #[implements("FR-1097-AC-9")]
     pub fn with_admitted_root<R>(
         &self,
-        _initial: &ModelSimState,
-        _ctx: &EvalContext<'_>,
-        _publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
+        initial: &ModelSimState,
+        ctx: &EvalContext<'_>,
+        publish: impl for<'loan> FnOnce(AdmittedRoot<'loan>) -> Result<R, ExpansionFailure>,
     ) -> Result<R, ModelKeyExpansionError> {
-        Err(ModelKeyError::Unsupported("C3 admitted root projection unavailable").into())
+        if !initial.admitted_by(&self.system.observation_owner) {
+            return Err(super::stop(super::BROKEN).into());
+        }
+        let anchor = initial.required_anchor()?;
+        if anchor.kind != super::super::AnchorKind::Initialization {
+            return Err(super::stop(super::BROKEN).into());
+        }
+        ctx.bounds().poll()?;
+        for clause in &self.system.clauses.invariants {
+            self.system
+                .check_package_context_population_bound(initial, clause, ctx)?;
+        }
+        let packed;
+        let source = if self.root_source.matches(initial) {
+            &self.root
+        } else {
+            packed = self
+                .layout
+                .pack_strict(initial.state(), ctx.bounds(), ctx.builder())?
+                .ok_or(ModelKeyError::Unsupported(
+                    "initial state outside the prepared layout",
+                ))?;
+            &packed
+        };
+        let row = source.row_view().map_err(|_| super::stop(super::BROKEN))?;
+        if !self.admits_row(row) {
+            return Err(
+                ModelKeyError::Unsupported("initial state outside the prepared relation").into(),
+            );
+        }
+        let mut findings = |emit: &mut FindingSink<'_>| self.visit_findings(row, anchor, emit);
+        Ok(publish(AdmittedRoot {
+            owner: self.discovery_key(),
+            row,
+            findings: &mut findings,
+        })?)
     }
 }
 

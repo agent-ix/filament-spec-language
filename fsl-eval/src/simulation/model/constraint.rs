@@ -271,7 +271,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         clause: &ClauseInfo,
-        ctx: &mut EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
         if self.within_package_context_bound(clause, ctx, |key| {
             state
@@ -294,7 +294,7 @@ impl ModelSystem<'_> {
     pub(super) fn within_package_context_bound(
         &self,
         clause: &ClauseInfo,
-        ctx: &mut EvalContext<'_>,
+        ctx: &EvalContext<'_>,
         count: impl Fn(&filament_checked::key::DeclarationKey) -> usize,
     ) -> Result<bool, ExpansionFailure> {
         let Some(owner) = self.original_package_owner else {

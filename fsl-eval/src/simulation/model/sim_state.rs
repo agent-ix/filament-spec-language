@@ -64,7 +64,21 @@ impl std::fmt::Debug for ModelSimState {
     }
 }
 
+/// Weak identity of an immutable state version. A write replaces the key
+/// memo, so reusing a prepared row never depends on addresses or key hashes.
+pub(super) struct StateVersion(std::sync::Weak<KeyMemo>);
+
+impl StateVersion {
+    pub(super) fn matches(&self, state: &ModelSimState) -> bool {
+        self.0.ptr_eq(&Arc::downgrade(&state.canonical_key))
+    }
+}
+
 impl ModelSimState {
+    pub(super) fn version(&self) -> StateVersion {
+        StateVersion(Arc::downgrade(&self.canonical_key))
+    }
+
     #[implements("FR-226-AC-9")]
     /// Admit directly owned model state/provenance for its containing native
     /// state row. Shared populations and the key memo terminate at handles.

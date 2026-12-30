@@ -517,3 +517,79 @@ fn package_census_bounds_the_creatable_population_before_expansion() {
         );
     }
 }
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-120-AC-5")]
+fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
+    use fsl_eval::simulation::model::ModelFinding;
+
+    let world = World::with_profiles(
+        Model {
+            package: "test/borrowed-roots",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: vec![Field {
+                name: "v",
+                range: Some((-1, 1)),
+            }],
+            operations: vec![Operation {
+                name: "change",
+                modifies: &["v"],
+            }],
+        },
+        "profile m = \"filament.model.complete/v1\";\n",
+        "invariant Live using m on M::Cell at current { self.v = 1 }\n",
+        &[
+            &[("x", &[("v", 1)])],
+            &[("x", &[("v", 0)])],
+            &[("x", &[("v", 1)])],
+        ],
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let mut stream = system.generated_initial();
+    let first = stream.pull(&ctx).unwrap().unwrap();
+    let relation = system
+        .borrowed_relation(&first, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let mut rows = Vec::new();
+    let mut publish = |initial: &fsl_eval::simulation::model::ModelSimState| {
+        relation
+            .with_admitted_root(initial, &ctx, |loan| {
+                assert_eq!(loan.discovery_key(), relation.discovery_key());
+                let row = loan.row();
+                rows.push(row.bytes().to_vec());
+                match rows.len() {
+                    1 => assert!(loan.first_finding("Live")?.is_none()),
+                    2 => {
+                        let Some(ModelFinding::InvariantViolated { anchor, .. }) =
+                            loan.first_finding("Live")?
+                        else {
+                            panic!("second initialization must violate Live");
+                        };
+                        assert_eq!(&anchor, initial.required_anchor()?);
+                    }
+                    3 => assert_eq!(rows[0], rows[2]), // Duplicate, skip finding traversal.
+                    _ => panic!("unexpected root"),
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+    publish(&first);
+    while let Some(next) = stream.pull(&ctx) {
+        publish(&next.unwrap());
+    }
+    assert_eq!(rows.len(), 3);
+    assert_ne!(rows[0], rows[1]);
+
+    let foreign = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let foreign_initial = &foreign.initial_states(&ctx).unwrap()[0];
+    assert!(relation
+        .with_admitted_root::<()>(foreign_initial, &ctx, |_| panic!("foreign owner published"))
+        .is_err());
+}

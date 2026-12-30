@@ -3,8 +3,8 @@
 //! supplies plans only. Ordinals, effects, labels and fallback stay with C3.
 
 use super::super::{
-    native_expansion::read_packed_bits, native_ir::NativeFrameAction,
-    NativeKernelCompileError as Error, NativeKernelPreparationMeter, NativeKernelProviderFailure,
+    native_ir::NativeFrameAction, NativeKernelCompileError as Error, NativeKernelPreparationMeter,
+    NativeKernelProviderFailure,
 };
 use super::{bind, stop, Arc, BorrowedRelation, ExpansionFailure, NativeModelIr, RowRef, BROKEN};
 use ix_trace_rs::implements;
@@ -103,33 +103,12 @@ pub struct RowCoverage {
 
 use bind::Evaluation;
 
-fn word_mask(offset: usize, width: u8) -> Option<u64> {
-    if offset.checked_add(usize::from(width))? > 64 {
-        return None;
-    }
-    if width == 0 {
-        return Some(0);
-    }
-    Some((u64::MAX >> (64 - width)) << offset)
-}
-
-fn assign_word(word: u64, offset: usize, width: u8, rank: u64) -> Option<u64> {
-    let mask = word_mask(offset, width)?;
-    if mask == 0 {
-        return (rank == 0).then_some(word);
-    }
-    if rank > mask >> offset {
-        return None;
-    }
-    Some((word & !mask) | (rank << offset))
-}
-
 impl BorrowedRelation<'_, '_> {
     pub(super) fn admits_row(&self, row: RowRef<'_>) -> bool {
         if self.layout.row_schema() != row.schema() {
             return false;
         }
-        self.plan.admits_row(&self.model, row)
+        self.plan.admits_row(&self.model, row, self.fixed_receivers)
     }
 
     /// Ask the injected compiler for independent action and predicate plans.
@@ -239,7 +218,7 @@ impl BorrowedRelation<'_, '_> {
                 {
                     return Err(Error::MalformedIr);
                 }
-                let frame = action.frame_mask(&self.model).ok_or(Error::MalformedIr)?;
+                let frame = action.frame_mask(&self.plan).ok_or(Error::MalformedIr)?;
                 if write.frame != frame
                     || write.literal & !frame != 0
                     || write.test & !write.test_mask != 0
@@ -318,6 +297,8 @@ impl BorrowedRelation<'_, '_> {
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
+        values: &mut Vec<filament_exact::FieldValue>,
+        out: &mut fsl_eval_kernel::row_view::RowBuffer,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &crate::context::EvalContext<'_>,
     ) -> Result<Evaluation<'a>, ExpansionFailure> {
@@ -334,37 +315,24 @@ impl BorrowedRelation<'_, '_> {
         else {
             if let Some(rows) = &self.compiled {
                 if let Some(filters) = &rows.actions[action.object][action.operation].filters {
-                    let mut bytes = [0; 8];
-                    bytes[..row.bytes().len()].copy_from_slice(row.bytes());
-                    let mut post = u64::from_le_bytes(bytes);
-                    let fields = &self.model.layout.objects[action.object].variants[0].fields;
                     if !action.assignments(index, &self.plan, row, stack, results)? {
                         return Ok(Evaluation::Disabled);
                     }
-                    for (w, &value) in action.writes.iter().zip(results.iter()) {
-                        let field = &fields[w.field];
-                        let origin = w.domain.decode(0).ok_or_else(|| stop(BROKEN))?;
-                        let rank = value
-                            .checked_sub(origin)
-                            .and_then(|n| u64::try_from(n).ok())
-                            .ok_or_else(|| stop(BROKEN))?;
-                        post = assign_word(post, field.bit_offset, field.bit_width, rank)
-                            .ok_or_else(|| stop(BROKEN))?;
-                    }
-                    let bytes = post.to_le_bytes();
+                    let updates = action.field_updates(&self.model, results, values)?;
+                    super::checked_write(&self.layout, row, updates.as_slice(), out, eval)?;
                     for &filter in filters {
                         if let Some(probe) = self.system.input().native_probe() {
                             probe.borrowed_predicate(true);
                         }
                         if !rows
                             .predicates
-                            .evaluate(filter, row.bytes(), &bytes[..row.bytes().len()])
+                            .evaluate(filter, row.bytes(), out.as_slice())
                             .map_err(|_| stop(BROKEN))?
                         {
                             return Ok(Evaluation::Disabled);
                         }
                     }
-                    return Ok(Evaluation::Packed(bytes));
+                    return Ok(Evaluation::Filtered);
                 }
             }
             return action.evaluate(index, &self.plan, row, stack, results, candidates, eval);
@@ -384,61 +352,27 @@ impl BorrowedRelation<'_, '_> {
         if (parent ^ post) & !write.frame != 0 {
             return Err(stop(BROKEN));
         }
-        action.read_results(&self.model, post, results)?;
+        let bytes = post.to_le_bytes();
+        let post_row = RowRef::try_from_bytes(&bytes[..row.bytes().len()], row.schema())
+            .map_err(|_| stop(BROKEN))?;
+        action.read_results(&self.plan, post_row, results)?;
         Ok(Evaluation::Packed(post.to_le_bytes()))
     }
 }
 
-impl bind::Plan {
-    pub(super) fn admits_row(&self, model: &NativeModelIr, row: RowRef<'_>) -> bool {
-        // A RowRef checks length and padding only. Check the same finite
-        // codes for both execution modes, including rows with no live action
-        // on which an update could detect a malformed parent.
-        let mut fields = self.fields.iter();
-        for object in &model.layout.objects {
-            let present = match read_packed_bits(row.bytes(), object.presence_bit, 1) {
-                Some(1) => true,
-                Some(0) if self.dynamic_membership => false,
-                _ => return false,
-            };
-            if read_packed_bits(row.bytes(), object.variant_bit, object.variant_width.into())
-                != Some(0)
-            {
-                return false;
-            }
-            // Plan::bind requires one variant and fields in C1 order.
-            for _ in &object.variants[0].fields {
-                let Some(&(offset, width, domain)) = fields.next() else {
-                    return false;
-                };
-                let Some(rank) = read_packed_bits(row.bytes(), offset, width.into()) else {
-                    return false;
-                };
-                if (present && domain.decode(rank).is_none()) || (!present && rank != 0) {
-                    return false;
-                }
-            }
-        }
-        fields.next().is_none()
-    }
-}
-
 impl bind::Action {
-    pub(super) fn frame_mask(&self, model: &NativeModelIr) -> Option<u64> {
-        let fields = &model.layout.objects[self.object].variants[0].fields;
-        self.writes.iter().try_fold(0, |mask, write| {
-            let field = &fields[write.field];
-            Some(mask | word_mask(field.bit_offset, field.bit_width)?)
-        })
+    pub(super) fn frame_mask(&self, plan: &bind::Plan) -> Option<u64> {
+        self.writes
+            .iter()
+            .try_fold(0, |mask, write| Some(mask | plan.field_mask(write.target)?))
     }
 
     pub(super) fn read_results(
         &self,
-        model: &NativeModelIr,
-        post: u64,
+        plan: &bind::Plan,
+        post: RowRef<'_>,
         results: &mut Vec<i128>,
     ) -> Result<(), ExpansionFailure> {
-        let fields = &model.layout.objects[self.object].variants[0].fields;
         results.clear();
         results.try_reserve(self.writes.len()).map_err(|_| {
             ExpansionFailure::allocation(
@@ -448,15 +382,7 @@ impl bind::Action {
             )
         })?;
         for w in &self.writes {
-            let field = &fields[w.field];
-            let value = read_packed_bits(
-                &post.to_le_bytes(),
-                field.bit_offset,
-                field.bit_width.into(),
-            )
-            .and_then(|r| w.domain.decode(r))
-            .ok_or_else(|| stop(BROKEN))?;
-            results.push(value);
+            results.push(plan.scalar(post, w.target)?);
         }
         Ok(())
     }
