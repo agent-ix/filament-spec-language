@@ -89,7 +89,7 @@ fn timed_probability_mode_keeps_native_witness_and_only_checked_mode_replays() {
         );
         assert_eq!(record.probabilistic_replay_completed(), mode.is_checked());
         let item = record
-            .outcome_item(world.package.checked(), &root.exec(), &mut output_admission)
+            .outcome_item(&world.package, &root.exec(), &mut output_admission)
             .expect("an outcome item")
             .expect("the native witness is spelled");
         serde_json::to_value(item).expect("the item writes")

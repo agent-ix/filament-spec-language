@@ -220,7 +220,7 @@ fn ordinary_exact_probability_retains_value_and_finding_without_evidence() {
     let wire = |record: fsl_analyze::analyze::AnalyzeRecord| {
         let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
         let item = record
-            .outcome_item(world.package.checked(), &root.exec(), &mut output)
+            .outcome_item(&world.package, &root.exec(), &mut output)
             .unwrap()
             .unwrap();
         serde_json::to_value(item).unwrap()
