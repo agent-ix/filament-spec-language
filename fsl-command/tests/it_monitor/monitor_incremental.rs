@@ -2414,7 +2414,7 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
 fn timestamped_progress_allocation_refusal_rolls_back_session() {
     let world = world_source(&format!(
         "{UNIT}\n\
-         temporal First using w over (r: Reading) clock \"plant-ms\" on origin {{ holds(r.level < 2) }}"
+         temporal First using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level > 0) }}"
     ));
     let names = ["First"];
     let cancel = Cancel::new();
@@ -2440,6 +2440,10 @@ fn timestamped_progress_allocation_refusal_rolls_back_session() {
     let response = text(0);
     let mut failed = open();
     let mut control = open();
+    // Keep the clause live so the next carried step must reserve progress for
+    // the borrowed timestamped view.
+    failed.step(stamped(&response, 0), &cancel).unwrap();
+    control.step(stamped(&response, 0), &cancel).unwrap();
     let before = failed.checkpoint().unwrap();
     let Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
         fsl_replay::spine::NativeConstructionFailure::Allocation {
@@ -2447,7 +2451,7 @@ fn timestamped_progress_allocation_refusal_rolls_back_session() {
             location,
         },
     ))) = failed.step_with_test_timestamped_progress_allocation_failure(
-        stamped(&response, 0),
+        stamped(&response, 1),
         &cancel,
         0,
     )
@@ -2461,8 +2465,8 @@ fn timestamped_progress_allocation_refusal_rolls_back_session() {
     assert!(location.is_none());
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
 
-    let retried = failed.step(stamped(&response, 0), &cancel).unwrap();
-    let uninterrupted = control.step(stamped(&response, 0), &cancel).unwrap();
+    let retried = failed.step(stamped(&response, 1), &cancel).unwrap();
+    let uninterrupted = control.step(stamped(&response, 1), &cancel).unwrap();
     assert_eq!(retried.statuses.len(), uninterrupted.statuses.len());
     assert_eq!(
         qsl_2750_report_fields(retried.statuses[0].1.record().report()),
