@@ -37,11 +37,73 @@ pub(super) struct Request {
     pub(super) guided: Option<GuidedRequest>,
 }
 
-/// Closed limits for one guided suite member.
-pub(super) struct GuidedRequest {
+/// Guided limits explicitly supplied by a request.
+#[derive(Clone, Copy)]
+pub(super) struct GuidedLimits {
     pub(super) window_cases: std::num::NonZeroUsize,
     pub(super) walk_horizon: usize,
     pub(super) coverage: fsl_eval::simulation::model::BoundedCoverageLimits,
+}
+
+/// Whether a guided member requests derived defaults or supplied limits.
+#[derive(Clone, Copy)]
+pub(super) enum GuidedRequest {
+    /// Derive limits from the surrounding model request.
+    Defaults,
+    /// Use the complete explicitly supplied limit set.
+    Limits(GuidedLimits),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EffectiveGuidedRequest {
+    pub(super) window_cases: std::num::NonZeroUsize,
+    pub(super) walk_horizon: usize,
+    pub(super) coverage: fsl_eval::simulation::model::BoundedCoverageLimits,
+}
+
+#[implements("FR-1074-AC-6")]
+pub(super) fn effective_guided_request(
+    request: &fsl_eval::simulation::model::ModelBasedTestRequest<'_>,
+    selected: Option<&GuidedRequest>,
+) -> Result<Option<EffectiveGuidedRequest>> {
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    if request.subject.is_none() {
+        return Err(refuse("guided", "unsupported-subject"));
+    }
+    let horizon = request
+        .max_trace_length
+        .ok_or_else(|| refuse("max_trace_length", "missing-member"))?
+        .min(request.max_steps);
+    let horizon =
+        usize::try_from(horizon).map_err(|_| refuse("max_trace_length", "invalid-value"))?;
+    let defaults = EffectiveGuidedRequest {
+        window_cases: std::num::NonZeroUsize::new(8)
+            .ok_or_else(|| refuse("guided.window_cases", "invalid-value"))?,
+        walk_horizon: horizon,
+        coverage: fsl_eval::simulation::model::BoundedCoverageLimits {
+            horizon,
+            max_path_steps: horizon,
+            position_limit: request.position_limit,
+            max_contexts: request.exploration.max_states,
+            max_transition_visits: request.exploration.max_transitions,
+            max_suite_paths: usize::try_from(request.max_cases)
+                .map_err(|_| refuse("max_cases", "invalid-value"))?,
+            max_suite_steps: usize::try_from(request.max_steps)
+                .map_err(|_| refuse("max_steps", "invalid-value"))?,
+            max_report_bytes: usize::try_from(request.emit.output_bytes)
+                .map_err(|_| refuse("emit.output_bytes", "invalid-value"))?,
+        },
+    };
+    Ok(Some(match selected {
+        GuidedRequest::Defaults => defaults,
+        GuidedRequest::Limits(limits) => EffectiveGuidedRequest {
+            window_cases: limits.window_cases,
+            walk_horizon: limits.walk_horizon,
+            coverage: limits.coverage,
+        },
+    }))
 }
 
 fn guided_uint(
@@ -85,6 +147,9 @@ fn decode_guided(value: &Value) -> std::result::Result<GuidedRequest, RunCause> 
     let Value::Object(object) = value else {
         return Err(refuse("guided", "invalid-value"));
     };
+    if object.is_empty() {
+        return Ok(GuidedRequest::Defaults);
+    }
     exact_members(
         object,
         &["window_cases", "walk_horizon", "coverage"],
@@ -124,11 +189,11 @@ fn decode_guided(value: &Value) -> std::result::Result<GuidedRequest, RunCause> 
         max_suite_steps: guided_usize(coverage, "max_suite_steps", false)?,
         max_report_bytes: guided_usize(coverage, "max_report_bytes", false)?,
     };
-    Ok(GuidedRequest {
+    Ok(GuidedRequest::Limits(GuidedLimits {
         window_cases,
         walk_horizon,
         coverage: coverage_limits,
-    })
+    }))
 }
 
 /// A decode refusal or a kernel stop while reading a node identity.
@@ -1266,7 +1331,8 @@ pub(super) fn prepare(
     let run_bounds = fsl_replay_spine::route::route_bounds(effective.value, &cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
-    let (record, guided) = if let Some(guided) = selection.guided.as_ref() {
+    let guided_request = effective_guided_request(&request, selection.guided.as_ref())?;
+    let (record, guided) = if let Some(guided) = guided_request.as_ref() {
         let (record, suite) = fsl_eval::simulation::model::run_model_based_test_with_guided(
             fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
                 fsl_eval::simulation::model::ModelCheckInput::source(package),
@@ -1281,7 +1347,6 @@ pub(super) fn prepare(
                 window_cases: guided.window_cases,
                 walk_horizon: guided.walk_horizon,
                 coverage: guided.coverage,
-                proposals: None,
             },
             &mut ctx,
         )
@@ -1334,7 +1399,10 @@ pub(super) fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_guided, result_record, undefined_cause_record, wire};
+    use super::{
+        decode_guided, effective_guided_request, result_record, undefined_cause_record, wire,
+        GuidedRequest,
+    };
     use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role, Undefined, Value, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
@@ -1349,6 +1417,42 @@ mod tests {
     use serde_json::json;
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
+
+    #[trace("FR-1074-AC-6")]
+    #[test]
+    fn explicit_guided_defaults_without_a_state_subject_are_refused() {
+        let profile = filament_semantic_value::selection::DefinitionRef::new(
+            "agent-ix",
+            "filament.model.complete/v1",
+        )
+        .unwrap();
+        let request = ModelBasedTestRequest {
+            clause: None,
+            profile,
+            seed: 0,
+            max_cases: 1,
+            max_trace_length: Some(1),
+            max_steps: 1,
+            max_value_bits: None,
+            subject: None,
+            expansion: ExpansionLimits { max_candidates: 1 },
+            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            emit: fsl_package::EmitLimits::fixture(),
+            exploration: fsl_eval::simulation::ExplorationLimits::default(),
+            position_limit: 1,
+        };
+        let error = effective_guided_request(&request, Some(&GuidedRequest::Defaults))
+            .expect_err("a guided request without a model subject must refuse");
+        assert!(matches!(
+            error,
+            super::super::RunCause::ModelBasedTestRequest {
+                path,
+                cause: "unsupported-subject",
+                ..
+            } if path == "/model_based_test/guided"
+        ));
+    }
 
     fn guided_request() -> serde_json::Value {
         json!({

@@ -19,6 +19,31 @@ use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceSt
 
 mod catalog;
 mod guided;
+
+#[implements("FR-1074-AC-2")]
+pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
+    let request = &system.worker_request;
+    let covered = system.worker_initial_set == super::super::InitialSet::Snapshots
+        && !system.initial_domain
+        && !system.probability_worker
+        && system.shared_expansions.is_none()
+        && system.worker_other_populations.is_none()
+        && system.worker_selections.len() == 1
+        && request.input.source_package().is_some()
+        && request.input.reference_budget().is_none()
+        && request.input.source_read.is_none()
+        && request.input.claim_expansions.is_none()
+        && request.input.timed_models.is_empty()
+        && request.input.probabilistic.random_parameters().is_empty()
+        && request.input.probabilistic.rewards().is_empty()
+        && request.input.probabilistic.read_rewards().is_empty()
+        && request.input.probabilistic.workloads().is_empty()
+        && request.input.probabilistic.delays().is_empty();
+    #[cfg(feature = "engine-probe")]
+    let covered = covered && request.input.work_observer.is_none();
+    covered
+}
+
 pub use guided::{
     run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
@@ -56,7 +81,7 @@ pub struct CoverageReplayPath<'a> {
     pub steps: &'a [SimulationTraceStep<ModelTransition>],
 }
 
-/// The horizon and work allowances of one opt-in finite suite.
+/// The horizon and work allowances of one finite suite.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundedCoverageLimits {
     /// Maximum traversed edges when closing the exact feasible denominator.
@@ -316,7 +341,7 @@ fn assess_with_remaining(
     ctx: &mut EvalContext<'_>,
 ) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
     let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
-    if !super::proposals::supports_explicit_snapshots(system)
+    if !supports_explicit_snapshots(system)
         || system.max_value_bits.load(Ordering::Relaxed) != 0
         || system
             .fields

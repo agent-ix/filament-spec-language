@@ -339,7 +339,6 @@ pub(super) fn execute(
                 window_cases: guided.window_cases,
                 walk_horizon: guided.walk_horizon,
                 coverage: guided.coverage,
-                proposals: None,
             },
             &mut ctx,
         )

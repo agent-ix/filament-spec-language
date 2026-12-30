@@ -519,6 +519,60 @@ fn guided_model_test_writes_its_result_through_the_ordinary_run_route() {
         .is_some());
 }
 
+#[trace("FR-1074-AC-6", "FR-1074-AC-7")]
+#[test]
+fn finite_model_test_uses_guided_defaults_through_the_ordinary_run_route() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({});
+
+    let actual = run(root, false, request, &BTreeMap::new());
+    assert_eq!(actual.0, 0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"]["result"], "tested");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "finite model request without guided limits did not use the ordinary guided route: {}",
+        actual.1
+    );
+    assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .is_some());
+}
+
+#[trace("FR-1074-AC-8")]
+#[test]
+fn guided_catalog_is_rebuilt_when_program_source_changes() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut request = model_test("Ready");
+    request["model_based_test"]["guided"] = json!({});
+    let first = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(first.0, 0, "{first:?}");
+    let first_edges = first.1["model_based_test"]["guided"]["coverage"]["feasible_edges"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+
+    let source = std::fs::read_to_string(root.join("program.native")).unwrap();
+    let changed = source.replace("self.n < 5", "self.n < 4");
+    assert_ne!(source, changed, "the fixture source mutation did not apply");
+    std::fs::write(root.join("program.native"), changed).unwrap();
+    let second = run(root, false, request, &BTreeMap::new());
+    assert_eq!(second.0, 0, "{second:?}");
+    let second_edges = second.1["model_based_test"]["guided"]["coverage"]["feasible_edges"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(
+        second_edges < first_edges,
+        "changed program source reused stale prepared transitions: {first_edges} -> {second_edges}; second result {}",
+        second.1
+    );
+}
+
 #[trace("FR-1074-AC-6")]
 #[test]
 fn guided_model_test_reports_suite_step_limit_separately() {
@@ -542,7 +596,10 @@ fn guided_model_test_reports_suite_step_limit_separately() {
 
     let actual = run(root, false, request, &BTreeMap::new());
     assert_eq!(actual.0, 0, "{actual:?}");
-    assert_eq!(actual.1["model_based_test"]["guided"]["status"], "incomplete");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"],
+        "incomplete"
+    );
     assert_eq!(
         actual.1["model_based_test"]["guided"]["cause"],
         "suite-step-limit"

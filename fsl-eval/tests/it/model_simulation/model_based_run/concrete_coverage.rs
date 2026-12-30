@@ -4,7 +4,7 @@
 use fsl_eval::simulation::model::{
     assess_bounded_model_coverage, run_guided_model_suite, sample_model_walk,
     BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageStop,
-    CoverageReplayPath, GuidedSuiteRequest, GuidedSuiteStop, SeededProposalLimits,
+    CoverageReplayPath, GuidedSuiteRequest, GuidedSuiteStop,
 };
 
 use super::*;
@@ -200,7 +200,7 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
 
 #[trace("FR-1074-AC-1", "FR-1074-AC-2")]
 #[test]
-fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
+fn guided_windows_keep_the_same_selected_native_pairs() {
     use std::num::NonZeroUsize;
 
     use fsl_eval::simulation::SimulationTraceStep;
@@ -215,7 +215,7 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     let system = system(&fixture, vec![root], &["c1"]);
     let profile = sampler();
     let window = NonZeroUsize::new(4).unwrap();
-    let run = |proposals| {
+    let run = || {
         run_guided_model_suite(
             &system,
             GuidedSuiteRequest {
@@ -225,13 +225,12 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
                 window_cases: window,
                 walk_horizon: 2,
                 coverage: limits(),
-                proposals,
             },
             &mut route::root(&route::bounds()),
         )
         .unwrap()
     };
-    let serial = run(None);
+    let serial = run();
     assert!(
         serial.stopped.is_none(),
         "suite stopped: {:?}",
@@ -280,33 +279,7 @@ fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
     )
     .unwrap();
     assert_eq!(serial.coverage, independently_replayed);
-    assert_eq!(run(None).selected, serial.selected);
-
-    for width in [1, 2, 4] {
-        let scratch = SeededProposalLimits {
-            workers: NonZeroUsize::new(width).unwrap(),
-            window_cases: NonZeroUsize::MIN,
-            scratch_bytes: 256 << 20,
-            return_bytes: 1 << 20,
-            candidate_visits: 16_000_000,
-        };
-        let proposed = run(Some(scratch));
-        assert!(proposed.stopped.is_none());
-        assert_eq!(proposed.selected, serial.selected);
-        assert_eq!(proposed.coverage, serial.coverage);
-        assert_eq!(proposed.proposal_stats.validated_windows, 3);
-        assert_eq!(proposed.proposal_stats.matching_cases, 12);
-        assert_eq!(proposed.proposal_stats.discarded_windows, 0);
-
-        let fallback = run(Some(SeededProposalLimits {
-            return_bytes: 1,
-            ..scratch
-        }));
-        assert_eq!(fallback.selected, serial.selected);
-        assert_eq!(fallback.coverage, serial.coverage);
-        assert_eq!(fallback.proposal_stats.discarded_windows, 3);
-        assert_eq!(fallback.proposal_stats.matching_cases, 0);
-    }
+    assert_eq!(run().selected, serial.selected);
 }
 
 #[trace("FR-1074-AC-2", "FR-1074-AC-5")]
@@ -329,7 +302,6 @@ fn guided_incomplete_closure_reports_undetermined_without_global_claim() {
                 window_cases: NonZeroUsize::new(2).unwrap(),
                 walk_horizon: 2,
                 coverage,
-                proposals: None,
             },
             &mut route::root(&route::bounds()),
         )
@@ -395,7 +367,6 @@ fn guided_long_candidate_walk_credits_only_closed_denominator_facts() {
             window_cases: NonZeroUsize::new(4).unwrap(),
             walk_horizon: 17,
             coverage,
-            proposals: None,
         },
         &mut route::root(&route::bounds()),
     )
@@ -468,7 +439,6 @@ fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
             window_cases: NonZeroUsize::new(1).unwrap(),
             walk_horizon: 3,
             coverage: limits(),
-            proposals: None,
         },
         &mut route::root(&route::bounds()),
     )
@@ -508,7 +478,6 @@ fn guided_native_draw_stop_precedes_scoring_and_credits_nothing() {
         window_cases: NonZeroUsize::new(1).unwrap(),
         walk_horizon: 3,
         coverage: limits(),
-        proposals: None,
     };
 
     let mut observed_stop = None;
@@ -570,7 +539,6 @@ fn guided_selected_walk_executes_and_matches_independent_native_check() {
         window_cases: NonZeroUsize::new(4).unwrap(),
         walk_horizon: 3,
         coverage,
-        proposals: None,
     };
     let suite =
         run_guided_model_suite(&system, request, &mut route::root(&route::bounds())).unwrap();

@@ -22,11 +22,8 @@ use super::super::super::{
     draw_model_sample_with_memo, finish_drawn_model_sample_timed, ModelFinding, ModelRunView,
     ModelSampleError, ModelTrace, ModelTransition, SampledRuns, WalkMemo,
 };
-use super::super::proposals::{
-    supports_explicit_snapshots, ProposalCursor, ProposalRun, SeededProposalLimits,
-    SeededProposalStats,
-};
 use super::catalog::PreparedTransitionCatalog;
+use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
     BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
@@ -35,7 +32,7 @@ use crate::context::EvalContext;
 use crate::execution::walk::SampledWalkBackend;
 use crate::simulation::{StateKey, StopReason};
 
-/// An opt-in finite suite using the native seeded walker and concrete coverage.
+/// A finite suite using the native seeded walker and concrete coverage.
 pub struct GuidedSuiteRequest<'a> {
     /// Native seeded-walk profile.
     pub sampler: &'a DefinitionRef,
@@ -49,8 +46,6 @@ pub struct GuidedSuiteRequest<'a> {
     pub walk_horizon: usize,
     /// Exact coverage-closure horizon and complete-suite limits.
     pub coverage: BoundedCoverageLimits,
-    /// Optional scratch-only CPU proposals. The suite's window size applies.
-    pub proposals: Option<SeededProposalLimits>,
 }
 
 /// One selected walk drawn by the native seeded sampler.
@@ -77,8 +72,6 @@ pub struct GuidedModelSuite {
     pub(in crate::simulation::model::model_based_test) selected_models: Vec<ModelTrace>,
     /// Typed interruption, with earlier windows retained.
     pub stopped: Option<GuidedSuiteStop>,
-    /// Scratch diagnostics, separate from admitted coverage.
-    pub proposal_stats: SeededProposalStats,
 }
 
 /// Direct timings for candidate selection and selected-path settlement.
@@ -86,8 +79,6 @@ pub struct GuidedModelSuite {
 pub struct GuidedSuiteTimings {
     /// Native seeded walks and exact score computation over every candidate.
     pub selection: Duration,
-    /// Native replay of selected paths.
-    pub replay: Duration,
     /// Native effect evaluation of selected paths.
     pub effects: Duration,
 }
@@ -310,8 +301,8 @@ fn run_guided(
     verification: &mut impl WindowVerification,
     measure_timings: bool,
 ) -> Result<(GuidedModelSuite, GuidedSuiteTimings), BoundedCoverageError> {
-    let count = u64::try_from(request.candidate_cases)
-        .map_err(|_| BoundedCoverageError::SuitePathLimit)?;
+    let count =
+        u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuitePathLimit)?;
     let window = u64::try_from(request.window_cases.get())
         .map_err(|_| BoundedCoverageError::SuitePathLimit)?;
     let worst_steps = request.candidate_cases.checked_mul(request.walk_horizon);
@@ -332,24 +323,8 @@ fn run_guided(
         coverage,
         selected: Vec::new(),
         selected_models: Vec::new(),
-        proposal_stats: SeededProposalStats::default(),
     };
     let mut timings = GuidedSuiteTimings::default();
-    let run = request.proposals.map(|limits| {
-        ProposalRun::new(SeededProposalLimits {
-            window_cases: request.window_cases,
-            ..limits
-        })
-    });
-    let mut proposals = ProposalCursor::with_run(
-        system,
-        request.sampler,
-        request.seed,
-        request.coverage.position_limit,
-        request.walk_horizon,
-        None,
-        run.as_ref(),
-    );
     let memo = WalkMemo::new();
     let mut start = 0_u64;
     let runs = SampledRuns {
@@ -367,7 +342,7 @@ fn run_guided(
             range,
             count,
             &suite.coverage,
-            (&mut proposals, verification),
+            verification,
             &memo,
             &mut timings,
             measure_timings,
@@ -390,7 +365,6 @@ fn run_guided(
         }
         start = end;
     }
-    suite.proposal_stats = run.as_ref().map(ProposalRun::stats).unwrap_or_default();
     Ok((suite, timings))
 }
 
@@ -408,7 +382,7 @@ fn select_window<'s, 'a>(
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
-    (proposals, verification): (&mut ProposalCursor<'_, '_>, &mut impl WindowVerification),
+    verification: &mut impl WindowVerification,
     memo: &WalkMemo,
     timings: &mut GuidedSuiteTimings,
     measure_timings: bool,
@@ -422,8 +396,6 @@ fn select_window<'s, 'a>(
     // to candidate replay through `WindowVerification`.
     for ordinal in range {
         let selection_started = measure_timings.then(Instant::now);
-        check_cancel(ctx)?;
-        let proposal = proposals.next(ordinal, count, ctx);
         check_cancel(ctx)?;
         let (view, trace) = draw_model_sample_with_memo(
             system,
@@ -440,7 +412,6 @@ fn select_window<'s, 'a>(
             cause: Box::new(cause),
         })?;
         check_cancel(ctx)?;
-        proposals.confirm(proposal, &trace);
         if let Some(started) = selection_started {
             timings.selection += started.elapsed();
         }
@@ -456,7 +427,6 @@ fn select_window<'s, 'a>(
                         ordinal,
                         cause: Box::new(cause),
                     })?;
-            timings.replay += finish_timings.replay;
             timings.effects += finish_timings.effects;
             verification.observe(ordinal, &replayed);
             let candidate = ReplayedCandidate::from_score(score, replayed)?;

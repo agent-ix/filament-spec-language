@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
-    run_guided_model_suite_with_timings, BoundedCoverageLimits, GuidedSuiteRequest, ModelSystem,
-    SeededProposalLimits, SeededProposalStats,
+    assess_bounded_model_coverage, sample_model, BoundedCoverageLimits, CoverageReplayPath,
+    ModelSystem,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -25,6 +25,27 @@ const COVERAGE_HORIZON: usize = 7;
 const EXPECTED_COVERAGE_EDGES: usize = 67;
 const EXPECTED_COVERAGE_PAIRS: usize = 216;
 const MODEL_VERSION: &str = "qsl-5090-mutex3-reset-v1";
+
+struct NoNegotiation;
+
+impl fsl_analyze::analyze::document::Negotiate for NoNegotiation {
+    fn negotiate(
+        &mut self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> std::result::Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok((fsl_route::routing::RouteDisposition::Unsupported, None))
+    }
+}
 
 /// A concrete state in the frozen three-participant mutex model.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -142,20 +163,22 @@ fn mutex_successors(state: MutexState) -> Vec<(String, MutexState)> {
 /// Build the equivalent native FSL package and initial snapshot.
 #[implements("FR-1074-AC-4")]
 pub fn mutex_world(parser: &fsl_cst::ParserContext) -> Result<World, WorldError> {
-    mutex_world_variant(parser, false)
+    World::build_with_context(&mutex_model_variant(false), parser)
+}
+
+/// Build the source model used by the public QSL-5090 `fsl run` campaign.
+pub fn mutex_model() -> Model {
+    mutex_model_variant(false)
 }
 
 /// Build the intentional double-entry mutation by removing only enter2's
 /// owner-free premise while preserving its phase and frame contracts.
 #[implements("FR-1074-AC-4")]
 pub fn broken_mutex_world(parser: &fsl_cst::ParserContext) -> Result<World, WorldError> {
-    mutex_world_variant(parser, true)
+    World::build_with_context(&mutex_model_variant(true), parser)
 }
 
-fn mutex_world_variant(
-    parser: &fsl_cst::ParserContext,
-    allow_second_owner: bool,
-) -> Result<World, WorldError> {
+fn mutex_model_variant(allow_second_owner: bool) -> Model {
     let mut operations = Vec::with_capacity(10);
     let mut clauses = String::new();
     for participant in 1..=PARTICIPANTS {
@@ -216,7 +239,7 @@ fn mutex_world_variant(
          post ResetPost using v on M::Mutex::reset { self.owner = 0 and self.p1 = 0 and self.p2 = 0 and self.p3 = 0 }\n",
     );
     let package = "bench/qsl-5090";
-    let model = Model {
+    Model {
         package: package.to_owned(),
         object: "Mutex".to_owned(),
         population: "locks".to_owned(),
@@ -230,13 +253,9 @@ fn mutex_world_variant(
         ],
         operations,
         profiles: String::new(),
-        body: if allow_second_owner {
-            format!(
-                "{clauses}\ninvariant MutualExclusion using v on M::Mutex at current {{ (self.p1 != 2 or self.p2 != 2) and (self.p1 != 2 or self.p3 != 2) and (self.p2 != 2 or self.p3 != 2) }}\n"
-            )
-        } else {
-            clauses
-        },
+        body: format!(
+            "{clauses}\ninvariant MutualExclusion using v on M::Mutex at current {{ (self.p1 != 2 or self.p2 != 2) and (self.p1 != 2 or self.p3 != 2) and (self.p2 != 2 or self.p3 != 2) }}\n"
+        ),
         objects: vec![(
             "mutex".to_owned(),
             vec![
@@ -247,8 +266,7 @@ fn mutex_world_variant(
             ],
         )],
         unrelated: 0,
-    };
-    World::build_with_context(&model, parser)
+    }
 }
 
 /// Native guided-suite result, with the serialized selected-path artifact size.
@@ -264,11 +282,11 @@ pub struct NativeMeasure {
     pub seed: u64,
     /// End-to-end elapsed wall seconds, including selection and output.
     pub elapsed_seconds: f64,
-    /// Number of distinct replay-authenticated reachable edges observed.
+    /// Number of distinct selected-walk edges executed.
     pub observed_edges: usize,
     /// Exact reachable-edge denominator under the declared bound.
     pub reachable_edges: usize,
-    /// Number of distinct replay-authenticated consecutive pairs observed.
+    /// Number of distinct selected-walk consecutive pairs observed.
     pub observed_pairs: usize,
     /// Number of selected trace rows retained in the emitted artifact.
     pub retained_paths: usize,
@@ -283,20 +301,12 @@ pub struct NativeMeasure {
     pub artifact_bytes: usize,
     /// Persistent, complete emitted suite artifact path.
     pub artifact_path: String,
-    /// Combined native suite selection, walk, replay and effects time.
+    /// Complete public `fsl run` request and result-writer time.
     pub guided_total_seconds: f64,
-    /// Candidate native walk and exact score time from the guided scorer.
-    pub selection_seconds: f64,
-    /// Selected-path native replay time from the guided scorer.
-    pub replay_seconds: f64,
-    /// Selected-path native effect evaluation time from the guided scorer.
-    pub effects_seconds: f64,
     /// Serialization and durable artifact-write time.
     pub output_seconds: f64,
     /// Peak resident set size measured by the current process after the run.
     pub peak_rss_kib: Option<u64>,
-    /// Optional CPU proposal diagnostics, separate from native settlement.
-    pub proposal_stats: SeededProposalStats,
 }
 
 /// One baseline path's prefix, elapsed time and reached-95% disposition.
@@ -320,140 +330,212 @@ pub struct CompetitorMeasure {
     pub artifact_path: String,
 }
 
-/// Run one native guided suite and serialize its admitted paths for accounting.
+/// Run the ordinary public `fsl run` route, then validate its selected paths
+/// outside the timed request for benchmark accounting.
 pub fn run_native(
     system: &ModelSystem<'_>,
+    model: &Model,
     sampler: &DefinitionRef,
     seed: u64,
     candidates: usize,
     window: usize,
     artifact_dir: &Path,
 ) -> Result<NativeMeasure, String> {
-    run_native_with_proposals(
-        system,
-        sampler,
-        seed,
-        candidates,
-        window,
-        artifact_dir,
-        None,
-        None,
+    let window_cases = std::num::NonZeroUsize::new(window)
+        .ok_or_else(|| "guided window must be positive".to_owned())?;
+    let max_suite_steps = candidates
+        .checked_mul(WALK_HORIZON)
+        .ok_or_else(|| "suite step bound overflow".to_owned())?;
+    let coverage_limits = BoundedCoverageLimits {
+        horizon: COVERAGE_HORIZON,
+        max_path_steps: WALK_HORIZON,
+        position_limit: 10_000,
+        max_contexts: 4_096,
+        max_transition_visits: 100_000,
+        max_suite_paths: candidates,
+        max_suite_steps,
+        max_report_bytes: 16 << 20,
+    };
+    let request_dir =
+        tempfile::tempdir().map_err(|error| format!("create run directory: {error}"))?;
+    fs::write(request_dir.path().join("model.json"), model.document())
+        .map_err(|error| format!("write model document: {error}"))?;
+    fs::write(request_dir.path().join("program.native"), model.unit())
+        .map_err(|error| format!("write native program: {error}"))?;
+    fs::write(request_dir.path().join("initial.json"), model.snapshot())
+        .map_err(|error| format!("write initial snapshot: {error}"))?;
+    let source = |file: &str| {
+        json!({
+            "file": file,
+            "authority": "qsl-5090",
+            "identity": format!("qsl-5090:{MODEL_VERSION}:{file}"),
+            "document": MODEL_VERSION,
+            "formal_revision": 1
+        })
+    };
+    let request_path = request_dir.path().join("run.json");
+    let request_json = json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [{"format": "semantic-ir/2.0.0", "source": source("model.json")}],
+            "program": {"source": source("program.native")},
+            "model_based_test": {
+                "clause": "MutualExclusion",
+                "seed": seed,
+                "max_cases": candidates,
+                "max_trace_length": WALK_HORIZON,
+                "initial": "initial.json",
+                "guided": {
+                    "window_cases": window,
+                    "walk_horizon": WALK_HORIZON,
+                    "coverage": {
+                        "horizon": COVERAGE_HORIZON,
+                        "max_path_steps": WALK_HORIZON,
+                        "position_limit": 10_000,
+                        "max_contexts": 4_096,
+                        "max_transition_visits": 100_000,
+                        "max_suite_paths": candidates,
+                        "max_suite_steps": max_suite_steps,
+                        "max_report_bytes": 16 << 20
+                    }
+                }
+            }
+        }
+    });
+    fs::write(
+        &request_path,
+        serde_json::to_vec(&request_json)
+            .map_err(|error| format!("encode run request: {error}"))?,
     )
-}
+    .map_err(|error| format!("write run request: {error}"))?;
 
-/// Run one native guided suite with optional, scratch-only CPU proposals.
-///
-/// Native draws, replay, effects, scoring, and the emitted suite remain the
-/// authority in both arms. `artifact_label` gives paired measurements distinct
-/// durable artifact paths without changing their contents.
-#[implements("FR-1074-AC-4")]
-pub fn run_native_with_proposals(
-    system: &ModelSystem<'_>,
-    sampler: &DefinitionRef,
-    seed: u64,
-    candidates: usize,
-    window: usize,
-    artifact_dir: &Path,
-    artifact_label: Option<&str>,
-    proposals: Option<SeededProposalLimits>,
-) -> Result<NativeMeasure, String> {
+    let mut negotiation = NoNegotiation;
+    let mut request = fsl_command::command::RunRequest::new(&request_path, &mut negotiation);
+    let started = Instant::now();
+    let result = fsl_command::command::run(&mut request)
+        .map_err(|error| format!("ordinary fsl run failed: {}", error.category()))?;
+    let guided_total_seconds = started.elapsed().as_secs_f64();
+    if result.exit_code != 0 {
+        return Err(format!(
+            "ordinary fsl run exited {}: {}",
+            result.exit_code,
+            result.value.as_value()
+        ));
+    }
+    let output = result.value.as_value();
+    let guided = output
+        .get("model_based_test")
+        .and_then(|model_test| model_test.get("guided"))
+        .ok_or_else(|| format!("ordinary fsl run omitted guided result: {output}"))?;
+    if guided.get("status").and_then(Value::as_str) != Some("bounded") {
+        return Err(format!("guided result did not close: {guided}"));
+    }
+    let read_count = |field: &str| -> Result<usize, String> {
+        guided
+            .get("coverage")
+            .and_then(|coverage| coverage.get(field))
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("guided result omitted coverage.{field}: {guided}"))?
+            .parse()
+            .map_err(|error| format!("invalid coverage.{field}: {error}"))
+    };
+    let reported_reachable_edges = read_count("feasible_edges")?;
+    let reported_observed_edges = read_count("observed_edges")?;
+    let reported_observed_pairs = read_count("observed_pairs")?;
+    let selected = guided
+        .get("selected_ordinals")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("guided result omitted selected_ordinals: {guided}"))?;
     let bounds = route::bounds(AMPLE);
     let mut context = route::root(&bounds);
-    let started = Instant::now();
-    let (suite, timings) = run_guided_model_suite_with_timings(
-        system,
-        GuidedSuiteRequest {
-            sampler,
-            seed,
-            candidate_cases: candidates,
-            window_cases: std::num::NonZeroUsize::new(window)
-                .ok_or_else(|| "guided window must be positive".to_owned())?,
-            walk_horizon: WALK_HORIZON,
-            coverage: BoundedCoverageLimits {
-                horizon: COVERAGE_HORIZON,
-                max_path_steps: WALK_HORIZON,
-                position_limit: 10_000,
-                max_contexts: 4_096,
-                max_transition_visits: 100_000,
-                max_suite_paths: candidates,
-                max_suite_steps: candidates
-                    .checked_mul(WALK_HORIZON)
-                    .ok_or_else(|| "suite step bound overflow".to_owned())?,
-                max_report_bytes: 16 << 20,
-            },
-            proposals,
-        },
-        &mut context,
-    )
-    .map_err(|error| format!("guided suite refused: {error:?}"))?;
-    let guided_total_seconds = started.elapsed().as_secs_f64();
-    if suite.stopped.is_some() {
-        return Err(format!(
-            "guided suite stopped: {:?}; closure={:?}; feasible_edges={}; feasible_pairs={}",
-            suite.stopped,
-            suite.coverage.closure,
-            suite.coverage.feasible_edges.len(),
-            suite.coverage.feasible_pairs.len(),
-        ));
+    let mut selected_traces = Vec::with_capacity(selected.len());
+    for ordinal in selected {
+        let ordinal = ordinal
+            .as_str()
+            .ok_or_else(|| format!("guided ordinal is not a string: {ordinal}"))?
+            .parse::<u64>()
+            .map_err(|error| format!("invalid guided ordinal: {error}"))?;
+        selected_traces.push(
+            sample_model(
+                system,
+                10_000,
+                sampler,
+                seed,
+                ordinal,
+                WALK_HORIZON,
+                &mut context,
+            )
+            .map_err(|error| format!("selected path validation failed: {error:?}"))?,
+        );
     }
-    if !matches!(
-        suite.coverage.closure,
-        fsl_eval::simulation::model::BoundedCoverageClosure::ClosedWithinBound
-    ) {
-        return Err(format!(
-            "exact denominator did not close: {:?}",
-            suite.coverage.closure
-        ));
-    }
-    if suite.coverage.feasible_edges.len() != EXPECTED_COVERAGE_EDGES
-        || suite.coverage.feasible_pairs.len() != EXPECTED_COVERAGE_PAIRS
-    {
-        return Err(format!(
-            "closed denominator differs from frozen graph: edges={} (expected {}), pairs={} (expected {})",
-            suite.coverage.feasible_edges.len(),
-            EXPECTED_COVERAGE_EDGES,
-            suite.coverage.feasible_pairs.len(),
-            EXPECTED_COVERAGE_PAIRS,
-        ));
-    }
-    if !suite
-        .coverage
-        .observed_edges
-        .is_subset(&suite.coverage.feasible_edges)
-        || !suite
-            .coverage
-            .observed_pairs
-            .is_subset(&suite.coverage.feasible_pairs)
-    {
-        return Err("replayed edges or pairs escaped the closed feasible denominator".to_owned());
-    }
-    let emitted_steps: usize = suite.selected.iter().map(|case| case.steps.len()).sum();
-    let path_lengths = suite
-        .selected
+    let replay_paths: Vec<_> = selected_traces
         .iter()
-        .map(|case| case.steps.len().to_string())
+        .map(|trace| CoverageReplayPath {
+            initial: &trace.trace.initial,
+            steps: &trace.trace.steps,
+        })
+        .collect();
+    let mut validation_context = route::root(&bounds);
+    let report = assess_bounded_model_coverage(
+        system,
+        &replay_paths,
+        coverage_limits,
+        &mut validation_context,
+    )
+    .map_err(|error| format!("out-of-clock selected-path validation failed: {error:?}"))?;
+    if !matches!(
+        report.closure,
+        fsl_eval::simulation::model::BoundedCoverageClosure::ClosedWithinBound
+    ) || report.feasible_edges.len() != EXPECTED_COVERAGE_EDGES
+        || report.feasible_pairs.len() != EXPECTED_COVERAGE_PAIRS
+    {
+        return Err(format!(
+            "validated denominator differs from frozen graph: closure={:?}; edges={}; pairs={}",
+            report.closure,
+            report.feasible_edges.len(),
+            report.feasible_pairs.len()
+        ));
+    }
+    if report.feasible_edges.len() != reported_reachable_edges
+        || report.observed_edges.len() != reported_observed_edges
+        || report.observed_pairs.len() != reported_observed_pairs
+    {
+        return Err(format!(
+            "public route and out-of-clock validation disagree: reported={reported_reachable_edges}/{reported_observed_edges}/{reported_observed_pairs}; validated={}/{}/{}",
+            report.feasible_edges.len(),
+            report.observed_edges.len(),
+            report.observed_pairs.len()
+        ));
+    }
+    let emitted_steps: usize = selected_traces
+        .iter()
+        .map(|trace| trace.trace.steps.len())
+        .sum();
+    let path_lengths = selected_traces
+        .iter()
+        .map(|trace| trace.trace.steps.len().to_string())
         .collect::<Vec<_>>()
         .join("|");
-    let threshold = suite
-        .coverage
-        .feasible_edges
-        .len()
-        .saturating_mul(95)
-        .div_ceil(100);
+    let threshold = report.feasible_edges.len().saturating_mul(95).div_ceil(100);
     let mut seen_edges = BTreeSet::new();
     let mut prefix_steps = 0;
     let mut steps_to_95 = None;
-    for case in &suite.selected {
-        let mut source = case.initial.as_bytes().to_vec();
-        for step in &case.steps {
+    for trace in &selected_traces {
+        for step in &trace.trace.steps {
             prefix_steps += 1;
-            let edge = (
-                source.clone(),
-                step.transition.operation().to_owned(),
-                step.target.as_bytes().to_vec(),
-            );
-            seen_edges.insert(edge);
-            source = step.target.as_bytes().to_vec();
+            let edge = fsl_eval::simulation::model::ConcreteModelEdge {
+                source: step.source.clone(),
+                transition: step.transition.clone(),
+                ordinal: step.ordinal,
+                target: step.target.clone(),
+            };
+            if report
+                .feasible_edges
+                .iter()
+                .any(|feasible| feasible.as_ref() == &edge)
+            {
+                seen_edges.insert(edge);
+            }
             if seen_edges.len() >= threshold {
                 steps_to_95 = Some(prefix_steps);
                 break;
@@ -470,14 +552,14 @@ pub fn run_native_with_proposals(
         "window": window,
         "walk_horizon": WALK_HORIZON,
         "coverage_horizon": COVERAGE_HORIZON,
-        "reachable_edges": suite.coverage.feasible_edges.len(),
-        "replayed_edges": suite.coverage.observed_edges.len(),
-        "replayed_pairs": suite.coverage.observed_pairs.len(),
-        "selected": suite.selected.iter().map(|case| json!({
-            "ordinal": case.ordinal,
-            "initial": hex(case.initial.as_bytes()),
-            "stopped": format!("{:?}", case.stopped),
-            "steps": case.steps.iter().map(|edge| json!({
+        "reachable_edges": report.feasible_edges.len(),
+        "executed_edges": report.observed_edges.len(),
+        "observed_pairs": report.observed_pairs.len(),
+        "selected": selected_traces.iter().zip(selected).map(|(trace, ordinal)| json!({
+            "ordinal": ordinal,
+            "initial": hex(trace.trace.initial.as_bytes()),
+            "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
+            "steps": trace.trace.steps.iter().map(|edge| json!({
                 "source": hex(edge.source.as_bytes()),
                 "operation": edge.transition.operation(),
                 "ordinal": edge.ordinal,
@@ -494,10 +576,7 @@ pub fn run_native_with_proposals(
     })?;
     let artifact =
         serde_json::to_vec(&artifact).map_err(|error| format!("serialize artifact: {error}"))?;
-    let artifact_name = match artifact_label {
-        Some(label) => format!("mutex3-reset-{label}-{seed}-{candidates}x{window}.json"),
-        None => format!("mutex3-reset-{seed}-{candidates}x{window}.json"),
-    };
+    let artifact_name = format!("mutex3-reset-{seed}-{candidates}x{window}.json");
     let artifact_path = artifact_dir.join(artifact_name);
     fs::write(&artifact_path, &artifact)
         .map_err(|error| format!("write suite artifact {}: {error}", artifact_path.display()))?;
@@ -508,11 +587,11 @@ pub fn run_native_with_proposals(
         window,
         walk_horizon: WALK_HORIZON,
         seed,
-        elapsed_seconds: started.elapsed().as_secs_f64(),
-        observed_edges: suite.coverage.observed_edges.len(),
-        reachable_edges: suite.coverage.feasible_edges.len(),
-        observed_pairs: suite.coverage.observed_pairs.len(),
-        retained_paths: suite.selected.len(),
+        elapsed_seconds: guided_total_seconds + output_seconds,
+        observed_edges: report.observed_edges.len(),
+        reachable_edges: report.feasible_edges.len(),
+        observed_pairs: report.observed_pairs.len(),
+        retained_paths: selected_traces.len(),
         emitted_steps,
         path_lengths,
         steps_to_95,
@@ -523,12 +602,8 @@ pub fn run_native_with_proposals(
             .to_string_lossy()
             .into_owned(),
         guided_total_seconds,
-        selection_seconds: timings.selection.as_secs_f64(),
-        replay_seconds: timings.replay.as_secs_f64(),
-        effects_seconds: timings.effects.as_secs_f64(),
         output_seconds,
         peak_rss_kib: crate::rss::peak_rss_kib(),
-        proposal_stats: suite.proposal_stats,
     })
 }
 
