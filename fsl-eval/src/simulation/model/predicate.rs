@@ -3,10 +3,151 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use filament_exact::{Bounds, EffectiveId, ObjectId, ObjectReference, StorageBudget, UniverseId};
+use filament_checked::node::NodeKind;
+use filament_exact::{
+    Bounds, EffectiveId, ObjectId, ObjectReference, StorageBudget, UniverseId, ValueType,
+};
+use filament_semantic_value::declaration::FieldRef;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval_kernel::row_view::{FieldId, ValueRef};
 use ix_trace_rs::implements;
 
-use super::{walk::stop, AdmissionFailure, ClauseInfo, ExpansionFailure, TypeEnvironment, BROKEN};
+use super::{
+    walk::stop, AdmissionFailure, ClauseInfo, ExpansionFailure, PredicateReading, TypeEnvironment,
+    BROKEN,
+};
+use crate::context::EvalContext;
+use crate::simulation::runtime_contract::{
+    Observation, ObservationContext, ObservationPhase, RowLayout, RowLayoutError, RowPredicate,
+};
+
+/// A checked Boolean field read or optional-field presence test bound to
+/// one concrete live receiver. The layout owns all decoding, including
+/// optional payloads whose representation spans more than one word.
+pub struct DirectRowPredicate<'a, L> {
+    layout: &'a L,
+    occurrence: &'a OccurrenceKey,
+    receiver: &'a ObjectReference,
+    phase: ObservationPhase,
+    field: FieldId,
+    presence: bool,
+    negated: bool,
+}
+
+impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
+    /// Bind a checked expression whose receiver occupies local slot zero.
+    /// The caller resolves the field in this receiver's effective view.
+    /// Other expressions remain with the general evaluator.
+    ///
+    /// # Errors
+    /// A checked field could not be resolved in the supplied layout.
+    #[implements("FR-1097-AC-10")]
+    pub fn prepare(
+        system: &super::ModelSystem<'_>,
+        layout: &'a L,
+        occurrence: &'a OccurrenceKey,
+        receiver: &'a ObjectReference,
+        phase: ObservationPhase,
+        resolve: impl FnOnce(&ObjectReference, &FieldRef) -> Result<FieldId, RowLayoutError>,
+    ) -> Result<Option<Self>, RowLayoutError> {
+        use filament_checked::model::observation::Observation as Site;
+        let Some(entry) = system
+            .input()
+            .state_clause(occurrence.node(), occurrence.origin())
+        else {
+            return Ok(None);
+        };
+        if !matches!(
+            (entry.observation, phase),
+            (Site::Current, _)
+                | (Site::Pre, ObservationPhase::Parent)
+                | (Site::Post, ObservationPhase::Successor)
+        ) {
+            return Ok(None);
+        }
+        let Some(clause) = system
+            .input()
+            .evaluator
+            .state_clause(&entry.name)
+            .filter(|clause| clause.identity() == occurrence.node())
+        else {
+            return Ok(None);
+        };
+        let mut node = clause.body().root();
+        if !matches!(node.value_type(), ValueType::Boolean) {
+            return Ok(None);
+        }
+        let mut negated = false;
+        while let NodeKind::Not(child) = node.kind() {
+            negated = !negated;
+            node = node.at(*child);
+        }
+        let presence = if let NodeKind::Present(child) = node.kind() {
+            node = node.at(*child);
+            true
+        } else {
+            false
+        };
+        let NodeKind::Attribute {
+            reference,
+            field,
+            optional,
+            ..
+        } = node.kind()
+        else {
+            return Ok(None);
+        };
+        if *optional != presence || !matches!(node.at(*reference).kind(), NodeKind::Local(0)) {
+            return Ok(None);
+        }
+        let field = resolve(receiver, field)?;
+        layout.field(field)?;
+        Ok(Some(Self {
+            layout,
+            occurrence,
+            receiver,
+            phase,
+            field,
+            presence,
+            negated,
+        }))
+    }
+}
+
+impl<L: RowLayout> RowPredicate for DirectRowPredicate<'_, L> {
+    #[implements("FR-1097-AC-10")]
+    fn evaluate(
+        &self,
+        observation: Observation<'_>,
+        eval: &mut EvalContext<'_>,
+        _context: &ObservationContext<'_>,
+    ) -> Result<PredicateReading, ExpansionFailure> {
+        eval.poll()
+            .map_err(|record| ExpansionFailure::Stopped(*record))?;
+        if observation.occurrence != self.occurrence
+            || observation.receiver != Some(self.receiver)
+            || observation.phase != self.phase
+            || observation.row.schema() != self.layout.schema()
+        {
+            return Err(stop(BROKEN));
+        }
+        let value = self
+            .layout
+            .read(observation.row, self.field)
+            .map_err(|_| stop(BROKEN))?;
+        let truth = match (self.presence, value) {
+            (false, ValueRef::Bool(value)) => value,
+            (true, ValueRef::Absent) => false,
+            (true, ValueRef::Optional(_)) => true,
+            _ => return Err(stop(BROKEN)),
+        };
+        Ok(if truth != self.negated {
+            PredicateReading::True
+        } else {
+            PredicateReading::False
+        })
+    }
+}
 
 /// All possible receiver types, including types first seen after creation.
 /// Clauses with the same context share a single conformance computation.
@@ -122,6 +263,8 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
     use std::sync::Arc;
+
+    mod direct;
 
     #[test]
     #[trace("FR-1097-AC-10", "FR-120-AC-2")]

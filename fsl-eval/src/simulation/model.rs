@@ -403,6 +403,7 @@ pub use probabilistic::{
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
+pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
 pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
