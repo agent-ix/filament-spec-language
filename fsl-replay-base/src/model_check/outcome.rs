@@ -676,8 +676,10 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
             Self::FiniteInduction { .. } => IndependentWork::Induction,
             Self::Exploration(outcome) => match outcome {
                 ModelCheckOutcome::Holds { .. } => IndependentWork::Certificate,
-                ModelCheckOutcome::HoldsReduced { .. } => IndependentWork::Unavailable,
-                ModelCheckOutcome::Violated { .. } => IndependentWork::Replay,
+                ModelCheckOutcome::HoldsUnchecked { .. }
+                | ModelCheckOutcome::HoldsReduced { .. } => IndependentWork::Unavailable,
+                ModelCheckOutcome::Violated { .. }
+                | ModelCheckOutcome::ViolatedUnchecked { .. } => IndependentWork::Replay,
                 ModelCheckOutcome::FingerprintComplete { .. }
                 | ModelCheckOutcome::Reduction { .. }
                 | ModelCheckOutcome::Memory { .. }
