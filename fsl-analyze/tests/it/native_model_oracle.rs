@@ -3415,7 +3415,7 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         concat!(
             "post Alpha using v on M::Cell::alpha { pre(self.v) = 2 and self.v = 1 }\n",
             "post Beta using v on M::Cell::beta { pre(self.v) = 2 and self.v = 3 }\n",
-            "invariant Safe using v on M::Cell at current { self.v != 1 }\n",
+            "invariant Safe using v on M::Cell at current { self.v != 1 and self.v != 3 }\n",
         ),
         &[&root_zero, &root_two],
     );
