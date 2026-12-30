@@ -28,6 +28,44 @@ pub(super) struct Action<'a> {
     conditions: Vec<Formula>,
 }
 
+/// The relaxed shortest distance to each field value, for every root.
+pub(super) struct Frontier {
+    distances: Vec<Vec<Vec<Option<usize>>>>,
+    initial: usize,
+    depth: usize,
+}
+
+impl Frontier {
+    pub(super) fn query(&self) -> String {
+        and(self.distances.iter().enumerate().map(|(index, root)| {
+            let lower = smt_distance(root, self.depth);
+            let relation = if self.initial == index { "=" } else { "bvuge" };
+            format!("({relation} {lower} {})", bv(self.depth, DISTANCE_BITS))
+        }))
+    }
+
+    pub(super) fn contains(&self, row: &[u8]) -> bool {
+        self.distances.iter().enumerate().all(|(index, root)| {
+            let lower: usize = root
+                .iter()
+                .zip(row)
+                .map(|(field, &value)| {
+                    field
+                        .get(usize::from(value))
+                        .copied()
+                        .flatten()
+                        .unwrap_or(self.depth + 1)
+                })
+                .sum();
+            if self.initial == index {
+                lower == self.depth
+            } else {
+                lower >= self.depth
+            }
+        })
+    }
+}
+
 impl<'a> Relation<'a> {
     pub(super) fn lower(
         ir: &'a NativeModelIr,
@@ -187,40 +225,22 @@ impl<'a> Relation<'a> {
     /// fields produces a superset of that field's updates. The sum of the
     /// local shortest distances is consequently a lower bound on the number
     /// of concrete steps from a root to any state.
-    pub(super) fn frontier(&self, roots: &[Vec<u8>], initial: usize, depth: usize) -> String {
-        let depths = roots.iter().map(|root| self.lower_bound(root, depth));
-        and(depths.enumerate().map(|(index, lower)| {
-            let relation = if initial == index { "=" } else { "bvuge" };
-            format!("({relation} {lower} {})", bv(depth, DISTANCE_BITS))
-        }))
-    }
-
-    fn lower_bound(&self, root: &[u8], depth: usize) -> String {
-        let terms = root
+    pub(super) fn frontier(&self, roots: &[Vec<u8>], initial: usize, depth: usize) -> Frontier {
+        let distances = roots
             .iter()
-            .zip(&self.domains)
-            .enumerate()
-            .map(|(field, (&root, &upper))| {
-                let distances = self.distances(field, root, upper);
-                let mut term = bv(depth + 1, DISTANCE_BITS);
-                for (value, distance) in distances.into_iter().enumerate().rev() {
-                    if let Some(distance) = distance {
-                        term = format!(
-                            "(ite (= {} {}) {} {term})",
-                            state(depth, field),
-                            bv(value, VALUE_BITS),
-                            bv(distance, DISTANCE_BITS)
-                        );
-                    }
-                }
-                term
-            });
-        let mut sum = String::from("(bvadd");
-        for term in terms {
-            let _ = write!(sum, " {term}");
+            .map(|root| {
+                root.iter()
+                    .zip(&self.domains)
+                    .enumerate()
+                    .map(|(field, (&root, &upper))| self.distances(field, root, upper))
+                    .collect()
+            })
+            .collect();
+        Frontier {
+            distances,
+            initial,
+            depth,
         }
-        let _ = write!(sum, " {})", bv(0, DISTANCE_BITS));
-        sum
     }
 
     fn distances(&self, field: usize, initial: u8, upper: u8) -> Vec<Option<usize>> {
@@ -249,6 +269,26 @@ impl<'a> Relation<'a> {
         }
         distances
     }
+}
+
+fn smt_distance(root: &[Vec<Option<usize>>], depth: usize) -> String {
+    let mut sum = String::from("(bvadd");
+    for (field, distances) in root.iter().enumerate() {
+        let mut term = bv(depth + 1, DISTANCE_BITS);
+        for (value, distance) in distances.iter().enumerate().rev() {
+            if let Some(distance) = distance {
+                term = format!(
+                    "(ite (= {} {}) {} {term})",
+                    state(depth, field),
+                    bv(value, VALUE_BITS),
+                    bv(distance, DISTANCE_BITS),
+                );
+            }
+        }
+        let _ = write!(sum, " {term}");
+    }
+    let _ = write!(sum, " {})", bv(0, DISTANCE_BITS));
+    sum
 }
 
 pub(super) fn choice(depth: usize, index: usize) -> String {

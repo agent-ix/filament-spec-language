@@ -18,7 +18,7 @@ use super::{
     ModelCheckLimits, ModelPath, ModelSystem, OpenCause, RunEnd, StateGraphInstanceOutcome,
     StateGraphOutcome, StateGraphRun, BOUND_POSITIONS,
 };
-use relation::{choice, row_matches, Relation};
+use relation::{choice, row_matches, Frontier, Relation};
 use solver::Solver;
 use terms::Formula;
 
@@ -156,6 +156,7 @@ fn solve_initial(
         "(assert {})\n",
         row_matches(0, roots.get(initial)?)
     ));
+    let frontier = relation.frontier(roots, initial, horizon);
     for depth in 0..=horizon {
         let target = goal.smt(depth, depth);
         if solver.query(&target, ctx)? {
@@ -165,20 +166,20 @@ fn solve_initial(
             for position in depth..=horizon {
                 relation.step(&mut solver, position);
             }
-            if !solver.query(&relation.frontier(roots, initial, horizon), ctx)? {
-                return None;
-            }
-            solver.write(format_args!("(pop 1)\n"));
-            let steps = canonical_witness(
+            validate_frontier(
                 relation,
                 system,
                 limits,
-                state,
-                depth,
-                &target,
+                state.clone(),
+                horizon,
+                &frontier,
                 &mut solver,
                 ctx,
             )?;
+            solver.write(format_args!("(pop 1)\n"));
+            solver.write(format_args!("(assert {target})\n"));
+            let (steps, _) =
+                concrete_prefix(relation, system, limits, state, depth, &mut solver, ctx)?;
             return Some(Some(GraphWitness {
                 path: ModelPath {
                     initial: u32::try_from(initial).ok()?,
@@ -191,28 +192,57 @@ fn solve_initial(
         }
         relation.step(&mut solver, depth);
     }
-    // A model at depth H must be a new breadth-first state and have at
-    // least one successor before EN-1 can call that node horizon-open.
-    solver
-        .query(&relation.frontier(roots, initial, horizon), ctx)?
-        .then_some(None)
+    validate_frontier(
+        relation,
+        system,
+        limits,
+        state,
+        horizon,
+        &frontier,
+        &mut solver,
+        ctx,
+    )?;
+    Some(None)
 }
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "canonical search shares the concrete and symbolic prefixes"
+    reason = "frontier validation needs both the concrete and symbolic prefixes"
 )]
-fn canonical_witness(
+fn validate_frontier(
+    relation: &Relation<'_>,
+    system: &ModelSystem<'_>,
+    limits: ModelCheckLimits,
+    state: ModelSimState,
+    depth: usize,
+    frontier: &Frontier,
+    solver: &mut Solver,
+    ctx: &mut EvalContext<'_>,
+) -> Option<()> {
+    // A SAT answer proposes a reachable frontier. Establish the breadth-first
+    // distance on its concrete endpoint and obtain a concrete enabled step.
+    let query = frontier.query();
+    if !solver.query(&query, ctx)? {
+        return None;
+    }
+    solver.write(format_args!("(assert {query})\n"));
+    let (_, endpoint) = concrete_prefix(relation, system, limits, state, depth, solver, ctx)?;
+    if !frontier.contains(&relation.row(&endpoint, system, ctx)?) {
+        return None;
+    }
+    let expansion = system.successors(&endpoint, ctx).ok()?;
+    (!expansion.successors.is_empty() && guard_stop(&expansion.findings).is_none()).then_some(())
+}
+
+fn concrete_prefix(
     relation: &Relation<'_>,
     system: &ModelSystem<'_>,
     limits: ModelCheckLimits,
     mut state: ModelSimState,
     depth: usize,
-    target: &str,
     solver: &mut Solver,
     ctx: &mut EvalContext<'_>,
-) -> Option<Vec<ModelStep>> {
-    solver.write(format_args!("(assert {target})\n"));
+) -> Option<(Vec<ModelStep>, ModelSimState)> {
     let mut steps = Vec::new();
     for position in 0..depth {
         ctx.poll().ok()?;
@@ -252,5 +282,5 @@ fn canonical_witness(
         steps.push(step);
         state = next;
     }
-    Some(steps)
+    Some((steps, state))
 }
