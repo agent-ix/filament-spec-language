@@ -278,7 +278,6 @@ impl PartialEq for PackedSchema {
             && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
             && self.has_reference_fields == other.has_reference_fields
-            && Arc::ptr_eq(&self.model_owner, &other.model_owner)
     }
 }
 
@@ -287,6 +286,7 @@ impl Eq for PackedSchema {}
 impl PartialEq for PackedLayout {
     fn eq(&self, other: &Self) -> bool {
         self.schema == other.schema
+            && Arc::ptr_eq(&self.schema.model_owner, &other.schema.model_owner)
     }
 }
 
@@ -8425,8 +8425,14 @@ mod tests {
                     .expect("test Boolean type is retained"),
             ),
         };
-        let identity = PackedObjectIdentity::of(&declaration("population"), &object_reference())
-            .expect("test object has the checked model universe");
+        let reference = object_reference();
+        let identity = PackedObjectIdentity::from_domain(
+            &declaration("population"),
+            "member",
+            reference.object_type(),
+            "row-test-package",
+            "row-test-root",
+        );
         let (row, payload_issuer) =
             PayloadIssuer::try_new(24, 129).expect("two-field dynamic schema");
         let schema = PackedSchema {
@@ -8576,8 +8582,14 @@ mod tests {
             })
             .collect();
         let mut object_slots = HashMap::new();
-        let identity = PackedObjectIdentity::of(&declaration("population"), &object_reference())
-            .expect("test object has the checked model universe");
+        let reference = object_reference();
+        let identity = PackedObjectIdentity::from_domain(
+            &declaration("population"),
+            "member",
+            reference.object_type(),
+            "row-test-package",
+            "row-test-root",
+        );
         object_slots.insert(
             identity.clone(),
             PackedObjectSlot {
@@ -9637,27 +9649,25 @@ mod tests {
                 }
             }
 
-            let reference = object_reference();
-            let reference_value = Value::Reference(reference.clone());
-            let target = reference.object_type().clone();
-            let reference_layout = layout_with_references(
-                ValueType::Reference(target.clone()),
-                &BTreeMap::from([(target, vec![reference.clone()])]),
-            );
-            let reference_bytes = reference_layout
-                .payload_for_value(&reference_value, 0, bounds)
-                .expect("reference payload encodes its checked identity");
-            let ValueRef::Reference(reference_bytes_view) = reference_layout
-                .payload_value(
-                    &reference_bytes,
-                    &ValueType::Reference(reference.object_type().clone()),
-                )
-                .expect("reference payload decodes")
-            else {
-                panic!("reference retains its typed view");
-            };
-            assert_eq!(reference_bytes_view.object(), reference.object().as_str());
-            assert_eq!(reference_bytes_view.object_type(), reference.object_type());
+            super::super::origin_custody_tests::fixture(|system, _| {
+                let (_, _, reference) = checked_parent_reference(&system);
+                let reference_layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                    .expect("the admitted reference model prepares");
+                let reference_bytes = reference_layout
+                    .payload_for_value(&Value::Reference(reference.clone()), 0, bounds)
+                    .expect("reference payload encodes its checked identity");
+                let ValueRef::Reference(reference_bytes_view) = reference_layout
+                    .payload_value(
+                        &reference_bytes,
+                        &ValueType::Reference(reference.object_type().clone()),
+                    )
+                    .expect("reference payload decodes")
+                else {
+                    panic!("reference retains its typed view");
+                };
+                assert_eq!(reference_bytes_view.object(), reference.object().as_str());
+                assert_eq!(reference_bytes_view.object_type(), reference.object_type());
+            });
 
             let clock = crate::test_clock_reference::clock_reference();
             let Value::ClockReference(clock_value) = &clock else {
