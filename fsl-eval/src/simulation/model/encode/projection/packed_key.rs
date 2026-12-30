@@ -37,52 +37,37 @@ pub(in crate::simulation::model::encode) fn project_packed_state<
             for declared in system.populations() {
                 let population = &declared.key;
                 sink.visit()?;
-                entry(
-                    sink,
-                    |sink| sink.scalar(Scalar::PopulationName { population, names }),
-                    |sink| {
-                        map(sink, ArrayOrder::MapKeys, |sink| {
-                            for object in layout
-                                .objects
-                                .iter()
-                                .filter(|row| &row.identity.population == population)
-                            {
-                                sink.visit()?;
-                                if read_packed_bits(bytes, object.presence_bit, 1).ok_or(INVALID)?
-                                    == 0
-                                {
-                                    continue;
-                                }
-                                let index = read_packed_bits(
-                                    bytes,
-                                    object.variant_bit,
-                                    usize::from(object.variant_width),
-                                )
-                                .and_then(|value| usize::try_from(value).ok())
-                                .ok_or(INVALID)?;
-                                let variant = object.variants.get(index).ok_or(INVALID)?;
-                                let key = std::str::from_utf8(&object.identity.key)
-                                    .map_err(|_| INVALID)?;
-                                entry(
-                                    sink,
-                                    |sink| {
-                                        sink.scalar(Scalar::ModelReference {
-                                            model: &system.model,
-                                            object_type: &variant.declaration,
-                                            object: key,
-                                            names,
-                                        })
-                                    },
-                                    |sink| {
-                                        sink.select_object(population, key);
-                                        project_record(sink, variant, bytes, typing, ctx)
-                                    },
-                                )?;
-                            }
-                            Ok(())
-                        })
-                    },
-                )?;
+                project_state_population(sink, population, names, |sink| {
+                    for object in layout
+                        .objects
+                        .iter()
+                        .filter(|row| &row.identity.population == population)
+                    {
+                        sink.visit()?;
+                        if read_packed_bits(bytes, object.presence_bit, 1).ok_or(INVALID)? == 0 {
+                            continue;
+                        }
+                        let index = read_packed_bits(
+                            bytes,
+                            object.variant_bit,
+                            usize::from(object.variant_width),
+                        )
+                        .and_then(|value| usize::try_from(value).ok())
+                        .ok_or(INVALID)?;
+                        let variant = object.variants.get(index).ok_or(INVALID)?;
+                        let key = std::str::from_utf8(&object.identity.key).map_err(|_| INVALID)?;
+                        project_state_object(
+                            sink,
+                            &system.model,
+                            population,
+                            &variant.declaration,
+                            key,
+                            names,
+                            |sink| project_record(sink, variant, bytes, typing, ctx),
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
             Ok(())
         })

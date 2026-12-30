@@ -1312,33 +1312,21 @@ pub(super) fn project_semantic<S: ValueSink>(
     map(sink, ArrayOrder::MapKeys, |sink| {
         for (population, objects) in &state.populations {
             sink.visit()?;
-            entry(
-                sink,
-                |sink| sink.scalar(Scalar::PopulationName { population, names }),
-                |sink| {
-                    map(sink, ArrayOrder::MapKeys, |sink| {
-                        for (key, object) in objects.iter() {
-                            sink.visit()?;
-                            entry(
-                                sink,
-                                |sink| {
-                                    sink.scalar(Scalar::ModelReference {
-                                        model,
-                                        object_type: &object.type_identity,
-                                        object: key,
-                                        names,
-                                    })
-                                },
-                                |sink| {
-                                    sink.select_object(population, key);
-                                    project_object(sink, model, object, typing, None)
-                                },
-                            )?;
-                        }
-                        Ok(())
-                    })
-                },
-            )?;
+            project_state_population(sink, population, names, |sink| {
+                for (key, object) in objects.iter() {
+                    sink.visit()?;
+                    project_state_object(
+                        sink,
+                        model,
+                        population,
+                        &object.type_identity,
+                        key,
+                        names,
+                        |sink| project_object(sink, model, object, typing, None),
+                    )?;
+                }
+                Ok(())
+            })?;
         }
         if !state.extents.is_empty() {
             entry(
@@ -1354,6 +1342,47 @@ pub(super) fn project_semantic<S: ValueSink>(
         }
         Ok(())
     })
+}
+
+#[implements("FR-120-AC-4")]
+fn project_state_population<S: ValueSink>(
+    sink: &mut S,
+    population: &DeclarationKey,
+    names: &KeyNames,
+    members: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    entry(
+        sink,
+        |sink| sink.scalar(Scalar::PopulationName { population, names }),
+        |sink| map(sink, ArrayOrder::MapKeys, members),
+    )
+}
+
+#[implements("FR-120-AC-4")]
+fn project_state_object<S: ValueSink>(
+    sink: &mut S,
+    model: &StateModel,
+    population: &DeclarationKey,
+    object_type: &DeclarationKey,
+    object: &str,
+    names: &KeyNames,
+    record: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    entry(
+        sink,
+        |sink| {
+            sink.scalar(Scalar::ModelReference {
+                model,
+                object_type,
+                object,
+                names,
+            })
+        },
+        |sink| {
+            sink.select_object(population, object);
+            record(sink)
+        },
+    )
 }
 
 fn project_extents<S: ValueSink>(sink: &mut S, state: &ModelState) -> Result<(), S::Error> {
