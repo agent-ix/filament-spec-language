@@ -1930,7 +1930,6 @@ mod tests {
     use super::result_fixtures::*;
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use ix_trace_rs::trace;
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
