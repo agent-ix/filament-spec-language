@@ -74,16 +74,16 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
     assert_eq!(checked_violation["items"][0]["replay"]["reproduced"], true);
 }
 
-/// An inexact search candidate still takes the exact confirmation route even
-/// when ordinary evidence was requested.
+/// An inexact clean completion is retained as non-proof, with its request
+/// fingerprint accounting and no independent replay receipt.
 #[trace("FR-126-AC-33", "FR-127-AC-20", "FR-127-AC-21")]
 #[test]
-fn ordinary_fingerprint_request_uses_exact_refutation_without_replay() {
+fn ordinary_fingerprint_completion_is_not_a_proof() {
     let ws = Workspace::new("qsl5118-fingerprint-confirmation");
     let path = counter_request(
         &ws,
-        "invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }\n",
-        json!([{"claim": "AtMostTwo"}]),
+        "invariant AtMostThree using v on M::Counter at current { self.value <= 3 }\n",
+        json!([{"claim": "AtMostThree"}]),
     );
     let run = native_with_search_checkpoint_evidence(
         &ws,
@@ -99,20 +99,13 @@ fn ordinary_fingerprint_request_uses_exact_refutation_without_replay() {
         fsl_foundation::evidence::EvidenceMode::Off,
     );
     let item = &run["items"][0];
-    assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(label(item), "inconclusive", "{item}");
     assert_eq!(item["checking"], "not-checked", "{item}");
     assert!(item.get("replay").is_none(), "{item}");
-    assert_eq!(
-        item["axes"]["settlement"], "decisive-counterexample",
-        "{item}"
-    );
-    assert_eq!(item["accounting"]["fingerprint"], Value::Null, "{item}");
-    assert!(!item["counterexample"]["prefix"]
-        .as_array()
-        .expect("confirmation retains the concrete witness")
-        .is_empty());
+    assert!(item.get("counterexample").is_none(), "{item}");
+    assert!(item["accounting"]["fingerprint"].is_object(), "{item}");
     fsl_replay::read_outcome_document(&serde_json::to_vec(&run).expect("outcome encodes"))
-        .expect("ordinary witness has an admitted outcome shape");
+        .expect("inexact completion has an admitted non-proof shape");
 }
 
 /// The C6 claim binding does not take ownership of source or package

@@ -144,13 +144,10 @@ impl OpenedProve {
                                     | (Counterexample::Protocol { .. }, true)
                             )
                     });
-                let ordinary = item["checking"] == "not-checked"
-                    && item["axes"]["settlement"] == "engine-finding"
-                    && item["counterexample"]["trace"] == "model"
-                    && item.get("replay").is_none();
+                let ordinary = ordinary_native_refutation(item, retained);
                 if item["record"]["backend"] != "en-1"
                     || item["request"]["kind"] != "temporal-satisfaction"
-                    || !(checked || (ordinary && retained))
+                    || !(checked || ordinary)
                 {
                     return Err(RecoveryRefusal::UnavailableProjection(
                         "native temporal finding",
@@ -220,6 +217,45 @@ impl OpenedProve {
             _storage: storage,
             _render_storage: render_storage,
         })
+    }
+}
+
+#[implements("FR-127-AC-21")]
+fn ordinary_native_refutation(item: &serde_json::Value, retained: bool) -> bool {
+    retained
+        && item["checking"] == "not-checked"
+        && matches!(
+            item["axes"]["settlement"].as_str(),
+            Some("engine-finding" | "decisive-counterexample")
+        )
+        && item["counterexample"]["trace"] == "model"
+        && item.get("replay").is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ordinary_native_refutation;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-127-AC-21")]
+    fn authenticated_prove_accepts_decisive_ordinary_model_witness() {
+        let item = json!({
+            "checking": "not-checked",
+            "axes": {"settlement": "decisive-counterexample"},
+            "counterexample": {"trace": "model"}
+        });
+        assert!(ordinary_native_refutation(&item, true));
+        assert!(!ordinary_native_refutation(&item, false));
+
+        let mut replayed = item.clone();
+        replayed["replay"] = json!({"reproduced": true});
+        assert!(!ordinary_native_refutation(&replayed, true));
+
+        let mut checked = item;
+        checked["checking"] = json!("checked");
+        assert!(!ordinary_native_refutation(&checked, true));
     }
 }
 

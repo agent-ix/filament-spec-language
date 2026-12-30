@@ -197,6 +197,18 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
         mode: fsl_foundation::evidence::EvidenceMode,
         history: Option<&fsl_engine_explicit::model_check::ModelDiscoveryHistory<'a>>,
     ) -> Result<fsl_replay::ModelCheckRecord, fsl_replay::ModelCheckSettlementError> {
+        if matches!(
+            &outcome,
+            RuntimeOutcome::Exploration(
+                ModelCheckOutcome::Violated { .. }
+                    | ModelCheckOutcome::ViolatedUnchecked { .. }
+            )
+        ) && history.is_none()
+        {
+            return Err(bound_outcome_fault(
+                "decisive-refutation-missing-owner-bound-history",
+            ));
+        }
         if let (Some(history), RuntimeOutcome::Exploration(found)) = (history, &mut outcome) {
             let witness = match found {
                 ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::ViolatedUnchecked { .. } => {
@@ -204,7 +216,7 @@ impl<'a, 'run, 'ctx> ModelRuntimeSettlement<'a, 'run, 'ctx> {
                         history
                             .selected_end()
                             .and_then(|end| end.reconstruct())
-                            .map_err(|_| bound_outcome_fault("history-owned-witness-reconstruction"))?,
+                            .map_err(history_witness_refusal)?,
                     )
                 }
                 _ => None,
@@ -411,6 +423,25 @@ fn bound_outcome_fault(cause: &'static str) -> fsl_replay::ModelCheckSettlementE
     )))
 }
 
+fn history_witness_refusal(
+    error: fsl_engine_explicit::model_check::ModelWitnessError,
+) -> fsl_replay::ModelCheckSettlementError {
+    let refusal = match error {
+        fsl_engine_explicit::model_check::ModelWitnessError::Reconstruction(
+            ModelCheckRefusal::StateUnobservable(failure),
+        ) => ReplayRefusal::NativeExpansion(failure),
+        fsl_engine_explicit::model_check::ModelWitnessError::ForeignSelection
+        | fsl_engine_explicit::model_check::ModelWitnessError::Store(_)
+        | fsl_engine_explicit::model_check::ModelWitnessError::Reconstruction(_) => {
+            ReplayRefusal::Fault(InternalFault::new(
+                "model-check-settlement",
+                "owner-bound-witness-history-refused",
+            ))
+        }
+    };
+    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal))
+}
+
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
 /// caller's negotiation says otherwise ([`AnalyzeItem::disposed`]).
@@ -609,13 +640,6 @@ fn settle_model_item_inner(
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
     let limits = request.limits;
-    // Ordinary settlement must use an exact discovery route. A fingerprint
-    // candidate needs a second exact confirmation pass; until the shared
-    // producer can return that confirmation as a bound outcome, disable the
-    // inexact identity optimization for this request.
-    if !evidence_mode.is_checked() {
-        request.fingerprint = None;
-    }
     let constraint = request
         .reductions
         .constraint
@@ -647,6 +671,10 @@ fn settle_model_item_inner(
         }
     };
     let bound_claim = ModelCheckRequest::check_item(&request.item, claim_context.flatten());
+    let clause = match &request.item {
+        ModelCheckItem::Clause { clause, .. } => Some(*clause),
+        _ => None,
+    };
     let checked = if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
@@ -686,7 +714,8 @@ fn settle_model_item_inner(
                 let mut settle = |subject,
                                   claim,
                                   outcome: RuntimeOutcome,
-                                  history: Option<&fsl_engine_explicit::model_check::ModelDiscoveryHistory<'_>>| {
+                                  history: Option<&fsl_engine_explicit::model_check::ModelDiscoveryHistory<'_>>,
+                                  system: Option<&ModelSystem<'_>>| {
                     let outcome = match (evidence_mode.is_checked(), outcome) {
                         (
                             false,
@@ -743,22 +772,42 @@ fn settle_model_item_inner(
                         }
                         Ok(())
                     });
-                    // The checked claim binds settlement. Source and package
-                    // callers retain ownership of their reference projection.
-                    Ok(EngineReport::Model(Box::new(record)))
+                    if let Some(claim) = claim_context {
+                        Ok(clause_report(record, system, clause, claim, &exec))
+                    } else {
+                        Ok(EngineReport::Model(Box::new(record)))
+                    }
                 };
                 match run {
                     ModelSettlementInput::Bound(bound) => bound.with_parts(
-                        |subject, claim, _system, outcome, history| {
-                            settle(Some(subject), claim, outcome, history)
+                        |subject, claim, system, outcome, history| {
+                            settle(Some(subject), claim, outcome, history, Some(&system))
                         },
                     )?,
-                    ModelSettlementInput::Legacy(outcome, _system) => settle(
-                        Some(bound_subject),
-                        bound_claim,
-                        RuntimeOutcome::Exploration(outcome),
-                        None,
-                    )?,
+                    ModelSettlementInput::Legacy(outcome, system) => {
+                        let requires_binding = claim_context.is_some()
+                            && matches!(
+                                &outcome,
+                                ModelCheckOutcome::Holds { .. }
+                                    | ModelCheckOutcome::HoldsUnchecked { .. }
+                                    | ModelCheckOutcome::HoldsReduced { .. }
+                                    | ModelCheckOutcome::Violated { .. }
+                                    | ModelCheckOutcome::ViolatedUnchecked { .. }
+                            );
+                        if requires_binding {
+                            EngineReport::Refused(model_settlement_refusal(bound_outcome_fault(
+                                "decisive-outcome-missing-producer-bound-binding",
+                            ))?)
+                        } else {
+                            settle(
+                                Some(bound_subject),
+                                bound_claim,
+                                RuntimeOutcome::Exploration(outcome),
+                                None,
+                                system.as_ref(),
+                            )?
+                        }
+                    }
                 }
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
