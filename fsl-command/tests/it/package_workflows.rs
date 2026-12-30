@@ -509,7 +509,11 @@ fn guided_model_test_writes_its_result_through_the_ordinary_run_route() {
     let actual = run(root, false, request, &BTreeMap::new());
     assert_eq!(actual.0, 0, "{actual:?}");
     assert_eq!(actual.1["model_based_test"]["result"], "tested");
-    assert_eq!(actual.1["model_based_test"]["guided"]["status"], "bounded");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "ordinary fsl run omitted the guided result: {}",
+        actual.1
+    );
     assert!(actual.1["model_based_test"]["guided"]["selected_ordinals"]
         .as_array()
         .is_some());

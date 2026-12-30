@@ -73,7 +73,12 @@ pub enum BoundedModelResultWriteError {
 impl ModelBasedTestDocument {
     /// Build the result JSON while projecting every structural node key under
     /// the caller's bounds and storage owner.
-    #[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
+    #[implements(
+        "FR-752-AC-21",
+        "FSpec-FR-190-AC-24",
+        "FSpec-FR-190-AC-36",
+        "FR-1074-AC-6"
+    )]
     pub fn to_json_bounded(
         &self,
         bounds: &filament_exact::Bounds,
@@ -158,6 +163,9 @@ impl ModelBasedTestResultRecord {
         }
         if let Some(coverage) = &record.coverage {
             body.insert("coverage".to_owned(), json(coverage)?);
+        }
+        if let Some(guided) = &record.guided {
+            body.insert("guided".to_owned(), json(guided)?);
         }
         Ok(serde_json::Value::Object(body))
     }
