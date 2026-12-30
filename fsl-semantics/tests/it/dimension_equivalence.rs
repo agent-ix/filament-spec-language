@@ -535,7 +535,6 @@ fn exact(numerator: i64, denominator: i64) -> filament_exact::StorageBox<filamen
         &filament_exact::Integer::from(numerator),
         &filament_exact::Integer::from(denominator),
         exec.bounds(),
-        exec.storage(),
     )
     .expect("a rational");
     filament_exact::StorageBox::admitted(value, exec.bounds(), exec.storage())

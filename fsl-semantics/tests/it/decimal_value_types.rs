@@ -145,7 +145,6 @@ fn decimal(lo: &str, hi: &str, scale: u64) -> ValueType {
             scale,
             RoundingMode::Exact,
             &crate::kernel::bounds(),
-            &crate::kernel::storage(),
         )
         .expect("the roomy test limits stop nothing")
         .expect("ordered bounds"),

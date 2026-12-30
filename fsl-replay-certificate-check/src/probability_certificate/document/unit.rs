@@ -91,7 +91,7 @@ pub(super) fn read(
                 }
                 reserve(&admission, digits.len().saturating_mul(4).div_ceil(8))?;
                 let exponent = super::wire_read(
-                    Integer::parse_canonical(text, meter.bounds(), meter.storage()),
+                    Integer::parse_canonical(text, meter.bounds()),
                     meter,
                 )?;
                 if exponent.magnitude_bits() > limits.scalar_bits {

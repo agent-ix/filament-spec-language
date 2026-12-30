@@ -1044,7 +1044,6 @@ fn declared_domain_with(
             integer(&bound["lower"], pointer, read)?,
             integer(&bound["upper"], pointer, read)?,
             &read.bounds,
-            &read.storage,
         )
         .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
         "variants" => FiniteBound::variants(

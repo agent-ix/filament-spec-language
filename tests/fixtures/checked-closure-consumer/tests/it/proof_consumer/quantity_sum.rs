@@ -120,7 +120,6 @@ function total using v(items: Sequence<N>[0, 3]): N pure {{ sum<N>(x in items: x
                         &Integer::from(numerator),
                         &Integer::from(denominator),
                         &bounds,
-                        &storage,
                     )
                     .unwrap()
                 };

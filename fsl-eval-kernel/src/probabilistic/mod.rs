@@ -329,7 +329,6 @@ impl<'a> Scope<'a> {
             &Integer::from(value),
             &Integer::one(),
             self.bounds,
-            self.storage,
         )?)
     }
 
@@ -347,7 +346,6 @@ impl<'a> Scope<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -361,7 +359,6 @@ impl<'a> Scope<'a> {
             operator,
             filament_exact::OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -651,7 +648,6 @@ fn magnitude(
             integer,
             &Integer::one(),
             scope.bounds,
-            scope.storage,
         )?),
         Value::Quantity(quantity) => Ok(quantity
             .magnitude()

@@ -2315,7 +2315,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             Value::Rational(value) => exact_ops::copy_rational(value, exec),
             Value::Decimal(value) => value
                 .representation()
-                .to_rational(exec.bounds(), exec.builder()),
+                .to_rational(exec.bounds()),
             Value::Quantity(value) => exact_ops::copy_rational(value.magnitude(), exec),
             Value::Float(value) if !value.is_nan() => {
                 exact_ops::whole(&Integer::from(value.total_order_key()), exec)
@@ -3130,7 +3130,6 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             filament_exact::RationalArithmetic::Add(left, right),
             None,
             exec.bounds(),
-            exec.builder(),
         ) {
             Outcome::Completed(value) => Ok(Some(value)),
             Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => Ok(None),

@@ -445,7 +445,7 @@ fn project_value(
                         return Ok(None);
                     };
                     // The canonical spelling is the only one admitted.
-                    let Some(integer) = conforms(Integer::parse_canonical(text, bounds, storage))?
+                    let Some(integer) = conforms(Integer::parse_canonical(text, bounds))?
                     else {
                         return Ok(None);
                     };

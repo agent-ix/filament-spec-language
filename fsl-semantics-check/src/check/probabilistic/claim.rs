@@ -1123,19 +1123,18 @@ fn fraction_type(ceiling: u64, exact: Exact<'_>) -> Result<ValueType, Stop> {
     let (bounds, storage) = (exact.bounds(), exact.storage());
     let largest = match ceiling.checked_sub(1) {
         Some(below) => {
-            let half = Integer::from(2_u64).pow(&Integer::from(below), bounds, storage)?;
+            let half = Integer::from(2_u64).pow(&Integer::from(below), bounds)?;
             exact.add(&exact.sub(&half, &Integer::one())?, &half)?
         }
         None => Integer::one(),
     };
     let numerator =
-        IntegerInterval::construct(exact.neg(&largest)?, exact.copy(&largest)?, bounds, storage)?;
-    let denominator = IntegerInterval::construct(Integer::one(), largest, bounds, storage)?;
+        IntegerInterval::construct(exact.neg(&largest)?, exact.copy(&largest)?, bounds)?;
+    let denominator = IntegerInterval::construct(Integer::one(), largest, bounds)?;
     Ok(ValueType::Rational(RationalDomain::construct(
         numerator,
         denominator,
         bounds,
-        storage,
     )?))
 }
 
@@ -2894,7 +2893,6 @@ impl Pass<'_, '_> {
                     u64::from(*scale),
                     RoundingMode::Exact,
                     bounds,
-                    storage,
                 )?
                 .map_err(|_| broken("expected-decimal-domain-is-valid"))?,
             )),
@@ -2940,7 +2938,7 @@ impl Pass<'_, '_> {
                 let rational = match value {
                     Value::Rational(rational) => rational,
                     Value::Decimal(decimal) => {
-                        decimal.representation().to_rational(bounds, storage)?
+                        decimal.representation().to_rational(bounds)?
                     }
                     Value::Integer(integer) => exact.of_integer(&integer)?,
                     _ => return Err(mismatch()),

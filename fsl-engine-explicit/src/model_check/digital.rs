@@ -494,7 +494,6 @@ fn zero(ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
         &Integer::zero(),
         &Integer::one(),
         ctx.bounds(),
-        ctx.builder(),
     )
 }
 
@@ -517,7 +516,6 @@ fn arithmetic(operation: RationalArithmetic<'_>, ctx: &EvalContext<'_>) -> Resul
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 
@@ -534,7 +532,6 @@ fn largest<'v>(
                     OrderingOperator::Less,
                     OrderedOperands::Rationals(held, value),
                     ctx.bounds(),
-                    ctx.builder(),
                 ))? =>
             {
                 held
@@ -1488,7 +1485,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 &Integer::one(),
                 &Integer::one(),
                 ctx.bounds(),
-                ctx.builder(),
             )
             .and_then(|one| self.delayed_clocks(&vertex.clocks, &one, ctx)),
         }
@@ -2051,7 +2047,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 &Integer::from(units),
                 &Integer::one(),
                 ctx.bounds(),
-                ctx.builder(),
             )?;
             let total = arithmetic(RationalArithmetic::Multiply(&self.unit, &units), ctx)?;
             // Copies of the loop until each clock it never resets is past the

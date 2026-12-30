@@ -207,7 +207,7 @@ impl Zone<Integer> {
         exec: &(impl Route + ?Sized),
     ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
         value
-            .checked_copy(exec.bounds(), exec.storage())
+            .checked_copy(exec.bounds())
             .map_err(|stop| key_stop(exec, stop))
     }
 
@@ -2441,7 +2441,6 @@ fn sum_integer(
         operation,
         None,
         exec.bounds(),
-        exec.storage(),
     ) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),
@@ -2463,7 +2462,6 @@ fn halve_integer(
         two,
         &IntegerDomain::Mathematical,
         exec.bounds(),
-        exec.storage(),
     ) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),
@@ -2502,7 +2500,6 @@ fn tighter_integer(
         OrderingOperator::Less,
         OrderedOperands::Integers(left, right),
         exec.bounds(),
-        exec.storage(),
     ) {
         Outcome::Completed(less) => Ok(less),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),

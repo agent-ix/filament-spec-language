@@ -424,7 +424,7 @@ mod tests {
     fn decimal(coefficient: i64, scale: u32) -> Value {
         let (bounds, storage) = context();
         Value::Decimal(
-            Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds, &storage)
+            Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds)
                 .expect("a test decimal"),
         )
     }
@@ -1160,7 +1160,6 @@ mod tests {
                     0,
                     RoundingMode::Exact,
                     &bounds,
-                    &storage,
                 )
                 .expect("the bounds are admitted")
                 .expect("decimal map key type is well formed"),

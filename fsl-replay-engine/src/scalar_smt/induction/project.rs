@@ -65,7 +65,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
         self.encoder.visit()?;
         let ctx = self.encoder.ctx;
         if domain
-            .raw_candidate_count(ctx.bounds(), ctx.builder())?
+            .raw_candidate_count(ctx.bounds())?
             .is_none_or(|count| count > self.candidates)
         {
             return Err(Refusal::Size);
@@ -75,7 +75,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                 let range = domain.denominator();
                 let mut denominator = range
                     .lower()
-                    .checked_copy(self.encoder.ctx.bounds(), self.encoder.ctx.builder())?;
+                    .checked_copy(self.encoder.ctx.bounds())?;
                 loop {
                     self.grid.rational_denominator(&denominator, self.encoder)?;
                     if &denominator == range.upper() {
@@ -146,7 +146,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
     pub(super) fn members(&mut self, domain: ExactDomain<'_>) -> Encoding<Vec<(Term, Value)>> {
         let ctx = self.encoder.ctx;
         let count = domain
-            .raw_candidate_count(ctx.bounds(), ctx.builder())?
+            .raw_candidate_count(ctx.bounds())?
             .ok_or(Refusal::Size)?;
         self.candidates = self.candidates.checked_sub(count).ok_or(Refusal::Size)?;
         let capacity = usize::try_from(count).map_err(|_| Refusal::Size)?;
@@ -159,7 +159,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
             .try_reserve_exact(capacity)
             .map_err(|_| Refusal::Size)?;
         let mut failure = None;
-        domain.visit_values(ctx.bounds(), ctx.builder(), |value| {
+        domain.visit_values(ctx.bounds(), |value| {
             match self
                 .grid
                 .coordinate(&value, self.encoder)

@@ -1097,7 +1097,7 @@ fn clock_values(
 ) -> Result<Vec<filament_exact::Rational>, filament_exact::Stop> {
     use filament_exact::{Integer, Outcome, Rational, RationalArithmetic};
     let (bounds, storage) = (exec.bounds(), exec.builder());
-    let zero = || Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage);
+    let zero = || Rational::from_parts(&Integer::zero(), &Integer::one(), bounds);
     let mut clocks = state
         .source()
         .clocks()
@@ -1120,7 +1120,6 @@ fn clock_values(
                     RationalArithmetic::Subtract(state.now(), &job.activated_at),
                     None,
                     bounds,
-                    storage,
                 ) {
                     Outcome::Completed(value) => value,
                     Outcome::Stopped(stop) => return Err(stop),

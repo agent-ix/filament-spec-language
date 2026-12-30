@@ -217,9 +217,9 @@ fn within_domain(
         else {
             return Ok(false);
         };
-        let value = Integer::parse_canonical(spelling, bounds, storage)?;
-        let lower = Integer::parse_canonical(&bound.lower, bounds, storage)?;
-        let upper = Integer::parse_canonical(&bound.upper, bounds, storage)?;
+        let value = Integer::parse_canonical(spelling, bounds)?;
+        let lower = Integer::parse_canonical(&bound.lower, bounds)?;
+        let upper = Integer::parse_canonical(&bound.upper, bounds)?;
         if value < lower || value > upper {
             return Ok(false);
         }

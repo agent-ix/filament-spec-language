@@ -21,7 +21,7 @@ mod diagnostic;
 pub enum CauseCodecError {
     /// The exact native rational-copy allocator or reservation failure.
     #[error("proof basis integer copy refused: {0:?}")]
-    ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
+    ProofBasisIntegerCopy(filament_exact::IntegerError),
     /// A typed identity copy stopped under the caller's bounds.
     #[error("proof basis identity copy stopped: {0:?}")]
     ProofBasisIdentityCopy(filament_exact::Stop),

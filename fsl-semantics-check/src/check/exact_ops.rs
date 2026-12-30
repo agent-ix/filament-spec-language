@@ -68,7 +68,6 @@ impl<'a> Exact<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -77,7 +76,6 @@ impl<'a> Exact<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -99,17 +97,17 @@ impl<'a> Exact<'a> {
 
     /// A copy of `value`.
     pub(crate) fn copy(&self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     /// `value/1`.
     pub(crate) fn of_integer(&self, value: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(value, &Integer::one(), self.bounds, self.storage)
+        Rational::from_parts(value, &Integer::one(), self.bounds)
     }
 
     /// The reduced `numerator/denominator`.
     pub(crate) fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
     }
 
     /// `1/1`.
@@ -145,7 +143,6 @@ impl<'a> Exact<'a> {
             OrderingOperator::Less,
             OrderedOperands::Integers(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -155,7 +152,6 @@ impl<'a> Exact<'a> {
             OrderingOperator::Less,
             OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -231,7 +227,6 @@ impl Exact<'_> {
             operator,
             OrderedOperands::Integers(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -268,7 +263,6 @@ impl Exact<'_> {
             divisor,
             &IntegerDomain::Mathematical,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -286,13 +280,12 @@ impl Exact<'_> {
             divisor,
             &IntegerDomain::Mathematical,
             self.bounds,
-            self.storage,
         ))
     }
 
     /// `[lower, upper]`; an empty interval is the kernel's semantic stop.
     pub(crate) fn interval(self, lower: Integer, upper: Integer) -> Result<IntegerInterval, Stop> {
-        IntegerInterval::construct(lower, upper, self.bounds, self.storage)
+        IntegerInterval::construct(lower, upper, self.bounds)
     }
 
     /// Whether `interval` holds `value`, under the pass's integer-size limit.

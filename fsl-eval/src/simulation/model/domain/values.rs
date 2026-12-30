@@ -690,7 +690,7 @@ impl Values<'_> {
         self.poll()?;
         let one = Integer::one();
         let rational =
-            filament_exact::Rational::from_parts(integer, &one, self.bounds, self.storage);
+            filament_exact::Rational::from_parts(integer, &one, self.bounds);
         self.bounded(rational)
     }
 
@@ -803,7 +803,7 @@ impl Values<'_> {
             rest /= 10;
         }
         let spelling = std::str::from_utf8(&digits[start..]).ok()?;
-        let parsed = Integer::parse_canonical(spelling, self.bounds, self.storage);
+        let parsed = Integer::parse_canonical(spelling, self.bounds);
         self.bounded(parsed)
     }
 
@@ -842,14 +842,14 @@ impl Values<'_> {
         original: &Integer,
     ) -> Option<Integer> {
         self.poll()?;
-        let copied = original.checked_copy(self.bounds, self.storage);
+        let copied = original.checked_copy(self.bounds);
         self.bounded(copied)
     }
 
     fn arithmetic(&mut self, operation: IntegerArithmetic<'_>) -> Option<Integer> {
         self.poll()?;
         let outcome =
-            filament_exact::evaluate_integer_arithmetic(operation, None, self.bounds, self.storage);
+            filament_exact::evaluate_integer_arithmetic(operation, None, self.bounds);
         self.completed(outcome)
     }
 
@@ -896,7 +896,7 @@ impl Values<'_> {
         exponent: &Integer,
     ) -> Option<Integer> {
         self.poll()?;
-        let power = value.pow(exponent, self.bounds, self.storage);
+        let power = value.pow(exponent, self.bounds);
         self.bounded(power)
     }
 
@@ -916,7 +916,6 @@ impl Values<'_> {
                 divisor.get(),
                 &IntegerDomain::Mathematical,
                 self.bounds,
-                self.storage,
             )
         });
         let remainder = self.completed(std::mem::replace(
@@ -941,7 +940,6 @@ impl Values<'_> {
             OrderingOperator::Less,
             OrderedOperands::Integers(left, right),
             self.bounds,
-            self.storage,
         );
         if self.completed(less)? {
             return Some(std::cmp::Ordering::Less);
@@ -950,7 +948,6 @@ impl Values<'_> {
             OrderingOperator::Greater,
             OrderedOperands::Integers(left, right),
             self.bounds,
-            self.storage,
         );
         Some(if self.completed(greater)? {
             std::cmp::Ordering::Greater

@@ -748,7 +748,6 @@ impl ExactApplication<'_> {
                     operator,
                     OrderedOperands::Integers(left, right),
                     bounds,
-                    storage,
                 ) {
                     Outcome::Completed(value) => Ok(Some(Value::Boolean(value))),
                     Outcome::Stopped(stop) => Err(stop),
@@ -766,9 +765,9 @@ impl ExactApplication<'_> {
                     _ => return Ok(None),
                 };
                 let outcome = if let Self::IntegerDivision(profile, member) = division {
-                    divide(profile, member, left, right, &domain, bounds, storage)
+                    divide(profile, member, left, right, &domain, bounds)
                 } else {
-                    modulo(left, right, &domain, bounds, storage)
+                    modulo(left, right, &domain, bounds)
                 };
                 return match outcome {
                     Outcome::Completed(value) => Ok(Some(Value::Integer(value))),
@@ -901,7 +900,7 @@ impl ExactApplication<'_> {
             }
             _ => return Ok(None),
         };
-        match evaluate_integer_arithmetic(arithmetic, None, bounds, storage) {
+        match evaluate_integer_arithmetic(arithmetic, None, bounds) {
             Outcome::Completed(value) => Ok(Some(Value::Integer(value))),
             Outcome::Stopped(stop) => Err(stop),
         }
@@ -1132,14 +1131,14 @@ mod tests {
         );
         let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
         let interval = |lower: i64, upper: i64| {
-            IntegerInterval::construct(lower.into(), upper.into(), &bounds, &storage).unwrap()
+            IntegerInterval::construct(lower.into(), upper.into(), &bounds).unwrap()
         };
         let domain =
-            RationalDomain::construct(interval(0, 3), interval(1, 3), &bounds, &storage).unwrap();
+            RationalDomain::construct(interval(0, 3), interval(1, 3), &bounds).unwrap();
         let target = ValueType::Rational(domain);
         let exact = |n: i64, d: i64| {
             filament_exact::Value::Rational(
-                Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds, &storage)
+                Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds)
                     .unwrap(),
             )
         };

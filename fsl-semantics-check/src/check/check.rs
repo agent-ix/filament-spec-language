@@ -4872,7 +4872,7 @@ impl<'a> Typer<'a> {
         let numerator = numerator.to_integer(bounds, storage).map_err(stopped)?;
         let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
         let value =
-            Rational::from_parts(&numerator, &denominator, bounds, storage).map_err(stopped)?;
+            Rational::from_parts(&numerator, &denominator, bounds).map_err(stopped)?;
         let ops = super::exact_ops::Exact::new(bounds, storage);
         if !ops.contains_rational(domain, &value).map_err(stopped)? {
             return Err(refuse(
@@ -4952,8 +4952,8 @@ impl<'a> Typer<'a> {
         let stopped = |stop| self.stopped(location, &stop);
         let coefficient = coefficient.to_integer(bounds, storage).map_err(stopped)?;
         let value =
-            Decimal::from_coefficient(coefficient, scale, bounds, storage).map_err(stopped)?;
-        if !domain.try_contains(&value, bounds, storage).map_err(stopped)? {
+            Decimal::from_coefficient(coefficient, scale, bounds).map_err(stopped)?;
+        if !domain.try_contains(&value, bounds).map_err(stopped)? {
             return Err(mismatch(location));
         }
         Ok(node(
@@ -5723,7 +5723,6 @@ impl<'a> Typer<'a> {
                             operator,
                             right_literal.as_ref().unwrap_or(r),
                             self.bounds(),
-                            self.storage(),
                         )
                         .map_err(|stop| self.stopped(location, &stop))?,
                 };
@@ -5905,7 +5904,7 @@ impl<'a> Typer<'a> {
         let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
         let stopped = |stop| super::stage_exec::stop_refusal(location, &stop);
         let one = Integer::one();
-        let one = Rational::from_parts(&one, &one, bounds, storage).map_err(stopped)?;
+        let one = Rational::from_parts(&one, &one, bounds).map_err(stopped)?;
         let probe = filament_exact::Quantity::new(one, unit.clone());
         let Some(base) = self.units.resolve(&probe) else {
             return Err(mismatch(missing));
@@ -5947,7 +5946,7 @@ impl<'a> Typer<'a> {
                         .checked_copy(self.bounds(), self.storage())
                         .map_err(|stop| self.stopped(location, &stop))?,
                     _ => domain
-                        .negated(self.bounds(), self.storage())
+                        .negated(self.bounds())
                         .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 let negated = domain
@@ -5974,7 +5973,6 @@ impl<'a> Typer<'a> {
                             u64::from(source.max_scale()),
                             source.rounding(),
                             bounds,
-                            storage,
                         )
                         .map_err(stopped)?
                         .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?

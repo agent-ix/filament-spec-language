@@ -104,7 +104,6 @@ pub(crate) mod num {
             operation,
             None,
             super::shared_bounds(),
-            &super::builder(),
         ))
     }
 
@@ -138,7 +137,7 @@ pub(crate) mod num {
 
     /// The order of `left` and `right`.
     pub(crate) fn order(left: &Rational, right: &Rational) -> Ordering {
-        fsl_eval_kernel::rational_compare(left, right, super::shared_bounds(), &super::builder())
+        fsl_eval_kernel::rational_compare(left, right, super::shared_bounds())
             .unwrap_or_else(|stop| std::panic::panic_any(stop))
     }
 

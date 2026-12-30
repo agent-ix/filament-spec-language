@@ -130,7 +130,9 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 } else {
                     match amount {
                         super::super::window::Amount::Exact(value) => {
-                            fsl_eval::probabilistic::Amount::Exact(value.clone())
+                            fsl_eval::probabilistic::Amount::Exact(
+                                self.item.box_retained_rational(value)?,
+                            )
                         }
                         super::super::window::Amount::AboveBound => {
                             fsl_eval::probabilistic::Amount::AboveBound
@@ -155,8 +157,8 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     weighted, total, ..
                 }),
             ) => Some(super::super::Accumulator::WeightedFraction {
-                true_sum: weighted.clone(),
-                total_sum: total.clone(),
+                true_sum: self.item.box_retained_rational(weighted)?,
+                total_sum: self.item.box_retained_rational(total)?,
             }),
             _ => None,
         };

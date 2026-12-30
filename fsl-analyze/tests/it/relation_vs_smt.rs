@@ -1065,7 +1065,6 @@ fn exact_tuple_compares_admitted_decimal_binders_at_different_scales() {
                 Integer::from(coefficient),
                 scale,
                 ctx.bounds(),
-                ctx.builder(),
             )
             .expect("concrete Decimal argument");
             assert_eq!(value.representation().scale(), scale);

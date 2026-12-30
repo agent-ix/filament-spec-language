@@ -1249,7 +1249,6 @@ mod through_tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            &storage,
         )
         .expect("non-zero denominator")
     }

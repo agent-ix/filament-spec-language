@@ -95,7 +95,6 @@ pub(crate) fn decimal(coefficient: i64, scale: u32) -> filament_exact::Decimal {
         filament_exact::Integer::from(coefficient),
         scale,
         &bounds,
-        &storage,
     )
     .expect("a fixture decimal fits the fixture bounds")
 }

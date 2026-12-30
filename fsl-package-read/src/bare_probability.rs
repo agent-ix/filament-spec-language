@@ -104,11 +104,11 @@ pub(crate) fn spelled_ratio(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<Rational>, filament_exact::Stop> {
-    let numerator = crate::exact::integer(numerator, bounds, storage)?;
-    let denominator = crate::exact::integer(denominator, bounds, storage)?;
+    let numerator = crate::exact::integer(numerator, bounds)?;
+    let denominator = crate::exact::integer(denominator, bounds)?;
     match (numerator, denominator) {
         (Some(numerator), Some(denominator)) => {
-            crate::exact::ratio(&numerator, &denominator, bounds, storage)
+            crate::exact::ratio(&numerator, &denominator, bounds)
         }
         _ => Ok(None),
     }
@@ -559,10 +559,10 @@ impl BarePackage<'_> {
         } else {
             let rational = match &bound.value {
                 ProbabilisticExact::Integer(value) => {
-                    let value = crate::exact::integer(&value.to_string(), bounds, storage)
+                    let value = crate::exact::integer(&value.to_string(), bounds)
                         .map_err(preparation_stop)?
                         .ok_or_else(malformed)?;
-                    crate::exact::of_integer(&value, bounds, storage).map_err(preparation_stop)?
+                    crate::exact::of_integer(&value, bounds).map_err(preparation_stop)?
                 }
                 ProbabilisticExact::Rational(value) => {
                     spelled_ratio(&value.numerator, &value.denominator, bounds, storage)
@@ -975,7 +975,7 @@ impl BarePackage<'_> {
         }
         let arithmetic = |operation| {
             crate::exact::completed(filament_exact::evaluate_rational_arithmetic(
-                operation, None, bounds, storage,
+                operation, None, bounds,
             ))
             .map_err(preparation_stop)
         };

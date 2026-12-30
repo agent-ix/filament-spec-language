@@ -2803,7 +2803,6 @@ mod carried_quantity_tests {
             fixture_integer_value(-2),
             fixture_integer_value(2),
             context.bounds(),
-            context.storage(),
         )
         .expect("a fixture interval");
         filament_exact::ValueType::CarriedQuantity(

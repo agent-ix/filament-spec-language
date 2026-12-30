@@ -77,13 +77,11 @@ impl UnitDefinitions<'_> {
             RationalArithmetic::Divide(source.canonical().scale(), target_scale),
             None,
             bounds,
-            storage,
         ))?;
         crate::exact::completed(evaluate_rational_arithmetic(
             RationalArithmetic::Multiply(magnitude, &ratio),
             None,
             bounds,
-            storage,
         ))
         .map(Some)
     }

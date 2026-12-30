@@ -466,7 +466,6 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
             0_i64.into(),
             upper.into(),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .expect("an interval");
         assert_eq!(
@@ -484,7 +483,6 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         0_i64.into(),
         4_i64.into(),
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     )
     .expect("an interval");
     assert_eq!(
@@ -500,7 +498,6 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
                 0_i64.into(),
                 4_i64.into(),
                 &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
             )
             .expect("an interval")
         ))
@@ -525,8 +522,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
             IntegerInterval::construct(
                 2_i64.into(),
                 4_i64.into(),
-                &route::bounds(),
-                &route::builder(route::STORAGE_BYTES)
+                &route::bounds()
             )
             .expect("the target")
         )

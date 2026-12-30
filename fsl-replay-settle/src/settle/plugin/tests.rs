@@ -1023,7 +1023,6 @@ fn bound_at(node: NodeKey) -> ProofBound {
             Integer::from(0_i64),
             Integer::from(9_i64),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .unwrap(),
     )

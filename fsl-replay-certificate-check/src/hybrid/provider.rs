@@ -318,7 +318,7 @@ fn check_trace_rational(value: &Value, pointer: &str) -> Trace<()> {
         let member_pointer = format!("{pointer}/{member}");
         match object.get(member) {
             None => Err(trace_refusal(member_pointer, RefusalCode::MissingMember)),
-            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds, storage) {
+            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds) {
                 Ok(value) => Ok(value),
                 Err(filament_exact::Stop::Semantic(_)) => {
                     Err(trace_refusal(member_pointer, RefusalCode::InvalidValue))
@@ -681,7 +681,7 @@ impl HybridPlanSchedule {
             return Ok(None);
         }
         let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-        let mut sum = Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
+        let mut sum = Rational::from_parts(&Integer::zero(), &Integer::one(), bounds)?;
         for dwell in &self.dwells {
             if dwell.numerator().is_negative() {
                 return Ok(None);
@@ -690,7 +690,6 @@ impl HybridPlanSchedule {
                 filament_exact::RationalArithmetic::Add(&sum, dwell),
                 None,
                 bounds,
-                storage,
             ) {
                 filament_exact::Outcome::Completed(value) => value,
                 filament_exact::Outcome::Stopped(stop) => return Err(stop),

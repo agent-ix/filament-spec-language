@@ -1337,8 +1337,7 @@ fn randomized_fair_policy(
 /// `2^-k`.
 fn power_of_two_reciprocal(k: u64, item: &ItemExec<'_>) -> Result<Q, UnboundedError> {
     let two = item.integer(2)?;
-    let power = item.kernel(two.pow(&Integer::from(k), item.bounds(), item.storage()))?;
-    let power = item.q(power)?;
+    let power = item.kernel(two.pow(&Integer::from(k), item.bounds()))?;
     let one = item.one()?;
     item.div(&one, &power)?.ok_or(UnboundedError::InvalidState)
 }

@@ -423,7 +423,7 @@ impl Reader<'_, '_> {
             );
         }
         shape(self.exact(|bounds, storage| {
-            crate::exact::ratio(numerator, denominator, bounds, storage)
+            crate::exact::ratio(numerator, denominator, bounds)
         })?)
     }
 

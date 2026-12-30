@@ -103,7 +103,6 @@
 //!     Integer::from(0_i64),
 //!     Integer::from(9_i64),
 //!     &bounds,
-//!     &storage,
 //! )
 //! .expect("the range is within the bounds");
 //! let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };

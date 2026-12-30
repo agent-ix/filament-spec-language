@@ -617,7 +617,6 @@ pub fn divide(
     divisor: &Integer,
     domain: &IntegerDomain,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Outcome<Integer> {
     filament_exact::divide(
         selection.profile(),
@@ -626,7 +625,6 @@ pub fn divide(
         divisor,
         domain,
         bounds,
-        storage,
     )
 }
 

@@ -36,7 +36,7 @@ impl<'a> ExactContext<'a> {
     }
 
     pub(crate) fn from_integer(&self, value: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(value, &Integer::one(), &self.bounds, &self.storage)
+        Rational::from_parts(value, &Integer::one(), &self.bounds)
     }
 
     pub(crate) fn integer(&self, value: i64) -> Result<Rational, Stop> {
@@ -85,7 +85,7 @@ impl<'a> ExactContext<'a> {
     }
 
     pub(crate) fn arithmetic(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
-        match evaluate_rational_arithmetic(operation, None, &self.bounds, &self.storage) {
+        match evaluate_rational_arithmetic(operation, None, &self.bounds) {
             Outcome::Completed(value) => Ok(value),
             Outcome::Stopped(stop) => Err(stop),
         }
@@ -101,7 +101,6 @@ impl<'a> ExactContext<'a> {
             operator,
             OrderedOperands::Rationals(left, right),
             &self.bounds,
-            &self.storage,
         ) {
             Outcome::Completed(value) => Ok(value),
             Outcome::Stopped(stop) => Err(stop),
@@ -118,7 +117,6 @@ impl<'a> ExactContext<'a> {
             IntegerArithmetic::Multiply(left.numerator(), right.denominator()),
             None,
             &self.bounds,
-            &self.storage,
         );
         let numerator = match numerator {
             Outcome::Completed(value) => value,
@@ -128,12 +126,11 @@ impl<'a> ExactContext<'a> {
             IntegerArithmetic::Multiply(left.denominator(), right.numerator()),
             None,
             &self.bounds,
-            &self.storage,
         );
         let denominator = match denominator {
             Outcome::Completed(value) => value,
             Outcome::Stopped(stop) => return Err(stop),
         };
-        Rational::from_parts(&numerator, &denominator, &self.bounds, &self.storage)
+        Rational::from_parts(&numerator, &denominator, &self.bounds)
     }
 }

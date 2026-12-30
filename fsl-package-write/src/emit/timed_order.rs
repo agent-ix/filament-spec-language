@@ -134,7 +134,6 @@ impl<'g> Graph<'g> {
             &Integer::from(value),
             &Integer::from(1_u64),
             self.bounds,
-            self.storage,
         )?))
     }
 
@@ -173,7 +172,7 @@ impl<'g> Graph<'g> {
 
     #[implements("FSpec-FR-322-AC-265")]
     fn parse_rational(&self, spelled: &str) -> Result<Option<Rational>, Stop> {
-        fsl_foundation::scalar_wire::rational(spelled, self.bounds, self.storage)
+        fsl_foundation::scalar_wire::rational(spelled, self.bounds)
     }
 
     /// The rational literal `term` holds.
@@ -763,7 +762,6 @@ fn rational_order(
         OrderingOperator::Less,
         OrderedOperands::Rationals(left, right),
         bounds,
-        storage,
     ) {
         Outcome::Completed(less) => Ok(less),
         Outcome::Stopped(stop) => Err(stop),

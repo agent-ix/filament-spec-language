@@ -60,7 +60,7 @@ fn model_limits() -> ModelCheckLimits {
 fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
     let bounds = crate::route::bounds(crate::world::AMPLE);
     let storage = crate::route::builder();
-    Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+    Rational::from_parts(&numerator, &denominator, &bounds)
         .expect("fixed certificate probability is bounded")
 }
 

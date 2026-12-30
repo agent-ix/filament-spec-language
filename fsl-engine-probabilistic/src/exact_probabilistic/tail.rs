@@ -96,7 +96,6 @@ mod tests {
                 &Integer::from(1_i64),
                 &Integer::from(2_i64),
                 item.bounds(),
-                item.storage(),
             ))
             .expect("nonzero")
         };

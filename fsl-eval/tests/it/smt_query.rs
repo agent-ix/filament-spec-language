@@ -689,7 +689,6 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
             &Integer::from(3_i64),
             &Integer::from(2_i64),
             ctx.bounds(),
-            ctx.builder(),
         )
         .expect("the exact decimal magnitude")
     };

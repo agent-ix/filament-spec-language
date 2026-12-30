@@ -595,7 +595,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 &numerator,
                 &denominator,
                 self.bounds,
-                self.storage,
             )?),
             CheckedLiteralValue::Float32Bits(bits) => Value::Float(IeeeValue::binary32(bits)),
             CheckedLiteralValue::Float64Bits(bits) => Value::Float(IeeeValue::binary64(bits)),

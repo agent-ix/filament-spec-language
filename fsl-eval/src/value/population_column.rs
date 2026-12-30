@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, Cancel, FieldValue, Integer, IntegerArithmetic, Outcome,
-    StorageBudget, StorageClass, Value, ValueType,
+    Value, ValueType,
 };
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -197,10 +197,8 @@ fn integer_word(integer: &Integer) -> Option<i64> {
             Cancel::new(),
         )
     });
-    static STORAGE: LazyLock<StorageBudget> =
-        LazyLock::new(|| StorageBudget::new(StorageClass::Workspace, 0));
     let Outcome::Completed(magnitude) =
-        evaluate_integer_arithmetic(IntegerArithmetic::Negate(integer), None, &BOUNDS, &STORAGE)
+        evaluate_integer_arithmetic(IntegerArithmetic::Negate(integer), None, &BOUNDS)
     else {
         return None;
     };

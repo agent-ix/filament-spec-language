@@ -156,7 +156,6 @@ fn exact_literal_ref(
                 &numerator,
                 &Integer::one(),
                 bounds,
-                storage,
             ))
         }
         ExprNode::Rational(numerator, denominator) => {
@@ -166,7 +165,6 @@ fn exact_literal_ref(
                 &numerator,
                 &denominator,
                 bounds,
-                storage,
             ))
         }
         ExprNode::Negate(inner) => {
@@ -177,7 +175,6 @@ fn exact_literal_ref(
                 IntegerArithmetic::Negate(inner.numerator()),
                 None,
                 bounds,
-                storage,
             ) {
                 Outcome::Completed(value) => value,
                 Outcome::Stopped(stop) => return Err(stop),
@@ -186,7 +183,6 @@ fn exact_literal_ref(
                 &negated,
                 inner.denominator(),
                 bounds,
-                storage,
             ))
         }
         _ => Ok(None),

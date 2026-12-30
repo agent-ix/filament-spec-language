@@ -87,7 +87,6 @@ impl Grid {
                 &right,
                 &IntegerDomain::Mathematical,
                 route.bounds(),
-                route.storage(),
             ))?;
             (left, right) = (right, remainder);
         }
@@ -118,7 +117,7 @@ impl Grid {
             (Self::Decimal { factor, .. }, Value::Decimal(value)) => {
                 decimal = value
                     .normalized()
-                    .to_rational(route.bounds(), route.storage())?;
+                    .to_rational(route.bounds())?;
                 (factor, &decimal)
             }
             _ => return Err(Failure::Unencodable),
@@ -163,7 +162,6 @@ impl Grid {
                                     numerator,
                                     denominator,
                                     route.bounds(),
-                                    route.storage(),
                                 )?;
                                 if rational.numerator() == numerator
                                     && rational.denominator() == denominator
@@ -188,7 +186,6 @@ impl Grid {
                                 exact_ops::copy_integer(coefficient, route)?,
                                 scale,
                                 route.bounds(),
-                                route.storage(),
                             )?;
                             if scale == value.normalized().scale().max(domain.min_scale()) {
                                 add(Value::Decimal(value), meter)?;
@@ -226,7 +223,7 @@ fn for_each_integer(
 fn quotient(numerator: &Integer, denominator: &Integer, route: &dyn Route) -> Result<Integer> {
     let (bounds, storage) = (route.bounds(), route.storage());
     let domain = IntegerDomain::Mathematical;
-    if !complete(modulo(numerator, denominator, &domain, bounds, storage))?.is_zero() {
+    if !complete(modulo(numerator, denominator, &domain, bounds))?.is_zero() {
         return Err(Failure::Unencodable);
     }
     complete(divide(
@@ -236,7 +233,6 @@ fn quotient(numerator: &Integer, denominator: &Integer, route: &dyn Route) -> Re
         denominator,
         &domain,
         bounds,
-        storage,
     ))
 }
 

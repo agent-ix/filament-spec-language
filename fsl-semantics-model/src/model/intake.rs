@@ -1010,7 +1010,7 @@ fn ordered(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
-    match order_numbers(operator, operands, bounds, storage) {
+    match order_numbers(operator, operands, bounds) {
         Outcome::Completed(verdict) => Ok(verdict),
         Outcome::Stopped(stop) => Err(stop),
     }
@@ -1023,7 +1023,7 @@ fn integer_arithmetic(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Integer, Stop> {
-    match evaluate_integer_arithmetic(operation, None, bounds, storage) {
+    match evaluate_integer_arithmetic(operation, None, bounds) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(stop),
     }
@@ -2278,7 +2278,6 @@ fn canonical_rational(
         &Integer::from(numerator),
         &Integer::from(denominator),
         bounds,
-        storage,
     )?;
     Ok(Some(StorageBox::admitted(value, bounds, storage)?))
 }
@@ -2310,8 +2309,8 @@ fn read_decimal_value_type(
             .into());
         }
         (
-            base.lower().checked_copy(bounds, storage)?,
-            base.upper().checked_copy(bounds, storage)?,
+            base.lower().checked_copy(bounds)?,
+            base.upper().checked_copy(bounds)?,
             u64::from(base.max_scale()),
         )
     } else {
@@ -2335,7 +2334,7 @@ fn read_decimal_value_type(
                     "expected a non-negative scale no greater than precision",
                 )
             })?;
-        let power = Integer::power_of_ten(precision, bounds, storage)?;
+        let power = Integer::power_of_ten(precision, bounds)?;
         let one = Integer::one();
         let maximum =
             integer_arithmetic(IntegerArithmetic::Subtract(&power, &one), bounds, storage)?;
@@ -2453,7 +2452,7 @@ fn read_decimal_value_type(
             .into());
     }
     Ok(
-        DecimalType::from_bounds(lower, upper, scale, scale, RoundingMode::Exact, bounds, storage)?
+        DecimalType::from_bounds(lower, upper, scale, scale, RoundingMode::Exact, bounds)?
             .map_err(|_| ctx.malformed_in("constraints", "invalid Decimal coefficient bounds"))?,
     )
 }
@@ -2492,7 +2491,7 @@ fn decimal_coefficient(
     let magnitude = if digits.is_empty() {
         Integer::zero()
     } else {
-        Integer::parse_canonical(digits, bounds, storage)?
+        Integer::parse_canonical(digits, bounds)?
     };
     if negative {
         integer_arithmetic(IntegerArithmetic::Negate(&magnitude), bounds, storage).map(Some)
@@ -3355,15 +3354,13 @@ impl RationalDeclaration {
                     Integer::from(numerator_min),
                     Integer::from(numerator_max),
                     bounds,
-                    storage,
                 )?;
                 let denominator = IntegerInterval::construct(
                     Integer::from(denominator_min),
                     Integer::from(denominator_max),
                     bounds,
-                    storage,
                 )?;
-                let domain = RationalDomain::construct(numerator, denominator, bounds, storage)?;
+                let domain = RationalDomain::construct(numerator, denominator, bounds)?;
                 Some(StorageBox::admitted(domain, bounds, storage)?)
             }
         };
@@ -5773,7 +5770,7 @@ fn canonical_integer(
     if !canonical {
         return Ok(None);
     }
-    Integer::parse_canonical(text, bounds, storage).map(Some)
+    Integer::parse_canonical(text, bounds).map(Some)
 }
 
 /// Order a package of constraint refusals by the type and constraint positions

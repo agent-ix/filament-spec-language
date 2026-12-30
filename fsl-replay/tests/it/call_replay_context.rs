@@ -203,7 +203,6 @@ fn integer_range(lower: i64, upper: i64) -> FiniteBound {
         Integer::from(lower),
         Integer::from(upper),
         fixture_bounds(),
-        fixture_storage(),
     )
     .unwrap()
 }

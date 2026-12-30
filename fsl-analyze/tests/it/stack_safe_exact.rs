@@ -7,7 +7,7 @@ use fsl_analyze::exact_probabilistic::{
     decide_bounded_event, ExactProbLimits, FhResult, MonitorVerdict, ProbEdge, ProbKey,
     ProbProduct, ProductAction, ProductKind,
 };
-use fsl_replay_base::test_support::{fixture_boxed_rational, fixture_bounds, fixture_storage, prelude::*};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 const CHAIN: usize = 100_000;
@@ -47,8 +47,8 @@ fn deep_zero_time_chain() -> ProbProduct {
         fairness: Vec::new(),
     };
     let ids = product.ids().collect::<Vec<_>>();
-    let probability = fixture_boxed_rational(1, 1);
-    let elapsed = fixture_boxed_rational(0, 1);
+    let probability = crate::prob_world::number(fixture_rational(1, 1));
+    let elapsed = crate::prob_world::number(fixture_rational(0, 1));
     let rewards = StorageBox::admitted(Vec::new(), fixture_bounds(), fixture_storage())
         .expect("the fixture empty reward list fits bounds");
     let edge = |from: usize, action: usize, to: usize| ProbEdge {

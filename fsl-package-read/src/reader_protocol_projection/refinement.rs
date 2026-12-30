@@ -53,7 +53,6 @@ impl BareWalker<'_> {
             left.as_bytes(),
             right.as_bytes(),
             caller.bounds(),
-            caller.storage_budget(),
         )
         .map_err(|stop| stopped(stop, caller))
     }

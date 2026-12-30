@@ -78,12 +78,11 @@ impl Sequence {
                 .unwrap_or(u64::MAX)
                 .saturating_add(1),
         )?;
-        let bound = self.next.checked_copy(bounds, storage)?;
+        let bound = self.next.checked_copy(bounds)?;
         self.next = into_stop(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&self.next, &Integer::one()),
             None,
             bounds,
-            storage,
         ))?;
         self.awaiting = true;
         Ok(Some(bound))

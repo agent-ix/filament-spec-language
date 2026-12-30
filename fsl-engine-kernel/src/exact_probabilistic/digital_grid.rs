@@ -40,7 +40,6 @@ pub fn rational_cap(
         filament_exact::RationalArithmetic::Add(largest, unit),
         None,
         bounds,
-        storage,
     ) {
         Outcome::Completed(cap) => Ok(cap),
         Outcome::Stopped(stop) => Err(stop),
@@ -63,7 +62,6 @@ pub fn cap_rational(
         filament_exact::OrderingOperator::Less,
         filament_exact::OrderedOperands::Rationals(value, cap),
         bounds,
-        storage,
     ) {
         Outcome::Completed(below) => below,
         Outcome::Stopped(stop) => return Err(stop),
@@ -106,8 +104,8 @@ pub fn unit(
     // Admit the scale's width before spelling it, so the spelling is
     // bounded by the caller's integer limit.
     bounds.check(filament_exact::LimitKind::IntegerBits, scale.bits())?;
-    let denominator = Integer::parse_canonical(&scale.to_str_radix(10), bounds, storage)?;
-    Rational::from_parts(&Integer::one(), &denominator, bounds, storage).map(Some)
+    let denominator = Integer::parse_canonical(&scale.to_str_radix(10), bounds)?;
+    Rational::from_parts(&Integer::one(), &denominator, bounds).map(Some)
 }
 
 #[cfg(test)]
@@ -143,7 +141,6 @@ mod tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             bounds,
-            storage,
         )
         .unwrap()
     }

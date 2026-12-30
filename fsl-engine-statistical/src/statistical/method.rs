@@ -522,7 +522,7 @@ mod tests {
             .integer(&BigInt::parse_bytes(digits.as_bytes(), 10).expect("decimal digits"))
             .expect("an integer");
         n.rational(&value)
-            .and_then(|whole| whole.divided_by_power_of_ten(scale, n.bounds(), n.storage()))
+            .and_then(|whole| whole.divided_by_power_of_ten(scale, n.bounds()))
             .expect("a decimal")
     }
 

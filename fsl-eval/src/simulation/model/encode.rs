@@ -1839,7 +1839,6 @@ mod tests {
                 &Integer::from(3_i64),
                 &Integer::from(2_i64),
                 &bounds,
-                &storage,
             )),
             unit(),
         ));
@@ -1872,7 +1871,6 @@ mod tests {
             Integer::from(150_i64),
             2,
             &bounds,
-            &storage,
         )));
         let typing = Typing::none();
         let retained = value_enc(&decimal, typing)
@@ -1891,7 +1889,6 @@ mod tests {
                 2,
                 filament_exact::RoundingMode::Exact,
                 &bounds,
-                &storage,
             ))
             .expect("valid decimal type"),
         );
@@ -1969,7 +1966,6 @@ mod tests {
                 Integer::from(0_i64),
                 Integer::from(2_i64),
                 &bounds,
-                &storage,
             ))
         });
         let none = crate::test_support::option_none(copy_type(&int));

@@ -499,7 +499,6 @@ pub fn rational(numerator: i64, denominator: i64) -> Rational {
         &Integer::from(numerator),
         &Integer::from(denominator),
         &FIXTURES.bounds,
-        &FIXTURES.storage,
     )
     .expect("a rational")
 }
@@ -510,7 +509,6 @@ pub fn decimal(coefficient: i64, scale: u32) -> Decimal {
         Integer::from(coefficient),
         scale,
         &FIXTURES.bounds,
-        &FIXTURES.storage,
     )
     .expect("a decimal")
 }
@@ -533,7 +531,6 @@ pub fn interval(lower: i64, upper: i64) -> IntegerInterval {
         Integer::from(lower),
         Integer::from(upper),
         &FIXTURES.bounds,
-        &FIXTURES.storage,
     )
     .expect("a non-empty interval")
 }

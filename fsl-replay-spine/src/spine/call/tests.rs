@@ -1900,7 +1900,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             other => panic!("{other:?}"),
         }
     }
-    let big = Integer::parse_canonical("1180591620717411303424", &bounds, exec.storage().budget())
+    let big = Integer::parse_canonical("1180591620717411303424", &bounds)
         .expect("large integer parses under execution bounds");
     match convert(FamilyOutcome::Evaluated(Outcome::Completed(
         Value::Integer(big),
@@ -1911,7 +1911,6 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             let expected = Integer::parse_canonical(
                 "1180591620717411303424",
                 &bounds,
-                exec.storage().budget(),
             )
             .expect("expected integer parses under execution bounds");
             assert_eq!(rendered, expected);
@@ -1990,7 +1989,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             IntegerInterval, RationalDomain, RoundingMode, TextProfile, TextType,
         };
         let int_0_9 = || {
-            IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), &bounds, &storage)
+            IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), &bounds)
                 .expect("integer interval is admitted")
         };
         let decimal_0_100 = || {
@@ -2002,7 +2001,6 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                     2,
                     RoundingMode::Exact,
                     &bounds,
-                    &storage,
                 )
                 .expect("decimal descriptor admission stops")
                 .expect("decimal descriptor is valid"),
@@ -2018,18 +2016,15 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                         Integer::from(-5_i64),
                         Integer::from(5_i64),
                         &bounds,
-                        &storage,
                     )
                     .expect("numerator bounds admitted"),
                     IntegerInterval::construct(
                         Integer::one(),
                         Integer::from(12_i64),
                         &bounds,
-                        &storage,
                     )
                     .expect("denominator bounds admitted"),
                     &bounds,
-                    &storage,
                 )
                 .expect("rational domain is admitted"),
                 &bounds,
@@ -2473,7 +2468,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let exec = crate::route::route_exec(&bounds);
     let pos = || {
         ValueType::Int(
-            IntegerInterval::construct(Integer::one(), Integer::from(9_i64), &bounds, &storage)
+            IntegerInterval::construct(Integer::one(), Integer::from(9_i64), &bounds)
                 .expect("Pos interval is admitted"),
         )
     };

@@ -42,7 +42,7 @@ use ix_trace_rs::implements;
 
 use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
-use crate::exact_probabilistic::{ItemExec, ProbProduct, Q};
+use crate::exact_probabilistic::{ItemExec, ProbProduct};
 
 test_support_public!(pub(super),
 /// The producer's reading of a measure claim: the terminal payoff it solves
@@ -245,13 +245,20 @@ fn measure_objective<'a>(
 }
 );
 
-fn copy_value(exec: &ItemExec<'_>, value: &Rational) -> Result<Q, ProbabilityDocumentError> {
-    exec.copy(value).map_err(|failure| match failure {
-        crate::exact_probabilistic::Fail::Stopped(record) => {
-            ProbabilityDocumentError::Stopped(record)
-        }
-        crate::exact_probabilistic::Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-    })
+fn copy_value(
+    exec: &ItemExec<'_>,
+    value: &Rational,
+) -> Result<filament_exact::StorageBox<Rational>, ProbabilityDocumentError> {
+    exec.copy_rational(value)
+        .and_then(|value| exec.boxed(value))
+        .map_err(|failure| match failure {
+            crate::exact_probabilistic::Fail::Stopped(record) => {
+                ProbabilityDocumentError::Stopped(record)
+            }
+            crate::exact_probabilistic::Fail::Kernel(stop) => {
+                ProbabilityDocumentError::Kernel(stop)
+            }
+        })
 }
 
 fn timed_objective_error(

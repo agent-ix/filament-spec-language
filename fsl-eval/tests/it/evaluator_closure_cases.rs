@@ -26,7 +26,7 @@ fn completed(evaluation: Evaluation) -> Outcome<Value> {
 
 fn integer(value: &Integer) -> Value {
     Value::Integer(kernel::built(
-        value.checked_copy(&kernel::bounds(), &kernel::storage()),
+        value.checked_copy(&kernel::bounds()),
     ))
 }
 
@@ -62,7 +62,6 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
             IntegerArithmetic::Add(&a, &b),
             None,
             &kernel::bounds(),
-            &kernel::storage(),
         ) else {
             panic!("the direct kernel addition completes");
         };

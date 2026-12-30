@@ -86,7 +86,6 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                     value,
                     &fixture_integer_value(1),
                     fixture_bounds(),
-                    fixture_storage(),
                 )
                 .expect("fixture reward rational is admissible")
             })

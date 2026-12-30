@@ -52,7 +52,6 @@ fn range(lower: i64, upper: i64) -> ValueType {
             Integer::from(lower),
             Integer::from(upper),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )

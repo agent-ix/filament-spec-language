@@ -7,7 +7,7 @@ use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::term::Cause;
 
 fn rational(n: i64, d: i64, bounds: &filament_exact::Bounds, storage: &StorageBudget) -> Value {
-    Value::Rational(Rational::from_parts(&n.into(), &d.into(), bounds, storage).unwrap())
+    Value::Rational(Rational::from_parts(&n.into(), &d.into(), bounds).unwrap())
 }
 
 fn evaluate<'a>(

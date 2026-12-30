@@ -943,7 +943,7 @@ fn assert_read_back_equals(read: &HybridRead, checked: &Checked) {
 
 fn rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
     let (bounds, storage) = execution();
-    filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &bounds, &storage)
+    filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &bounds)
         .expect("an admissible rational")
 }
 
@@ -1454,12 +1454,12 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
     let rational = node_of_form(&package, "rational_range");
     let bound = |low: i64, high: i64| {
         let (bounds, storage) = execution();
-        IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds, &storage)
+        IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds)
             .unwrap()
     };
     let (bounds, storage) = execution();
     let expected = ValueType::Rational(
-        RationalDomain::construct(bound(0, 20), bound(1, 1), &bounds, &storage).unwrap(),
+        RationalDomain::construct(bound(0, 20), bound(1, 1), &bounds).unwrap(),
     );
     let hybrid = hybrid_value_type_of(&package, &rational, &execution().0, &execution().1)
         .expect("the hybrid route reads it");

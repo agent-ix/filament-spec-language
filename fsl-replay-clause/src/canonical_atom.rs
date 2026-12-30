@@ -1586,7 +1586,6 @@ mod tests {
             Integer::from(lower),
             Integer::from(upper),
             fixture_bounds(),
-            fixture_storage(),
         )
         .expect("the fixture integer interval is admissible")
     }

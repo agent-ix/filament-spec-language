@@ -136,7 +136,6 @@ fn scalar_type(
                 Integer::from(*lower),
                 Integer::from(*upper),
                 bounds,
-                storage,
             )
             .map_err(unreadable)?,
         ),

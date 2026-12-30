@@ -303,7 +303,6 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             fixture_integer_value(i128::from(0_i64)),
             fixture_integer_value(i128::from(3_i64)),
             fixture_bounds(),
-            fixture_storage(),
         )
         .expect("the proof range is nonempty"),
     )

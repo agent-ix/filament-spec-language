@@ -179,7 +179,6 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
         filament_exact::IntegerArithmetic::Add(&two, &three),
         None,
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     );
     let ValueOutcome::Completed(expected) = expected else {
         panic!("the direct kernel add completes");

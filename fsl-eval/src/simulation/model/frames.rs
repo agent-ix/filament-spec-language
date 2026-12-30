@@ -5128,7 +5128,6 @@ fn float_probe_values(
                     coefficient,
                     decimal_type.min_scale(),
                     ctx.bounds(),
-                    ctx.builder(),
                 )
                 .map_err(ExpansionFailure::from_stop)?,
             );

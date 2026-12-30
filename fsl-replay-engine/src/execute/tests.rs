@@ -2294,7 +2294,6 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             fixture_integer_value(0),
             fixture_integer_value(9),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture interval is bounded"),
     ));
@@ -3206,7 +3205,6 @@ mod operator_arm {
             int(lower),
             int(upper),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the interval is bounded")
     }

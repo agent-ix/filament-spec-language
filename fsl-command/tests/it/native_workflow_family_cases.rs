@@ -617,7 +617,6 @@ fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_
         fsl_replay_base::test_support::fixture_integer_value(0),
         fsl_replay_base::test_support::fixture_integer_value(18),
         fixture.bounds(),
-        fixture.storage(),
     )
     .expect("closed sum interval");
     assert_eq!(

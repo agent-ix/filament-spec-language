@@ -432,11 +432,11 @@ fn ascending<'a>(
         (
             domain
                 .lower()
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
             domain
                 .upper()
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
         )
     };
@@ -457,7 +457,6 @@ fn ascending<'a>(
                 IntegerArithmetic::Add(&value, &one),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ) {
                 Outcome::Completed(next) => current = Some(next),
                 Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
@@ -478,11 +477,11 @@ fn descending<'a>(
         (
             domain
                 .upper()
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
             domain
                 .lower()
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(|stop| halt(&ctx, stop, None))?,
         )
     };
@@ -503,7 +502,6 @@ fn descending<'a>(
                 IntegerArithmetic::Subtract(&value, &one),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ) {
                 Outcome::Completed(next) => current = Some(next),
                 Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
@@ -534,9 +532,9 @@ fn integer_domain_order<'a>(
         };
         (
             first
-                .checked_copy(context.bounds(), context.builder())
+                .checked_copy(context.bounds())
                 .map_err(|stop| halt(&context, stop, None)),
-            end.checked_copy(context.bounds(), context.builder())
+            end.checked_copy(context.bounds())
                 .map_err(|stop| halt(&context, stop, None)),
         )
     };
@@ -567,7 +565,6 @@ fn integer_domain_order<'a>(
             },
             None,
             context.bounds(),
-            context.builder(),
         ) {
             filament_exact::Outcome::Completed(next) => Some(next),
             filament_exact::Outcome::Stopped(stop) => {
@@ -2135,7 +2132,6 @@ mod tests {
             fixture_integer_value(0),
             fixture_integer_value(9),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("digit range")
     }

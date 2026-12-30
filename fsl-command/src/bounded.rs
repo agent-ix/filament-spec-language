@@ -19,7 +19,7 @@ pub(crate) fn integer(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<Integer>, Stop> {
-    match Integer::parse_canonical(text, bounds, storage) {
+    match Integer::parse_canonical(text, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),
@@ -33,7 +33,7 @@ pub(crate) fn rational(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Rational, Stop> {
-    Rational::from_parts(numerator, denominator, bounds, storage)
+    Rational::from_parts(numerator, denominator, bounds)
 }
 
 /// Construct an identifier under the caller's route bounds and storage owner.

@@ -1067,7 +1067,6 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         IeeeOperation::Add(total, summand),
                         float.rounding(),
                         self.exec.bounds(),
-                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -1197,7 +1196,6 @@ fn sum_zero(value_type: &ValueType, exec: &Exec<'_>) -> Result<Value, Halt> {
             &Integer::zero(),
             &Integer::one(),
             exec.bounds(),
-            exec.builder(),
         )
     };
     Ok(match value_type {

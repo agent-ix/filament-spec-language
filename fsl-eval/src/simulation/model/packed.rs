@@ -2182,7 +2182,7 @@ impl PackedValueType {
                     .map_err(PackedLayoutProjectionError::Model)?;
                 meter().map_err(PackedLayoutProjectionError::Meter)?;
                 let lower_value = lower
-                    .checked_copy(bounds, storage)
+                    .checked_copy(bounds)
                     .map_err(PackedLayoutProjectionError::Model)?;
                 meter().map_err(PackedLayoutProjectionError::Meter)?;
                 let upper_text = upper
@@ -2190,7 +2190,7 @@ impl PackedValueType {
                     .map_err(PackedLayoutProjectionError::Model)?;
                 meter().map_err(PackedLayoutProjectionError::Meter)?;
                 let upper_value = upper
-                    .checked_copy(bounds, storage)
+                    .checked_copy(bounds)
                     .map_err(PackedLayoutProjectionError::Model)?;
                 Domain::Integer {
                     lower: lower_text.as_str().to_owned(),
@@ -2298,7 +2298,6 @@ impl PackedValueType {
                     IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
                     None,
                     bounds,
-                    storage,
                 ))
                 .map_err(PackedLayoutBuildError::Model)?;
                 let Some(bits) = distance
@@ -2313,7 +2312,7 @@ impl PackedValueType {
                     lower: StorageBox::admitted(
                         interval
                             .lower()
-                            .checked_copy(bounds, storage)
+                            .checked_copy(bounds)
                             .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
@@ -2326,7 +2325,7 @@ impl PackedValueType {
                         StorageBox::admitted(
                             interval
                                 .upper()
-                                .checked_copy(bounds, storage)
+                                .checked_copy(bounds)
                                 .map_err(PackedLayoutBuildError::Model)?,
                             bounds,
                             storage,
@@ -2523,7 +2522,6 @@ impl PackedValueType {
                     IntegerArithmetic::Subtract(upper, lower),
                     None,
                     bounds,
-                    storage,
                 ))?;
                 distance
                     .to_u64()
@@ -2911,7 +2909,6 @@ impl PackedValueType {
                     IntegerArithmetic::Subtract(value, lower),
                     None,
                     bounds,
-                    storage,
                 ))?;
                 let Some(offset) = offset.to_u64() else {
                     return Ok(None);
@@ -3100,7 +3097,6 @@ impl PackedValueType {
                     IntegerArithmetic::Add(lower, &Integer::from(offset)),
                     None,
                     bounds,
-                    storage,
                 ))?;
                 if value > **upper {
                     return Ok(None);
@@ -3713,7 +3709,6 @@ mod tests {
                     Integer::from(lower),
                     Integer::from(upper),
                     bounds,
-                    storage,
                 )
                 .expect("nonempty integer range"),
             )
@@ -4592,7 +4587,6 @@ mod tests {
                         Integer::from(0_i64),
                         Integer::from(7_i64),
                         bounds,
-                        storage,
                     )
                     .expect("nonempty integer range"),
                 )

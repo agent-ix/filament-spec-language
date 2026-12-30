@@ -212,11 +212,8 @@ impl FiniteBound {
         lower: Integer,
         upper: Integer,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Self, EmptyFiniteBound> {
-        Ok(Self::IntegerRange(IntegerInterval::construct(
-            lower, upper, bounds, storage,
-        )?))
+        Ok(Self::IntegerRange(IntegerInterval::construct(lower, upper, bounds)?))
     }
 
     /// `Depth{maximum}`, refusing zero.
@@ -565,13 +562,12 @@ mod tests {
     #[trace("TC-436", "FR-097-AC-1")]
     #[test]
     fn finite_bounds_refuse_empty_ranges_and_report_their_kind() {
-        let (bounds, storage) = crate::test_context::context();
+        let (bounds, _) = crate::test_context::context();
         assert_eq!(
             FiniteBound::integer_range(
                 Integer::from(5_i64),
                 Integer::from(4_i64),
                 &bounds,
-                &storage
             ),
             Err(EmptyFiniteBound::InvertedIntegerRange)
         );
@@ -580,7 +576,6 @@ mod tests {
             Integer::from(4_i64),
             Integer::from(4_i64),
             &bounds,
-            &storage,
         )
         .expect("a one-point range is not empty");
         assert_eq!(one_point.kind(), FiniteBoundKind::IntegerRange);

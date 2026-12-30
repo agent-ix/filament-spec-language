@@ -715,11 +715,11 @@ fn valid_exact_rational(value: &Value) -> bool {
     // value those limits cannot hold is not a valid stored member.
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let canonical = || -> Result<bool, filament_exact::Stop> {
-        let numerator = filament_exact::Integer::parse_canonical(numerator_text, bounds, storage)?;
+        let numerator = filament_exact::Integer::parse_canonical(numerator_text, bounds)?;
         let denominator =
-            filament_exact::Integer::parse_canonical(denominator_text, bounds, storage)?;
+            filament_exact::Integer::parse_canonical(denominator_text, bounds)?;
         let rational =
-            filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)?;
+            filament_exact::Rational::from_parts(&numerator, &denominator, bounds)?;
         Ok(rational.numerator().to_decimal_text(bounds, storage)?.as_str() == numerator_text
             && rational.denominator().to_decimal_text(bounds, storage)?.as_str()
                 == denominator_text)

@@ -206,7 +206,7 @@ impl ScalarSmtQuery {
             Some(ValueType::Int(interval))
                 if &zero < interval.lower() || &zero > interval.upper() =>
             {
-                interval.lower().checked_copy(ctx.bounds(), ctx.builder())?
+                interval.lower().checked_copy(ctx.bounds())?
             }
             _ => zero,
         };

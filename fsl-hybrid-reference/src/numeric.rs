@@ -30,7 +30,7 @@ impl<'a> Numbers<'a> {
 
     /// A checked copy of an integer.
     pub(crate) fn copy_integer(self, value: &Integer) -> Result<Integer, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     /// A checked copy of a rational.
@@ -58,7 +58,7 @@ impl<'a> Numbers<'a> {
 
     /// A reduced rational from exact parts.
     pub(crate) fn ratio(self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
     }
 
     /// Rational division through checked integer products and reduction.
@@ -79,7 +79,6 @@ impl<'a> Numbers<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -114,7 +113,6 @@ impl<'a> Numbers<'a> {
             operator,
             OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -135,7 +133,6 @@ impl<'a> Numbers<'a> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -150,7 +147,6 @@ impl<'a> Numbers<'a> {
             operator,
             OrderedOperands::Integers(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -167,7 +163,6 @@ impl<'a> Numbers<'a> {
             divisor,
             &IntegerDomain::Mathematical,
             self.bounds,
-            self.storage,
         ))?;
         let product = self.integer(IntegerArithmetic::Multiply(divisor, &quotient))?;
         let remainder = self.integer(IntegerArithmetic::Subtract(dividend, &product))?;
@@ -176,12 +171,12 @@ impl<'a> Numbers<'a> {
 
     /// `2^exponent`.
     pub(crate) fn power_of_two(self, exponent: u64) -> Result<Integer, Stop> {
-        Integer::from(2_i64).pow(&Integer::from(exponent), self.bounds, self.storage)
+        Integer::from(2_i64).pow(&Integer::from(exponent), self.bounds)
     }
 
     /// `10^exponent`.
     pub(crate) fn power_of_ten(self, exponent: u64) -> Result<Integer, Stop> {
-        Integer::power_of_ten(exponent, self.bounds, self.storage)
+        Integer::power_of_ten(exponent, self.bounds)
     }
 
     /// Exact nonnegative integer square root, if the value is a square.

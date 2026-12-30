@@ -1123,7 +1123,6 @@ fn whole(value: i64, funding: Funding<'_, '_>) -> Result<Rational, TimedClaimErr
         &Integer::from(value),
         &Integer::one(),
         funding.bounds(),
-        funding.storage(),
     )?)
 }
 

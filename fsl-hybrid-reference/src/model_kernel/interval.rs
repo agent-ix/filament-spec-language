@@ -353,7 +353,6 @@ mod tests {
             3,
             RoundingMode::Exact,
             resources.bounds(),
-            resources.storage(),
         )
         .expect("bounded decimal type")
         .expect("well formed decimal type");

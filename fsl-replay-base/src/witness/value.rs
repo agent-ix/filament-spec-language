@@ -211,7 +211,7 @@ impl WitnessValue {
         Ok(match self {
             Self::Boolean(value) => Self::Boolean(*value),
             Self::Integer(value) => Self::Integer(*value),
-            Self::ExactInteger(value) => Self::ExactInteger(value.checked_copy(bounds, storage)?),
+            Self::ExactInteger(value) => Self::ExactInteger(value.checked_copy(bounds)?),
             Self::Enum {
                 declaration,
                 member,
@@ -227,12 +227,12 @@ impl WitnessValue {
                 numerator,
                 denominator,
             } => Self::Rational {
-                numerator: numerator.checked_copy(bounds, storage)?,
-                denominator: denominator.checked_copy(bounds, storage)?,
+                numerator: numerator.checked_copy(bounds)?,
+                denominator: denominator.checked_copy(bounds)?,
             },
             Self::Decimal { coefficient, scale } => Self::Decimal {
-                coefficient: coefficient.checked_copy(bounds, storage)?,
-                scale: scale.checked_copy(bounds, storage)?,
+                coefficient: coefficient.checked_copy(bounds)?,
+                scale: scale.checked_copy(bounds)?,
             },
             Self::Float32(bits) => Self::Float32(*bits),
             Self::Float64(bits) => Self::Float64(*bits),
@@ -635,12 +635,12 @@ impl QuantityMagnitude {
                 numerator,
                 denominator,
             } => Self::Rational {
-                numerator: numerator.checked_copy(bounds, storage)?,
-                denominator: denominator.checked_copy(bounds, storage)?,
+                numerator: numerator.checked_copy(bounds)?,
+                denominator: denominator.checked_copy(bounds)?,
             },
             Self::Decimal { coefficient, scale } => Self::Decimal {
-                coefficient: coefficient.checked_copy(bounds, storage)?,
-                scale: scale.checked_copy(bounds, storage)?,
+                coefficient: coefficient.checked_copy(bounds)?,
+                scale: scale.checked_copy(bounds)?,
             },
         })
     }

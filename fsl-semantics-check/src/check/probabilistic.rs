@@ -896,7 +896,7 @@ fn ratio(value: &ExactValueForm, exact: Exact<'_>) -> Result<Option<(Integer, In
             match value.second.to_u64().filter(|s| *s <= MAX_EXPANDED_SCALE) {
                 Some(scale) => Ok(Some((
                     first()?,
-                    Integer::power_of_ten(scale, bounds, storage)?,
+                    Integer::power_of_ten(scale, bounds)?,
                 ))),
                 None => Ok(None),
             }

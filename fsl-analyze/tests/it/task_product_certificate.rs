@@ -278,7 +278,6 @@ fn producer_member(
         &fixture_integer(&graph.scale.to_string()),
         &fixture_integer_value(1),
         fixture_bounds(),
-        fixture_storage(),
     )
     .expect("a bounded fixture scale");
     let diagonals = automaton

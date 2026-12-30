@@ -471,7 +471,7 @@ fn fixtures() -> Vec<(&'static str, Vec<Expect>)> {
                     roots: &[],
                     bound: (
                         ValueType::Rational(
-                            RationalDomain::construct(interval(-9, 9), interval(1, 9), bounds(), storage())
+                            RationalDomain::construct(interval(-9, 9), interval(1, 9), bounds())
                                 .unwrap(),
                         ),
                         TypeAt::Result("q"),

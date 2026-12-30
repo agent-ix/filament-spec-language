@@ -2,7 +2,7 @@
 //! Exact qualitative avoidance on unrestricted finite MDP products.
 
 use crate::route::TestRoot;
-use filament_exact::{StorageBox, Value};
+use filament_exact::{Integer, StorageBox, Value};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
     decide_reachability_threshold, ExactProbLimits, ExtRational, ItemExec, LongRunResult, MonitorVerdict,
@@ -11,12 +11,14 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::test_support::{
-    fixture_bounds, fixture_boxed_rational, fixture_identifier, fixture_storage,
+    fixture_bounds, fixture_identifier, fixture_storage,
 };
 use ix_trace_rs::trace;
 
 fn ratio(n: u64, d: u64) -> Q {
-    fixture_boxed_rational(n, d)
+    crate::prob_world::item_exec(&ExactProbLimits::default())
+        .ratio(&Integer::from(n), &Integer::from(d))
+        .expect("fixture probability")
 }
 
 fn rewards(cost: Option<i64>) -> Rewards {
@@ -533,8 +535,9 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
                 let mut changed = [result.clone(), result.clone(), result.clone()];
                 let altered = fixture_add(expected, &ratio(1, 1));
                 changed[0].values[0] = ExtRational::Finite(
-                    StorageBox::admitted(altered, fixture_bounds(), fixture_storage())
-                        .expect("altered exact value is admitted"),
+                    crate::prob_world::item_exec(&ExactProbLimits::default())
+                        .q(altered)
+                        .expect("altered exact value fits"),
                 );
                 changed[1].components[0].states.swap(0, 1);
                 changed[2].gain_bias[0].bias.swap(0, 1);

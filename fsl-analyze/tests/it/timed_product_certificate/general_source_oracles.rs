@@ -1058,7 +1058,6 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
             carried.numerator(),
             total.numerator(),
             fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the observed total duration is positive");
         assert_eq!(

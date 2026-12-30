@@ -641,7 +641,7 @@ fn materialize_inner<'exec>(
                 document_limits.storage_bytes,
                 super::candidate::rational_bytes(&step.elapsed),
             )?;
-            let elapsed = super::arithmetic::copy_boxed(exec, &step.elapsed).map_err(|error| {
+            let elapsed = super::arithmetic::owned_copy(exec, &step.elapsed).map_err(|error| {
                 ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
             })?;
             if let Some(choice_source) = step.choice_source.as_deref() {
@@ -879,7 +879,7 @@ fn materialize_inner<'exec>(
             post: post.clone(),
             post_key: post_key.clone(),
             resolved,
-            elapsed: super::arithmetic::copy_boxed(exec, &step.elapsed).map_err(|error| {
+            elapsed: super::arithmetic::owned_copy(exec, &step.elapsed).map_err(|error| {
                 ProbabilityWitnessError::from(super::candidate::arithmetic_error(error))
             })?,
         });

@@ -1158,7 +1158,6 @@ fn requires_bound_refuses_before_any_transition_system_call() {
             Integer::from(0_i64),
             Integer::from(9_i64),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .expect("0..=9 is a valid interval"),
     );
@@ -1224,7 +1223,6 @@ fn bounded_domain_request_explores() {
             Integer::from(0_i64),
             Integer::from(9_i64),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .expect("0..=9 is a valid interval"),
     );

@@ -577,7 +577,6 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
             actual.as_bytes(),
             expected.as_bytes(),
             fixture.bounds(),
-            fixture.storage(),
         )
         .map_err(|error| format!("{}: basis comparison funding: {error:?}", case.id))?;
         if ordering != std::cmp::Ordering::Equal {
@@ -628,7 +627,6 @@ fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunRe
                 actual_atom.as_bytes(),
                 b"holds(r.p)",
                 fixture.bounds(),
-                fixture.storage(),
             )
             .map_err(|error| format!("{}: support comparison funding: {error:?}", case.id))?;
             if ordering != std::cmp::Ordering::Equal {

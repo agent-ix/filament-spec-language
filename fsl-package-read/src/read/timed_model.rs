@@ -1446,13 +1446,13 @@ fn normalized_rational_funded(
     funding.storage(1, value.len().saturating_mul(4))?;
     let (numerator, denominator) = value.split_once('/').unwrap_or((value, "1"));
     let numerator = funding
-        .exact(|bounds, storage| crate::exact::integer(numerator, bounds, storage))?
+        .exact(|bounds, storage| crate::exact::integer(numerator, bounds))?
         .ok_or(TimedModelError::RationalNumeratorIsMalformed)?;
     let denominator = funding
-        .exact(|bounds, storage| crate::exact::integer(denominator, bounds, storage))?
+        .exact(|bounds, storage| crate::exact::integer(denominator, bounds))?
         .ok_or(TimedModelError::RationalDenominatorIsMalformed)?;
     let rational = funding
-        .exact(|bounds, storage| crate::exact::ratio(&numerator, &denominator, bounds, storage))?
+        .exact(|bounds, storage| crate::exact::ratio(&numerator, &denominator, bounds))?
         .ok_or(TimedModelError::RationalDenominatorIsZero)?;
     let numerator =
         funding.exact(|bounds, storage| rational.numerator().to_decimal_text(bounds, storage))?;

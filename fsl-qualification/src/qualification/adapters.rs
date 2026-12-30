@@ -1468,7 +1468,7 @@ fn call_value(
         "integer" => {
             let spelling = text(&value["decimal"], &pointer)?;
             let integer =
-                fsl_replay::Integer::parse_canonical(spelling, exec.bounds(), exec.builder())
+                fsl_replay::Integer::parse_canonical(spelling, exec.bounds())
                     .map_err(|stop| kernel_stop_failure(exec, stop))?;
             Ok(fsl_replay::Value::Integer(integer))
         }

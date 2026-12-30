@@ -175,7 +175,7 @@ mod tests {
     fn an_integer_beyond_the_native_range_spells_every_digit() {
         let (bounds, storage) = context();
         let digits = "123456789012345678901234567890123456789012345678901234567890";
-        let integer = Integer::parse_canonical(digits, &bounds, &storage).expect("canonical");
+        let integer = Integer::parse_canonical(digits, &bounds).expect("canonical");
         let spelling = Spelling::new(&bounds, &storage);
         assert_eq!(
             spelling.value(&Value::Integer(integer)).expect("spells"),

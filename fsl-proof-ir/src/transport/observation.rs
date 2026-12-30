@@ -77,7 +77,7 @@ fn same_native(
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
     let same_text = |left: &str, right: &str| {
-        compare_bytes(left.as_bytes(), right.as_bytes(), bounds, storage).map(|order| order.is_eq())
+        compare_bytes(left.as_bytes(), right.as_bytes(), bounds).map(|order| order.is_eq())
     };
     match (left, right) {
         (Value::Float(left), Value::Float(right)) => {
@@ -103,7 +103,7 @@ fn same_native(
         }
         (Value::String(left), Value::String(right)) => same_text(left.as_str(), right.as_str()),
         (Value::Bytes(left), Value::Bytes(right)) => {
-            compare_bytes(left.as_slice(), right.as_slice(), bounds, storage)
+            compare_bytes(left.as_slice(), right.as_slice(), bounds)
                 .map(|order| order.is_eq())
         }
         (Value::Reference(left), Value::Reference(right)) => Ok(left == right),

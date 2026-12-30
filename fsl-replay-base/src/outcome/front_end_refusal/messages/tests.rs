@@ -139,7 +139,6 @@ fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
         2,
         filament_exact::RoundingMode::Exact,
         bounds,
-        storage,
     )
     .expect("within the fixture bounds")
     .expect("a decimal type");
@@ -152,7 +151,6 @@ fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
             filament_exact::Integer::from(low),
             filament_exact::Integer::from(high),
             bounds,
-            storage,
         )
         .expect("an interval")
     };
@@ -168,7 +166,6 @@ fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
         interval(-3, 7),
         interval(1, 12),
         bounds,
-        storage,
     )
     .expect("a positive denominator");
     assert_eq!(
@@ -212,7 +209,6 @@ fn predicate_join_refusal_messages_name_each_function_failure() {
                         Integer::from(0_i64),
                         Integer::from(3_i64),
                         fixture_bounds(),
-                        fixture_storage(),
                     )
                     .unwrap(),
                 )]

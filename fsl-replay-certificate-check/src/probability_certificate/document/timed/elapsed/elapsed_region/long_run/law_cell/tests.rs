@@ -11,7 +11,6 @@ fn fraction(numerator: i64, denominator: u64) -> Rational {
         &fixture_integer_value(i128::from(numerator)),
         &fixture_integer_value(i128::from(denominator)),
         fixture.bounds(),
-        fixture.storage(),
     )
     .unwrap()
 }
@@ -44,7 +43,6 @@ fn assert_marginals(cell: &LawCell, fixed: &[(usize, Rational)], budget: &mut Bu
                     &bound,
                     &Integer::one(),
                     budget.meter.bounds(),
-                    budget.meter.storage(),
                 )
                 .unwrap();
                 assert!(

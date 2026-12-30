@@ -144,7 +144,7 @@ impl ExactBindings {
         let scalar = match value {
             Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
             Value::Integer(value) => Some(Sym::Int(Term::real(
-                value.checked_copy(bounds, storage)?,
+            value.checked_copy(bounds)?,
                 bounds,
                 storage,
             )?)),
@@ -221,7 +221,7 @@ impl ExactBindings {
             return Err(self.script_refusal());
         }
 
-        let count = domain.raw_candidate_count(bounds, storage)?;
+        let count = domain.raw_candidate_count(bounds)?;
         let limit = self.limits.max_candidates;
         let total = count.and_then(|count| self.candidates.checked_add(count));
         let Some(total) = total.filter(|total| *total <= limit) else {
@@ -237,7 +237,7 @@ impl ExactBindings {
         let mut first = None;
         let mut disjunction = false;
         if !self.script.exceeded() {
-            domain.visit_exact(bounds, storage, |member| {
+            domain.visit_exact(bounds, |member| {
                 let literal = match member {
                     ExactValue::Rational(value) => rational_term(&value, bounds, storage)?,
                     ExactValue::Decimal(value) => decimal_term(&value, bounds, storage)?,
@@ -316,7 +316,7 @@ pub(super) fn rational_term(
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
     let numerator = Term::real(
-        value.numerator().checked_copy(bounds, storage)?,
+        value.numerator().checked_copy(bounds)?,
         bounds,
         storage,
     )?;
@@ -324,7 +324,7 @@ pub(super) fn rational_term(
         return Ok(numerator);
     }
     let denominator = Term::real(
-        value.denominator().checked_copy(bounds, storage)?,
+        value.denominator().checked_copy(bounds)?,
         bounds,
         storage,
     )?;
@@ -337,7 +337,7 @@ pub(super) fn decimal_term(
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
     rational_term(
-        &value.normalized().to_rational(bounds, storage)?,
+        &value.normalized().to_rational(bounds)?,
         bounds,
         storage,
     )

@@ -219,7 +219,6 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         &integer("numerator")?,
         &integer("denominator")?,
         fixture_bounds(),
-        fixture_storage(),
     )
     .map(Some)
     .unwrap_or_else(|error| std::panic::panic_any(error))

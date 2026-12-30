@@ -1134,7 +1134,7 @@ fn canonical_integer(
     bits: u64,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Integer, ProbabilityDocumentError> {
-    Integer::parse_canonical(text, meter.bounds(), meter.storage()).map_err(|stop| match stop {
+    Integer::parse_canonical(text, meter.bounds()).map_err(|stop| match stop {
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling) => {
             ProbabilityDocumentError::Malformed
         }

@@ -40,7 +40,6 @@ fn utilization_term(cost: &Rational, period: &Rational) -> Rational {
         filament_exact::RationalArithmetic::Divide(cost, period),
         None,
         fixture.bounds(),
-        fixture.storage(),
     ) {
         filament_exact::Outcome::Completed(value) => value,
         filament_exact::Outcome::Stopped(stop) => panic!("positive fixture period: {stop:?}"),

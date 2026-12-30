@@ -128,10 +128,9 @@ pub(super) fn restrict(
                     *space = Space::Enum(Vec::new());
                 } else if lower != interval.lower() || upper != interval.upper() {
                     let restricted = ValueType::Int(IntegerInterval::construct(
-                        lower.checked_copy(ctx.bounds(), ctx.builder())?,
-                        upper.checked_copy(ctx.bounds(), ctx.builder())?,
+                        lower.checked_copy(ctx.bounds())?,
+                        upper.checked_copy(ctx.bounds())?,
                         ctx.bounds(),
-                        ctx.builder(),
                     )?);
                     if let Some(domain) =
                         Domain::of(&restricted, &[], types, &RecordOrders::new(), ctx)?

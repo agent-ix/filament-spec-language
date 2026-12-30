@@ -573,7 +573,7 @@ pub(super) fn parse_integer(
     text: &str,
 ) -> Result<Option<filament_exact::Integer>, AdmissionStopped> {
     caller.check()?;
-    match filament_exact::Integer::parse_canonical(text, caller.bounds(), caller.storage_budget()) {
+    match filament_exact::Integer::parse_canonical(text, caller.bounds()) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(caller.stop(stop)),

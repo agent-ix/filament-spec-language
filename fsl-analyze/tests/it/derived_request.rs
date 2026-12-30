@@ -605,7 +605,7 @@ fn a_derived_model_item_refuses_a_run_over_another_subject() {
         mismatch
     );
     let mut mixed = written_case.model_item();
-    mixed.certificate = other_case.request();
+    mixed.certificate = Some(other_case.request());
     assert_eq!(
         derived_model_item(derived, obligation, mixed).err(),
         mismatch
@@ -721,14 +721,14 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
         refused(&when_key, &None)
     );
     let mut mixed = when.model_item();
-    mixed.certificate = none.request();
+    mixed.certificate = Some(none.request());
     assert_eq!(
         derived_model_item(when_item, when_obligation, mixed).err(),
         refused(&when_key, &None),
         "the certificate's package alone differs"
     );
     let mut run_only = none.model_item();
-    run_only.certificate = when.request();
+    run_only.certificate = Some(when.request());
     assert_eq!(
         derived_model_item(when_item, when_obligation, run_only).err(),
         refused(&when_key, &None),

@@ -46,7 +46,7 @@ fn int(value: i64) -> Integer {
 }
 
 fn interval(lower: i64, upper: i64, bounds: &Bounds, storage: &StorageBudget) -> IntegerInterval {
-    IntegerInterval::construct(int(lower), int(upper), bounds, storage).expect("interval")
+    IntegerInterval::construct(int(lower), int(upper), bounds).expect("interval")
 }
 
 fn locus(bounds: &Bounds, storage: &StorageBudget) -> Locus {
@@ -111,7 +111,6 @@ fn a_domain_is_spelled_as_the_catalog_spells_it() {
         2,
         RoundingMode::Exact,
         &bounds,
-        &storage,
     )
     .expect("within bounds")
     .expect("a decimal type");
@@ -123,7 +122,6 @@ fn a_domain_is_spelled_as_the_catalog_spells_it() {
         interval(-9, 9, &bounds, &storage),
         interval(1, 9, &bounds, &storage),
         &bounds,
-        &storage,
     )
     .expect("rational domain");
     assert_eq!(

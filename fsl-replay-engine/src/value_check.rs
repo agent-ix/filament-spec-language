@@ -1299,10 +1299,9 @@ fn intersect(
         return Ok(None);
     }
     IntegerInterval::construct(
-        lower.checked_copy(bounds, storage)?,
-        upper.checked_copy(bounds, storage)?,
+        lower.checked_copy(bounds)?,
+        upper.checked_copy(bounds)?,
         bounds,
-        storage,
     )
     .map(Some)
 }

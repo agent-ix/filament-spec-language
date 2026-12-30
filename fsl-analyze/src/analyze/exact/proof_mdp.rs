@@ -42,18 +42,6 @@ fn owned_copy(value: &Rational, cx: &Cx<'_>) -> Result<Rational, ProbabilityDocu
     })
 }
 
-fn copy_boxed(
-    value: &filament_exact::StorageBox<Rational>,
-    cx: &Cx<'_>,
-) -> Result<Rational, ProbabilityDocumentError> {
-    super::arithmetic::copy_boxed(cx.exec, value).map_err(|fail| match fail {
-        crate::exact_probabilistic::Fail::Stopped(record) => {
-            ProbabilityDocumentError::Stopped(record)
-        }
-        crate::exact_probabilistic::Fail::Kernel(_) => ProbabilityDocumentError::Malformed,
-    })
-}
-
 fn claim_subject_error(error: super::claim_subject::ClaimSubjectError) -> ProbabilityDocumentError {
     match error {
         super::claim_subject::ClaimSubjectError::Graph(error) => {
@@ -349,7 +337,7 @@ fn subject(
                                 .into_iter()
                                 .map(|row| {
                                     row.into_iter()
-                                        .map(|value| copy_boxed(&value, cx))
+                                        .map(|value| owned_copy(&value, cx))
                                         .collect::<Result<Vec<_>, _>>()
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;

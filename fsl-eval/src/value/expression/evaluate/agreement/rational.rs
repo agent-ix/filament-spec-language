@@ -77,7 +77,6 @@ fn observe(
     op: RationalArithmetic<'_>,
     domain: Option<&RationalDomain>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Outcome<Rational> {
     let call = EXPECTED.take().unwrap();
     assert!(std::ptr::eq(call.bounds, bounds));
@@ -96,15 +95,16 @@ fn observe(
     if let Some(r) = r {
         assert!(pair(r) == call.right);
     }
+    let storage = storage();
     match call.reply {
         0 => Outcome::Completed(Rational::kani_positive_pair(call.answer.0, call.answer.1)),
         1 => Outcome::Stopped(refused(Refusal::RationalOutOfDomain {
             target: StorageBox::admitted(
                 target
-                    .checked_copy(bounds, storage)
+                    .checked_copy(bounds, &storage)
                     .expect("the proof's storage is unlimited"),
                 bounds,
-                storage,
+                &storage,
             )
             .expect("the proof's storage is unlimited"),
         })),
@@ -125,10 +125,9 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
     let proof_bounds = bounds();
     let proof_storage = storage();
     let domain = RationalDomain::construct(
-        IntegerInterval::construct(a.into(), b.into(), proof_bounds, &proof_storage).unwrap(),
-        IntegerInterval::construct(c.into(), d.into(), proof_bounds, &proof_storage).unwrap(),
+        IntegerInterval::construct(a.into(), b.into(), proof_bounds).unwrap(),
+        IntegerInterval::construct(c.into(), d.into(), proof_bounds).unwrap(),
         proof_bounds,
-        &proof_storage,
     )
     .unwrap();
     let domain = ManuallyDrop::new(domain);
@@ -188,7 +187,7 @@ macro_rules! link {
         #[kani::proof]
         // Only domain construction compares integers. The inline_compare
         // proof in Exact covers every ordered pair of i128 endpoints.
-        #[kani::stub(filament_exact::Integer::compare_funded, filament_exact::Integer::inline_order)]
+        #[kani::stub(filament_exact::Integer::compare_with_traversal, filament_exact::Integer::inline_order)]
         #[kani::stub(filament_exact::evaluate_rational_arithmetic, observe)]
         fn $name() {
             let _zero_propagated = check($op, $integers);
@@ -223,7 +222,6 @@ fn observe_order(
     op: OrderingOperator,
     operands: OrderedOperands<'_>,
     bounds: &Bounds,
-    _: &StorageBudget,
 ) -> Outcome<bool> {
     let call = ORDER.take().unwrap();
     let OrderedOperands::Rationals(left, right) = operands else {

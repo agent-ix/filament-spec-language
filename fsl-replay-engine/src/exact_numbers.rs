@@ -34,7 +34,7 @@ impl<'c> Numbers<'c> {
 
     /// `numerator / denominator`, reduced.
     pub(crate) fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
     }
 
     /// The whole number `value` as a rational.
@@ -51,7 +51,6 @@ impl<'c> Numbers<'c> {
             RationalArithmetic::Add(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -60,7 +59,6 @@ impl<'c> Numbers<'c> {
             RationalArithmetic::Multiply(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -69,7 +67,6 @@ impl<'c> Numbers<'c> {
             IntegerArithmetic::Multiply(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -79,7 +76,6 @@ impl<'c> Numbers<'c> {
             OrderingOperator::Less,
             OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 

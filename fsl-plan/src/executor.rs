@@ -176,7 +176,6 @@ fn divide_quotient(
         divisor,
         &IntegerDomain::Mathematical,
         exec.bounds(),
-        exec.builder(),
     ))
 }
 
@@ -195,7 +194,6 @@ fn divide_remainder(
         divisor,
         &IntegerDomain::Mathematical,
         exec.bounds(),
-        exec.builder(),
     ))
 }
 
@@ -207,7 +205,6 @@ fn modulo(dividend: &Integer, divisor: &Integer, exec: &EvalContext<'_>) -> Outc
         divisor,
         &IntegerDomain::Mathematical,
         exec.bounds(),
-        exec.builder(),
     )
 }
 
@@ -527,12 +524,11 @@ fn decimal_value(
 
 /// The decimal `(n, 0)` of an integer, copied under the execution's bounds.
 fn decimal_of(n: &Integer, exec: &EvalContext<'_>) -> Result<Decimal, Halt> {
-    let coefficient = n.checked_copy(exec.bounds(), exec.builder())?;
+    let coefficient = n.checked_copy(exec.bounds())?;
     Ok(Decimal::from_coefficient(
         coefficient,
         0,
         exec.bounds(),
-        exec.builder(),
     )?)
 }
 
@@ -966,7 +962,6 @@ impl Executor<'_, '_> {
         completed(evaluate_native_integer_arithmetic(
             admitted,
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         Ok(0)
     }
@@ -1018,7 +1013,6 @@ impl Executor<'_, '_> {
             },
             None,
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Integer(result))
     }
@@ -1077,7 +1071,6 @@ impl Executor<'_, '_> {
             },
             Some(domain),
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Rational(result))
     }
@@ -1088,7 +1081,6 @@ impl Executor<'_, '_> {
             RationalArithmetic::Negate(rational(&operand)?),
             Some(domain),
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Rational(result))
     }
@@ -1153,7 +1145,6 @@ impl Executor<'_, '_> {
                 },
                 target,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             self.exec,
             &mut self.losses,
@@ -1174,7 +1165,6 @@ impl Executor<'_, '_> {
                 DecimalOperation::Negate(decimal(&operand)?),
                 target,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             self.exec,
             &mut self.losses,
@@ -1189,7 +1179,6 @@ impl Executor<'_, '_> {
             IntegerArithmetic::Negate(operand.integer()?),
             None,
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Integer(result))
     }
@@ -1260,19 +1249,16 @@ impl Executor<'_, '_> {
             left.integer()?,
             &Integer::one(),
             self.exec.bounds(),
-            self.exec.builder(),
         )?;
         let right = Rational::from_parts(
             right.integer()?,
             &Integer::one(),
             self.exec.bounds(),
-            self.exec.builder(),
         )?;
         let result = completed(evaluate_rational_arithmetic(
             RationalArithmetic::Divide(&left, &right),
             Some(domain),
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Rational(result))
     }
@@ -1297,25 +1283,21 @@ impl Executor<'_, '_> {
         } else {
             Operand::Held(held(&self.values, b)?)
         };
-        let storage = self.exec.builder();
         let outcome = match kind {
             OrderedKind::Integers => order_numbers(
                 operator,
                 OrderedOperands::Integers(left.integer()?, right.integer()?),
                 self.exec.bounds(),
-                storage,
             ),
             OrderedKind::Rationals => order_numbers(
                 operator,
                 OrderedOperands::Rationals(rational(left.get())?, rational(right.get())?),
                 self.exec.bounds(),
-                storage,
             ),
             OrderedKind::Decimals => order_numbers(
                 operator,
                 OrderedOperands::Decimals(decimal(left.get())?, decimal(right.get())?),
                 self.exec.bounds(),
-                storage,
             ),
             OrderedKind::Texts => {
                 let Value::Text(left) = left.get() else {
@@ -1329,7 +1311,7 @@ impl Executor<'_, '_> {
                     left,
                     right,
                     self.exec.bounds(),
-                    storage,
+                    self.exec.builder(),
                 )
                 .map_err(|_| Halt::Fault("executor-text-order-types-are-compatible"))?
             }
@@ -1464,7 +1446,6 @@ impl Executor<'_, '_> {
             Value::Text(text) => Value::Integer(Integer::from(text.text_type().profile().length(
                 text.retained(),
                 self.exec.bounds(),
-                self.exec.builder(),
             )?)),
             Value::Collection(collection) => {
                 fsl_eval::value::collections::size(collection, self.exec)?
@@ -1570,10 +1551,10 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let low = integer_operand(operands, &self.values, low_word, 0)?
             .integer()?
-            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+            .checked_copy(self.exec.bounds())?;
         let high = integer_operand(operands, &self.values, high_word, 1)?
             .integer()?
-            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+            .checked_copy(self.exec.bounds())?;
         let index = i64::try_from(self.sequences.len())
             .map_err(|_| Halt::Fault("executor-sequence-handle-overflow"))?;
         self.sequences.push(SequenceState {
@@ -1613,7 +1594,7 @@ impl Executor<'_, '_> {
             .check(LimitKind::ValueOccurrences, needed)?;
         let current = state
             .next
-            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+            .checked_copy(self.exec.bounds())?;
         let current_index = state.next_index;
         state.next_index = state
             .next_index
@@ -1624,7 +1605,6 @@ impl Executor<'_, '_> {
             IntegerArithmetic::Add(&state.next, &Integer::one()),
             None,
             self.exec.bounds(),
-            self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Integer(current))
     }
@@ -2277,7 +2257,6 @@ impl Executor<'_, '_> {
                     DecimalOperation::Round(source),
                     data.target,
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ),
                 self.exec,
                 &mut self.losses,
@@ -2291,7 +2270,6 @@ impl Executor<'_, '_> {
                         DecimalOperation::Divide(&numerator, &denominator),
                         data.target,
                         self.exec.bounds(),
-                        self.exec.builder(),
                     ),
                     self.exec,
                     &mut self.losses,

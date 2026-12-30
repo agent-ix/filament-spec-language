@@ -233,7 +233,7 @@ function chain using v(input: Float64): Float64 pure {
                 },
             )
             .unwrap();
-        let native = convert_ieee_width(input, intermediate_float.width(), mode, &bounds, &storage);
+        let native = convert_ieee_width(input, intermediate_float.width(), mode, &bounds);
         if inexact && mode == RoundingMode::Exact {
             let Outcome::Stopped(Stop::Semantic(
                 native @ SemanticStop::Refused(Refusal::IeeeNotExact {
@@ -262,7 +262,6 @@ function chain using v(input: Float64): Float64 pure {
             result_float.width(),
             result_float.rounding(),
             &bounds,
-            &storage,
         );
         let Outcome::Completed(widened) = widened else {
             panic!("the exact widening must complete: {widened:?}");

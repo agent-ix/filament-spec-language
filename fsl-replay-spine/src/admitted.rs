@@ -997,7 +997,7 @@ fn unit_tables(graph: &SourceCheckedGraph, exec: Exec<'_>) -> Result<UnitTables,
         let mut copied = Vec::new();
         for (key, exponent) in terms {
             bounds.poll()?;
-            copied.push((key.clone(), exponent.checked_copy(bounds, storage)?));
+            copied.push((key.clone(), exponent.checked_copy(bounds)?));
         }
         dimensions.insert(
             nominal.key.clone(),

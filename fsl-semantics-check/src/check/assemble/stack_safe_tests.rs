@@ -161,7 +161,6 @@ fn model_value_type_recursive(
                         lower,
                         upper,
                         exact.bounds(),
-                        exact.storage(),
                     )?)
                 }
                 ScalarValueDomain::Text(text) => ValueType::Text(*text),

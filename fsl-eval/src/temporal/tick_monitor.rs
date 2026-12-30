@@ -1882,7 +1882,6 @@ mod tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            &storage,
         )
         .expect("a small ratio fits the fixture bounds");
         StorageBox::admitted(value, &bounds, &storage).expect("the fixture owner holds a ratio")

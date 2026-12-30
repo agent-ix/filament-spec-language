@@ -147,7 +147,6 @@ fn a_total_above_the_draw_range_stops_the_sample() {
                 let total = Integer::parse_canonical(
                     "115792089237316195423570985008687907853269984665640564039457584007913129639937",
                     &bounds,
-                    &storage,
                 )
                 .expect("2^256 + 1 parses");
                 filament_exact::StorageBox::admitted(total, &bounds, &storage).expect("a small box")

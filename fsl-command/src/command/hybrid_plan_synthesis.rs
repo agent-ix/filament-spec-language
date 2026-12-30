@@ -328,7 +328,6 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
                 RationalArithmetic::Add(&elapsed, step.dwell()),
                 None,
                 ctx.bounds(),
-                ctx.builder(),
             ) {
                 Outcome::Completed(value) => value,
                 Outcome::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),

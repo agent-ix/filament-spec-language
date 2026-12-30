@@ -116,7 +116,6 @@ fn compare_quantity(
         left,
         right,
         ctx.bounds(),
-        ctx.storage(),
     )
 }
 
@@ -421,7 +420,6 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
         &int(numerator),
         &int(denominator),
         ctx.bounds(),
-        ctx.storage(),
     )
     .unwrap()
 }
@@ -434,7 +432,7 @@ fn whole(value: i64) -> Rational {
 fn power(base: i64, exponent: u64) -> Integer {
     let ctx = unlimited();
     int(base)
-        .pow(&Integer::from(exponent), ctx.bounds(), ctx.storage())
+        .pow(&Integer::from(exponent), ctx.bounds())
         .expect("the power fits")
 }
 
@@ -445,7 +443,6 @@ fn negated(value: &Integer) -> Integer {
         IntegerArithmetic::Negate(value),
         None,
         ctx.bounds(),
-        ctx.storage(),
     ) {
         Outcome::Completed(negated) => negated,
         Outcome::Stopped(stop) => panic!("the negation fits: {stop:?}"),
@@ -459,7 +456,7 @@ fn interval(lower: i64, upper: i64) -> IntegerInterval {
 
 fn big_interval(lower: Integer, upper: Integer) -> IntegerInterval {
     let ctx = unlimited();
-    IntegerInterval::construct(lower, upper, ctx.bounds(), ctx.storage())
+    IntegerInterval::construct(lower, upper, ctx.bounds())
         .expect("an ordered interval that fits")
 }
 
@@ -479,7 +476,6 @@ fn decimal_domain(
         max_scale,
         mode,
         ctx.bounds(),
-        ctx.storage(),
     )
     .expect("the type fits")
     .expect("a well-formed decimal type")
@@ -487,7 +483,7 @@ fn decimal_domain(
 
 fn rational_domain(numerator: IntegerInterval, denominator: IntegerInterval) -> RationalDomain {
     let ctx = unlimited();
-    RationalDomain::construct(numerator, denominator, ctx.bounds(), ctx.storage())
+    RationalDomain::construct(numerator, denominator, ctx.bounds())
         .expect("a positive denominator domain that fits")
 }
 
@@ -644,7 +640,6 @@ fn dimension_and_unit_node_preimages_admit() {
             IntegerArithmetic::Add(&base, &one),
             None,
             ctx.bounds(),
-            ctx.storage(),
         ) {
             Outcome::Completed(sum) => sum,
             Outcome::Stopped(stop) => panic!("the scale fits: {stop:?}"),
@@ -680,7 +675,7 @@ fn dimension_and_unit_node_preimages_admit() {
     let huge_node = graph.unit(huge).unwrap();
     assert_eq!(huge_node.canonical().scale(), &{
         let ctx = unlimited();
-        Rational::from_parts(&huge_scale, &int(1), ctx.bounds(), ctx.storage()).unwrap()
+        Rational::from_parts(&huge_scale, &int(1), ctx.bounds()).unwrap()
     });
     let celsius_node = graph.unit(celsius).unwrap();
     assert!(celsius_node.is_affine());
@@ -1416,7 +1411,7 @@ fn u07_lossy_decimal_conversion_reports_or_refuses() {
     assert_eq!(
         (
             loss.exact_numerator(),
-            &loss.exact_denominator(ctx.bounds(), ctx.storage()).unwrap()
+            &loss.exact_denominator(ctx.bounds()).unwrap()
         ),
         (&int(127), &int(5000))
     );
@@ -3006,7 +3001,7 @@ fn integer_target_places_at_scale_zero_then_admits_the_integer_domain() {
     assert_eq!(
         (
             loss.exact_numerator(),
-            &loss.exact_denominator(ctx.bounds(), ctx.storage()).unwrap()
+            &loss.exact_denominator(ctx.bounds()).unwrap()
         ),
         (&int(5), &int(2))
     );
@@ -3088,7 +3083,6 @@ fn as_rational((numerator, denominator): Fraction) -> Rational {
         &Integer::from(numerator),
         &Integer::from(denominator),
         ctx.bounds(),
-        ctx.storage(),
     )
     .unwrap()
 }

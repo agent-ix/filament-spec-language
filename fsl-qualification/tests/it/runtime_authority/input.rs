@@ -33,7 +33,7 @@ fn id(text: &str) -> Identity {
     Identity::new(text)
 }
 fn ratio(numerator: i64, denominator: i64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
-    Rational::from_parts(&Integer::from(numerator), &Integer::from(denominator), bounds, storage)
+    Rational::from_parts(&Integer::from(numerator), &Integer::from(denominator), bounds)
     .expect("fixture rational fits route bounds")
 }
 fn hex(digest: &[u8; 32]) -> String {

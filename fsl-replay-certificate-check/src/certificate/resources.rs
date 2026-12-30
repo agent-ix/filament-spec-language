@@ -241,7 +241,6 @@ impl<'e, 'b> Scope<'e, 'b> {
             operation,
             None,
             self.exec.bounds(),
-            self.exec.storage(),
         );
         self.completed(result)
     }
@@ -261,7 +260,6 @@ impl<'e, 'b> Scope<'e, 'b> {
                 operator,
                 OrderedOperands::Rationals(left, right),
                 self.exec.bounds(),
-                self.exec.storage(),
             );
             if self.completed(outcome)? {
                 return Ok(result);

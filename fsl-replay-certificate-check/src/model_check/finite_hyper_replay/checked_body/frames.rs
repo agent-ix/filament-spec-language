@@ -68,7 +68,6 @@ impl Frame {
                 IntegerArithmetic::Add(&occurrences, &held),
                 None,
                 bounds,
-                storage,
             ) {
                 Outcome::Completed(total) => total,
                 Outcome::Stopped(stop) => return Outcome::Stopped(stop),

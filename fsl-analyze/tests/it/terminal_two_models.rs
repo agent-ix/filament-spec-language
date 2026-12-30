@@ -879,7 +879,10 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     let mut replay = |item: fsl_analyze::analyze::ModelItem<'_>| {
         item.replay.expect("the original acquisition data").model(
             fsl_replay::ModelTraceReplaySelection {
-                selected: &item.certificate,
+                selected: item
+                    .certificate
+                    .as_ref()
+                    .expect("the original acquisition includes the certificate request"),
                 identity: item.request.limits.identity,
                 clocks: &item.clocks,
                 reading: None,

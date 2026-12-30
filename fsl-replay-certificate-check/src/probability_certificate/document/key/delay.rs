@@ -356,14 +356,13 @@ mod tests {
         let cancel = Cancel::new();
         let digits = "9".repeat(800);
         let fixture = FixtureContext::new();
-        let numerator = Integer::parse_canonical(&digits, fixture.bounds(), fixture.storage())
+        let numerator = Integer::parse_canonical(&digits, fixture.bounds())
             .expect("the large fixture integer fits its route");
         let denominator = fixture_integer_value(1);
         let amount = Rational::from_parts(
             &numerator,
             &denominator,
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("the large fixture rational fits its route");
         let key = funded(u64::MAX, &cancel, |ctx| {

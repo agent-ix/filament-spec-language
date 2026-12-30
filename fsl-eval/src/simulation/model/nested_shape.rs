@@ -46,7 +46,6 @@ pub(super) fn register(
                 Integer::from((*inner).min()),
                 Integer::from(max),
                 bounds,
-                storage,
             )?),
             _ => ValueType::Integer,
         };

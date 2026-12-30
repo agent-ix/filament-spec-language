@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Exact scalar operations of the certificate checkers, each admitted against
-//! the route's value bounds and builder storage. None creates a context.
+//! Exact scalar operations use the checker's value bounds. Retained
+//! structures use its existing builder storage.
 
 use filament_exact::{
     divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
@@ -182,7 +182,6 @@ pub(crate) fn rational(
         operation,
         None,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -195,7 +194,6 @@ pub(crate) fn integer(
         operation,
         None,
         route.bounds(),
-        route.storage(),
     ))
 }
 
@@ -213,7 +211,6 @@ pub(crate) fn floor_div_mod(
             divisor,
             &IntegerDomain::Mathematical,
             route.bounds(),
-            route.storage(),
         ))
     };
     Ok((
@@ -230,7 +227,6 @@ pub(crate) fn scaled_clock(
     bound: &Rational,
     route: &(impl Route + ?Sized),
 ) -> Result<Option<Integer>, Stop> {
-    route.bounds().poll()?;
     if bound.denominator().is_zero() {
         return Ok(None);
     }
@@ -251,18 +247,15 @@ pub(crate) fn order(
     right: &Rational,
     route: &(impl Route + ?Sized),
 ) -> Result<core::cmp::Ordering, Stop> {
-    if left == right {
-        route.bounds().poll()?;
-        return Ok(core::cmp::Ordering::Equal);
-    }
     let less = complete(order_numbers(
         OrderingOperator::Less,
         OrderedOperands::Rationals(left, right),
         route.bounds(),
-        route.storage(),
     ))?;
     Ok(if less {
         core::cmp::Ordering::Less
+    } else if left == right {
+        core::cmp::Ordering::Equal
     } else {
         core::cmp::Ordering::Greater
     })
@@ -274,7 +267,7 @@ pub(crate) fn ratio(
     denominator: &Integer,
     route: &(impl Route + ?Sized),
 ) -> Result<Rational, Stop> {
-    Rational::from_parts(numerator, denominator, route.bounds(), route.storage())
+    Rational::from_parts(numerator, denominator, route.bounds())
 }
 
 /// The whole rational `value`.
@@ -290,12 +283,12 @@ pub(crate) fn copy_rational(
     value.checked_copy(route.bounds(), route.storage())
 }
 
-/// A copy of `value` admitted against the route's bounds and storage.
+/// A copy of `value` under the route's value bounds.
 pub(crate) fn copy_integer(
     value: &Integer,
     route: &(impl Route + ?Sized),
 ) -> Result<Integer, Stop> {
-    value.checked_copy(route.bounds(), route.storage())
+    value.checked_copy(route.bounds())
 }
 
 /// Admit `extra` more entries of `values` against the route's builder

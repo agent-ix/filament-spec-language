@@ -294,7 +294,7 @@ impl CheckerRegion {
             admission
                 .integer(&denominator)
                 .map_err(|_| admission.denied())?;
-            let value = Rational::from_parts(&numerator, &denominator, bounds, storage)
+            let value = Rational::from_parts(&numerator, &denominator, bounds)
                 .map_err(|error| admission.refusal(error.into()))?;
             values.push(value);
         }
@@ -335,7 +335,7 @@ impl CheckerRegion {
         admission
             .integer(&denominator)
             .map_err(|_| admission.denied())?;
-        Rational::from_parts(&numerator, &denominator, bounds, storage)
+        Rational::from_parts(&numerator, &denominator, bounds)
             .map(Some)
             .map_err(|error| admission.refusal(error.into()))
     }

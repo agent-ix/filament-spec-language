@@ -627,7 +627,7 @@ fn model_matches_value<'m>(
         }
         (FieldSort::Exact(ExactKind::Decimal), Value::Decimal(expected)) => {
             matches!(lookup(path), Some(ExactModelValue::Real(found))
-                if expected.normalized().to_rational(ctx.bounds(), ctx.builder())? == *found)
+                if expected.normalized().to_rational(ctx.bounds())? == *found)
                 && int_at(".repr")
                     == Some(&Integer::from(u64::from(expected.representation().scale())))
         }

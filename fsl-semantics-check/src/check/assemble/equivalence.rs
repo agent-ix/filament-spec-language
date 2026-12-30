@@ -541,7 +541,7 @@ fn ratio_number(
                 .to_u64()
                 .filter(|scale| *scale <= limits.decimal_scale)
             {
-                Some(scale) => Integer::power_of_ten(scale, exact.bounds(), exact.storage())
+                Some(scale) => Integer::power_of_ten(scale, exact.bounds())
                     .map_err(stopped)?,
                 None => {
                     let actual = number.second.to_u64().map_or(u128::MAX, u128::from);
@@ -792,7 +792,7 @@ fn decide(
                 None => exact.copy(exponent)?,
             };
             map.insert(representative, total);
-            let power = ratio.pow(exponent, exact.bounds(), exact.storage())?;
+            let power = ratio.pow(exponent, exact.bounds())?;
             size = exact.rational_mul(&size, &power)?;
         }
         map.retain(|_, exponent| !exponent.is_zero());

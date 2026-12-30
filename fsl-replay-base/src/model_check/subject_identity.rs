@@ -60,8 +60,8 @@ fn bound_key(
         FiniteBound::Cardinality { maximum } => Bound::Cardinality(*maximum),
         FiniteBound::IntegerRange(range) => {
             Bound::IntegerRange(
-                range.lower().checked_copy(bounds, storage)?,
-                range.upper().checked_copy(bounds, storage)?,
+                range.lower().checked_copy(bounds)?,
+                range.upper().checked_copy(bounds)?,
             )
         }
         FiniteBound::Depth { maximum } => Bound::Depth(maximum.get()),

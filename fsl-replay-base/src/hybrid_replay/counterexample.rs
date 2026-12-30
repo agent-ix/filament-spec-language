@@ -393,7 +393,6 @@ impl HybridCounterexampleKind {
             filament_exact::OrderingOperator::Greater,
             filament_exact::OrderedOperands::Rationals(&time.lower, &time.upper),
             w.bounds,
-            w.storage,
         );
         let inverted = match inverted {
             filament_exact::Outcome::Completed(inverted) => inverted,

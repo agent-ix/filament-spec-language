@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cause codec failures written as outcome documents.
 
-use filament_exact::IntegerReserveError;
+use filament_exact::IntegerError;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
@@ -106,7 +106,7 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             41,
         ),
         (
-            CauseCodecError::ProofBasisIntegerCopy(IntegerReserveError::Allocation {
+            CauseCodecError::ProofBasisIntegerCopy(IntegerError::Allocation {
                 requested: 43,
             }),
             "allocation-failed",

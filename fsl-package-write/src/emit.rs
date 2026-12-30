@@ -1998,8 +1998,8 @@ fn member_value(
     let integer = |value: u64| admit(filament_exact::Integer::from(value));
     let rational = |value: &filament_exact::Rational| -> Result<_, Stop> {
         Ok(ir::CheckedOperationRational {
-            numerator: admit(value.numerator().checked_copy(bounds, storage)?)?,
-            denominator: admit(value.denominator().checked_copy(bounds, storage)?)?,
+            numerator: admit(value.numerator().checked_copy(bounds)?)?,
+            denominator: admit(value.denominator().checked_copy(bounds)?)?,
         })
     };
     let end = |closed: bool| {

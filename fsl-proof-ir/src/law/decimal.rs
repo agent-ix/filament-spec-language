@@ -100,7 +100,6 @@ impl DecimalApplication {
                 operator,
                 OrderedOperands::Decimals(left, right),
                 bounds,
-                storage,
             ) {
                 Outcome::Completed(holds) => {
                     Ok(Some(ScalarEvaluation::Value(Value::Boolean(holds), None)))
@@ -129,15 +128,15 @@ impl DecimalApplication {
             }
             (Self::Round(mode), [Value::Rational(source)]) if mode == target.rounding() => {
                 // The native ConvertDecimal path uses Decimal division on the exact parts.
-                let n = source.numerator().checked_copy(bounds, storage)?;
-                let d = source.denominator().checked_copy(bounds, storage)?;
-                numerator = Decimal::from_coefficient(n, 0, bounds, storage)?;
-                denominator = Decimal::from_coefficient(d, 0, bounds, storage)?;
+                let n = source.numerator().checked_copy(bounds)?;
+                let d = source.denominator().checked_copy(bounds)?;
+                numerator = Decimal::from_coefficient(n, 0, bounds)?;
+                denominator = Decimal::from_coefficient(d, 0, bounds)?;
                 DecimalOperation::Divide(&numerator, &denominator)
             }
             _ => return Ok(None),
         };
-        match evaluate_decimal(operation, target, bounds, storage) {
+        match evaluate_decimal(operation, target, bounds) {
             Outcome::Completed(result) => {
                 let (value, loss) = result.into_parts();
                 Ok(Some(ScalarEvaluation::Value(

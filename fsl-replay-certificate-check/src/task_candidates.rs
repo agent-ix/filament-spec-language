@@ -37,7 +37,6 @@ pub fn task_queue_bound_candidate_max_jobs(
         RationalArithmetic::Divide(relative_deadline, interarrival),
         None,
         bounds,
-        storage,
     ) {
         Outcome::Completed(periods) => periods,
         Outcome::Stopped(stop) => return Err(stop),
@@ -49,7 +48,6 @@ pub fn task_queue_bound_candidate_max_jobs(
         periods.denominator(),
         &IntegerDomain::Mathematical,
         bounds,
-        storage,
     ) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(stop),
@@ -63,7 +61,6 @@ pub fn task_queue_bound_candidate_max_jobs(
             IntegerArithmetic::Add(&floor, &Integer::one()),
             None,
             bounds,
-            storage,
         ) {
             Outcome::Completed(ceiling) => ceiling,
             Outcome::Stopped(stop) => return Err(stop),

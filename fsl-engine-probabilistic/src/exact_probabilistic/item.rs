@@ -9,21 +9,21 @@
 //! and cancellation handle serve every value operation. A standalone check
 //! creates its own.
 //!
-//! Every exact operation of the engine goes through the item: an operation is
-//! admitted against the value bounds, polls cancellation inside, and leases
-//! the storage of its result until the last owner of that result drops. A
-//! retained rational is a [`Q`], which shares its lease when cloned.
+//! Arithmetic uses the item's value bounds and cancellation. Storage leases
+//! belong to retained data at the boundary that retains it.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
+use std::ops::Deref;
+use std::sync::OnceLock;
 
 use filament_eval::StorageLimits;
 use filament_exact::ValueLimits;
 use filament_exact::{
     divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
     Cancel, DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain,
-    OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, Stop, StorageBox,
-    StorageBudget,
+    NativeRational, OrderedOperands, OrderingOperator, Outcome, PhysicalStop, Rational,
+    RationalArithmetic, Stop, StorageBox, StorageBudget, ValueArc,
 };
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_foundation::evidence::EvidenceMode;
@@ -35,9 +35,112 @@ use ix_trace_rs::implements;
 /// The setting that raises the item-wide state and edge visit count.
 pub const MAX_STATE_EDGE_VISITS: &str = "exact_prob.max_state_edge_visits";
 
-/// A retained exact rational: one shared, leased allocation. Cloning shares
-/// the allocation and its lease without allocating.
-pub type Q = StorageBox<Rational>;
+/// An exact rational used by the probability product or solver. Native
+/// pairs are inline. Large working values may be shared; explicitly
+/// retained large values carry their owner.
+pub struct Q(RationalStorage);
+
+enum RationalStorage {
+    Inline(Rational),
+    Working(ValueArc<Rational>),
+    Retained(StorageBox<Rational>),
+}
+
+impl Q {
+    fn inline(value: Rational) -> Self {
+        Self(RationalStorage::Inline(value))
+    }
+
+    fn working(value: Rational) -> Result<Self, Stop> {
+        if NativeRational::from_rational(&value).is_ok() {
+            return Ok(Self::inline(value));
+        }
+        ValueArc::try_new(value)
+            .map(|value| Self(RationalStorage::Working(value)))
+            .map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: std::mem::size_of::<(usize, Rational)>(),
+                })
+            })
+    }
+
+    pub(super) fn retain(self, item: &ItemExec<'_>) -> Result<Self, Fail> {
+        match &self.0 {
+            RationalStorage::Working(value) => item.retain_wide_rational(value),
+            RationalStorage::Inline(_) | RationalStorage::Retained(_) => Ok(self),
+        }
+    }
+}
+
+impl Clone for Q {
+    fn clone(&self) -> Self {
+        match &self.0 {
+            RationalStorage::Inline(value) => {
+                static NATIVE_BOUNDS: OnceLock<Bounds> = OnceLock::new();
+                let bounds = NATIVE_BOUNDS.get_or_init(|| {
+                    Bounds::new(
+                        ValueLimits {
+                            integer_bits: 128,
+                            decimal_digits: 39,
+                            scale_expansion: 0,
+                            text_input_bytes: 0,
+                            text_scalars: 0,
+                            normalized_scalars: 0,
+                            unit_edges: 0,
+                            value_occurrences: 1,
+                        },
+                        Cancel::new(),
+                    )
+                });
+                let value = NativeRational::from_rational(value)
+                    .expect("an inline rational has native parts")
+                    .to_rational(bounds)
+                    .expect("native parts fit the inline bounds");
+                Self::inline(value)
+            }
+            RationalStorage::Working(value) => Self(RationalStorage::Working(value.clone())),
+            RationalStorage::Retained(value) => Self(RationalStorage::Retained(value.clone())),
+        }
+    }
+}
+
+impl Deref for Q {
+    type Target = Rational;
+
+    fn deref(&self) -> &Rational {
+        match &self.0 {
+            RationalStorage::Inline(value) => value,
+            RationalStorage::Working(value) => value,
+            RationalStorage::Retained(value) => value,
+        }
+    }
+}
+
+impl AsRef<Rational> for Q {
+    fn as_ref(&self) -> &Rational {
+        self
+    }
+}
+
+impl PartialEq for Q {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Q {}
+
+impl std::hash::Hash for Q {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(self.as_ref(), state);
+    }
+}
+
+impl std::fmt::Debug for Q {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_ref(), formatter)
+    }
+}
 
 /// A retained scheduled identity: shared, leased, cloned without allocating.
 pub type Sid = StorageBox<fsl_eval::simulation::model::ScheduledIdentity>;
@@ -214,13 +317,32 @@ impl<'a> ItemExec<'a> {
         self.kernel(StorageBox::admitted(value, self.bounds, &self.storage))
     }
 
-    /// Retain a kernel rational as a [`Q`].
+    /// Retain a kernel rational at a product boundary.
     ///
     /// # Errors
     ///
-    /// As [`Self::boxed`].
+    /// The bound or owner refusal of a wide value.
     pub fn q(&self, value: Rational) -> Result<Q, Fail> {
-        self.boxed(value)
+        if NativeRational::from_rational(&value).is_ok() {
+            return Ok(Q::inline(value));
+        }
+        self.retain_wide_rational(&value)
+    }
+
+    fn retain_wide_rational(&self, value: &Rational) -> Result<Q, Fail> {
+        let copy = self.kernel(value.checked_copy(self.bounds, &self.storage))?;
+        self.boxed(copy)
+            .map(|value| Q(RationalStorage::Retained(value)))
+    }
+
+    /// Transfer a rational into a retained format that uses a shared box.
+    pub(super) fn box_retained_rational(&self, value: &Q) -> Result<StorageBox<Rational>, Fail> {
+        match &value.0 {
+            RationalStorage::Retained(value) => Ok(value.clone()),
+            RationalStorage::Inline(_) | RationalStorage::Working(_) => {
+                self.boxed(self.copy_rational(value)?)
+            }
+        }
     }
 
     /// One exact rational operation under the item's bounds.
@@ -229,13 +351,8 @@ impl<'a> ItemExec<'a> {
     ///
     /// The value, storage or cancellation stop, or the kernel's refusal.
     pub fn rational(&self, operation: RationalArithmetic<'_>) -> Result<Q, Fail> {
-        let value = self.finish(evaluate_rational_arithmetic(
-            operation,
-            None,
-            self.bounds,
-            &self.storage,
-        ))?;
-        self.q(value)
+        let value = self.finish(evaluate_rational_arithmetic(operation, None, self.bounds))?;
+        self.kernel(Q::working(value))
     }
 
     /// `a + b`.
@@ -272,7 +389,6 @@ impl<'a> ItemExec<'a> {
     /// As [`Self::rational`].
     pub fn div(&self, a: &Rational, b: &Rational) -> Result<Option<Q>, Fail> {
         if b.is_zero() {
-            self.bounds.poll().map_err(|stop| self.fail(stop))?;
             return Ok(None);
         }
         self.rational(RationalArithmetic::Divide(a, b)).map(Some)
@@ -294,13 +410,8 @@ impl<'a> ItemExec<'a> {
     ///
     /// As [`Self::rational`].
     pub fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Q, Fail> {
-        let value = self.kernel(Rational::from_parts(
-            numerator,
-            denominator,
-            self.bounds,
-            &self.storage,
-        ))?;
-        self.q(value)
+        let value = self.kernel(Rational::from_parts(numerator, denominator, self.bounds))?;
+        self.kernel(Q::working(value))
     }
 
     /// The whole number `value` as a rational.
@@ -354,18 +465,15 @@ impl<'a> ItemExec<'a> {
     ///
     /// The value, storage or cancellation stop.
     pub fn cmp(&self, a: &Rational, b: &Rational) -> Result<Ordering, Fail> {
-        if a == b {
-            self.bounds.poll().map_err(|stop| self.fail(stop))?;
-            return Ok(Ordering::Equal);
-        }
         let less = self.finish(order_numbers(
             OrderingOperator::Less,
             OrderedOperands::Rationals(a, b),
             self.bounds,
-            &self.storage,
         ))?;
         Ok(if less {
             Ordering::Less
+        } else if a == b {
+            Ordering::Equal
         } else {
             Ordering::Greater
         })
@@ -429,23 +537,18 @@ impl<'a> ItemExec<'a> {
     ///
     /// # Errors
     ///
-    /// The value, storage or cancellation stop.
+    /// The value bound or a stop during the arithmetic.
     pub fn integer_arithmetic(&self, operation: IntegerArithmetic<'_>) -> Result<Integer, Fail> {
-        self.finish(evaluate_integer_arithmetic(
-            operation,
-            None,
-            self.bounds,
-            &self.storage,
-        ))
+        self.finish(evaluate_integer_arithmetic(operation, None, self.bounds))
     }
 
-    /// A copy of `value` admitted against the item's bounds and storage.
+    /// A copy of `value` under the item's value bounds.
     ///
     /// # Errors
     ///
-    /// The value, storage or cancellation stop.
+    /// The value bound or a stop during a large copy.
     pub fn copy_integer(&self, value: &Integer) -> Result<Integer, Fail> {
-        self.kernel(value.checked_copy(self.bounds, &self.storage))
+        self.kernel(value.checked_copy(self.bounds))
     }
 
     /// A copy of `value` admitted against the item's bounds and storage.
@@ -454,8 +557,23 @@ impl<'a> ItemExec<'a> {
     ///
     /// The value, storage or cancellation stop.
     pub fn copy(&self, value: &Rational) -> Result<Q, Fail> {
-        let copy = self.kernel(value.checked_copy(self.bounds, &self.storage))?;
-        self.q(copy)
+        if let Ok(value) = NativeRational::from_rational(value) {
+            return self.kernel(value.to_rational(self.bounds)).map(Q::inline);
+        }
+        self.retain_wide_rational(value)
+    }
+
+    /// Copy a rational into an owned output. Native values need only the
+    /// scalar bounds, while a wide copy uses the output's storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The value bound or an owner refusal during a wide copy.
+    pub fn copy_rational(&self, value: &Rational) -> Result<Rational, Fail> {
+        match NativeRational::from_rational(value) {
+            Ok(value) => self.kernel(value.to_rational(self.bounds)),
+            Err(_) => self.kernel(value.checked_copy(self.bounds, &self.storage)),
+        }
     }
 
     /// The floor quotient and remainder of `dividend / divisor`.
@@ -477,7 +595,6 @@ impl<'a> ItemExec<'a> {
                 divisor,
                 &IntegerDomain::Mathematical,
                 self.bounds,
-                &self.storage,
             ))
         };
         Ok((
@@ -502,11 +619,7 @@ impl<'a> ItemExec<'a> {
     /// The value, storage or cancellation stop, or the semantic refusal of a
     /// non-canonical spelling.
     pub fn parse_integer(&self, spelling: &str) -> Result<Integer, Fail> {
-        self.kernel(Integer::parse_canonical(
-            spelling,
-            self.bounds,
-            &self.storage,
-        ))
+        self.kernel(Integer::parse_canonical(spelling, self.bounds))
     }
 }
 
@@ -755,10 +868,46 @@ pub(super) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::fixture::item_with;
-    use super::MAX_STATE_EDGE_VISITS;
-    use filament_exact::{Cancel, CancelCause};
+    use super::{ItemBounds, RationalStorage, MAX_STATE_EDGE_VISITS};
+    use filament_exact::{Cancel, CancelCause, Integer};
     use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
     use ix_trace_rs::trace;
+
+    #[trace("FR-277-AC-3")]
+    #[test]
+    fn small_rational_results_and_copies_do_not_enter_builder_storage_or_poll() {
+        let cancel = Cancel::new();
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = 0;
+        let owner = ItemBounds::new(&limits, &cancel);
+        let item = owner.exec();
+        let half = item.small(1, 2).unwrap();
+        let one = item.one().unwrap();
+        let mut total = item.zero().unwrap();
+        let wide = Integer::power_of_ten(100, item.bounds()).unwrap();
+        let wide = item.from_integer(&wide).unwrap();
+        assert!(matches!(&wide.0, RationalStorage::Working(_)));
+        assert!(matches!(
+            wide.retain(&item),
+            Err(super::Fail::Stopped(record)) if record.cause == StopCause::StorageLimit
+        ));
+        cancel.cancel(CancelCause::Requested);
+
+        for _ in 0..256 {
+            total = item.add(&total, &half).unwrap();
+            let copy = item.copy(&total).unwrap();
+            assert!(matches!(&total.0, RationalStorage::Inline(_)));
+            assert_eq!(copy, total);
+            assert_eq!(copy.clone(), total);
+            assert_eq!(item.copy_rational(&total).unwrap(), *total);
+            assert_eq!(item.mul(&copy, &one).unwrap(), total);
+        }
+        assert_eq!(total.numerator().to_u64(), Some(128));
+        assert_eq!(total.denominator().to_u64(), Some(1));
+        assert_eq!(item.storage().peak_live(), 0);
+        assert_eq!(cancel.tripped(), None);
+    }
 
     #[trace("FR-203-AC-13")]
     #[test]

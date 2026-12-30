@@ -42,8 +42,8 @@ impl Grid {
         encoder.visit()?;
         let mut left = self
             .denominator
-            .checked_copy(encoder.ctx.bounds(), encoder.ctx.builder())?;
-        let mut right = denominator.checked_copy(encoder.ctx.bounds(), encoder.ctx.builder())?;
+            .checked_copy(encoder.ctx.bounds())?;
+        let mut right = denominator.checked_copy(encoder.ctx.bounds())?;
         while !right.is_zero() {
             encoder.visit()?;
             let remainder = completed(modulo(
@@ -51,7 +51,6 @@ impl Grid {
                 &right,
                 &IntegerDomain::Mathematical,
                 encoder.ctx.bounds(),
-                encoder.ctx.builder(),
             ))?;
             left = right;
             right = remainder;
@@ -92,7 +91,7 @@ impl Grid {
             (Family::Decimal, Value::Decimal(value)) => {
                 decimal = value
                     .normalized()
-                    .to_rational(encoder.ctx.bounds(), encoder.ctx.builder())?;
+                    .to_rational(encoder.ctx.bounds())?;
                 &decimal
             }
             _ => return Err(Refusal::Domain),
@@ -124,7 +123,7 @@ fn quotient(
     let domain = IntegerDomain::Mathematical;
     let bounds = encoder.ctx.bounds();
     let storage = encoder.ctx.builder();
-    let remainder = completed(modulo(numerator, denominator, &domain, bounds, storage))?;
+    let remainder = completed(modulo(numerator, denominator, &domain, bounds))?;
     if !remainder.is_zero() {
         return Err(Refusal::Domain);
     }
@@ -135,6 +134,5 @@ fn quotient(
         denominator,
         &domain,
         bounds,
-        storage,
     ))?)
 }

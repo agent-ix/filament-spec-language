@@ -2993,7 +2993,6 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             lower,
                             upper,
                             exact.bounds(),
-                            exact.storage(),
                         )?)
                     }
                     ScalarValueDomain::Text(text) => ValueType::Text(*text),

@@ -124,7 +124,6 @@ fn seq_binder(
             IntegerArithmetic::Subtract(&high_upper, &lower),
             None,
             bounds,
-            storage,
         ),
         location,
     )?;
@@ -133,7 +132,6 @@ fn seq_binder(
             IntegerArithmetic::Add(&span, &Integer::one()),
             None,
             bounds,
-            storage,
         ),
         location,
     )?;
@@ -141,12 +139,12 @@ fn seq_binder(
     // binds `i`; keep its interval well formed.
     let upper = if length.is_negative() || length.is_zero() {
         lower
-            .checked_copy(bounds, storage)
+            .checked_copy(bounds)
             .map_err(|stop| typer.stopped(location, &stop))?
     } else {
         high_upper
     };
-    let interval = IntegerInterval::construct(lower, upper, bounds, storage)
+    let interval = IntegerInterval::construct(lower, upper, bounds)
         .map_err(|stop| typer.stopped(location, &stop))?;
     let maximum = if length.is_negative() {
         0
@@ -177,7 +175,7 @@ fn int_type(
     high: Integer,
     location: &Location,
 ) -> Result<ValueType, SemanticCheckRefusal> {
-    match IntegerInterval::construct(low, high, typer.bounds(), typer.storage()) {
+    match IntegerInterval::construct(low, high, typer.bounds()) {
         Ok(interval) => Ok(ValueType::Int(interval)),
         Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::EmptyIntegerInterval)) => {
             Err(refuse(location, CheckCause::UnrepresentableBound))
@@ -1169,14 +1167,13 @@ impl Typer<'_> {
         let (bounds, storage) = (self.bounds(), self.storage());
         let singleton = |part: &Integer| {
             IntegerInterval::construct(
-                part.checked_copy(bounds, storage)?,
-                part.checked_copy(bounds, storage)?,
+                part.checked_copy(bounds)?,
+                part.checked_copy(bounds)?,
                 bounds,
-                storage,
             )
         };
         let domain = singleton(value.numerator()).and_then(|numerator| {
-            RationalDomain::construct(numerator, singleton(value.denominator())?, bounds, storage)
+            RationalDomain::construct(numerator, singleton(value.denominator())?, bounds)
         });
         Ok(self.literal_value(domain, location)?.map(ValueType::Rational))
     }
@@ -1218,7 +1215,6 @@ impl Typer<'_> {
                 u64::from(*scale),
                 RoundingMode::Exact,
                 bounds,
-                storage,
             )
         });
         Ok(self
@@ -1246,7 +1242,6 @@ impl Typer<'_> {
                 &numerator,
                 &denominator.to_integer(bounds, storage)?,
                 bounds,
-                storage,
             )
         });
         self.converted_rational_type(value, location)
@@ -1308,7 +1303,7 @@ impl Typer<'_> {
             return Ok(None);
         };
         let rational = self.exec.rational_bounds();
-        let value = Rational::from_parts(&dividend, &divisor, &rational, self.storage());
+        let value = Rational::from_parts(&dividend, &divisor, &rational);
         self.converted_rational_type(value, location)
     }
 }
@@ -2009,7 +2004,6 @@ impl<'a> Typer<'a> {
                             operator,
                             filament_exact::OrderedOperands::Rationals(&bound.bound, current),
                             limits,
-                            storage,
                         ) {
                             filament_exact::Outcome::Completed(tighter) => tighter,
                             filament_exact::Outcome::Stopped(stop) => return Err(stop),
@@ -2062,7 +2056,7 @@ impl<'a> Typer<'a> {
                                 .checked_copy(bounds, storage)
                                 .map_err(stopped)?,
                             Value::Integer(integer) => {
-                                Rational::from_parts(integer, &Integer::one(), bounds, storage)
+                                Rational::from_parts(integer, &Integer::one(), bounds)
                                     .map_err(stopped)?
                             }
                             Value::Rational(rational) => {
@@ -2103,7 +2097,6 @@ impl<'a> Typer<'a> {
                         RationalArithmetic::Negate(&operand),
                         None,
                         bounds,
-                        storage,
                     );
                     held.push(self.completed(negated, location)?);
                 }
@@ -2117,7 +2110,7 @@ impl<'a> Typer<'a> {
                         ArithmeticOperator::Multiply => RationalArithmetic::Multiply(&left, &right),
                         ArithmeticOperator::Divide => RationalArithmetic::Divide(&left, &right),
                     };
-                    match evaluate_rational_arithmetic(operation, None, bounds, storage) {
+                    match evaluate_rational_arithmetic(operation, None, bounds) {
                         filament_exact::Outcome::Completed(value) => held.push(value),
                         // A zero divisor gives the expression no constant
                         // magnitude.

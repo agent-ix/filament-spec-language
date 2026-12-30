@@ -75,7 +75,7 @@ impl IntegerLiteral {
     /// # Errors
     /// The kernel stop when the literal exceeds a bound.
     pub fn to_integer(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Integer, Stop> {
-        Integer::parse_canonical(&self.0, bounds, storage)
+        Integer::parse_canonical(&self.0, bounds)
     }
 }
 

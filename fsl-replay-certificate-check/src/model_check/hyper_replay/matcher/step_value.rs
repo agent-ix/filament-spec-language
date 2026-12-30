@@ -194,7 +194,7 @@ fn decode_scalar(
             else {
                 return Ok(None);
             };
-            match conforming(Integer::parse_canonical(digits, bounds, storage))? {
+            match conforming(Integer::parse_canonical(digits, bounds))? {
                 Some(integer) => Value::Integer(integer),
                 None => return Ok(None),
             }
