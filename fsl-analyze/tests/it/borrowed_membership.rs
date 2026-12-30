@@ -28,6 +28,10 @@ fn world(kind: Frame) -> World {
 }
 
 fn world_with_predicate(kind: Frame, predicate: &str) -> World {
+    world_with_clauses(kind, predicate, "")
+}
+
+fn world_with_clauses(kind: Frame, predicate: &str, clauses: &str) -> World {
     let model = Model {
         package: "test/borrowed-membership",
         alias: "M",
@@ -81,7 +85,7 @@ fn world_with_predicate(kind: Frame, predicate: &str) -> World {
         model,
         serde_json::to_vec(&doc).unwrap(),
         "profile m = \"filament.model.complete/v1\";\n",
-        &format!("invariant Live using m on M::Cell at current {{ {predicate} }}\n"),
+        &format!("{clauses}invariant Live using m on M::Cell at current {{ {predicate} }}\n"),
         if matches!(kind, Frame::DeleteSelf | Frame::DeleteBase) {
             &[&[("x", &[("v", 1)]), ("y", &[("v", 1)])]]
         } else {
@@ -428,4 +432,88 @@ fn reject_nonzero_payload_in_vacant_slot_before_observation() {
             assert!(relation.holds(malformed).is_err());
         })
         .unwrap();
+}
+
+#[test]
+#[trace("FR-158-AC-1", "FR-380-AC-7", "FR-1097-AC-9")]
+fn package_census_bounds_the_creatable_population_before_expansion() {
+    use crate::model_settle_support::handoff_package;
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_eval::simulation::ConstraintValue;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let world = world_with_clauses(
+        Frame::Replace,
+        "self.v = 1",
+        "bound Small on M::Cells [2]\n\
+         constraint Within using m on M::Cell at current { self.v = 1 }\n",
+    );
+    let handoff = handoff_package(&world.package, world.packages());
+    let bare = handoff.bare();
+    let data = bare.package().package().checked_term_data().unwrap();
+    assert!(data.clause_population_domains.iter().any(|row| {
+        row.domains.iter().any(|domain| {
+            domain.model.as_ref() == "test/borrowed-membership"
+                && domain.population.as_ref() == "ix://test/borrowed-membership/Cells"
+                && domain.maximum.as_deref() == Some("2")
+        })
+    }));
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        world.packages(),
+        ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+
+    // Only x is present at the root. The checked package stays identical as
+    // the request adds a second possible creation beyond its census maximum.
+    for keys in [&["x", "y"][..], &["x", "y", "z"][..]] {
+        let root = TestRoot::new();
+        let mut ctx = root.exec();
+        let mut request = world.subject(keys).simulation;
+        request.input = input.input();
+        assert!(request.source_package().is_none());
+        assert!(request.input.package_owner().is_some());
+        let system = ModelSystem::new(request, &mut ctx).unwrap();
+        let start = &system.initial_states(&ctx).unwrap()[0];
+        assert!(matches!(
+            system.constraint_value(start, "Within", &mut ctx).unwrap(),
+            ConstraintValue::Holds
+        ));
+        let relation = system.borrowed_relation(start, "Live", &mut ctx).unwrap();
+        if keys.len() > 2 {
+            assert!(relation.is_none(), "a third member can exceed the census");
+            continue;
+        }
+        let relation = relation.expect("both slots fit the checked census");
+        let parent = NativeParentOrdinal(0);
+        let mut capture = Capture {
+            relation: &relation,
+            parent,
+            edges: Vec::new(),
+        };
+        let mut scratch = ExpansionScratch::new(&mut []);
+        relation
+            .root()
+            .with_row_view(|row| {
+                let context = relation.context(parent, row).unwrap();
+                relation
+                    .expand(row, &context, &mut ctx, &mut scratch, &mut capture)
+                    .unwrap();
+            })
+            .unwrap();
+        // Keep/remove x crossed with no creation, y.v=0 or y.v=1.
+        assert_eq!(capture.edges.len(), 6);
+        assert_eq!(
+            capture
+                .edges
+                .iter()
+                .filter(|edge| edge.created == ["y"])
+                .count(),
+            4
+        );
+    }
 }
