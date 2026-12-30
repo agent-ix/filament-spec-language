@@ -74,9 +74,11 @@ mod window;
 pub(crate) use visit::refusal as stop_refusal;
 
 pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
-pub use closed_sample::{evaluate_closed_sample_origin, lower_bounded_unary};
+pub use closed_sample::{
+    discrete_interval, discrete_kind, evaluate_closed_sample_origin, lower_bounded_unary,
+};
 #[cfg(feature = "test-support")]
-pub use closed_sample::with_closed_sample_tl_disconnected;
+pub use closed_sample::with_closed_sample_tl_probe;
 
 pub use covered::CoveredList;
 pub use engine::{unrolling, DecisiveAtom, DecisiveSearch, DecisiveStop, Unrolling};
@@ -110,8 +112,9 @@ pub use observed::{
     PackageUseContext, SampleStop, ValuationStop, WindowMonitor, WindowValuations,
 };
 pub use observed::{
-    evaluate_package_finite_window_for_use, evaluate_package_positions_decisive_for_use,
-    evaluate_package_positions_for_use, evaluate_package_timed_for_use,
+    evaluate_ordinary_package_sample, evaluate_package_finite_window_for_use,
+    evaluate_package_positions_decisive_for_use, evaluate_package_positions_for_use,
+    evaluate_package_timed_for_use,
 };
 pub use observed_window::{ObservedWindowExpressions, ObservedWindowSource};
 pub use outcome::{

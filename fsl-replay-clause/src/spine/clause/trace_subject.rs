@@ -280,11 +280,15 @@ pub(super) fn run_subject_observing(
     first_undefined: &mut Option<FirstUndefined>,
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
-    use fsl_replay_engine::source_finite_subject::{run_source_subject, SourceSubjectRefusal};
-    let native = match run_source_subject(
-        run.package, name, subject, input, max_window_values, run.ordinary_temporal, ctx,
-    )
-    {
+    use fsl_replay_engine::source_finite_subject::{
+        run_ordinary_source_subject, run_source_subject, SourceSubjectRefusal,
+    };
+    let evaluate = if run.ordinary_temporal {
+        run_ordinary_source_subject
+    } else {
+        run_source_subject
+    };
+    let native = match evaluate(run.package, name, subject, input, max_window_values, ctx) {
         Ok(native) => native,
         Err(SourceSubjectRefusal::MissingName) => {
             return run.report(ClauseDisposition::MissingName {

@@ -121,7 +121,6 @@ fn source_requirement(
         &subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-        false,
         ctx,
     );
     let candidate = match native {

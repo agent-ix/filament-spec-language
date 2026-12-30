@@ -5,7 +5,19 @@ use filament_checked::model::temporal::{
     Activation, CheckedInterval, CheckedTemporalClause, FormulaNode, TemporalProfile, UnaryTemporal,
 };
 use filament_semantic_value::bound::TemporalUpper;
-use tl_syntax::{Formula, Interval, Node, NodeId, NodeKind, PropositionId, SemanticProfile};
+use tl_mltl::discrete::{
+    evaluate_at, AdvanceInput, AtomCell, DiscreteEvaluationError, DiscreteEvaluationLimits,
+    DiscreteEvaluationPossibilities, DiscreteEvaluationStop, DiscreteEvaluationStopLimit,
+    DistanceMode, ExecutionBindingIdentity, ExecutionError, ExecutionHost, ExecutionLimits,
+    ExecutionRegistryIdentity, ExecutionState, ExecutionStream, HostStop, PlanPreparationError,
+    PreparationError, PreparationLimits, PreparedPlan, StorageReservation,
+};
+use tl_syntax::formula::discrete::{
+    AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteGraphLimits,
+    DiscreteInterval, DiscreteNode, DiscreteNodeKind, PreparedFormulaIdentity,
+    PreparedSubformulaIdentity, DISCRETE_GRAPH_V1,
+};
+use tl_syntax::{Interval, NodeId, NodeKind, PropositionId, SemanticProfile};
 
 use crate::context::EvalContext;
 
@@ -14,20 +26,21 @@ use super::{TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
 
 #[cfg(feature = "test-support")]
 std::thread_local! {
-    static TL_DISCONNECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TL_PROBE: std::cell::Cell<Option<(bool, usize)>> = const { std::cell::Cell::new(None) };
 }
 
-/// Disconnect the selected closed-sample TL producer for one test invocation.
+/// Count real TL evaluation calls and optionally disconnect them during a test.
 #[cfg(feature = "test-support")]
-pub fn with_closed_sample_tl_disconnected<R>(call: impl FnOnce() -> R) -> R {
-    struct Restore(bool);
+pub fn with_closed_sample_tl_probe<R>(disconnect: bool, call: impl FnOnce() -> R) -> (R, usize) {
+    struct Restore(Option<(bool, usize)>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            TL_DISCONNECTED.set(self.0);
+            TL_PROBE.set(self.0);
         }
     }
-    let _restore = Restore(TL_DISCONNECTED.replace(true));
-    call()
+    let _restore = Restore(TL_PROBE.replace(Some((disconnect, 0))));
+    let result = call();
+    (result, TL_PROBE.get().expect("the probe is installed").1)
 }
 
 /// Lower a checked bounded unary temporal operator for production and comparison.
@@ -83,12 +96,6 @@ pub fn evaluate_closed_sample_origin(
     {
         return None;
     }
-    #[cfg(feature = "test-support")]
-    if TL_DISCONNECTED.get() {
-        return Some(Err(TemporalRefusal::Fault(super::plan::fault(
-            "closed-sample-tl-unavailable",
-        ))));
-    }
     let at = TemporalPosition::new(0);
     let read = PositionReader {
         formula,
@@ -110,41 +117,323 @@ pub fn evaluate_closed_sample_origin(
         if let Some(insufficient) = letter.insufficient {
             return Ok(TemporalOutcome::InsufficientData(insufficient));
         }
-        let proposition = PropositionId(0);
-        let atoms = match letter.atoms.as_slice() {
-            [(_, Tri::True)] => vec![proposition],
-            [(_, Tri::False)] => Vec::new(),
+        let atom = match letter.atoms.as_slice() {
+            [(_, Tri::True)] => true,
+            [(_, Tri::False)] => false,
             _ => {
                 return Err(Stop::Fault(super::plan::fault(
                     "closed-sample-has-one-reading",
                 )))
             }
         };
-        let nodes = [
-            Node::new(NodeKind::Proposition { proposition }),
-            Node::new(lower_bounded_unary(
+        if evaluate_sample(atom, ctx)? {
+            Ok(TemporalOutcome::Holds)
+        } else {
+            Ok(TemporalOutcome::Violated { at })
+        }
+    })()))
+}
+
+/// Project a bounded TL syntax node into the prepared discrete graph.
+pub fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
+    use DiscreteNodeKind as D;
+    match kind {
+        NodeKind::False => D::False,
+        NodeKind::True => D::True,
+        NodeKind::Proposition { proposition } => D::Atom {
+            slot: u64::from(proposition.0),
+        },
+        NodeKind::Not { operand } => D::Not {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::And { left, right } => D::And {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Or { left, right } => D::Or {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Implies { left, right } => D::Implies {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Equivalent { left, right } => D::Equivalent {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Future { interval, operand } => D::Future {
+            interval: discrete_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Globally { interval, operand } => D::Globally {
+            interval: discrete_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Until {
+            interval,
+            left,
+            right,
+        } => D::Until {
+            interval: discrete_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Release {
+            interval,
+            left,
+            right,
+        } => D::Release {
+            interval: discrete_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Once { interval, operand } => D::Once {
+            interval: discrete_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Historically { interval, operand } => D::Historically {
+            interval: discrete_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::StrongPrevious { operand } => D::StrongPrevious {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Since {
+            interval,
+            left,
+            right,
+        } => D::Since {
+            interval: discrete_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Triggered {
+            interval,
+            left,
+            right,
+        } => D::Triggered {
+            interval: discrete_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+    }
+}
+
+/// Project a closed TL interval to the prepared discrete graph.
+pub fn discrete_interval(interval: Interval) -> DiscreteInterval {
+    DiscreteInterval {
+        start: u64::from(interval.start()),
+        end: Some(u64::from(interval.end())),
+    }
+}
+
+struct SampleHost<'a, 'ctx> {
+    ctx: &'a mut EvalContext<'ctx>,
+    atom: bool,
+    stopped: Option<Stop>,
+}
+
+fn allocation(requested: usize) -> Stop {
+    Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
+}
+
+impl SampleHost<'_, '_> {
+    fn failure(&mut self, at: &'static str) -> Stop {
+        self.stopped
+            .take()
+            .unwrap_or_else(|| super::plan::fault(at).into())
+    }
+}
+
+impl ExecutionHost for SampleHost<'_, '_> {
+    type Payload = ();
+
+    fn poll_cancel(&mut self) -> Result<(), HostStop<()>> {
+        super::visit::poll(self.ctx).map_err(|stop| {
+            self.stopped = Some(stop.into());
+            HostStop::Cancelled(())
+        })
+    }
+
+    fn charge_work(&mut self, _units: u64) -> Result<(), HostStop<()>> {
+        // TL bounds its own work. It does not inherit the old evaluator's
+        // dispatch charges, but it always observes the caller's cancellation.
+        self.poll_cancel()
+    }
+
+    fn reserve_storage(&mut self, bytes: u64) -> Result<StorageReservation, HostStop<()>> {
+        let mut lease = self.ctx.builder().reserve(bytes).map_err(|stop| {
+            use super::visit::Kernel;
+            self.stopped = Some(match super::visit::kernel(self.ctx, stop) {
+                Kernel::Record(stop) => stop.into(),
+                Kernel::Allocation(requested) => allocation(requested),
+                Kernel::Refused => super::plan::fault("closed-sample-tl-storage").into(),
+            });
+            HostStop::Storage(())
+        })?;
+        let mut held = bytes;
+        Ok(StorageReservation::new(bytes, move |released| {
+            held -= released;
+            let _ = lease.resize(held);
+        }))
+    }
+
+    fn position_available(&mut self, position: u64) -> Result<bool, HostStop<()>> {
+        Ok(position == 0)
+    }
+
+    fn read_atom(
+        &mut self,
+        position: u64,
+        slot: AtomSlotIdentity,
+    ) -> Result<AtomCell, HostStop<()>> {
+        if position == 0 && slot.value() == 0 {
+            Ok(AtomCell::Known(self.atom))
+        } else {
+            Err(HostStop::ReadFailure(()))
+        }
+    }
+}
+
+fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> {
+    // These are local ceilings for an exact two-node graph and one known
+    // sample. Actual storage is reserved against the original caller budget.
+    const MAX_WORK: u64 = 64;
+    const MAX_BYTES: u64 = 4096;
+    let extent = DiscreteExtent::Closed { last: 0 };
+    let nodes = [
+        DiscreteNode {
+            occurrence_index: 0,
+            subformula: PreparedSubformulaIdentity::new(0),
+            kind: DiscreteNodeKind::Atom { slot: 0 },
+        },
+        DiscreteNode {
+            occurrence_index: 1,
+            subformula: PreparedSubformulaIdentity::new(1),
+            kind: discrete_kind(lower_bounded_unary(
                 UnaryTemporal::Eventually,
                 Interval::new(0, 0).expect("equal temporal bounds are ordered"),
                 NodeId(0),
             )),
-        ];
-        let formula = Formula::new(SemanticProfile::ClosedTraceV1, NodeId(1), &nodes)
-            .map_err(|_| Stop::Fault(super::plan::fault("closed-sample-tl-graph-is-valid")))?;
-        let result = tl_mltl::evaluate_closed(
-            formula,
-            clause.name(),
-            &[atoms],
-            "admitted-origin-sample",
-            tl_mltl::EvaluationLimits::default(),
-        )
-        .map_err(|_| Stop::Fault(super::plan::fault("closed-sample-tl-evaluation")))?;
-        super::visit::poll(ctx)?;
-        match result.verdict {
-            tl_mltl::TruthValue::True => Ok(TemporalOutcome::Holds),
-            tl_mltl::TruthValue::False => Ok(TemporalOutcome::Violated { at }),
-            tl_mltl::TruthValue::Pending => Err(Stop::Fault(super::plan::fault(
-                "closed-sample-cannot-be-pending",
-            ))),
+        },
+    ];
+    let slots = [DiscreteAtomSlot::from_proposition(
+        AtomSlotIdentity::new(0),
+        PropositionId(0),
+    )];
+    let mut host = SampleHost {
+        ctx,
+        atom,
+        stopped: None,
+    };
+    let plan = PreparedPlan::prepare(
+        DiscreteGraphInput {
+            edition: DISCRETE_GRAPH_V1,
+            profile: SemanticProfile::ClosedTraceV1.as_str(),
+            extent,
+            root: 1,
+            prepared_formula: PreparedFormulaIdentity::new(1),
+            nodes: &nodes,
+            atom_slots: &slots,
+        },
+        ExecutionRegistryIdentity::new(1),
+        PreparationLimits {
+            graph: DiscreteGraphLimits {
+                max_nodes: 2,
+                max_atom_slots: 1,
+                max_work: MAX_WORK,
+            },
+            max_work: MAX_WORK,
+            max_plan_bytes: MAX_BYTES,
+        },
+        &mut host,
+    )
+    .map_err(|error| match error {
+        PlanPreparationError::Invalid(PreparationError::AllocationFailure { requested_bytes }) => {
+            allocation(usize::try_from(requested_bytes).unwrap_or(usize::MAX))
         }
-    })()))
+        _ => host.failure("closed-sample-tl-plan"),
+    })?;
+    let property = plan.property();
+    let mut state = ExecutionState::new(
+        property,
+        ExecutionBindingIdentity::new(1),
+        ExecutionStream {
+            extent,
+            origin: 0,
+            cutoff: None,
+            active: true,
+        },
+        ExecutionLimits {
+            max_carried_positions: 1,
+            max_storage_bytes: MAX_BYTES,
+        },
+        &mut host,
+    )
+    .map_err(|error| match error {
+        ExecutionError::AllocationFailure { requested_bytes } => {
+            allocation(usize::try_from(requested_bytes).unwrap_or(usize::MAX))
+        }
+        _ => host.failure("closed-sample-tl-state"),
+    })?;
+    state
+        .advance(
+            property,
+            AdvanceInput {
+                cursor: 0,
+                position: 0,
+                progressed: true,
+                counted_edge: false,
+                active: true,
+                closes_loop: false,
+                loop_start: None,
+            },
+            &mut host,
+        )
+        .map_err(|_| host.failure("closed-sample-tl-advance"))?;
+    #[cfg(feature = "test-support")]
+    if let Some((disconnect, count)) = TL_PROBE.get() {
+        TL_PROBE.set(Some((disconnect, count + 1)));
+        if disconnect {
+            return Err(super::plan::fault("closed-sample-tl-unavailable").into());
+        }
+    }
+    let batch = evaluate_at(
+        property,
+        &state,
+        0,
+        DistanceMode::Position,
+        DiscreteEvaluationLimits {
+            max_diagnostic_polls: MAX_WORK,
+            max_work: MAX_WORK,
+            max_completions: 1,
+            max_scratch_bytes: MAX_BYTES,
+        },
+        &mut host,
+    )
+    .map_err(|error| match error {
+        DiscreteEvaluationError::Allocation => allocation(usize::MAX),
+        _ => host.failure("closed-sample-tl-evaluation"),
+    })?;
+    if let Some((_, _, stop)) = batch.stopped_at {
+        return Err(match stop {
+            DiscreteEvaluationStop::Host(_) => host.failure("closed-sample-tl-evaluation-host"),
+            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::Allocation) => {
+                allocation(usize::MAX)
+            }
+            DiscreteEvaluationStop::Limit(_) => host.failure("closed-sample-tl-evaluation-ceiling"),
+        });
+    }
+    super::visit::poll(host.ctx)?;
+    match batch.completed.as_slice() {
+        [result] if result.position == 0 => match result.possibilities {
+            DiscreteEvaluationPossibilities::True => Ok(true),
+            DiscreteEvaluationPossibilities::False => Ok(false),
+            DiscreteEvaluationPossibilities::Both => {
+                Err(super::plan::fault("closed-sample-cannot-be-pending").into())
+            }
+        },
+        _ => Err(super::plan::fault("closed-sample-must-complete-once").into()),
+    }
 }

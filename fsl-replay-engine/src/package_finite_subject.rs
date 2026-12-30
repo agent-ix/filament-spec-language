@@ -307,6 +307,25 @@ pub fn admit_package_samples(
 pub fn run_package_finite_subject<'request, 'package>(
     request: &'request PackageSampledRequest<'package>,
     ctx: &mut EvalContext<'_>,
+) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
+    run_finite_subject(request, ctx, false)
+}
+
+/// Run the ordinary package finite subject using its exact admitted selection.
+///
+/// # Errors
+///
+/// Refusals of the checked selection, trace and admitted samples.
+pub fn run_ordinary_package_finite_subject<'request, 'package>(
+    request: &'request PackageSampledRequest<'package>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
+    run_finite_subject(request, ctx, true)
+}
+
+fn run_finite_subject<'request, 'package>(
+    request: &'request PackageSampledRequest<'package>,
+    ctx: &mut EvalContext<'_>,
     ordinary_temporal: bool,
 ) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
     use crate::trace_refusal::{PackageClauseSite, TraceSite};
@@ -377,43 +396,35 @@ pub fn run_package_finite_subject<'request, 'package>(
         ctx,
     )
     .map_err(Refusal::Selection)?;
+    let positions = fsl_eval::temporal::PackagePositionsInput {
+        evaluator: request.evaluator.as_inner(),
+        clause,
+        key,
+        positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+        trace: shape,
+        ctx,
+    };
+    // The consuming claim remains optional independently of which evaluator
+    // the original ordinary request selects.
+    let consuming = context.native_join_budget.as_ref().map(|_| {
+        fsl_eval::temporal::PackageUseContext {
+            claim: &context.claim,
+            package: context.package.package(),
+        }
+    });
     let observed = if !clause.aggregates().is_empty() {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
-            fsl_eval::temporal::PackagePositionsInput {
-                evaluator: request.evaluator.as_inner(),
-                clause,
-                key,
-                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
-                trace: shape,
-                ctx,
-            },
+            positions,
             &fsl_eval::temporal::PackagePositionAggregates {
                 facts: clause.aggregates(),
                 max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             },
-            context.native_join_budget.as_ref().map(|shared| {
-                fsl_eval::temporal::PackageUseContext {
-                    claim: &context.claim,
-                    package: context.package.package(),
-                }
-            }),
+            consuming,
         )
-    } else if context.native_join_budget.is_some() {
-        fsl_eval::temporal::evaluate_package_positions_for_use(
-            fsl_eval::temporal::PackagePositionsInput {
-                evaluator: request.evaluator.as_inner(),
-                clause,
-                key,
-                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
-                trace: shape,
-                ctx,
-            },
-            fsl_eval::temporal::PackageUseContext {
-                claim: &context.claim,
-                package: context.package.package(),
-            },
-            ordinary_temporal,
-        )
+    } else if ordinary_temporal {
+        fsl_eval::temporal::evaluate_ordinary_package_sample(positions, consuming)
+    } else if let Some(consuming) = consuming {
+        fsl_eval::temporal::evaluate_package_positions_for_use(positions, consuming)
     } else {
         fsl_eval::temporal::evaluate_package_positions(
             request.evaluator.as_inner(),
@@ -421,7 +432,7 @@ pub fn run_package_finite_subject<'request, 'package>(
             key,
             &samples,
             shape,
-            ctx,
+            positions.ctx,
         )
     };
     Ok(PackageFiniteSubjectRun {

@@ -979,6 +979,33 @@ pub fn run_source_subject<'a>(
     subject: &ValueType,
     input: SubjectInput<'_>,
     max_window_values: u64,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
+    evaluate_source_subject(package, name, subject, input, max_window_values, false, ctx)
+}
+
+/// Evaluate an ordinary source request through its checked subject route.
+///
+/// # Errors
+///
+/// As [`run_source_subject`].
+pub fn run_ordinary_source_subject<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    name: &str,
+    subject: &ValueType,
+    input: SubjectInput<'_>,
+    max_window_values: u64,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
+    evaluate_source_subject(package, name, subject, input, max_window_values, true, ctx)
+}
+
+fn evaluate_source_subject<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    name: &str,
+    subject: &ValueType,
+    input: SubjectInput<'_>,
+    max_window_values: u64,
     ordinary_temporal: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
@@ -1041,9 +1068,14 @@ pub fn run_source_subject<'a>(
                 fsl_eval::temporal::evaluate_observed_root(node.clause(), len, &mut letters, ctx);
             (result, false, at)
         } else if let Some(result) = ordinary_temporal
-            .then(|| fsl_eval::temporal::evaluate_closed_sample_origin(
-                node.clause(), TemporalTrace::Finite { len }, &mut letters, ctx,
-            ))
+            .then(|| {
+                fsl_eval::temporal::evaluate_closed_sample_origin(
+                    node.clause(),
+                    TemporalTrace::Finite { len },
+                    &mut letters,
+                    ctx,
+                )
+            })
             .flatten()
         {
             (result, false, None)
@@ -1085,7 +1117,6 @@ pub fn run_source_finite_subject<'a>(
         subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         max_window_values,
-        false,
         ctx,
     )
 }

@@ -4102,9 +4102,18 @@ pub fn evaluate_package_positions(
 pub fn evaluate_package_positions_for_use(
     input: PackagePositionsInput<'_, '_>,
     context: PackageUseContext<'_>,
-    ordinary_temporal: bool,
 ) -> ObservedRun {
-    package_positions_run(input, false, ordinary_temporal, Some(context), None)
+    package_positions_run(input, false, false, Some(context), None)
+}
+
+/// Evaluate the ordinary package request using its original optional claim.
+///
+/// The selected closed sample uses TL within the same observed letter reader.
+pub fn evaluate_ordinary_package_sample(
+    input: PackagePositionsInput<'_, '_>,
+    context: Option<PackageUseContext<'_>>,
+) -> ObservedRun {
+    package_positions_run(input, false, true, context, None)
 }
 
 fn evaluate_package_positions_with_context(

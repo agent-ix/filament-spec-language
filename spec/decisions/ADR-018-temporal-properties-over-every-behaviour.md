@@ -976,10 +976,12 @@ false-extension clause whose complete checked formula is
 `eventually[0,0] holds`. The clause has no capture, guard, aggregate or fairness
 premise. Select from the original checked request and formula before reading a
 letter. The existing `TemporalLetters` owner reads its unique original atom and
-retains typed non-value outcomes. TL settles the Boolean value for the only
-admitted anchor. The FSL report retains its original basis, selection, source
-attribution and sample. If the selected TL evaluator cannot run, the request
-refuses without executing the native frame evaluator for that selection.
+retains typed non-value outcomes. TL's prepared closed-word evaluator settles
+the Boolean value for the only admitted anchor, with explicit limits for two
+nodes, one atom, one carried position and one completion. Its bounded working
+sets use the original caller's storage and cancellation owner. The FSL report
+retains its original basis, selection, source attribution and sample. The
+selected evaluator's stop or execution fault ends that selection.
 Other admitted shapes and the separately requested FR-932 comparison retain
 their existing evaluators.
 
