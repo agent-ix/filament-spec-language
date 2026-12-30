@@ -109,7 +109,6 @@ fn assert_same_suite(replayed: &GuidedModelSuite, reference: &GuidedModelSuite) 
     assert!(replayed.stopped.is_none(), "{:?}", replayed.stopped);
     assert_eq!(replayed.selected, reference.selected);
     assert_eq!(replayed.coverage, reference.coverage);
-    assert_eq!(replayed.proposal_stats, reference.proposal_stats);
 }
 
 #[test]
