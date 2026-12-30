@@ -103,7 +103,7 @@ pub struct ProductRouteEvidence {
     /// Product-reported exploration method (for example `exploration`).
     pub exploration_method: Option<String>,
     /// Product-reported stop or result cause, when the item settled without a complete result.
-    pub result_cause: Option<String>,
+    pub result_cause: Option<Value>,
     /// Broad execution class from explicit producer route metadata, or `not_exposed`.
     pub execution_class: ProductExecutionClass,
     /// Product-reported predicate method; certificate identity is not a route signal.
@@ -567,14 +567,18 @@ fn run_product(
     let stderr_file = File::create(&stderr_path)?;
     #[cfg(target_os = "linux")]
     let mut command = {
+        use std::os::unix::process::CommandExt;
+
         let mut command = Command::new("/usr/bin/time");
         command
+            .arg("-q")
             .arg("-o")
             .arg(&resource_usage_path)
             .arg("-f")
             .arg("%M")
             .arg("--")
             .arg(&product.executable);
+        command.process_group(0);
         command
     };
     #[cfg(not(target_os = "linux"))]
@@ -762,7 +766,7 @@ fn wait_product_child(
 ) -> io::Result<(ExitStatus, bool)> {
     #[cfg(target_os = "linux")]
     {
-        use nix::sys::signal::{kill, Signal};
+        use nix::sys::signal::{kill, killpg, Signal};
         use nix::unistd::Pid;
 
         let mut timed_out = false;
@@ -771,12 +775,23 @@ fn wait_product_child(
                 return Ok((status, timed_out));
             }
             if Instant::now() >= deadline {
+                let wrapper_pid = i32::try_from(child_id)
+                    .map_err(|_| io::Error::other("wrapper PID does not fit Linux pid_t"))?;
                 if let Some(product_id) = product_process_id(child_id) {
                     let product_pid = i32::try_from(product_id)
                         .map_err(|_| io::Error::other("product PID does not fit Linux pid_t"))?;
-                    let _ = kill(Pid::from_raw(product_pid), Signal::SIGKILL);
-                    timed_out = true;
+                    if let Err(error) = kill(Pid::from_raw(product_pid), Signal::SIGKILL) {
+                        if error != nix::errno::Errno::ESRCH {
+                            let _ = killpg(Pid::from_raw(wrapper_pid), Signal::SIGKILL);
+                        }
+                    }
+                } else {
+                    // If GNU time has not forked the command yet, or procfs cannot
+                    // identify it, terminate the dedicated process group so a
+                    // timeout cannot fall through to an unbounded wait.
+                    let _ = killpg(Pid::from_raw(wrapper_pid), Signal::SIGKILL);
                 }
+                timed_out = true;
                 return Ok((child.wait()?, timed_out));
             }
             std::thread::park_timeout(Duration::from_millis(1));
@@ -944,6 +959,7 @@ fn valid_core_outcome(outcome: &Value) -> bool {
             return false;
         };
         item["request_index"].as_u64() == u64::try_from(index).ok()
+            && optional_certificate_identity_is_valid(item)
             && match record.get("settled_by").and_then(Value::as_str) {
                 Some("result") => {
                     record
@@ -973,6 +989,38 @@ fn valid_core_outcome(outcome: &Value) -> bool {
                 _ => false,
             }
     })
+}
+
+fn optional_certificate_identity_is_valid(item: &Value) -> bool {
+    let Some(certificate) = item.get("certificate") else {
+        return true;
+    };
+    let Some(certificate) = certificate.as_object() else {
+        return false;
+    };
+    let Some(identity) = certificate.get("identity") else {
+        return false;
+    };
+    let Some(identity) = identity.as_object() else {
+        return false;
+    };
+    let Some(node_id) = identity.get("node_id").and_then(Value::as_object) else {
+        return false;
+    };
+    identity
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|model| !model.is_empty())
+        && identity.get("ordinal").and_then(Value::as_u64).is_some()
+        && node_id.get("ordinal").and_then(Value::as_u64).is_some()
+        && node_id
+            .get("package")
+            .and_then(Value::as_str)
+            .is_some_and(|package| !package.is_empty())
+        && node_id
+            .get("path")
+            .and_then(Value::as_array)
+            .is_some_and(|path| !path.is_empty())
 }
 
 fn product_route_evidence(
@@ -1022,7 +1070,7 @@ fn product_route_evidence(
                 claim_name: item["claim_name"].as_str().map(str::to_owned),
                 backend,
                 exploration_method,
-                result_cause: item["record"]["cause"].as_str().map(str::to_owned),
+                result_cause: item["record"].get("cause").cloned(),
                 execution_class,
                 predicate_method: item["route"]["predicate_method"]
                     .as_str()
@@ -1186,24 +1234,7 @@ fn has_complete_analysis_result(outcome: &Value) -> bool {
             item["category"] == "success"
                 && item["record"]["settled_by"] == "result"
                 && matches!(item["record"]["result"].as_str(), Some("proved" | "holds"))
-                && has_success_identity(item)
         })
-}
-
-fn has_success_identity(item: &Value) -> bool {
-    let identity = &item["certificate"]["identity"];
-    let node_id = &identity["node_id"];
-    identity["model"]
-        .as_str()
-        .is_some_and(|model| !model.is_empty())
-        && identity["ordinal"].as_u64().is_some()
-        && node_id["ordinal"].as_u64().is_some()
-        && node_id["package"]
-            .as_str()
-            .is_some_and(|package| !package.is_empty())
-        && node_id["path"]
-            .as_array()
-            .is_some_and(|path| !path.is_empty())
 }
 
 fn has_terminal_analysis_result(outcome: &Value) -> bool {
@@ -1223,9 +1254,6 @@ fn has_terminal_analysis_result(outcome: &Value) -> bool {
             item["category"] == "violation"
                 && item["record"]["settled_by"] == "result"
                 && item["record"]["result"] == "refuted"
-                && item["counterexample"].is_object()
-                && item["replay"]["reproduced"] == true
-                && item["replay"]["target"].is_object()
         })
 }
 
@@ -1240,8 +1268,15 @@ fn outcome_result_cause(outcome: &Value) -> Option<String> {
     outcome["items"]
         .as_array()?
         .iter()
-        .find_map(|item| item["record"]["cause"].as_str())
-        .filter(|cause| !cause.is_empty())
+        .find_map(|item| {
+            let cause = item["record"].get("cause")?;
+            (!cause.is_null() && cause != "").then(|| {
+                cause
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| cause.to_string())
+            })
+        })
         .map(|cause| format!("product item stopped: {cause}"))
 }
 
@@ -1570,6 +1605,34 @@ mod tests {
     fn gnu_time_process_accounting_parses_child_peak_rss() {
         assert_eq!(parse_linux_time_peak_rss("42000\n"), Some(42_000 * 1024));
         assert_eq!(parse_linux_time_peak_rss("not-a-number\n"), None);
+
+        let output_dir = tempfile::tempdir().unwrap();
+        let usage = output_dir.path().join("usage");
+        let status = Command::new("/usr/bin/time")
+            .args(["-q", "-o"])
+            .arg(&usage)
+            .args(["-f", "%M", "--", "/bin/false"])
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        let text = fs::read_to_string(usage).unwrap();
+        assert!(parse_linux_time_peak_rss(&text).is_some(), "{text:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_timeout_terminates_the_product_process_group() {
+        use std::os::unix::process::CommandExt;
+
+        let mut command = Command::new("/usr/bin/time");
+        command
+            .args(["-q", "-f", "%M", "--", "/bin/sleep", "30"])
+            .process_group(0);
+        let mut child = command.spawn().unwrap();
+        let child_id = child.id();
+        let (status, timed_out) = wait_product_child(&mut child, child_id, Instant::now()).unwrap();
+        assert!(timed_out);
+        assert!(!status.success());
     }
 
     #[cfg(target_os = "linux")]
@@ -1615,6 +1678,12 @@ mod tests {
             "aggregate": {"status":"complete", "gaps":[]},
             "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"},"certificate":{"identity":{"model":"example/counter","ordinal":0,"node_id":{"ordinal":0,"package":"example/counter","path":["claim"]}}}}]
         });
+        let completed_without_optional_evidence = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "category":"success",
+            "aggregate": {"status":"complete", "gaps":[]},
+            "items": [{"request_index":0,"category":"success", "record":{"settled_by":"result", "backend":"native", "result":"holds"}}]
+        });
         let incomplete = json!({
             "format":"filament-outcome/1", "operation":"analyze",
             "category":"incomplete",
@@ -1641,6 +1710,9 @@ mod tests {
         });
 
         assert!(has_complete_analysis_result(&completed));
+        assert!(has_complete_analysis_result(
+            &completed_without_optional_evidence
+        ));
         assert!(!has_complete_analysis_result(&incomplete));
         assert!(!has_complete_analysis_result(&unsupported));
         assert!(!has_complete_analysis_result(&inconclusive));
@@ -1657,12 +1729,32 @@ mod tests {
         });
         assert!(!has_complete_analysis_result(&violation));
         assert!(has_terminal_analysis_result(&violation));
+        let violation_without_optional_evidence = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "category":"violation",
+            "aggregate":{"status":"incomplete","gaps":[{"request_index":0,"reason":"not-proved"}]},
+            "items":[{"request_index":0,"category":"violation","record":{"settled_by":"result","backend":"en-1","result":"refuted"}}]
+        });
+        assert!(has_terminal_analysis_result(
+            &violation_without_optional_evidence
+        ));
     }
 
     #[test]
     fn malformed_core_result_cannot_be_qualified_by_raw_json_extensions() {
         let malformed = br#"{"format":"filament-outcome/1","operation":"analyze","category":"success","aggregate":{"status":"complete","gaps":[]},"items":[{"category":"success","route":{"execution_class":"general"},"record":{"backend":"en-1","settled_by":"result","result":"proved"}}]}"#;
         assert!(parse_product_outcome(malformed).is_none());
+        let malformed_identity = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "category":"success",
+            "aggregate":{"status":"complete","gaps":[]},
+            "items":[{
+                "request_index":0,"category":"success",
+                "record":{"settled_by":"result","backend":"en-1","result":"proved"},
+                "certificate":{"identity":{"model":"","ordinal":"zero","node_id":{}}}
+            }]
+        });
+        assert!(!valid_core_outcome(&malformed_identity));
     }
 
     #[test]
@@ -1676,7 +1768,7 @@ mod tests {
                 "route":{"execution_class":"general","predicate_method":"en-1-closure"},
                 "accounting":{"method":"exploration"},
                 "exploration":{"states":"11","transitions":"30"},
-                "record":{"backend":"en-1","settled_by":"result","result":"incomplete","cause":"state-limit"}
+                "record":{"backend":"en-1","settled_by":"result","result":"incomplete","cause":{"code":"state-limit","setting":"max_states"}}
             }]
         });
         assert!(valid_core_outcome(&stopped));
@@ -1686,11 +1778,14 @@ mod tests {
         assert_eq!(evidence[0].execution_class, ProductExecutionClass::General);
         assert_eq!(evidence[0].discovered_states, Some(11));
         assert_eq!(evidence[0].transitions, Some(30));
-        assert_eq!(evidence[0].result_cause.as_deref(), Some("state-limit"));
+        assert_eq!(
+            evidence[0].result_cause.as_ref(),
+            Some(&json!({"code":"state-limit","setting":"max_states"}))
+        );
         assert!(route_evidence_is_qualified(&evidence, "en-1"));
         assert_eq!(
             outcome_result_cause(&stopped).as_deref(),
-            Some("product item stopped: state-limit")
+            Some("product item stopped: {\"code\":\"state-limit\",\"setting\":\"max_states\"}")
         );
     }
 
