@@ -776,8 +776,6 @@ impl Eq for ProbKey {}
 
 impl std::hash::Hash for ProbKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        use std::hash::Hash;
-
         // Keep this in lockstep with `Ord::cmp` above. In particular, the
         // certificate key is independently derived and excluded from identity.
         hash_instance(&self.binding, state);
