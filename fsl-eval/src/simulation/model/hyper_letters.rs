@@ -485,7 +485,7 @@ mod tests {
             },
         );
         let fixed = |universe: &str| {
-            ReferenceBinding::Fixed(crate::test_support::built(ObjectReference::construct(
+            ReferenceBinding::Fixed(ObjectReference::construct(
                 crate::test_ids::universe_id(universe),
                 crate::test_ids::effective_id("M::Vault"),
                 crate::test_support::built(ObjectId::construct(
@@ -493,9 +493,7 @@ mod tests {
                     ctx.bounds(),
                     ctx.builder(),
                 )),
-                ctx.bounds(),
-                ctx.builder(),
-            )))
+            ))
         };
         let (a, b) = (fixed("a"), fixed("b"));
         assert_eq!(format!("{a:?}"), format!("{b:?}"), "the premise");

@@ -1329,12 +1329,12 @@ impl Applied {
             arguments: self
                 .arguments
                 .iter()
-                .map(|value| value.checked_copy(bounds, storage))
+                .map(|value| value.checked_copy(bounds))
                 .collect::<Result<_, _>>()?,
             result: self
                 .result
                 .as_ref()
-                .map(|value| value.checked_copy(bounds, storage))
+                .map(|value| value.checked_copy(bounds))
                 .transpose()?,
         })
     }

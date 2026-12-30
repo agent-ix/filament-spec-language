@@ -264,9 +264,7 @@ impl Restore<'_, '_, '_> {
         if !collection.kind().is_ordered() {
             for record in &data {
                 self.tick()?;
-                let copy = record
-                    .checked_copy(self.ctx.bounds(), self.ctx.builder())
-                    .map_err(stopped)?;
+                let copy = record.checked_copy(self.ctx.bounds()).map_err(stopped)?;
                 self.push(&mut original, copy)?;
             }
         }

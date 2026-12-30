@@ -384,7 +384,7 @@ fn take_reference<'t>(
     };
     let universe = UniverseId::construct(root, bounds, storage)?;
     let object = filament_exact::ObjectId::construct(String::from(identity), bounds, storage)?;
-    let reference = ObjectReference::construct(universe, object_type, object, bounds, storage)?;
+    let reference = ObjectReference::construct(universe, object_type, object);
     Ok(Some((reference, rest)))
 }
 
@@ -1342,13 +1342,7 @@ mod tests {
             &bounds,
             &storage,
         ));
-        built(ObjectReference::construct(
-            crate::test_ids::universe_id([1]),
-            owned,
-            object,
-            &bounds,
-            &storage,
-        ))
+        ObjectReference::construct(crate::test_ids::universe_id([1]), owned, object)
     }
 
     fn parsed(text: &str) -> Option<ObjectReference> {
@@ -1815,13 +1809,10 @@ mod tests {
         assert!(!values_equal(&option, &other));
         assert!(values_equal(&set, &copy(&set)));
         let member = |rank| {
-            let (bounds, storage) = context();
-            Value::Enum(built(filament_exact::EnumMember::construct(
+            Value::Enum(filament_exact::EnumMember::construct(
                 crate::test_ids::variant_id([0xfd]),
                 rank,
-                &bounds,
-                &storage,
-            )))
+            ))
         };
         assert!(values_equal(&member(0), &member(0)));
         assert!(!values_equal(&member(0), &member(1)));
@@ -1943,12 +1934,9 @@ mod tests {
     #[trace("TC-1195", "FR-120-AC-18")]
     #[test]
     fn a_population_value_keeps_its_typed_refusal() {
-        let (bounds, storage) = context();
-        let value = Value::Population(built(filament_exact::PopulationId::construct(
+        let value = Value::Population(filament_exact::PopulationId::construct(
             crate::test_ids::node_key([1]),
-            &bounds,
-            &storage,
-        )));
+        ));
         assert!(matches!(
             value_enc(&value, Typing::none()).canonical_text(Limits::new(1024)),
             Err(Error::Serialize(_))

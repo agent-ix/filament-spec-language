@@ -1206,7 +1206,7 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
                 ..
             } = values;
             for value in inline.into_iter().flatten().chain(values) {
-                if result_type.admits(&value, bounds, storage)? {
+                if result_type.admits(&value, bounds)? {
                     admitted.push(storage, value)?;
                 }
             }
@@ -1247,7 +1247,7 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
             }
             _ => return Ok(None),
         };
-        let Some(value) = typed_literal(constant, bounds, storage)? else {
+        let Some(value) = typed_literal(constant, bounds)? else {
             return Ok(None);
         };
         values.push(storage, value)?;
@@ -1276,17 +1276,16 @@ fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
 fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     node: N,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<Value>, Stop> {
     let mut node = node;
     loop {
         match node.kind() {
             NodeKind::Literal(value) => {
                 let literal = N::literal(value);
-                if !node.value_type().admits(literal, bounds, storage)? {
+                if !node.value_type().admits(literal, bounds)? {
                     return Ok(None);
                 }
-                return literal.checked_copy(bounds, storage).map(Some);
+                return literal.checked_copy(bounds).map(Some);
             }
             NodeKind::Coerce(inner, _) => node = node.at(*inner),
             _ => return Ok(None),
@@ -1465,7 +1464,7 @@ thread_local! {
 fn copied(walk: &Walk<'_, '_, '_>, value: &Value) -> Result<Value, ExpansionFailure> {
     let ctx = walk.ctx();
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(ExpansionFailure::from_stop)
 }
 
@@ -2430,7 +2429,7 @@ pub(super) fn apply_exact(
             } else {
                 let ctx = walk.ctx();
                 value_type
-                    .admits(value, ctx.bounds(), ctx.builder())
+                    .admits(value, ctx.bounds())
                     .map_err(ExpansionFailure::from_stop)?
             }
         };
@@ -3210,7 +3209,7 @@ impl Run<'_, '_, '_, '_> {
                 let mut values = Vec::new();
                 if field
                     .value_type
-                    .admits(&solved, bounds, storage)
+                    .admits(&solved, bounds)
                     .map_err(ExpansionFailure::from_stop)?
                 {
                     values
@@ -5165,9 +5164,7 @@ fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), Expansi
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionFailure> {
         let ctx = walk.ctx();
-        value
-            .occ(ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)
+        value.occ(ctx.bounds()).map_err(ExpansionFailure::from_stop)
     };
     let one = Integer::one();
     let mut next_size = Integer::from(2_i64);
@@ -5410,13 +5407,11 @@ pub(super) mod shapes {
     /// A reference to the object `key` in the fixture universe `universe`.
     pub(in crate::simulation::model) fn reference(universe: &[u8], key: &str) -> ObjectReference {
         let (bounds, storage) = crate::test_support::context();
-        crate::test_support::built(ObjectReference::construct(
+        ObjectReference::construct(
             crate::test_ids::universe_id(universe),
             crate::test_ids::effective_id(b"Thing"),
             crate::test_support::built(ObjectId::construct(key.to_owned(), &bounds, &storage)),
-            &bounds,
-            &storage,
-        ))
+        )
     }
 
     /// The type a fixture value conforms to: leaves by kind, containers by

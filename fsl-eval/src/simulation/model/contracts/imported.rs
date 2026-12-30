@@ -60,7 +60,7 @@ pub(in super::super) fn requires(
                     parameters.push((
                         name.clone(),
                         value
-                            .checked_copy(ctx.bounds(), ctx.builder())
+                            .checked_copy(ctx.bounds())
                             .map_err(ExpansionFailure::from_stop)?,
                     ));
                 }

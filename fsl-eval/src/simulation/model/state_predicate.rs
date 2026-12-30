@@ -291,7 +291,7 @@ impl ModelSystem<'_> {
             };
             let further = {
                 let ctx = walk.ctx();
-                clone_further(further, ctx.bounds(), ctx.builder())?
+                clone_further(further, ctx.bounds())?
             };
             let evaluation = if let Some(package) =
                 self.source_package().filter(|_| predicate.body().is_some())
@@ -406,7 +406,6 @@ fn predicate_verdict<E>(
 fn clone_further(
     further: &[filament_exact::Value],
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<filament_exact::Value>, ExpansionFailure> {
     let mut result = Vec::new();
     result.try_reserve_exact(further.len()).map_err(|_| {
@@ -421,7 +420,7 @@ fn clone_further(
     for value in further {
         result.push(
             value
-                .checked_copy(bounds, storage)
+                .checked_copy(bounds)
                 .map_err(ExpansionFailure::from_stop)?,
         );
     }

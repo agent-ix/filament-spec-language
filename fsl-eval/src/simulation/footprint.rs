@@ -228,10 +228,7 @@ mod location_tests {
             UniverseId::construct(node, &bounds, &storage).unwrap(),
             filament_exact::EffectiveId::construct(None, original, &bounds, &storage).unwrap(),
             ObjectId::construct(name.to_owned(), &bounds, &storage).unwrap(),
-            &bounds,
-            &storage,
         )
-        .unwrap()
     }
 
     /// Native equality and the asymmetric `affects` relation of locations.

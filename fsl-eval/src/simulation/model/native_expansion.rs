@@ -2227,15 +2227,10 @@ fn native_value_from_ordinal(
             if shape.variants().nth(index) != Some(variant) {
                 return Err(malformed());
             }
-            Value::Enum(
-                filament_exact::EnumMember::construct(
-                    variant.clone(),
-                    u32::try_from(index).map_err(|_| malformed())?,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .map_err(ExpansionFailure::from_stop)?,
-            )
+            Value::Enum(filament_exact::EnumMember::construct(
+                variant.clone(),
+                u32::try_from(index).map_err(|_| malformed())?,
+            ))
         }
         (ValueType::Reference(effective), Domain::Reference { identities, .. }) => {
             let index = usize::try_from(ordinal).map_err(|_| malformed())?;

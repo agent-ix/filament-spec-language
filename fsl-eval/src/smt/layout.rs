@@ -804,9 +804,7 @@ fn recover_induction_value<'m>(
                     storage,
                 )?,
                 rank as u32,
-                bounds,
-                storage,
-            )?))
+            )))
         }
         (FieldSort::Exact(ExactKind::Rational), ValueType::Rational(_)) => match real("") {
             Some(value) => Some(Value::Rational(value.checked_copy(bounds, storage)?)),

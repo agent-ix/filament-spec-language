@@ -328,7 +328,7 @@ impl ModelSystem<'_> {
                 let shape = previous.elements().get(*slot).ok_or_else(missing)?;
                 shapes.push(
                     shape
-                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .checked_copy(ctx.bounds())
                         .map_err(|stop| key_stop(policy, stop))?,
                 );
             }

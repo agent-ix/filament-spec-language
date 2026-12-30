@@ -388,7 +388,7 @@ pub(super) fn copy_value(
     value: &filament_exact::Value,
 ) -> Result<filament_exact::Value, LetterStop> {
     value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map_err(|stop| LetterStop::of_kernel(ctx, stop))
 }
 

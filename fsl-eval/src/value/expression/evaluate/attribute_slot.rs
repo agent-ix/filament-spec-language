@@ -198,7 +198,7 @@ pub(crate) fn required_scalar(
         Ok((
             FieldValue::Present(value @ (Value::Boolean(_) | Value::Integer(_) | Value::Enum(_))),
             false,
-        )) => value.checked_copy(ctx.bounds(), ctx.builder()).map(Some),
+        )) => value.checked_copy(ctx.bounds()).map(Some),
         Err(Halt::Stop(stop)) => Err(stop),
         _ => Ok(None),
     }

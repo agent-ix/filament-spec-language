@@ -111,10 +111,7 @@ mod tests {
                 crate::test_ids::effective_id(b"Call"),
                 filament_exact::ObjectId::construct("call-1".to_owned(), &bounds, &storage)
                     .expect("object key"),
-                &bounds,
-                &storage,
             )
-            .expect("a small reference")
         };
         let over = ModelInstance {
             population: filament_checked::key::DeclarationKey {

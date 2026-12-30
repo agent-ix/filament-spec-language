@@ -3407,12 +3407,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             args: parameters
                 .iter()
                 .zip(arguments)
-                .map(|((name, _), value)| {
-                    Ok((
-                        name.clone(),
-                        value.checked_copy(ctx.bounds(), ctx.builder())?,
-                    ))
-                })
+                .map(|((name, _), value)| Ok((name.clone(), value.checked_copy(ctx.bounds())?)))
                 .collect::<Result<_, Stop>>()?,
             successors: 0..1,
         };

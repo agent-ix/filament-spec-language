@@ -643,7 +643,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                             .result
                                             .as_ref()
                                             .map(|result| {
-                                                result.checked_copy(ctx.bounds(), ctx.builder())
+                                                result.checked_copy(ctx.bounds())
                                             })
                                             .transpose()?;
                                         enabled.push((applied.transition.clone(), result));
@@ -968,7 +968,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The stop of copying or retaining the value under `ctx`.
     fn result_binding(&self, result: &Value, ctx: &EvalContext<'_>) -> Result<Bound, Stop> {
         let enc = value_enc(result, self.model.typing());
-        Bound::retained(result.checked_copy(ctx.bounds(), ctx.builder())?, enc, ctx)
+        Bound::retained(result.checked_copy(ctx.bounds())?, enc, ctx)
     }
 
     /// Bind the binder of `node` of the thread `path` to `bound` (PS-5): the
@@ -1007,7 +1007,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         } = reader;
         let mut frame = self.frame(instance, path, node, ctx)?;
         if let Some(entry) = frame.get_mut(slot) {
-            *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+            *entry = Some(record.checked_copy(ctx.bounds())?);
         }
         let verdict = if let Some(constraint) = constraint {
             self.evaluate(constraint, frame, observed, ctx)?
@@ -1051,7 +1051,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let mut frame = self.frame(instance, path, node, ctx)?;
             if let (Some(slot), Some(record)) = (slot, record) {
                 if let Some(entry) = frame.get_mut(slot) {
-                    *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+                    *entry = Some(record.checked_copy(ctx.bounds())?);
                 }
             }
             let [first, second] = self.related_values(&clause.ends, frame, observed, ctx)?;
@@ -1159,7 +1159,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             transition.binder_record(),
         ) {
             if let Some(entry) = frame.get_mut(slot) {
-                *entry = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+                *entry = Some(record.checked_copy(ctx.bounds())?);
             }
         }
         if let Some(attempt) = self
@@ -2385,7 +2385,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let value = read
                 .observed
                 .cell(cell)
-                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                .map(|value| value.checked_copy(ctx.bounds()))
                 .transpose()?
                 .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
                 .transpose()?;
@@ -2579,7 +2579,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     attempt.binds.and(applied.result.as_ref()),
                 ) {
                     if let Some(entry) = frame.get_mut(*slot) {
-                        *entry = Some(result.checked_copy(ctx.bounds(), ctx.builder())?);
+                        *entry = Some(result.checked_copy(ctx.bounds())?);
                     }
                 }
                 let verdict = if let Some(constraint) = attempt.constraint {
@@ -3143,7 +3143,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let admitted = if self.package_program.is_some() {
                 let mut frame = self.frame(instance, path, finish.node, ctx)?;
                 if let Some(value) = frame.get_mut(*slot) {
-                    *value = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+                    *value = Some(record.checked_copy(ctx.bounds())?);
                 }
                 match self.evaluate_package_finish(frame, &state.model, ctx)? {
                     Some(ClauseEvaluationVerdict::True) | None => true,

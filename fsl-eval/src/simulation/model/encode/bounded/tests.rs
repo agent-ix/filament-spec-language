@@ -176,13 +176,11 @@ fn scheduled_fixture() -> (
                 &bounds,
                 &storage,
             ));
-            crate::test_support::built(filament_exact::ObjectReference::construct(
+            filament_exact::ObjectReference::construct(
                 crate::test_ids::universe_id([1]),
                 crate::test_ids::effective_id([2]),
                 object,
-                &bounds,
-                &storage,
-            ))
+            )
         },
         arguments: vec![Value::Integer(Integer::from(7_i64))],
     };

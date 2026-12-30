@@ -142,7 +142,7 @@ pub(super) fn evaluate(
     for binding in &setup.bindings {
         frame.push(Some(
             binding
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(super::bare::package_stop)?,
         ));
     }
@@ -217,9 +217,9 @@ struct Walk<'w, 'a, 'm, 'b> {
 }
 
 impl Walk<'_, '_, '_, '_> {
-    /// A copy of `value` under the context's bounds and storage.
+    /// A copy of `value` under the context's bounds.
     fn copy(&self, value: &Value) -> Result<Value, Short> {
-        Ok(value.checked_copy(self.ctx.bounds(), self.ctx.builder())?)
+        Ok(value.checked_copy(self.ctx.bounds())?)
     }
 
     /// `node`'s value on the current frame.

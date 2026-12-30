@@ -62,6 +62,5 @@ pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let (bounds, storage) = crate::test_support::context();
     let role = filament_exact::Role::construct(role.to_owned(), &bounds, &storage)
         .expect("a fixture role fits");
-    filament_exact::Origin::construct(role, ordinal, &bounds, &storage)
-        .expect("a fixture origin fits")
+    filament_exact::Origin::construct(role, ordinal)
 }

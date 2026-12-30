@@ -911,7 +911,7 @@ impl Held {
             None => Self::Absent,
             Some(Value::Boolean(held)) => Self::Boolean(*held),
             Some(held @ (Value::Integer(_) | Value::String(_))) => {
-                Self::Scalar(Scalar(held.checked_copy(bounds, storage)?))
+                Self::Scalar(Scalar(held.checked_copy(bounds)?))
             }
             Some(Value::Reference(held)) => Self::Reference(held.clone()),
             Some(_) => return Ok(None),

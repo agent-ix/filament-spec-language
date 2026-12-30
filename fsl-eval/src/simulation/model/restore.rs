@@ -386,9 +386,7 @@ impl Restore<'_, '_, '_> {
         }
         let length =
             Integer::from(u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?);
-        let length = length
-            .checked_copy(self.ctx.bounds())
-            .map_err(stopped)?;
+        let length = length.checked_copy(self.ctx.bounds()).map_err(stopped)?;
         Ok(Value::Integer(length))
     }
 
@@ -470,18 +468,12 @@ impl Restore<'_, '_, '_> {
         let n = spelling.len();
         self.retain(n.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)?;
         self.tick()?;
-        Integer::parse_canonical(spelling, self.ctx.bounds())
-            .map_err(unreadable)
+        Integer::parse_canonical(spelling, self.ctx.bounds()).map_err(unreadable)
     }
     fn rational(&mut self, node: NodeRef<'_>) -> Result<Rational, ModelRestoreError> {
         let numerator = self.integer(member(node, "numerator")?)?;
         let denominator = self.integer(member(node, "denominator")?)?;
-        Rational::from_parts(
-            &numerator,
-            &denominator,
-            self.ctx.bounds(),
-        )
-        .map_err(unreadable)
+        Rational::from_parts(&numerator, &denominator, self.ctx.bounds()).map_err(unreadable)
     }
     fn canonical(&mut self, node: NodeRef<'_>) -> Result<Vec<u8>, ModelRestoreError> {
         super::encode::bounded::node_bytes(node, self.identity, self.ctx)
@@ -573,7 +565,7 @@ impl Restore<'_, '_, '_> {
                 )
                 .map_err(stopped)?,
             _ => expected
-                .admits(&value, self.ctx.bounds(), self.ctx.builder())
+                .admits(&value, self.ctx.bounds())
                 .map_err(stopped)?,
         };
         if admitted {
@@ -824,7 +816,6 @@ impl Restore<'_, '_, '_> {
                             filament_exact::Timestamp::from_canonical_text(
                                 text(member(node, "nanoseconds")?)?,
                                 self.ctx.bounds(),
-                                self.ctx.builder(),
                             )
                             .map_err(unreadable)?,
                         ),
@@ -854,15 +845,10 @@ impl Restore<'_, '_, '_> {
                                 self.ctx.builder(),
                             )
                             .map_err(stopped)?;
-                            Value::Enum(
-                                filament_exact::EnumMember::construct(
-                                    identity,
-                                    u32::try_from(rank).map_err(|_| bad())?,
-                                    self.ctx.bounds(),
-                                    self.ctx.builder(),
-                                )
-                                .map_err(stopped)?,
-                            )
+                            Value::Enum(filament_exact::EnumMember::construct(
+                                identity,
+                                u32::try_from(rank).map_err(|_| bad())?,
+                            ))
                         }
                         ValueType::Option(payload) if tag == "option" => {
                             let inner = member(node, "value")?;

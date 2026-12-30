@@ -76,7 +76,7 @@ fn sequence_of(element: ValueType, minimum: u64, maximum: u64) -> ValueType {
 }
 
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 fn copy_type(value_type: &ValueType) -> ValueType {

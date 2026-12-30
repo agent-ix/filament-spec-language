@@ -183,7 +183,7 @@ fn reference() -> ObjectReference {
 
 /// A bounded copy of `value`.
 fn copy(value: &Value) -> Value {
-    built(|bounds, storage| value.checked_copy(bounds, storage))
+    built(|bounds, _storage| value.checked_copy(bounds))
 }
 
 /// A bounded copy of `value_type`.
@@ -203,9 +203,7 @@ fn option_of(payload: ValueType) -> ValueType {
 
 /// The enumeration member `variant` at `rank`.
 fn enum_value(variant: filament_exact::VariantId, rank: u32) -> Value {
-    built(|bounds, storage| {
-        filament_exact::EnumMember::construct(variant, rank, bounds, storage).map(Value::Enum)
-    })
+    Value::Enum(filament_exact::EnumMember::construct(variant, rank))
 }
 
 /// The fixture rational `numerator / denominator`.
@@ -223,13 +221,11 @@ fn rational(numerator: i64, denominator: i64) -> Rational {
 fn object_reference(object_type: EffectiveId, name: &str) -> ObjectReference {
     built(|bounds, storage| {
         let object = filament_exact::ObjectId::construct(name.to_owned(), bounds, storage)?;
-        ObjectReference::construct(
+        Ok(ObjectReference::construct(
             crate::test_ids::universe_id([0]),
             object_type,
             object,
-            bounds,
-            storage,
-        )
+        ))
     })
 }
 

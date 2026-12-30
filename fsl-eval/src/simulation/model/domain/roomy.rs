@@ -170,10 +170,7 @@ impl Enumerated for Domain {
 
 /// The interval `[lower, upper]`.
 pub(super) fn interval(lower: Integer, upper: Integer) -> IntegerInterval {
-    run(|ctx| {
-        IntegerInterval::construct(lower, upper, ctx.bounds())
-            .expect("a nonempty interval")
-    })
+    run(|ctx| IntegerInterval::construct(lower, upper, ctx.bounds()).expect("a nonempty interval"))
 }
 
 /// The sum of two integers.
@@ -253,16 +250,11 @@ pub(super) fn composite<'t>(
 
 /// A copy of `reference`.
 pub(super) fn copy_reference(reference: &ObjectReference) -> ObjectReference {
-    run(|ctx| {
-        ObjectReference::construct(
-            reference.universe().clone(),
-            reference.object_type().clone(),
-            reference.object().clone(),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("roomy bounds")
-    })
+    ObjectReference::construct(
+        reference.universe().clone(),
+        reference.object_type().clone(),
+        reference.object().clone(),
+    )
 }
 
 /// The effective identity of the declaration `node` of `package`.
@@ -288,14 +280,7 @@ pub(super) fn object_reference(
     run(|ctx| {
         let object = ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())
             .expect("an object id");
-        ObjectReference::construct(
-            universe,
-            object_type.clone(),
-            object,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("roomy bounds")
+        ObjectReference::construct(universe, object_type.clone(), object)
     })
 }
 

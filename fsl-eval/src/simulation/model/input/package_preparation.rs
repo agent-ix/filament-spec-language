@@ -146,9 +146,7 @@ pub(super) fn probability_claim_forms(
             .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
         let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)
             .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-        let origin =
-            filament_exact::Origin::construct(role, row.occurrence.ordinal, bounds, storage)
-                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+        let origin = filament_exact::Origin::construct(role, row.occurrence.ordinal);
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);
         match package.probability_claim_form(&occurrence, timed_nodes, timed_keys, &mut preparation)
         {

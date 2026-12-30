@@ -869,7 +869,7 @@ impl PackedValueType {
                 if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
-                let mut order = Vec::new();
+                let mut order = Vec::<usize>::new();
                 order
                     .try_reserve_exact(entries.len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
@@ -6199,12 +6199,7 @@ impl PackedValueType {
                 else {
                     return Ok(None);
                 };
-                Some(Value::Enum(EnumMember::construct(
-                    variant.clone(),
-                    rank,
-                    bounds,
-                    storage,
-                )?))
+                Some(Value::Enum(EnumMember::construct(variant.clone(), rank)))
             }
             Self::Reference {
                 references, bits, ..
@@ -6824,11 +6819,7 @@ mod tests {
     }
 
     fn enum_value(variant: filament_exact::VariantId, rank: u32) -> Value {
-        roomy(|bounds, storage| {
-            Value::Enum(
-                EnumMember::construct(variant, rank, bounds, storage).expect("roomy bounds"),
-            )
-        })
+        Value::Enum(EnumMember::construct(variant, rank))
     }
 
     #[trace("FR-1097-AC-7")]
@@ -6997,10 +6988,7 @@ mod tests {
                 target,
                 filament_exact::ObjectId::construct(object_name.to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("checked object reference")
         })
     }
 
@@ -9008,8 +8996,11 @@ mod tests {
         schema.populations[0].objects[0].payload_bits = 1;
         schema.field_descriptors[0].bit_len = 1;
 
-        let packed = pack(&layout, &state_with_value(Value::Reference(reference.clone())))
-            .expect("fixed reference state packs");
+        let packed = pack(
+            &layout,
+            &state_with_value(Value::Reference(reference.clone())),
+        )
+        .expect("fixed reference state packs");
         packed
             .with_row_view(|row| {
                 let field = RowLayout::field(&layout, layout.schema().field_id(0))
@@ -9951,10 +9942,7 @@ mod tests {
                 target.clone(),
                 filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("roomy bounds")
         });
         let reference_type = ValueType::Reference(target.clone());
         let reference_layout = layout_with_references(
@@ -10266,10 +10254,7 @@ mod tests {
                 target.clone(),
                 filament_exact::ObjectId::construct("member".to_owned(), bounds, storage)
                     .expect("valid object id"),
-                bounds,
-                storage,
             )
-            .expect("roomy bounds")
         });
         let reference_layout = layout_with_references(
             ValueType::Reference(target.clone()),

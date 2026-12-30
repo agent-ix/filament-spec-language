@@ -48,9 +48,9 @@ pub(super) fn declaration(key: &DeclarationKey) -> usize {
 pub(super) fn reference(
     reference: &ObjectReference,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<usize, Stop> {
-    Value::Reference(reference.clone()).checked_retained_bytes(bounds, storage)
+    Value::Reference(reference.clone()).checked_retained_bytes(bounds)
 }
 
 /// # Errors
@@ -61,14 +61,14 @@ pub(super) fn rational(
     storage: &StorageBudget,
 ) -> Result<usize, Stop> {
     let value = Value::Rational(value.checked_copy(bounds, storage)?);
-    numeric_value(&value, bounds, storage)
+    numeric_value(&value, bounds)
 }
 
 fn image_control_size() -> usize {
     size_of::<Box<num_bigint::BigInt>>().saturating_add(size_of::<num_bigint::BigInt>())
 }
 
-fn numeric_value(value: &Value, bounds: &Bounds, storage: &StorageBudget) -> Result<usize, Stop> {
+fn numeric_value(value: &Value, bounds: &Bounds) -> Result<usize, Stop> {
     // For each native Integer, cold storage includes inline I and limb
     // capacity L. A future immutable BigInt image adds at most C + L + 16:
     // C is Box<BigInt> + BigInt control storage; Small128 needs <=16 digit
@@ -88,9 +88,7 @@ fn numeric_value(value: &Value, bounds: &Bounds, storage: &StorageBudget) -> Res
     }) else {
         return Ok(usize::MAX);
     };
-    Ok(value
-        .checked_retained_bytes(bounds, storage)?
-        .saturating_mul(factor))
+    Ok(value.checked_retained_bytes(bounds)?.saturating_mul(factor))
 }
 
 pub(super) fn transition(transition: &ModelTransition) -> usize {
@@ -135,7 +133,7 @@ pub(super) fn model(
             for (field, value) in &object.fields {
                 bytes = bytes
                     .saturating_add(declaration(field))
-                    .saturating_add(numeric_value(value, bounds, storage)?);
+                    .saturating_add(numeric_value(value, bounds)?);
             }
         }
     }

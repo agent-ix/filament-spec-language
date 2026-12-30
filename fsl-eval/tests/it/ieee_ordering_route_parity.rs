@@ -66,7 +66,7 @@ fn routed(evaluation: &filament_eval::Evaluation) -> Routed {
 fn copies(values: &[Value]) -> Vec<Value> {
     values
         .iter()
-        .map(|value| built(value.checked_copy(&bounds(), &storage())))
+        .map(|value| built(value.checked_copy(&bounds())))
         .collect()
 }
 

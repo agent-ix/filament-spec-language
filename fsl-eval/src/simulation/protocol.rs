@@ -454,7 +454,7 @@ fn frame_value(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Value>, Stop> {
     value
-        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .map(|value| value.checked_copy(ctx.bounds()))
         .transpose()
 }
 
@@ -463,7 +463,7 @@ fn frame_value(
 /// # Errors
 /// The stop of copying or retaining the value under `ctx`.
 fn retained_copy(value: &Value, ctx: &EvalContext<'_>) -> Result<StorageBox<Value>, Stop> {
-    let value = value.checked_copy(ctx.bounds(), ctx.builder())?;
+    let value = value.checked_copy(ctx.bounds())?;
     StorageBox::admitted(value, ctx.bounds(), ctx.builder())
 }
 
@@ -477,7 +477,7 @@ fn copy_frame(frame: &[Option<Value>], ctx: &EvalContext<'_>) -> Result<Vec<Opti
         .map(|value| {
             value
                 .as_ref()
-                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                .map(|value| value.checked_copy(ctx.bounds()))
                 .transpose()
         })
         .collect()
@@ -1063,25 +1063,22 @@ fn message_occurrence_retained_bytes(message: &MessageOccurrence) -> usize {
         .saturating_add(thread_path_retained_bytes(message.path()))
 }
 
-/// The bytes `value` retains, measured under `bounds` and `storage`.
+/// The bytes `value` retains, measured under `bounds`.
 fn value_retained_bytes(
     value: Option<&Value>,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<usize, Stop> {
-    value.map_or(Ok(0), |value| value.checked_retained_bytes(bounds, storage))
+    value.map_or(Ok(0), |value| value.checked_retained_bytes(bounds))
 }
 
 fn bound_retained_bytes(
     bound: &Bound,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
 ) -> Result<usize, Stop> {
     Ok(
         std::mem::size_of::<Bound>().saturating_add(value_retained_bytes(
             bound.value.as_deref(),
             bounds,
-            storage,
         )?),
     )
 }
@@ -1090,7 +1087,6 @@ impl Thread {
     fn retained_bytes(
         &self,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
     ) -> Result<usize, Stop> {
         let mut read_bytes = 0usize;
         if let Some(pending) = &self.pending_access {
@@ -1099,7 +1095,6 @@ impl Thread {
                     .saturating_add(value_retained_bytes(
                         read.value.as_deref(),
                         bounds,
-                        storage,
                     )?)
                     .saturating_add(read.key.as_ref().map_or(0, String::capacity));
             }
@@ -1141,11 +1136,11 @@ impl Instance {
         storage: &filament_exact::StorageBudget,
     ) -> Result<usize, Stop> {
         let trigger = match &self.trigger {
-            Some(trigger) => bound_retained_bytes(trigger, bounds, storage)?,
+            Some(trigger) => bound_retained_bytes(trigger, bounds)?,
             None => 0,
         };
         let mut bytes = std::mem::size_of::<Self>()
-            .saturating_add(self.over.checked_retained_bytes(bounds, storage)?)
+            .saturating_add(self.over.checked_retained_bytes(bounds)?)
             .saturating_add(trigger)
             .saturating_add(
                 self.captures
@@ -1153,7 +1148,7 @@ impl Instance {
                     .saturating_mul(std::mem::size_of::<Bound>()),
             );
         for bound in &self.captures {
-            bytes = bytes.saturating_add(bound_retained_bytes(bound, bounds, storage)?);
+            bytes = bytes.saturating_add(bound_retained_bytes(bound, bounds)?);
         }
 
         bytes = bytes
@@ -1231,7 +1226,7 @@ impl Instance {
         for (path, thread) in &self.threads {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
-                .saturating_add(thread.retained_bytes(bounds, storage)?);
+                .saturating_add(thread.retained_bytes(bounds)?);
         }
         for (key, parallel) in &self.parallels {
             bytes = bytes
@@ -1254,13 +1249,13 @@ impl Instance {
                     Bound,
                 >(environment.len()));
             for bound in environment.values() {
-                bytes = bytes.saturating_add(bound_retained_bytes(bound, bounds, storage)?);
+                bytes = bytes.saturating_add(bound_retained_bytes(bound, bounds)?);
             }
         }
         for ((_, path), value) in &self.loop_variants {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
-                .saturating_add(value.checked_retained_bytes(bounds, storage)?);
+                .saturating_add(value.checked_retained_bytes(bounds)?);
         }
         for ((_, path), _) in self
             .counters
@@ -1284,7 +1279,7 @@ impl Instance {
             }
             for entry in entries {
                 bytes = bytes
-                    .saturating_add(entry.payload.checked_retained_bytes(bounds, storage)?)
+                    .saturating_add(entry.payload.checked_retained_bytes(bounds)?)
                     .saturating_add(entry.bytes.capacity())
                     .saturating_add(message_occurrence_retained_bytes(&entry.message));
             }
@@ -1292,7 +1287,7 @@ impl Instance {
         for ((path, _), send) in &self.pending_sends {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
-                .saturating_add(send.payload.checked_retained_bytes(bounds, storage)?)
+                .saturating_add(send.payload.checked_retained_bytes(bounds)?)
                 .saturating_add(message_occurrence_retained_bytes(&send.message));
         }
         for (registered, registration) in &self.lifecycle.registrations {
@@ -1319,7 +1314,7 @@ impl Instance {
                 ));
         }
         for capture in self.lifecycle.captures() {
-            bytes = bytes.saturating_add(bound_retained_bytes(capture, bounds, storage)?);
+            bytes = bytes.saturating_add(bound_retained_bytes(capture, bounds)?);
         }
         Ok(bytes)
     }

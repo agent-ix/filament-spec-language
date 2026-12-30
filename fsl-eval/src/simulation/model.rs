@@ -5052,15 +5052,11 @@ impl<'a> ModelSystem<'a> {
                 scope.storage(),
             )
             .map_err(|stop| scope.fail(ModelKeyError::from(stop)))?;
-            ObjectReference::construct(
+            Ok(Some(ObjectReference::construct(
                 universe.clone(),
                 actual.clone(),
                 object,
-                scope.bounds(),
-                scope.storage(),
-            )
-            .map(Some)
-            .map_err(|stop| scope.fail(ModelKeyError::from(stop)))
+            )))
         })();
         scope.finish_key(result)
     }
