@@ -2688,16 +2688,18 @@ impl PackedLayout {
 
     fn canonicalize_pending_payloads(
         &self,
-        source: RowRef<'_>,
+        parent: RowRef<'_>,
+        pending: RowRef<'_>,
+        changed_payloads: &[(usize, u64)],
         bounds: &Bounds,
     ) -> Result<RowBuffer, super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
 
         let mut fixed = Vec::new();
         fixed
-            .try_reserve_exact(source.bytes().len())
+            .try_reserve_exact(pending.bytes().len())
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-        fixed.extend_from_slice(source.bytes());
+        fixed.extend_from_slice(pending.bytes());
         let mut canonical = RowBuffer::new();
         let mut object_offset = 0usize;
         for population in &self.schema.populations {
@@ -2747,8 +2749,27 @@ impl PackedLayout {
                                 .map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
                                 })?;
-                                let payload =
-                                    source.payload_at(old_ordinal).map_err(Self::row_error)?;
+                                let payload_ordinal = u64::try_from(old_ordinal).map_err(|_| {
+                                    RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)
+                                })?;
+                                let payload = if let Some((_, pending_ordinal)) =
+                                    changed_payloads
+                                        .iter()
+                                        .find(|(changed_offset, _)| *changed_offset == value_offset)
+                                {
+                                    if *pending_ordinal != payload_ordinal {
+                                        return Err(RowLayoutError::new(
+                                            RowLayoutErrorCode::InvalidSchema,
+                                        ));
+                                    }
+                                    pending
+                                        .payload_at(old_ordinal)
+                                        .map_err(Self::row_error)?
+                                } else {
+                                    parent
+                                        .payload_at(old_ordinal)
+                                        .map_err(Self::row_error)?
+                                };
                                 let value = self.payload_value(payload, value_type)?;
                                 self.validate_payload_tree(value, value_type)?;
                                 let location =
@@ -2857,14 +2878,6 @@ impl PackedLayout {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
             }
             parent.check_publication().map_err(Self::row_error)?;
-            for ordinal in 0..parent.payload_count() {
-                bounds
-                    .poll()
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                let payload = parent.payload_at(ordinal).map_err(Self::row_error)?;
-                out.try_push_payload(payload)
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            }
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
@@ -3009,6 +3022,10 @@ impl PackedLayout {
                 .try_reserve_exact(parent_bytes.len())
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             bytes.extend_from_slice(parent_bytes);
+            let mut changed_payloads = Vec::new();
+            changed_payloads
+                .try_reserve_exact(updates.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
 
             let object_start = |wanted_population: usize, wanted_object: usize| {
                 let mut offset = 0usize;
@@ -3284,6 +3301,8 @@ impl PackedLayout {
                                 let location = out.try_push_payload(&encoded).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
+                                changed_payloads
+                                    .push((payload_offset, location.segment().index()));
                                 set_row_bits(
                                     &mut bytes,
                                     payload_offset,
@@ -3365,6 +3384,8 @@ impl PackedLayout {
                                 let location = out.try_push_payload(&payload).map_err(|_| {
                                     RowLayoutError::new(RowLayoutErrorCode::Allocation)
                                 })?;
+                                changed_payloads
+                                    .push((payload_offset, location.segment().index()));
                                 set_row_bits(
                                     &mut bytes,
                                     payload_offset,
@@ -3390,7 +3411,8 @@ impl PackedLayout {
             let source = out
                 .try_row(self.schema.row)
                 .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-            let canonical = self.canonicalize_pending_payloads(source, bounds)?;
+            let canonical =
+                self.canonicalize_pending_payloads(parent, source, &changed_payloads, bounds)?;
             *out = canonical;
             self.schema.payload_issuer.finish(out).map_err(Self::row_error)?;
             Ok(())
@@ -7898,6 +7920,86 @@ mod tests {
         semantic_dynamic_layout_with_composites(Vec::new(), Vec::new(), bounds)
     }
 
+    fn semantic_dynamic_two_field_layout(bounds: &Bounds) -> PackedLayout {
+        use fsl_eval_kernel::row_view::PayloadIssuer;
+
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 1024);
+        let field = |name: &str| PackedField {
+            key: declaration(name),
+            optional: false,
+            value: PackedValueType::Dynamic(
+                StorageBox::admitted(ValueType::Boolean, bounds, &storage)
+                    .expect("test Boolean type is retained"),
+            ),
+        };
+        let identity = PackedObjectIdentity::of(&declaration("population"), &object_reference())
+            .expect("test object has the checked model universe");
+        let (row, payload_issuer) =
+            PayloadIssuer::try_new(24, 129).expect("two-field dynamic schema");
+        let schema = PackedSchema {
+            populations: vec![PackedPopulation {
+                key: declaration("population"),
+                objects: vec![PackedObject {
+                    key: "member".to_owned(),
+                    variants: vec![PackedObjectType {
+                        identity: declaration("object-type"),
+                        fields: vec![field("first"), field("second")],
+                        bit_len: 128,
+                    }],
+                    type_bits: 0,
+                    payload_bits: 128,
+                }],
+            }],
+            population_references: BTreeMap::new(),
+            object_slots: HashMap::from([(
+                identity.clone(),
+                PackedObjectSlot {
+                    population: 0,
+                    object: 0,
+                },
+            )]),
+            field_descriptors: vec![
+                PackedFieldDescriptor {
+                    population: 0,
+                    object: 0,
+                    variant: 0,
+                    field: 0,
+                    object_bit_offset: 0,
+                    bit_offset: 1,
+                    bit_len: 64,
+                },
+                PackedFieldDescriptor {
+                    population: 0,
+                    object: 0,
+                    variant: 0,
+                    field: 1,
+                    object_bit_offset: 0,
+                    bit_offset: 65,
+                    bit_len: 64,
+                },
+            ],
+            field_lookup: HashMap::from([
+                ((identity.clone(), declaration("first")), 0),
+                ((identity, declaration("second")), 1),
+            ]),
+            composites: Vec::new(),
+            composite_node_bytes: Vec::new(),
+            enum_family_bytes: Vec::new(),
+            reference_universe_bytes: Vec::new(),
+            composite_record_bases: HashMap::new(),
+            row,
+            payload_issuer,
+            bit_len: 129,
+            has_reference_fields: false,
+            semantic_row: true,
+            model_owner: Arc::new(()),
+        };
+        PackedLayout {
+            schema: SharedArc::new(schema),
+            probe: None,
+        }
+    }
+
     fn semantic_dynamic_layout_with_composites(
         composites: Vec<(
             filament_exact::NodeKey,
@@ -7972,13 +8074,24 @@ mod tests {
                 )
             })
             .collect();
+        let mut object_slots = HashMap::new();
+        let identity = PackedObjectIdentity::of(&declaration("population"), &object_reference())
+            .expect("test object has the checked model universe");
+        object_slots.insert(
+            identity.clone(),
+            PackedObjectSlot {
+                population: 0,
+                object: 0,
+            },
+        );
+        let field_lookup = HashMap::from([((identity, declaration("field")), 0)]);
         let schema = PackedSchema {
             populations: vec![PackedPopulation {
                 key: declaration("population"),
                 objects: vec![object],
             }],
             population_references: BTreeMap::new(),
-            object_slots: HashMap::new(),
+            object_slots,
             field_descriptors: vec![PackedFieldDescriptor {
                 population: 0,
                 object: 0,
@@ -7988,7 +8101,7 @@ mod tests {
                 bit_offset: 1,
                 bit_len: 64,
             }],
-            field_lookup: HashMap::new(),
+            field_lookup,
             composites,
             composite_node_bytes,
             enum_family_bytes,
@@ -8661,6 +8774,201 @@ mod tests {
                     .expect("retained payload reads"),
                 fsl_eval_kernel::row_view::ValueRef::Bool(true)
             ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_integer_same_value_update_interns_as_fresh_encoding() {
+        use fsl_eval_kernel::row_view::{RowBuffer, RowRef};
+
+        roomy(|bounds, _storage| {
+            let reference = object_reference();
+            let layout = layout_with_references(
+                integer_type(-8, 8),
+                &BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]),
+            );
+            let parent = pack(&layout, &state(3)).expect("parent integer is in range");
+            let fresh = pack(&layout, &state(3)).expect("fresh integer is in range");
+            let schema = layout.row_schema();
+            let parent_row = RowRef::try_from_bytes(&parent._bytes, schema).expect("parent row");
+            let mut arena = ModelRowArena::new();
+            let parent_id = arena.intern(parent_row).expect("retain parent row");
+            let mut output = RowBuffer::new();
+            let parent_row = arena.row(parent_id).expect("borrow parent row");
+            layout
+                .apply_updates(
+                    parent_row,
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(Value::Integer(Integer::from(3))),
+                    }],
+                    &mut output,
+                    bounds,
+                )
+                .expect("same-value write succeeds");
+            let updated_id = arena
+                .intern(output.try_row(schema).expect("updated row is canonical"))
+                .expect("retain updated row");
+            let fresh_id = arena
+                .intern(RowRef::try_from_bytes(&fresh._bytes, schema).expect("fresh row"))
+                .expect("retain fresh row");
+            assert_eq!(updated_id, parent_id);
+            assert_eq!(updated_id, fresh_id);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn payload_updates_rebuild_only_live_values_in_canonical_order() {
+        use fsl_eval_kernel::row_view::{RowBuffer, RowRef};
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let reference = object_reference();
+            let schema = layout.row_schema();
+            let encode = |value| {
+                let state = ModelSimState::new(
+                    state_with_value(Value::Boolean(value)),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                );
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(&state, &mut row, bounds)
+                    .expect("fresh semantic row encodes");
+                row
+            };
+            let mut arena = ModelRowArena::new();
+            let initial_id = arena
+                .intern(encode(true).try_row(schema).expect("initial row"))
+                .expect("retain initial row");
+
+            let apply = |parent: RowRef<'_>, updates: &[RowUpdate<'_>]| {
+                let mut output = RowBuffer::new();
+                layout
+                    .apply_updates(parent, updates, &mut output, bounds)
+                    .expect("payload row update");
+                output
+            };
+            let changed = apply(
+                arena.row(initial_id).expect("borrow initial row"),
+                &[RowUpdate::Field {
+                    population: &declaration("population"),
+                    object: &reference,
+                    field: &declaration("field"),
+                    value: &FieldValue::Present(Value::Boolean(false)),
+                }],
+            );
+            let changed_row = changed.try_row(schema).expect("changed row");
+            assert_eq!(changed_row.payload_count(), 1);
+            let changed_id = arena.intern(changed_row).expect("retain changed row");
+            let fresh_changed = arena
+                .intern(encode(false).try_row(schema).expect("fresh changed row"))
+                .expect("retain fresh changed row");
+            assert_eq!(changed_id, fresh_changed);
+
+            let reverted = apply(
+                arena.row(changed_id).expect("borrow changed row"),
+                &[RowUpdate::Field {
+                    population: &declaration("population"),
+                    object: &reference,
+                    field: &declaration("field"),
+                    value: &FieldValue::Present(Value::Boolean(true)),
+                }],
+            );
+            let reverted_row = reverted.try_row(schema).expect("reverted row");
+            assert_eq!(reverted_row.payload_count(), 1);
+            let reverted_id = arena.intern(reverted_row).expect("retain reverted row");
+            assert_eq!(reverted_id, initial_id);
+
+            let removed = apply(
+                arena.row(reverted_id).expect("borrow reverted row"),
+                &[RowUpdate::Remove {
+                    population: &declaration("population"),
+                    object: &reference,
+                }],
+            );
+            let removed_row = removed.try_row(schema).expect("removed row");
+            assert_eq!(removed_row.payload_count(), 0);
+            let removed_id = arena.intern(removed_row).expect("retain removed row");
+
+            let recreated = apply(
+                arena.row(removed_id).expect("borrow removed row"),
+                &[
+                    RowUpdate::Create {
+                        population: &declaration("population"),
+                        object: &reference,
+                    },
+                    RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("field"),
+                        value: &FieldValue::Present(Value::Boolean(false)),
+                    },
+                ],
+            );
+            let recreated_row = recreated.try_row(schema).expect("recreated row");
+            assert_eq!(recreated_row.payload_count(), 1);
+            let recreated_id = arena.intern(recreated_row).expect("retain recreated row");
+            assert_eq!(recreated_id, changed_id);
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn payload_update_order_matches_fresh_encode_and_row_interning() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_two_field_layout(bounds);
+            let reference = object_reference();
+            let schema = layout.row_schema();
+            let encode = |first, second| {
+                let state = ModelSimState::new(
+                    two_field_state(Some(Value::Boolean(first)), second),
+                    ModelStateProvenance::RestoredFromKey { effect: None },
+                );
+                let mut row = RowBuffer::new();
+                layout
+                    .encode(&state, &mut row, bounds)
+                    .expect("fresh semantic row encodes");
+                row
+            };
+            let mut arena = ModelRowArena::new();
+            let parent_id = arena
+                .intern(encode(false, false).try_row(schema).expect("parent row"))
+                .expect("retain parent row");
+            let mut updated = RowBuffer::new();
+            layout
+                .apply_updates(
+                    arena.row(parent_id).expect("borrow parent row"),
+                    &[RowUpdate::Field {
+                        population: &declaration("population"),
+                        object: &reference,
+                        field: &declaration("second"),
+                        value: &FieldValue::Present(Value::Boolean(true)),
+                    }],
+                    &mut updated,
+                    bounds,
+                )
+                .expect("reverse-ordered updates apply");
+            let updated_row = updated.try_row(schema).expect("updated row");
+            assert_eq!(updated_row.payload_count(), 2);
+            assert_eq!(
+                updated_row.payload_at(0).expect("first schema payload"),
+                [0, 0, 0, 0, 1, 0]
+            );
+            assert_eq!(
+                updated_row.payload_at(1).expect("second schema payload"),
+                [0, 0, 0, 0, 1, 1]
+            );
+            let updated_id = arena.intern(updated_row).expect("retain updated row");
+            let fresh_id = arena
+                .intern(encode(false, true).try_row(schema).expect("fresh row"))
+                .expect("retain fresh row");
+            assert_eq!(updated_id, fresh_id);
         });
     }
 
