@@ -194,8 +194,8 @@ fn admitted_invariant_profile_reaches_the_native_compiler() {
 }
 
 #[test]
-#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
-fn non_singleton_universe_uses_reference_without_native_preparation() {
+#[trace("FR-1070-AC-7", "FR-1070-AC-8")]
+fn multi_object_native_preparation_limit_stops_before_search() {
     let model = Model {
         package: "test/native-invariant-non-singleton",
         alias: "M",
@@ -256,18 +256,43 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
         },
         &mut TestRoot::new().exec(),
     )
-    .expect("reference fallback completes the invariant check");
-    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
-    assert_eq!(
+    .expect("the selected native preparation limit is reported as an outcome");
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert!(
         probe
             .preparation_visits
-            .load(std::sync::atomic::Ordering::Relaxed),
-        0
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0
     );
-    assert!(matches!(
-        outcome,
-        fsl_replay::ModelCheckOutcome::Violated { .. }
-    ));
+    assert_eq!(
+        probe.route.lock().unwrap().as_slice(),
+        ["preparation-failed"]
+    );
+    let fsl_replay::ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+        panic!("the native preparation cap must stop before search");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
+    );
+    assert_eq!(
+        stop.setting,
+        Some("model_check.native_prepare_code_bytes")
+    );
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed.is_some_and(|needed| {
+            needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                && match needed.amount {
+                    filament_exact::Needed::Exact(amount)
+                    | filament_exact::Needed::AtLeast(amount) => amount > 0,
+                    filament_exact::Needed::Unrepresentable => true,
+                }
+        }),
+        true
+    );
+    assert_eq!(stats.product_states, 0);
+    assert_eq!(stats.product_edges, 0);
 }
 
 #[test]
