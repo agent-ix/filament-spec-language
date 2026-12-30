@@ -1210,8 +1210,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                     }
                     Err(stop) => return Err(copy_stop(&mut scope.path, stop)),
                 };
-                ObjectReference::construct(universe, effective, object, bounds, storage)
-                    .map_err(|stop| copy_stop(&mut scope.path, stop))?
+                ObjectReference::construct(universe, effective, object)
             }
         };
         scope.poll()?;

@@ -124,7 +124,7 @@ impl<'a> Fold for Copier<'a, '_> {
                         })
                     })?;
                     for value in values {
-                        copied.push(value.checked_copy(self.bounds, self.storage)?);
+                        copied.push(value.checked_copy(self.bounds)?);
                     }
                     ParameterDomain::Values(copied)
                 }
