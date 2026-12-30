@@ -441,7 +441,7 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let record = with_stop(DiagnosticStop::AdmissionStepLimit(Box::new(
             AdmissionRecord {
                 catalog: pair,
-                fields,
+                fields: fields.into(),
                 path: vec![],
                 kernel: None,
             },
