@@ -250,13 +250,9 @@ pub fn runtime_value_path_json(
 ) -> Result<serde_json::Value, CauseCodecError> {
     let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
     w.bounds.poll()?;
-    // Reserve the strings, step vector and canonical map-key spelling before
-    // building the wire value. The source's retained size bounds text growth.
-    let text_size = path_output_work(path, w)?;
-    let text_bound = usize::try_from(text_size)
-        .ok()
-        .and_then(|size| size.checked_mul(6))
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    // Keep the bounded traversal and output-node admission; native allocation
+    // is fallible at the serialization boundary.
+    let _ = path_output_work(path, w)?;
     let identity_count = path_identity_count(path, w)?;
     let structure_count = path
         .steps
@@ -267,38 +263,8 @@ pub fn runtime_value_path_json(
     owner
         .admit_projected_nodes(filament_exact::length_amount(structure_count))
         .map_err(CauseCodecError::OutputAdmission)?;
-    let structure_bytes = structure_count
-        .checked_mul(64)
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let structure_bound = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::materialized_structure_bytes(path)?
-        .checked_add(structure_bytes)
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let materialization_bound = text_bound
-        .checked_add(
-            path.steps
-                .len()
-                .checked_add(1)
-                .and_then(|count| count.checked_mul(256))
-                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
-        )
-        .and_then(|bytes| bytes.checked_add(structure_bound))
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let mut held = w.storage.reserve(filament_exact::length_amount(materialization_bound))?;
     let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path, w)?;
-    reserve_projection_bytes(&mut held, wire.serialized_len()?)?;
     Ok(serde_json::to_value(wire)?)
-}
-
-fn reserve_projection_bytes(
-    held: &mut filament_exact::StorageLease,
-    bytes: usize,
-) -> Result<(), CauseCodecError> {
-    let requested = held
-        .bytes()
-        .checked_add(filament_exact::length_amount(bytes))
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    held.resize(requested)?;
-    Ok(())
 }
 
 struct ProjectedFieldsRef<'a>(&'a filament_semantic_value::catalog::projection::ProjectedFields);
@@ -324,39 +290,21 @@ pub fn projected_fields_json(
     owner: &mut OutputAdmission,
     w: &WireLimits<'_>,
 ) -> Result<serde_json::Value, CauseCodecError> {
-    struct Counter(usize);
-    impl std::io::Write for Counter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 = self
-                .0
-                .checked_add(bytes.len())
-                .ok_or_else(|| std::io::Error::other("projected field size overflow"))?;
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let mut counter = Counter(0);
     w.bounds.poll()?;
     owner
         .admit_projected_nodes(filament_exact::length_amount(fields.len().saturating_add(1)))
         .map_err(CauseCodecError::OutputAdmission)?;
-    serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
-    let _held = w.storage.reserve(filament_exact::length_amount(counter.0))?;
     Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
 }
 
 /// An incomplete cause's catalog fields as JSON, under its output owner:
-/// fields already projected are written as held, and a pending cause is
+/// fields already projected are reused, and a pending cause is
 /// projected from its original source under the caller's `bounds` and
 /// `storage`.
 ///
 /// # Errors
 /// [`CauseCodecError`] when the family has no projection, a pending cause
-/// retains no source, the owner refuses the bytes, or the kernel stops.
+/// retains no source, the owner refuses projected nodes, or the kernel stops.
 #[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
 pub fn incomplete_fields_json(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
@@ -382,10 +330,7 @@ pub fn incomplete_fields_json(
         .ok_or(CauseCodecError::IncompleteProjection(
             IncompleteProjectionState::Pending,
         ))?;
-    let mut held = storage.reserve(0)?;
-    let fields = incomplete_fields(source.as_ref(), bounds, storage, &mut |bytes| {
-        reserve_projection_bytes(&mut held, bytes)
-    })
+    let fields = incomplete_fields(source.as_ref(), bounds, storage, &mut |_| Ok(()))
     .map_err(projection_error)?;
     let fields = fields.map_err(|_| {
         CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
@@ -421,11 +366,8 @@ pub fn keep_incomplete_fields_json(
     use fsl_foundation::semantic_incomplete::{
         IncompleteProjectionFailure, IncompleteProjectionState,
     };
-    let mut held = storage.reserve(0)?;
     cause
-        .project_fields(bounds, storage, &mut |bytes| {
-            reserve_projection_bytes(&mut held, bytes)
-        })
+        .project_fields(bounds, storage, &mut |_| Ok(()))
         .map_err(|failure| match failure {
             IncompleteProjectionFailure::Pending => {
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
@@ -1990,35 +1932,6 @@ mod tests {
     use crate::bounds::DEFAULT_INPUT_BYTES;
     use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    fn runtime_path_materialization_refuses_before_wire_encoding_when_output_is_exhausted() {
-        let identity = |name: &str| ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: name.to_owned(),
-        };
-        let path = RuntimeValuePath {
-            observation: identity("q1"),
-            subject: ValuePathSubject::Invocation {
-                invocation: InvocationIdentity::Observation(identity("i1")),
-                binding: InvocationBinding::Result,
-            },
-            steps: vec![ValuePathStep::Member("field".to_owned())],
-        };
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: 1_000,
-        });
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
-
-        assert!(matches!(
-            runtime_value_path_json(&path, Some(&mut owner), &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), &storage)),
-            Err(CauseCodecError::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { bound: 1, .. }
-            )))
-        ));
-        assert_eq!(storage.live(), 0);
-    }
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
         use filament_semantic_value::catalog::projection::{

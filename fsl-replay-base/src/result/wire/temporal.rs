@@ -597,9 +597,6 @@ pub fn retained_family_wire(
     owner
         .admit_projected_nodes(1)
         .map_err(CauseCodecError::OutputAdmission)?;
-    let bytes = cause.code.len().checked_add(cause.cause.len())
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let _held = w.storage.reserve(filament_exact::length_amount(bytes))?;
     Ok(TemporalWire::FamilyIncomplete {
         code: cause.code.clone(),
         cause: cause.cause.clone(),
