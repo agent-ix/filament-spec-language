@@ -169,6 +169,41 @@ fn complete_scorecard_passes_and_binds_evidence() {
 
 #[test]
 #[trace("NFR-141-AC-33")]
+fn captured_route_receipt_qualifies_when_outcome_omits_class() {
+    let mut campaign = campaign();
+    campaign["observations"][1]["stdout"] = json!(outcome(None).to_string());
+    let (exit_code, decision) = gate(&campaign, &[required_row("closure", "campaign.json")]);
+    assert_eq!(exit_code, Some(0), "{decision}");
+}
+
+#[test]
+#[trace("NFR-141-AC-33")]
+fn timing_ceiling_rejects_noise_even_when_candidate_median_is_lower() {
+    let mut campaign = campaign();
+    for (round, wall_ns) in [
+        800_000_000,
+        950_000_000,
+        995_000_000,
+        1_040_000_000,
+        1_180_000_000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        campaign["observations"][round * 2 + 1]["wall_ns"] = json!(wall_ns);
+    }
+    let mut requirement = required_row("closure", "campaign.json");
+    requirement["maximum_noise_ppm"] = json!(30_000);
+    let (exit_code, decision) = gate(&campaign, &[requirement]);
+    assert_eq!(exit_code, Some(1), "{decision}");
+    assert_eq!(
+        decision["rows"][0]["failures"],
+        json!(["measured session noise exceeds the declared ceiling"])
+    );
+}
+
+#[test]
+#[trace("NFR-141-AC-33")]
 fn planted_slowdown_blocks_release_despite_saved_passing_flag() {
     let mut campaign = campaign();
     for observation in campaign["observations"].as_array_mut().unwrap() {
@@ -192,6 +227,7 @@ fn partial_fallback_blocks_release() {
 fn missing_receipt_blocks_release_even_with_a_complete_verdict() {
     let mut campaign = campaign();
     campaign["observations"][1]["stdout"] = json!(outcome(None).to_string());
+    campaign["observations"][1]["route_evidence"] = json!([]);
     assert_rejected(&campaign, "required route receipt is missing or incomplete");
 }
 

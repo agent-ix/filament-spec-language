@@ -25,8 +25,7 @@ acceptance criterion below, and compare candidate B with current
 When safety atom-count checks run, the FSL benchmark harness SHALL count
 the executed letter-reader calls in each measured safety run under NFR-141-AC-31.
 
-When a release is qualified using a product scorecard, the benchmark command
-SHALL return success only if every required row passes NFR-141-AC-33.
+When any required release scorecard row fails NFR-141-AC-33, the benchmark command shall return an unsuccessful process status.
 
 ## Scope
 

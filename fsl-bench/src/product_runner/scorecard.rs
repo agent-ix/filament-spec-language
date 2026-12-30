@@ -2,9 +2,9 @@
 //! Release decisions from saved complete product request campaigns.
 
 use super::{
-    evaluate_campaign, has_complete_analysis_result, has_qualified_product_route, item_backends,
-    parse_product_outcome, product_route_evidence, project_outcome, ProductCampaign,
-    ProductExecutionClass, ProductObservation,
+    evaluate_campaign, explicit_execution_class, has_complete_analysis_result,
+    has_qualified_product_route, item_backends, parse_product_outcome, project_outcome,
+    ProductCampaign, ProductExecutionClass, ProductObservation,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -136,6 +136,15 @@ impl RequiredArm {
                 ProductExecutionClass::NotExposed | ProductExecutionClass::NotRun
             )
     }
+
+    fn is_different_class(&self, class: ProductExecutionClass) -> bool {
+        matches!(
+            class,
+            ProductExecutionClass::General
+                | ProductExecutionClass::Compiled
+                | ProductExecutionClass::Mixed
+        ) && class != self.execution_class
+    }
 }
 
 impl RequiredRow {
@@ -193,6 +202,17 @@ impl RequiredRow {
                 .failures
                 .push("campaign has fewer than the declared minimum pairs".into());
         }
+        if let Some((first, rest)) = campaign.observations.split_first() {
+            if first.host_os.trim().is_empty()
+                || rest.iter().any(|observation| {
+                    observation.host_os != first.host_os || observation.host_cpu != first.host_cpu
+                })
+            {
+                campaign
+                    .failures
+                    .push("campaign observations disagree on host identity".into());
+            }
+        }
         let mut observed_sides = BTreeSet::new();
         for observation in &mut campaign.observations {
             let (arm, is_candidate) = match observation.side.as_str() {
@@ -241,19 +261,22 @@ impl RequiredRow {
         let mut fallback = false;
         observation.route_qualified = outcome.as_ref().is_some_and(|outcome| {
             let backends = item_backends(outcome);
-            let evidence = product_route_evidence(outcome, &arm.backend, expected_class);
-            fallback = evidence.iter().any(|item| {
-                item.backend
-                    .as_deref()
-                    .is_some_and(|backend| backend != arm.backend)
-                    || matches!(
-                        item.execution_class,
-                        ProductExecutionClass::General
-                            | ProductExecutionClass::Compiled
-                            | ProductExecutionClass::Mixed
-                    ) && item.execution_class != arm.execution_class
-            });
-            has_qualified_product_route(outcome, &backends, &evidence, &arm.backend, expected_class)
+            // The runner can collect execution metadata separately from the
+            // outcome. When both carry a route, they must agree.
+            fallback = backends.iter().any(|backend| backend != &arm.backend)
+                || observation.route_evidence.iter().any(|item| {
+                    item.backend
+                        .as_deref()
+                        .is_some_and(|backend| backend != arm.backend)
+                        || arm.is_different_class(item.execution_class)
+                })
+                || outcome["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(explicit_execution_class)
+                    .any(|class| arm.is_different_class(class));
+            !fallback
                 && has_qualified_product_route(
                     outcome,
                     &backends,

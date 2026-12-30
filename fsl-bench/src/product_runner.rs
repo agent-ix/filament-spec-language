@@ -1260,12 +1260,17 @@ fn has_qualified_product_route(
 ) -> bool {
     has_complete_route_evidence(outcome, observed_backends.len())
         && evidence.len() == observed_backends.len()
+        && evidence
+            .iter()
+            .enumerate()
+            .all(|(index, item)| item.request_index == u64::try_from(index).ok())
         && route_evidence_is_qualified_for_class(evidence, expected_backend, expected_class)
         && observed_backends
             .iter()
             .all(|backend| backend == expected_backend)
 }
 
+#[cfg(test)]
 fn route_evidence_is_qualified(evidence: &[ProductRouteEvidence], expected_backend: &str) -> bool {
     route_evidence_is_qualified_for_class(evidence, expected_backend, None)
 }
