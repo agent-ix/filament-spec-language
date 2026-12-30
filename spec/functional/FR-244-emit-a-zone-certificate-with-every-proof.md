@@ -1,6 +1,6 @@
 ---
 id: FR-244
-title: "Emit a zone certificate with every zone-engine proof"
+title: "Emit a zone certificate when requested for a zone-engine proof"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-026
@@ -26,7 +26,7 @@ relationships:
   - target: ix://agent-ix/filament-contract-ir/FR-070
     type: depends_on
 ---
-# FR-244: Emit a zone certificate with every zone-engine proof
+# FR-244: Emit a zone certificate when requested for a zone-engine proof
 
 ## Description
 
@@ -50,9 +50,9 @@ proof: its `Holds` carries the same certificate over the refinement product.
 
 ## Use case
 
-An assessor does not trust a 10,000-line search engine. The engine's proof
-comes with a certificate that a few hundred lines of independent code can
-check, so the verdict rests on the checker alone.
+An assessor may request a certificate so a small independent checker can
+validate the search evidence. Without requested evidence, the exact completed
+search still settles the semantic result.
 
 ## Inputs
 

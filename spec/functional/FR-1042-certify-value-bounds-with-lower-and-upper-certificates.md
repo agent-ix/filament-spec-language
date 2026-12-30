@@ -306,6 +306,11 @@ that leads back to a positive state is ranked through its exit.
 
 ## Acceptance Criteria
 
+Criteria that inspect emitted documents select evidence writing, and criteria
+that assert checker results select independent checking. Without those
+selections, the criteria cover the mathematical value and do not require an
+artifact or check.
+
 Certificate production and checking assertions below apply only when the
 corresponding independent selectors are enabled.
 

@@ -31,7 +31,8 @@ the analyze request with its own kind `simulation` outside FSpec FR-290's
 claim vocabulary. The in-process simulator owns settlement. An admitted
 analyze operation may execute with an explicitly supplied FR-1072 walk
 backend for sampled paths. Native settlement checks those paths and
-supplies the same item output and accounting. Ordinary execution uses
+supplies the same semantic item output; route-local resource outcomes may
+differ. Ordinary execution uses
 the native simulator.
 
 ### Decision: a violated invariant is a reported finding, not a settlement
@@ -174,8 +175,8 @@ reader; refusing to report it would hide a real violating run.
 | FR-634-AC-6 | Over the Counter subject with `invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }`, enumeration gives `success`, exactly one trace, `value` 0 to 3, and `findings` exactly one entry, `kind` `invariant-violated`, `invariant` naming `AtMostTwo`, `self` counter `a`, `trace` 0 and `position` 3, with no `record` and no `counterexample`; a `sample` run with seed 5 and `samples` 2 gives `success` and two entries, at trace 0 and at trace 1, each at position 3, and a second run of the same request gives an equal document. | Test (TC-2976) |
 | FR-634-AC-7 | Over the Counter subject with `invariant AtMostThree using v on M::Counter at current { self.value <= 3 }`, enumeration and a `sample` run with seed 5 each give `findings` `[]` and the same `category`, `traces` and `coverage` as the subject with no invariant; under `max_states` 2 over `AtMostTwo` the item is `incomplete` `LimitReached{max_states}` and `findings` holds no entry, since no reported trace reaches `value = 3`. | Test (TC-2976) |
 | FR-634-AC-8 | A `sample` run over the Counter subject with `expansion.max_candidates` 1 is `incomplete` (exit 22) with cause `{"kind": "limit-reached", "limit": "max_candidates", "setting": "expansion.max_candidates", "value": 1}`, `coverage.states` 1 and `coverage.transitions` 0. | Test |
-| FR-634-AC-9 | An `enumerate` run of the same request settles the same category, exit, cause and coverage, with the initial state in `frontier`. | Test |
-| FR-634-AC-10 | A `sample` run and an `enumerate` run of the same request with `value.integer_bits` 1, where an expansion's evaluation exhausts that counter, are `incomplete` with cause `{"kind": "limit-reached", "limit": "integer_bits", "setting": "value.integer_bits", "value": 1}`, naming the counter and not `max_candidates`. | Test |
+| FR-634-AC-9 | An `enumerate` run with `max_states` 2 reports its own `incomplete` result and typed cause, with the initial state in `frontier`; no sampled-route frontier or stop position is prescribed. | Test |
+| FR-634-AC-10 | A `sample` run and an `enumerate` run each apply `value.integer_bits` 1 as their own bound. Any reached stop names that setting and its typed cause; their route-local stop positions and diagnostics need not match. | Test |
 | FR-634-AC-11 | Enabling sampled expansion reuse preserves trace order, successor ordinals, findings, coverage and semantic results for repeated-key, distinct-payload, undefined, cancellation and horizon-choice cases. Route-local resource outcomes may differ from uncached execution. Cancellation during a reused expansion returns the typed cancellation outcome. | Test |
 | FR-634-AC-12 | A sampled request's cache is limited to 64 MiB by default, retains only complete stable expansions keyed by subject, canonical key, anchor and expansion-relevant payload, and never serves independent replay; oversized or refused admissions fall back to native expansion, and a full cache declines later admissions without eviction. | Analysis |
 

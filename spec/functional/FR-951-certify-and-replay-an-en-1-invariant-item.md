@@ -55,7 +55,8 @@ family's kind").
 
 ## Outputs
 
-- `proved` with basis `exhaustive` (or `reduced`, FR-623), with
+- `proved` with the mathematically established basis `exhaustive`,
+  `reduced` (FR-623), or `finite-induction`, with
   `certification` `uncertified` unless requested evidence is accepted, and
   `backend` `en-1`.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
@@ -76,11 +77,15 @@ family's kind").
 
 ## Acceptance Criteria
 
+Criteria that inspect certificate or replay evidence explicitly select the
+corresponding evidence work. Criteria without that selection assert the
+mathematical result and do not require those artifacts.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-951-AC-1 | Over FR-625-AC-4's Counter subject, `invariant AtMostThree using v on M::Counter at current { self.value <= 3 }` settles `proved`, basis `exhaustive`, `backend` `en-1`; when a certificate is produced and checked, its product states carry the root `["invariant",N,"claim",O]`, `N` and `O` being the clause's `state_clause` node and `claim` occurrence ordinal, and the binding `[]`, and FR-338's checker accepts it. | Test (TC-2661) |
-| FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`; its counterexample's finite prefix ends at the state where `value = 3`, its `loop` is empty, its `over_binding` is `null` and its `fairness` is `[]` (FSpec FR-364-AC-2), and FR-128 replay settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position. | Test (TC-2661) |
-| FR-951-AC-3 | Negative: AC-2's counterexample truncated to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed; AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state; and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
+| FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`; its semantic counterexample's finite prefix ends at the state where `value = 3`, its `loop` is empty, its `over_binding` is `null` and its `fairness` is `[]` (FSpec FR-364-AC-2). When replay is explicitly requested, FR-128 settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position. | Test (TC-2661) |
+| FR-951-AC-3 | With replay evidence requested, a negative control formed by truncating AC-2's counterexample to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed. With certificate checking requested, AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state, and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
 | FR-951-AC-5 | Over the Counter subject, an ordinary explicit-state proof of `invariant AtMostThree` settles `proved`, basis `exhaustive`, and certification `uncertified` when no certificate is produced and checked. The directly reached semantic result is unchanged; optional evidence work does not change it. | Test |
 
