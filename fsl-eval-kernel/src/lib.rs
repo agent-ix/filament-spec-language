@@ -28,4 +28,5 @@ pub use key::{
     StateKey, StateKeyError, StateKeyMap, StateKeySet,
 };
 pub use order::{rational_compare, try_sort_by};
+pub use row_view::{FieldId, RowBuffer, RowReadError, RowRef, ValueRef};
 pub use timed::{ClockValues, PlaceConstraint};

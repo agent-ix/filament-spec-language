@@ -13,12 +13,13 @@ use filament_exact::{
     Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId, RowTiles};
+use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowReadError, RowRef, ValueRef};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
 
 use super::sim_state::PackedStateMetadata;
-use super::{ModelSimState, ModelStateProvenance};
+use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -30,6 +31,27 @@ pub struct PackedLayout {
     schema: SharedArc<PackedSchema>,
     rows: ModelRowArena,
     pub(super) probe: Option<std::sync::Weak<dyn super::NativeExecutionProbe>>,
+}
+
+/// Failure to construct, encode, or inspect a canonical model row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LayoutError {
+    /// The model contains a state shape not represented by this packed layout.
+    UnsupportedModel,
+    /// A value is outside the admitted finite code for its field.
+    ValueOutsideLayout,
+    /// A field identity does not belong to this layout.
+    UnknownField,
+    /// The borrowed row failed canonical row validation.
+    InvalidRow(RowReadError),
+    /// The compile-only C1 contract has no runtime implementation yet.
+    NotImplemented,
+}
+
+impl From<RowReadError> for LayoutError {
+    fn from(error: RowReadError) -> Self {
+        Self::InvalidRow(error)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -426,6 +448,34 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Build the canonical row layout for one checked model.
+    ///
+    /// This C1 contract is compile-only. Runtime construction is supplied by
+    /// the model admission path after its evaluation context is available.
+    pub fn try_new(_model: &ModelSystem<'_>) -> Result<Self, LayoutError> {
+        Err(LayoutError::NotImplemented)
+    }
+
+    /// Encode one model state into a caller-owned canonical row buffer.
+    ///
+    /// This C1 contract is compile-only; the existing packed-state path still
+    /// owns runtime encoding until its caller supplies the shared row layout.
+    pub fn encode(&self, _state: &ModelSimState, _out: &mut RowBuffer) -> Result<(), LayoutError> {
+        Err(LayoutError::NotImplemented)
+    }
+
+    /// Read one typed field value from a row validated by this layout.
+    ///
+    /// This C1 contract is compile-only; field-code decoding will be wired to
+    /// the canonical `ValueRef` representation with the storage implementation.
+    pub fn read<'row>(
+        &self,
+        _row: RowRef<'row>,
+        _field: FieldId,
+    ) -> Result<ValueRef<'row>, LayoutError> {
+        Err(LayoutError::NotImplemented)
+    }
+
     /// Logical byte length of a packed state, excluding row-arena alignment.
     #[must_use]
     pub fn logical_byte_len(&self) -> usize {
@@ -481,7 +531,8 @@ impl PackedLayout {
                 | ModelRowError::InvalidSchema
                 | ModelRowError::InvalidLength
                 | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
+                | ModelRowError::WrongSchema
+                | ModelRowError::NotImplemented,
             ) => return Ok(None),
         };
         Ok(Some(PackedModelState {
@@ -918,7 +969,8 @@ impl PackedLayout {
                 | ModelRowError::InvalidSchema
                 | ModelRowError::InvalidLength
                 | ModelRowError::NonCanonicalPadding
-                | ModelRowError::WrongSchema,
+                | ModelRowError::WrongSchema
+                | ModelRowError::NotImplemented,
             ) => return Ok(None),
         };
         Ok(Some(PackedModelState {

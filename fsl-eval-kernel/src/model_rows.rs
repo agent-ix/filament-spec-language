@@ -171,6 +171,8 @@ pub enum ModelRowError {
     NonCanonicalPadding,
     /// A field view belongs to another schema.
     WrongSchema,
+    /// The stable borrowed-row storage contract is declared but not implemented yet.
+    NotImplemented,
 }
 
 /// Arena interface bound to a single immutable schema at construction.
@@ -383,13 +385,33 @@ impl ModelRowArena {
 
     /// Intern one complete row and return its stable owner-scoped ID.
     #[implements("FR-101-AC-21")]
-    pub fn intern(&self, bytes: &[u8]) -> Result<ModelRowId, ModelRowError> {
+    pub fn intern_bytes(&self, bytes: &[u8]) -> Result<ModelRowId, ModelRowError> {
         let mut owned = Vec::new();
         owned
             .try_reserve_exact(bytes.len())
             .map_err(|_| ModelRowError::Allocation)?;
         owned.extend_from_slice(bytes);
         self.intern_owned(owned)
+    }
+
+    /// Intern one canonical row view and return its owner-scoped identity.
+    ///
+    /// This compile-only contract is completed when the arena adopts stable
+    /// immutable row storage. Until then callers that need the existing
+    /// lock-backed implementation can use [`Self::intern_bytes`].
+    pub fn intern(&mut self, row: RowRef<'_>) -> Result<ModelRowId, ModelRowError> {
+        let _ = row;
+        Err(ModelRowError::NotImplemented)
+    }
+
+    /// Borrow a canonical row from this arena for the lifetime of this borrow.
+    ///
+    /// This compile-only contract is completed with stable immutable row
+    /// storage; the current lock-backed arena cannot safely return a borrowed
+    /// view after releasing its mutex.
+    pub fn row(&self, id: ModelRowId) -> Result<RowRef<'_>, ModelRowError> {
+        let _ = id;
+        Err(ModelRowError::NotImplemented)
     }
 
     /// Test exact membership without allocating a row handle or changing the
@@ -1007,7 +1029,7 @@ mod tests {
             if row.schema() != self.schema() {
                 return Err(ModelRowError::WrongSchema);
             }
-            self.0.intern(row.bytes())
+            self.0.intern_bytes(row.bytes())
         }
 
         fn with_row_view<R>(
@@ -1060,10 +1082,12 @@ mod tests {
     fn row_ids_are_owner_scoped_and_collisions_compare_full_rows() {
         let left = ModelRowArena::with_hash(|_| 0);
         let right = ModelRowArena::with_hash(|_| 0);
-        let left_a = left.intern(b"a").expect("row allocation");
-        let left_a_again = left.intern(b"a").expect("same exact row");
-        let left_b = left.intern(b"b").expect("collision is a distinct row");
-        let right_a = right.intern(b"a").expect("other owner's row");
+        let left_a = left.intern_bytes(b"a").expect("row allocation");
+        let left_a_again = left.intern_bytes(b"a").expect("same exact row");
+        let left_b = left
+            .intern_bytes(b"b")
+            .expect("collision is a distinct row");
+        let right_a = right.intern_bytes(b"a").expect("other owner's row");
 
         assert_eq!(left_a, left_a_again);
         assert!(left.contains(b"a").expect("membership query"));
@@ -1091,7 +1115,7 @@ mod tests {
     #[test]
     fn row_tiles_are_bounded_and_cover_the_exact_row() {
         let arena = ModelRowArena::new();
-        let id = arena.intern(b"abcdefghij").expect("row allocation");
+        let id = arena.intern_bytes(b"abcdefghij").expect("row allocation");
         let tiles = arena
             .with_row_tiles(&id, 4, |tiles| {
                 assert_eq!(tiles.len(), 3);
@@ -1110,7 +1134,9 @@ mod tests {
     fn resident_estimate_tracks_retained_row_and_index_capacity() {
         let arena = ModelRowArena::new();
         let empty = arena.estimated_resident_bytes();
-        let _row = arena.intern(&[0x5a; 128]).expect("row allocation succeeds");
+        let _row = arena
+            .intern_bytes(&[0x5a; 128])
+            .expect("row allocation succeeds");
         let populated = arena.estimated_resident_bytes();
         assert!(populated >= empty + 128);
     }
@@ -1120,10 +1146,10 @@ mod tests {
     fn product_keys_preserve_order_and_compare_rows_across_owners() {
         let left = ModelRowArena::new();
         let right = ModelRowArena::new();
-        let left_a = left.intern(b"a").expect("row allocation");
-        let left_b = left.intern(b"b").expect("row allocation");
-        let right_a = right.intern(b"a").expect("row allocation");
-        let right_b = right.intern(b"b").expect("row allocation");
+        let left_a = left.intern_bytes(b"a").expect("row allocation");
+        let left_b = left.intern_bytes(b"b").expect("row allocation");
+        let right_a = right.intern_bytes(b"a").expect("row allocation");
+        let right_b = right.intern_bytes(b"b").expect("row allocation");
         let left_key =
             ProductKey::new(&left, vec![left_a.clone(), left_b.clone()]).expect("one owner");
         let right_key =
@@ -1147,8 +1173,8 @@ mod tests {
     fn product_keys_require_equal_checked_layout_identity() {
         let left = ModelRowArena::new();
         let right = ModelRowArena::new();
-        let left_row = left.intern(b"same row").expect("row allocation");
-        let right_row = right.intern(b"same row").expect("row allocation");
+        let left_row = left.intern_bytes(b"same row").expect("row allocation");
+        let right_row = right.intern_bytes(b"same row").expect("row allocation");
         let left_key =
             ProductKey::new_scoped(&left, vec![left_row], b"schema-a".to_vec()).expect("one owner");
         let same_schema =
@@ -1279,10 +1305,10 @@ mod tests {
     #[test]
     fn released_row_offsets_return_to_the_free_queue() {
         let arena = ModelRowArena::new();
-        let first = arena.intern(b"first").expect("row allocation");
+        let first = arena.intern_bytes(b"first").expect("row allocation");
         let offset = first.offset();
         drop(first);
-        let reused = arena.intern(b"second").expect("row allocation");
+        let reused = arena.intern_bytes(b"second").expect("row allocation");
         assert_eq!(reused.offset(), offset);
         assert_eq!(
             arena.with_row(&reused, |bytes| bytes.to_vec()),
@@ -1482,7 +1508,7 @@ mod tests {
     #[test]
     fn row_callback_can_clone_its_live_handle() {
         let arena = ModelRowArena::new();
-        let row = arena.intern(b"row").expect("row allocation");
+        let row = arena.intern_bytes(b"row").expect("row allocation");
         let clone = arena
             .with_row(&row, |_| row.clone())
             .expect("callback runs without the arena lock");

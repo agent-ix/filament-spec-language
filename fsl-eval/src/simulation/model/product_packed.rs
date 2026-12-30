@@ -220,7 +220,7 @@ impl ModelSystem<'_> {
             Some(())
         })?;
         let rows = ModelRowArena::try_new().ok()?;
-        let Ok(row) = rows.intern(&record) else {
+        let Ok(row) = rows.intern_bytes(&record) else {
             return None;
         };
         let mut product_rows = Vec::new();

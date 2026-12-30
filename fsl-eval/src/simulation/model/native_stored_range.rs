@@ -115,7 +115,7 @@ impl NativeStoredParentRow {
                     .pad_logical_row(logical)
                     .map_err(NativeStoredParentOriginError::PackedRow)?;
                 arena
-                    .intern(&padded)
+                    .intern_bytes(&padded)
                     .map_err(NativeStoredParentOriginError::RowStorage)
             })
             .map_err(NativeStoredParentOriginError::PackedRowStorage)??;

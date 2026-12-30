@@ -119,7 +119,7 @@ pub use operation_coverage::{
 };
 use packed::CanonicalModelSnapshot;
 pub use packed::{
-    PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutView,
+    LayoutError, PackedBitOrder, PackedByteOrder, PackedFieldView, PackedLayout, PackedLayoutView,
     PackedModelSnapshot, PackedModelState, PackedObjectView, PackedPadding, PackedValueCode,
     PackedVariantView, PackedWordOrder,
 };
