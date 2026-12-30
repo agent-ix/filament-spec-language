@@ -46,6 +46,49 @@ pub(super) fn emit_checked_with_typed_graph(
     )
 }
 
+/// Emit through the ordinary writer while recording reset-region index path
+/// selection. The optional override duplicates source regions to exercise
+/// stable ties through the same checked-use consumer.
+pub(super) fn emit_checked_with_reset_region_index(
+    package: &CheckedPackage,
+    duplicate_source_region_ties: bool,
+) -> (Emission, Vec<(bool, usize, usize)>) {
+    let mut events = Vec::new();
+    let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
+        if let crate::test_support::EmitProbeEvent::ResetRegionIndex {
+            ordered,
+            source_regions,
+            merged_regions,
+        } = event
+        {
+            events.push((ordered, source_regions, merged_regions));
+        }
+    };
+    let probe = crate::test_support::EmissionProbe::new(&mut observer);
+    let probe = if duplicate_source_region_ties {
+        probe.with_source_map_override(duplicate_source_regions)
+    } else {
+        probe
+    };
+    let probe = std::cell::RefCell::new(probe);
+    let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()).probe(&probe))
+        .map(owned)
+        .expect("the package emits through the ordinary writer");
+    (emission, events)
+}
+
+fn duplicate_source_regions(
+    _keys: &[filament_exact::NodeKey],
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+    let mut rows = rows.to_vec();
+    for row in &mut rows {
+        let duplicate = row.regions.clone();
+        row.regions.extend(duplicate);
+    }
+    Some(rows)
+}
+
 /// The entry with an explicit ceiling for a measured large fixture.
 pub(super) fn emit_checked_with_limits(
     package: &CheckedPackage,

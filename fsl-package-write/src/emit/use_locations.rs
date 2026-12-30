@@ -49,6 +49,8 @@ pub(super) struct UseGraph<'a> {
     pub omitted_keys: &'a [&'a NodeKey],
     pub source_map: &'a [CheckedSourceMapEntry],
     pub excluded_reset_equality_keys: &'a BTreeSet<NodeKey>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub probe: &'a mut dyn super::EmitProbe,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +84,8 @@ pub(super) fn checked_use_locations(
         omitted_keys,
         source_map,
         excluded_reset_equality_keys,
+        #[cfg(any(test, feature = "test-support"))]
+        probe,
     } = graph_rows;
     let mut rows = Vec::new();
     let mut structural_roots = Vec::new();
@@ -96,12 +100,20 @@ pub(super) fn checked_use_locations(
     if nodes.len() != canonical_keys.len() || source_map.len() != source_keys.len() {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
-    let excluded_regions = excluded_reset_regions(
+    let (excluded_regions, ordered_regions, source_region_count) = excluded_reset_regions(
         source_map,
         source_keys,
         excluded_reset_equality_keys,
         budget,
     )?;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (ordered_regions, source_region_count);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(super::EmitProbeEvent::ResetRegionIndex {
+        ordered: ordered_regions,
+        source_regions: source_region_count,
+        merged_regions: excluded_regions.len(),
+    });
     let mut canonical = Vec::new();
     let mut order = SourceUseKeyOrder::new();
     let mut canonical_classes = Vec::new();
@@ -343,15 +355,16 @@ fn excluded_reset_regions<'a>(
     source_keys: &[NodeKey],
     excluded_keys: &BTreeSet<NodeKey>,
     budget: &mut impl UseProducerBudget,
-) -> Result<Vec<ExcludedRegion<'a>>, EmitRefusal> {
+) -> Result<(Vec<ExcludedRegion<'a>>, bool, usize), EmitRefusal> {
     if excluded_keys.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true, 0));
     }
     if source_map.len() != source_keys.len() {
         return Err(EmitRefusal::SourceMapInvariant);
     }
     let mut ordered = true;
     let mut previous: Option<&CheckedSourceRegion> = None;
+    let mut source_region_count = 0_usize;
     for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
         if !excluded_keys.contains(key) {
             continue;
@@ -362,6 +375,7 @@ fn excluded_reset_regions<'a>(
                 ordered = false;
             }
             previous = Some(region);
+            source_region_count = source_region_count.saturating_add(1);
         }
     }
     let mut merged = Vec::new();
@@ -373,7 +387,7 @@ fn excluded_reset_regions<'a>(
                 }
             }
         }
-        return Ok(merged);
+        return Ok((merged, true, source_region_count));
     }
 
     let mut unordered = Vec::new();
@@ -391,7 +405,7 @@ fn excluded_reset_regions<'a>(
     for region in unordered {
         push_merged(&mut merged, region);
     }
-    Ok(merged)
+    Ok((merged, false, source_region_count))
 }
 
 fn compare_regions(left: &CheckedSourceRegion, right: &CheckedSourceRegion) -> std::cmp::Ordering {

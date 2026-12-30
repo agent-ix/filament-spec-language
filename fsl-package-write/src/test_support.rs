@@ -139,6 +139,11 @@ pub enum EmitProbeEvent<'a> {
     RetainedCounts(S4RetainedCounts),
     TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
     OperandNodeBuffer(usize),
+    ResetRegionIndex {
+        ordered: bool,
+        source_regions: usize,
+        merged_regions: usize,
+    },
 }
 
 /// How many strict `filament.checked-package/v2` reads the calling thread
@@ -182,6 +187,13 @@ pub struct EmissionProbe<'a> {
     repeated_read_index_rewrite: bool,
     repeated_compile_index_rewrites: bool,
     observer: &'a mut (dyn for<'event> FnMut(EmitProbeEvent<'event>) + 'a),
+    #[cfg(test)]
+    source_map_override: Option<
+        fn(
+            &[filament_exact::NodeKey],
+            &[filament_contract_model::CheckedSourceMapEntry],
+        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>>,
+    >,
 }
 
 impl<'a> EmissionProbe<'a> {
@@ -191,6 +203,8 @@ impl<'a> EmissionProbe<'a> {
             repeated_read_index_rewrite: false,
             repeated_compile_index_rewrites: false,
             observer,
+            #[cfg(test)]
+            source_map_override: None,
         }
     }
     pub fn force_repeated_operand_rewrite(&mut self) {
@@ -201,6 +215,17 @@ impl<'a> EmissionProbe<'a> {
     }
     pub fn force_repeated_compile_index_rewrites(&mut self) {
         self.repeated_compile_index_rewrites = true;
+    }
+    #[cfg(test)]
+    pub fn with_source_map_override(
+        mut self,
+        override_rows: fn(
+            &[filament_exact::NodeKey],
+            &[filament_contract_model::CheckedSourceMapEntry],
+        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>>,
+    ) -> Self {
+        self.source_map_override = Some(override_rows);
+        self
     }
 }
 
@@ -213,6 +238,15 @@ impl EmitProbe for EmissionProbe<'_> {
     }
     fn repeated_compile_index_rewrites(&self) -> bool {
         self.repeated_compile_index_rewrites
+    }
+    #[cfg(test)]
+    fn override_consuming_source_map(
+        &mut self,
+        keys: &[filament_exact::NodeKey],
+        rows: &[filament_contract_model::CheckedSourceMapEntry],
+    ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+        self.source_map_override
+            .and_then(|override_rows| override_rows(keys, rows))
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (self.observer)(event);
@@ -254,6 +288,3 @@ pub(crate) fn source_use_cancel_for_test(
         .map(|state| state.bounds.cancel().clone())
         .map_err(|_| SourceUseTestSupportError::Poisoned)
 }
-
-
-

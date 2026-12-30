@@ -4543,21 +4543,6 @@ fn project_clock_union_resets(
     })
 }
 
-/// Keep the existing canonical sort order while avoiding sort scratch for a
-/// producer group that is already in order. The caller still admits its
-/// original logical sort work before this physical fast path.
-#[implements("FR-940-AC-29")]
-fn sort_by_if_needed<T>(items: &mut [T], mut compare: impl FnMut(&T, &T) -> Ordering) -> bool {
-    if items
-        .windows(2)
-        .all(|pair| compare(&pair[0], &pair[1]) != Ordering::Greater)
-    {
-        return false;
-    }
-    items.sort_by(compare);
-    true
-}
-
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
 /// application. The only joins here are producer keys to their emitted ids
 /// and occurrence records.
@@ -4787,6 +4772,8 @@ fn checked_term_data(
             omitted_keys: omitted_use_keys,
             source_map,
             excluded_reset_equality_keys,
+            #[cfg(any(test, feature = "test-support"))]
+            probe: _probe,
         },
         regions,
         meter,

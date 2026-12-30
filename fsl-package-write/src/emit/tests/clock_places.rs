@@ -945,8 +945,10 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
     let packages = crate::emit::tests::model_input([wire_document.as_slice()])
         .expect("tuple and union package input");
     let source = clocked_unit(
-        "post Reset using v on Config::ConfigVersion::attemptUpdate { \
-         self.p = Config::Phase::Armed(0 ms) }\n",
+        "post Alpha using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Armed(0 ms) }\n\
+         post Zeta using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Idle }\n",
     );
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1042,28 +1044,47 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
     }
 
     let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package).expect("the clock-union reset emits");
+    let (emission, index_events) = emit_checked_with_reset_region_index(&package, true);
+    let (without_ties, _) = emit_checked_with_reset_region_index(&package, false);
+    assert_eq!(
+        emission.package().bytes(),
+        without_ties.package().bytes(),
+        "duplicated source-region ties preserve canonical package bytes"
+    );
+    assert!(
+        index_events
+            .iter()
+            .any(|(ordered, source, merged)| { *ordered && *source >= 2 && *source > *merged }),
+        "the real emitter streams ordered rows and merges duplicate region ties"
+    );
     let wire = wire(&emission);
-    let reset_expression = "self.p = Config::Phase::Armed(0 ms)";
-    let reset_start = u64::try_from(
-        source
-            .find(reset_expression)
-            .expect("the reset expression is in the source"),
-    )
-    .expect("source offset fits the wire range");
-    let reset_end = reset_start
-        .checked_add(u64::try_from(reset_expression.len()).expect("length fits"))
-        .expect("source range fits");
+    let reset_expressions = [
+        "self.p = Config::Phase::Armed(0 ms)",
+        "self.p = Config::Phase::Idle",
+    ];
+    let reset_ranges = reset_expressions
+        .iter()
+        .map(|expression| {
+            let start = u64::try_from(source.find(expression).expect("reset source span"))
+                .expect("source offset fits the wire range");
+            let end = start
+                .checked_add(u64::try_from(expression.len()).expect("length fits"))
+                .expect("source range fits");
+            (start, end)
+        })
+        .collect::<Vec<_>>();
     let source_ref = wire["source_map"]
         .as_array()
         .expect("the canonical source map")
         .iter()
         .flat_map(|entry| entry["regions"].as_array().into_iter().flatten())
         .find(|region| {
-            region["start"]
-                .as_u64()
-                .is_some_and(|start| start <= reset_start)
-                && region["end"].as_u64().is_some_and(|end| reset_end <= end)
+            reset_ranges.iter().any(|(reset_start, reset_end)| {
+                region["start"]
+                    .as_u64()
+                    .is_some_and(|start| start <= *reset_start)
+                    && region["end"].as_u64().is_some_and(|end| *reset_end <= end)
+            })
         })
         .map(|region| region["source"].clone())
         .expect("the reset expression has an emitted source-map owner");
@@ -1077,9 +1098,34 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
             }
             let start = row["region"]["start"].as_u64().expect("region start");
             let end = row["region"]["end"].as_u64().expect("region end");
-            !(start < reset_end && reset_start < end)
+            reset_ranges
+                .iter()
+                .all(|(reset_start, reset_end)| !(start < *reset_end && *reset_start < end))
         }),
         "the real clock-union reset projection removes its source region from canonical use rows"
+    );
+
+    let unordered_source = clocked_unit(
+        "post Zeta using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Idle }\n\
+         post Alpha using v on Config::ConfigVersion::attemptUpdate { \
+         self.p = Config::Phase::Armed(0 ms) }\n",
+    );
+    let unordered_graph = assemble_with_models(unordered_source.as_bytes(), &packages)
+        .expect("reversed reset declarations assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("reversed reset declarations check");
+    let (_, unordered_events) =
+        emit_checked_with_reset_region_index(&CheckedPackage::link(unordered_graph), false);
+    assert!(
+        unordered_events
+            .iter()
+            .any(|(ordered, source, _)| !ordered && *source >= 2),
+        "the real emitter sorts source-region rows when declaration order is reversed"
     );
 }
 
