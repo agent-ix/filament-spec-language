@@ -8,30 +8,32 @@ use fsl_eval_kernel::row_view::{
     RowBuffer, RowField, RowRef, RowSchema, RowSchemaId, ValueChild, ValueSelector,
 };
 
-struct Flag;
+#[derive(Default)]
+struct Flags(std::sync::atomic::AtomicUsize);
 
-impl RowLayout for Flag {
-    type State = bool;
+impl RowLayout for Flags {
+    type State = [bool; 2];
     type Input = ();
 
     fn try_new(_: &()) -> Result<Self, RowLayoutError> {
-        Ok(Self)
+        Ok(Self::default())
     }
     fn schema(&self) -> RowSchema {
-        RowSchema::new(RowSchemaId(11), 1, 1)
+        RowSchema::new(RowSchemaId(11), 1, 2)
     }
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
-        if field.ordinal() != 0 {
+        if field.ordinal() >= 2 {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         }
         Ok(row_field(self.schema().id, field, 0, 1))
     }
-    fn encode_fields(&self, state: &bool, out: &mut RowBuffer) -> Result<(), RowLayoutError> {
-        Ok(out.try_extend_from_slice(&[u8::from(*state)])?)
+    fn encode_fields(&self, state: &[bool; 2], out: &mut RowBuffer) -> Result<(), RowLayoutError> {
+        Ok(out.try_extend_from_slice(&[u8::from(state[0]) | (u8::from(state[1]) << 1)])?)
     }
     fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError> {
         row.read_field(&self.field(field)?)?;
-        Ok(ValueRef::Bool(row.bytes()[0] != 0))
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(ValueRef::Bool(row.bytes()[0] & (1 << field.ordinal()) != 0))
     }
     fn visit_children<'a>(
         &'a self,
@@ -70,9 +72,10 @@ fn direct_checked_field_reads_only_the_bound_observation() {
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
         let receiver = &rows[0].reference;
+        let layout = Flags::default();
         let prepared = DirectRowPredicate::prepare(
             &system,
-            &Flag,
+            &layout,
             &occurrence,
             receiver,
             ObservationPhase::Parent,
@@ -82,9 +85,9 @@ fn direct_checked_field_reads_only_the_bound_observation() {
         .expect("direct Boolean field");
         let mut bytes = RowBuffer::new();
         for ready in [false, true] {
-            Flag.encode(&ready, &mut bytes).unwrap();
+            layout.encode(&[ready, false], &mut bytes).unwrap();
             let observation = Observation {
-                row: Flag.validate(bytes.as_slice()).unwrap(),
+                row: layout.validate(bytes.as_slice()).unwrap(),
                 occurrence: &occurrence,
                 receiver: Some(receiver),
                 arguments: &[],
@@ -110,6 +113,125 @@ fn direct_checked_field_reads_only_the_bound_observation() {
                 ..observation
             };
             assert!(prepared.evaluate(wrong, ctx, &context).is_err());
+        }
+    });
+}
+
+#[test]
+#[trace("FR-1097-AC-10")]
+fn unsupported_left_operand_declines_before_resolving_the_right_field() {
+    let world = World::new(&Model {
+        package: "test/row-fallback",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![("Level", 0, 2)],
+        fields: vec![
+            ("level", "ix://test/row-fallback/Level".to_owned()),
+            ("ready", BOOLEAN.to_owned()),
+        ],
+        operations: vec![],
+        body: "invariant Check using v on M::Cell at current { self.level > 0 and self.ready }"
+            .to_owned(),
+        initial: json!({"level": {"integer": "0"}, "ready": {"boolean": true}}),
+    });
+    let system = world.system();
+    let state = initial(&system);
+    let entry = &system.input().state_clauses[0];
+    let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
+    with_ctx(|ctx| {
+        let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
+        let layout = Flags::default();
+        let prepared = DirectRowPredicate::prepare(
+            &system,
+            &layout,
+            &occurrence,
+            &rows[0].reference,
+            ObservationPhase::Parent,
+            |_, _| panic!("a declined expression cannot demand a layout slot"),
+        )
+        .unwrap();
+        assert!(prepared.is_none());
+    });
+}
+
+#[test]
+#[trace("FR-1097-AC-10")]
+fn direct_boolean_decisions_read_only_the_selected_operands() {
+    use std::sync::atomic::Ordering;
+    let world = World::new(&Model {
+        package: "test/row-decisions",
+        object: "Cell",
+        population: "cells",
+        key: "a",
+        integers: vec![],
+        fields: vec![("ready", BOOLEAN.to_owned()), ("done", BOOLEAN.to_owned())],
+        operations: vec![],
+        body: "invariant Both using v on M::Cell at current { self.ready and self.done }\n\
+               invariant Either using v on M::Cell at current { self.ready or self.done }\n\
+               invariant Required using v on M::Cell at current { self.ready implies not self.done }\n\
+               invariant Choice using v on M::Cell at current { if self.ready then self.done != true else true = self.done }".to_owned(),
+        initial: json!({"ready": {"boolean": false}, "done": {"boolean": false}}),
+    });
+    let system = world.system();
+    let state = initial(&system);
+    let layout = Flags::default();
+    with_ctx(|ctx| {
+        let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
+        let receiver = &rows[0].reference;
+        let entries = &system.input().state_clauses;
+        assert_eq!(entries.len(), 4);
+        for entry in entries {
+            let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
+            let prepared = DirectRowPredicate::prepare(
+                &system,
+                &layout,
+                &occurrence,
+                receiver,
+                ObservationPhase::Parent,
+                |_, field| {
+                    Ok(FieldId::new(match field.name.as_str() {
+                        "ready" => 0,
+                        "done" => 1,
+                        other => panic!("unexpected field {other}"),
+                    }))
+                },
+            )
+            .unwrap()
+            .expect("checked direct connective");
+            let mut bytes = RowBuffer::new();
+            for [ready, done] in [[false, false], [false, true], [true, false], [true, true]] {
+                layout.encode(&[ready, done], &mut bytes).unwrap();
+                let observation = Observation {
+                    row: layout.validate(bytes.as_slice()).unwrap(),
+                    occurrence: &occurrence,
+                    receiver: Some(receiver),
+                    arguments: &[],
+                    result: None,
+                    choice: None,
+                    phase: ObservationPhase::Parent,
+                };
+                let context = ObservationContext {
+                    observations: &[observation],
+                    history: &[],
+                    clocks: &[],
+                    candidate_limit: 1,
+                };
+                let (expected, reads) = match entry.name.as_str() {
+                    "Both" => (ready && done, 1 + usize::from(ready)),
+                    "Either" => (ready || done, 1 + usize::from(!ready)),
+                    "Required" => (!ready || !done, 1 + usize::from(ready)),
+                    "Choice" => (ready != done, 2),
+                    other => panic!("unexpected invariant {other}"),
+                };
+                layout.0.store(0, Ordering::Relaxed);
+                let reading = prepared.evaluate(observation, ctx, &context).unwrap();
+                assert!(matches!(
+                    (expected, reading),
+                    (true, PredicateReading::True) | (false, PredicateReading::False)
+                ));
+                assert_eq!(layout.0.load(Ordering::Relaxed), reads);
+            }
         }
     });
 }

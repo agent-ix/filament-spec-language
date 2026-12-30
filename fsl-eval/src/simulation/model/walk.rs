@@ -2427,6 +2427,59 @@ mod selected_cache_tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    #[derive(Debug, Default)]
+    struct Probe(std::sync::atomic::AtomicUsize);
+    impl super::super::NativeExecutionProbe for Probe {
+        fn preparing(&self) {}
+        fn prepared(&self, _: &str, _: u64, _: u64) {}
+        fn expanded(&self, _: u64, _: usize) {}
+        fn transition_serialized(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-2")]
+    fn undecided_post_states_share_one_transition_encoding() {
+        use crate::simulation::{test_route::with_ctx, TransitionSystem};
+        let package = "test/undecided-post-states";
+        let world = World::with_check_mode(
+            &Model {
+                package,
+                object: "Cell",
+                population: "cells",
+                key: "a",
+                integers: vec![("Level", 0, 2)],
+                fields: vec![("level", format!("ix://{package}/Level"))],
+                operations: vec![Operation {
+                    name: "step",
+                    parameters: vec![],
+                    modifies: vec!["level"],
+                }],
+                body: "post Check using vc on M::Cell::step { remainder(self.level - self.level) = 0 }\n\
+                       function remainder using vc(x: Integer): Integer pure { 1 mod x }".to_owned(),
+                initial: json!({"level": {"integer": "0"}}),
+            },
+            &[("vc", "filament.value.complete/v1")],
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let probe = Arc::new(Probe::default());
+        let input =
+            super::super::ModelCheckInput::source(&world.package).with_native_probe(probe.clone());
+        let system = world.admit_input(input, 1000).expect("system");
+        let state = initial(&system);
+        let expansion = with_ctx(|ctx| system.successors(&state, ctx)).unwrap();
+        assert_eq!(expansion.findings.len(), 3);
+        assert!(expansion.findings.iter().all(|finding| matches!(
+            finding,
+            super::super::ModelFinding::ContractUndetermined {
+                candidate: Some(_),
+                ..
+            }
+        )));
+        assert_eq!(probe.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
     #[test]
     #[trace("FR-120-AC-2")]
     fn clause_metadata_is_shared_by_type_and_operation_but_selection_stays_local() {
@@ -2447,16 +2500,6 @@ mod selected_cache_tests {
             body: "pre A using v on M::Cell::touch { true }\npre B using v on M::Cell::touch { false }\npre C using v on M::Cell::other { true }".to_owned(),
             initial: json!({"value": {"integer": "0"}}),
         }).with_universe_keys(&["a", "b"]);
-        #[derive(Debug, Default)]
-        struct Probe(std::sync::atomic::AtomicUsize);
-        impl super::super::NativeExecutionProbe for Probe {
-            fn preparing(&self) {}
-            fn prepared(&self, _: &str, _: u64, _: u64) {}
-            fn expanded(&self, _: u64, _: usize) {}
-            fn transition_serialized(&self) {
-                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
         let probe = Arc::new(Probe::default());
         let input =
             super::super::ModelCheckInput::source(&world.package).with_native_probe(probe.clone());

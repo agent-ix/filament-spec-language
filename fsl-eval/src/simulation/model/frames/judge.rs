@@ -407,7 +407,7 @@ impl ModelSystem<'_> {
                 argument_origins: None,
                 self_population: None,
                 transition: &transition,
-                transition_bytes: None,
+                transition_bytes: std::cell::OnceCell::new(),
                 postconditions: &selected.postconditions,
                 operation_postconditions: &selected.operation_postconditions,
                 footprint: None,
