@@ -5,7 +5,7 @@ use super::*;
 use fsl_eval::simulation::model::PackedLayout;
 use fsl_eval::simulation::runtime_contract::{RowLayout, RowLayoutErrorCode};
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError};
-use fsl_eval_kernel::row_view::{RowBuffer, RowReadError, ValueRef, ValueSelector};
+use fsl_eval_kernel::row_view::{RowBuffer, RowField, RowReadError, ValueRef, ValueSelector};
 use ix_trace_rs::trace;
 
 fn first_state(system: &ModelSystem<'_>) -> fsl_eval::simulation::model::ModelSimState {
@@ -19,6 +19,15 @@ fn first_state(system: &ModelSystem<'_>) -> fsl_eval::simulation::model::ModelSi
 
 fn prepared_layout(system: &ModelSystem<'_>) -> PackedLayout {
     PackedLayout::try_new(system, &route::bounds()).expect("the checked model has a row layout")
+}
+
+fn field_view(layout: &PackedLayout, world: &World, name: &str) -> RowField {
+    let field_id = layout
+        .field_id(&counters(), &world.reference("c1"), &field(name))
+        .expect("the prepared layout resolves the field identity");
+    layout
+        .field(field_id)
+        .expect("the prepared layout issues an owner-bound field view")
 }
 
 fn pair_ident() -> String {
@@ -121,14 +130,20 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         .encode(&second_state, &mut second_bytes, &route::bounds())
         .expect("second row encodes");
 
-    let first_field = first_layout
+    let first_field_id = first_layout
         .field_id(&counters(), &first_world.reference("c1"), &field("pair"))
         .expect("first layout resolves the field");
-    let second_field = second_layout
+    let second_field_id = second_layout
         .field_id(&counters(), &second_world.reference("c1"), &field("pair"))
         .expect("second layout resolves the field");
-    assert_eq!(first_field.ordinal(), second_field.ordinal());
-    assert_ne!(first_field.schema_id(), second_field.schema_id());
+    assert_eq!(first_field_id.ordinal(), second_field_id.ordinal());
+    assert_ne!(first_field_id.schema_id(), second_field_id.schema_id());
+    let first_field = first_layout
+        .field(first_field_id)
+        .expect("first layout issues its field view");
+    let second_field = second_layout
+        .field(second_field_id)
+        .expect("second layout issues its field view");
 
     let first_row = first_bytes
         .try_row(first_layout.schema())
@@ -138,19 +153,19 @@ fn equal_models_reject_foreign_row_and_field_handles() {
         .expect("second row retains its layout identity");
     assert!(matches!(
         first_layout
-            .read(first_row, first_field)
+            .read(first_row, &first_field)
             .expect("owner-matched row and field read"),
         ValueRef::Record(_)
     ));
     assert!(matches!(
         second_layout
-            .read(second_row, second_field)
+            .read(second_row, &second_field)
             .expect("second owner-matched row and field read"),
         ValueRef::Record(_)
     ));
     assert_eq!(
         second_layout
-            .read(first_row, second_field)
+            .read(first_row, &second_field)
             .unwrap_err()
             .code,
         RowLayoutErrorCode::WrongSchema,
@@ -158,7 +173,7 @@ fn equal_models_reject_foreign_row_and_field_handles() {
     );
     assert_eq!(
         second_layout
-            .read(second_row, first_field)
+            .read(second_row, &first_field)
             .unwrap_err()
             .code,
         RowLayoutErrorCode::WrongSchema,
@@ -257,9 +272,7 @@ fn unequal_layouts_with_equal_byte_length_reject_foreign_rows() {
         second_layout
             .read(
                 first_row,
-                second_layout
-                    .field_id(&counters(), &second_world.reference("c1"), &field("value"))
-                    .expect("second layout resolves the field")
+                &field_view(&second_layout, &second_world, "value")
             )
             .unwrap_err()
             .code,
@@ -286,9 +299,7 @@ fn ordinary_collection_model_encodes_and_visits_compound_values() {
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
     let state = first_state(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("levels"))
-        .expect("the collection field resolves");
+    let field = field_view(&layout, &world, "levels");
     let mut bytes = RowBuffer::new();
     layout
         .encode(&state, &mut bytes, &route::bounds())
@@ -297,13 +308,13 @@ fn ordinary_collection_model_encodes_and_visits_compound_values() {
         .try_row(layout.schema())
         .expect("the encoded collection row validates");
     assert!(matches!(
-        layout.read(row, field_id).expect("the collection reads"),
+        layout.read(row, &field).expect("the collection reads"),
         ValueRef::Set(_)
     ));
 
     let mut children = Vec::new();
     layout
-        .visit_children(row, field_id, &[], |child| {
+        .visit_children(row, &field, &[], |child| {
             children.push(child.value);
             Ok(())
         })
@@ -329,9 +340,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
     let system = system(&world, vec![snapshot], &["c1", "c2"]);
     let layout = prepared_layout(&system);
     let state = first_state(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("next"))
-        .expect("the reference field resolves");
+    let field = field_view(&layout, &world, "next");
     let mut bytes = RowBuffer::new();
     layout
         .encode(&state, &mut bytes, &route::bounds())
@@ -340,7 +349,7 @@ fn ordinary_reference_model_encodes_a_checked_target() {
         .try_row(layout.schema())
         .expect("the encoded reference row validates");
     let ValueRef::Reference(reference_bytes) =
-        layout.read(row, field_id).expect("the reference reads")
+        layout.read(row, &field).expect("the reference reads")
     else {
         panic!("the reference is exposed as a canonical reference value");
     };
@@ -362,9 +371,7 @@ fn ordinary_enum_model_reads_the_checked_variant_ordinal() {
     let snapshot = world.start("row-enum", &[Obj("c1", 0, 0, None)]);
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("mode"))
-        .expect("the enum field resolves");
+    let field = field_view(&layout, &world, "mode");
     let mut bytes = RowBuffer::new();
     layout
         .encode(&first_state(&system), &mut bytes, &route::bounds())
@@ -373,7 +380,7 @@ fn ordinary_enum_model_reads_the_checked_variant_ordinal() {
         .try_row(layout.schema())
         .expect("enum row retains its layout owner");
     let ValueRef::Enumeration { ordinal, .. } =
-        layout.read(row, field_id).expect("the enum field reads")
+        layout.read(row, &field).expect("the enum field reads")
     else {
         panic!("the checked variant is exposed as an enumeration");
     };
@@ -391,9 +398,7 @@ fn ordinary_exact_integer_model_retains_unbounded_integer_payload() {
     let system = system(&world, vec![snapshot], &["c1"]);
     let layout = prepared_layout(&system);
     let state = first_state(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("id"))
-        .expect("the exact integer field resolves");
+    let field = field_view(&layout, &world, "id");
     let mut bytes = RowBuffer::new();
     layout
         .encode(&state, &mut bytes, &route::bounds())
@@ -401,7 +406,7 @@ fn ordinary_exact_integer_model_retains_unbounded_integer_payload() {
     let row = bytes
         .try_row(layout.schema())
         .expect("the exact integer row validates");
-    let ValueRef::Integer(encoded) = layout.read(row, field_id).expect("the exact integer reads")
+    let ValueRef::Integer(encoded) = layout.read(row, &field).expect("the exact integer reads")
     else {
         panic!("the exact integer is borrowed as canonical integer bytes");
     };
@@ -419,12 +424,18 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     let second_system = system(&second_world, vec![second_snapshot], &["c1"]);
     let first_layout = prepared_layout(&first_system);
     let second_layout = prepared_layout(&second_system);
-    let first_field = first_layout
+    let first_field_id = first_layout
         .field_id(&counters(), &first_world.reference("c1"), &field("pair"))
         .expect("first record field resolves");
-    let second_field = second_layout
+    let second_field_id = second_layout
         .field_id(&counters(), &second_world.reference("c1"), &field("pair"))
         .expect("second record field resolves");
+    let first_field = first_layout
+        .field(first_field_id)
+        .expect("first layout issues its record field view");
+    let second_field = second_layout
+        .field(second_field_id)
+        .expect("second layout issues its record field view");
     let mut first_bytes = RowBuffer::new();
     let mut second_bytes = RowBuffer::new();
     first_layout
@@ -450,7 +461,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
 
     let mut first_children = Vec::new();
     first_layout
-        .visit_children(first_row, first_field, &[], |child| {
+        .visit_children(first_row, &first_field, &[], |child| {
             first_children.push(child);
             Ok(())
         })
@@ -471,7 +482,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     };
     let mut second_children = Vec::new();
     second_layout
-        .visit_children(second_row, second_field, &[], |child| {
+        .visit_children(second_row, &second_field, &[], |child| {
             second_children.push(child);
             Ok(())
         })
@@ -501,7 +512,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     second_layout
         .visit_children(
             second_row,
-            second_field,
+            &second_field,
             &[ValueSelector::Field(second_nested_field)],
             |_| Ok(()),
         )
@@ -509,7 +520,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     let selector = [ValueSelector::Field(foreign_nested_field)];
     assert_eq!(
         second_layout
-            .visit_children(second_row, second_field, &selector, |_| Ok(()))
+            .visit_children(second_row, &second_field, &selector, |_| Ok(()))
             .unwrap_err()
             .code,
         RowLayoutErrorCode::WrongSchema,
@@ -602,21 +613,17 @@ fn retained_row_ids_are_owner_scoped_and_compare_semantically() {
     let unequal_row = second_owner
         .row(unequal_id)
         .expect("second owner reads its unequal retained row");
-    let first_field = first_layout
-        .field_id(&counters(), &first_world.reference("c1"), &field("id"))
-        .expect("first layout resolves its exact integer field");
-    let second_field = second_layout
-        .field_id(&counters(), &second_world.reference("c1"), &field("id"))
-        .expect("second layout resolves its exact integer field");
+    let first_field = field_view(&first_layout, &first_world, "id");
+    let second_field = field_view(&second_layout, &second_world, "id");
     assert_eq!(
         first_layout
-            .read(first_row, first_field)
+            .read(first_row, &first_field)
             .expect("first field reads"),
         ValueRef::Integer(b"7")
     );
     assert_eq!(
         second_layout
-            .read(second_row, second_field)
+            .read(second_row, &second_field)
             .expect("second field reads"),
         ValueRef::Integer(b"7")
     );
@@ -824,9 +831,7 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
     };
 
     let layout = prepared_layout(&system);
-    let field_id = layout
-        .field_id(&counters(), &world.reference("c1"), &field("id"))
-        .expect("the exact field resolves");
+    let field = field_view(&layout, &world, "id");
     let mut bytes = RowBuffer::new();
     layout
         .encode(incremented_state, &mut bytes, &route::bounds())
@@ -835,7 +840,7 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
         .try_row(layout.schema())
         .expect("the retained exact integer row keeps its payload owner");
     let ValueRef::Integer(encoded) = layout
-        .read(row, field_id)
+        .read(row, &field)
         .expect("the exact arithmetic result reads")
     else {
         panic!("the exact integer is borrowed as canonical integer bytes");
