@@ -54,7 +54,8 @@ use fsl_replay_spine::spine::trace_input::{
     document_identity_labels, observation_identity, ordered_timestamped_positions,
     ordered_timestamped_read_positions, sample_index, OverObject, Timestamped, TimestampedCover,
     TimestampedMissingValuation,
-    TimestampedObservation, TimestampedObservationRef, TimestampedReadView, TraceInput,
+    TimestampedObservation, TimestampedObservationRef, TimestampedObservationSourceRef,
+    TimestampedReadView, TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
@@ -86,10 +87,10 @@ impl TemporalInput<'_> {
             .map_or_else(|| self.trace.shape(), TimestampedReadView::shape)
     }
 
-    fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+    fn progress(&self) -> Result<Option<(ProgressAssertion, Vec<ObservedPosition>)>, usize> {
         match self.timestamped {
             Some(view) => view.progress_from(0),
-            None => self.trace.progress(),
+            None => Ok(self.trace.progress()),
         }
     }
 
@@ -1027,7 +1028,7 @@ fn admit_carried_progress(
                     let listed_order = timestamped_view
                         .and_then(|view| view.source.get(absolute.saturating_sub(base)))
                         .and_then(|observation| observation.order_key)
-                        .map(|key| (key.authority, key.key))
+                        .map(|key| (key.authority.as_str(), key.key))
                         .or_else(|| match trace {
                             TraceInput::Timestamped { observations, .. } => observations
                                 .get(absolute.saturating_sub(base))
@@ -1044,9 +1045,13 @@ fn admit_carried_progress(
             }
         }
     }
-    let Some((assertion, mut positions)) = timestamped_view
-        .map_or_else(|| trace.progress_from(from.saturating_sub(base)), |view| view.progress_from(from.saturating_sub(base)))
-    else {
+    let progress = match timestamped_view {
+        Some(view) => view
+            .progress_from(from.saturating_sub(base))
+            .map_err(native_allocation_disposition)?,
+        None => Ok(trace.progress_from(from.saturating_sub(base))),
+    };
+    let Some((assertion, mut positions)) = progress else {
         return Err(refused("invalid-value", BTreeMap::new()));
     };
     if base != 0 && matches!(trace, TraceInput::Progressed { .. }) {
@@ -1107,12 +1112,16 @@ fn admit_carried_progress(
             u64::try_from(from).unwrap_or(u64::MAX),
             &positions,
             |offset| {
-                let key = match trace {
-                    TraceInput::Timestamped { observations, .. } => observations
-                        .get(from.saturating_sub(base).saturating_add(offset))
-                        .and_then(|observation| observation.order_key.as_ref()),
-                    _ => None,
-                };
+                let at = from.saturating_sub(base).saturating_add(offset);
+                let key = timestamped_view
+                    .and_then(|view| view.source.get(at))
+                    .and_then(|observation| observation.order_key)
+                    .or_else(|| match trace {
+                        TraceInput::Timestamped { observations, .. } => observations
+                            .get(at)
+                            .and_then(|observation| observation.order_key.as_ref()),
+                        _ => None,
+                    });
                 let Some(key) = key else {
                     return Ok(None);
                 };
@@ -1198,6 +1207,77 @@ fn admit_carried_progress(
             .or_else(|| carry.pending_prune.take()),
     });
     Ok((updated, positions.len()))
+}
+
+fn native_allocation_disposition(requested: usize) -> ClauseDisposition {
+    ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+        NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        },
+    ))
+}
+
+fn materialize_timestamped_view(
+    view: &TimestampedReadView<'_>,
+) -> Result<TraceInput, ClauseDisposition> {
+    let mut observations = Vec::new();
+    let requested = view
+        .len()
+        .saturating_mul(std::mem::size_of::<TimestampedObservation>());
+    observations
+        .try_reserve_exact(view.len())
+        .map_err(|_| native_allocation_disposition(requested))?;
+    for index in 0..view.len() {
+        let observation = view
+            .source
+            .get(index)
+            .ok_or_else(|| {
+                ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal",
+                        "timestamped-view-index-is-present",
+                    ),
+                )
+            })?;
+        let mut authority = String::new();
+        authority
+            .try_reserve_exact(observation.authority.len())
+            .map_err(|_| native_allocation_disposition(observation.authority.len()))?;
+        authority.push_str(observation.authority);
+        let mut identity = String::new();
+        identity
+            .try_reserve_exact(observation.identity.len())
+            .map_err(|_| native_allocation_disposition(observation.identity.len()))?;
+        identity.push_str(observation.identity);
+        let order_key = observation
+            .order_key
+            .map(|key| {
+                let mut authority = String::new();
+                authority
+                    .try_reserve_exact(key.authority.len())
+                    .map_err(|_| native_allocation_disposition(key.authority.len()))?;
+                authority.push_str(&key.authority);
+                Ok::<_, ClauseDisposition>(fsl_replay_spine::spine::trace_input::TimestampedOrderKey {
+                    authority,
+                    key: key.key,
+                })
+            })
+            .transpose()?;
+        observations.push(TimestampedObservation {
+            document: DocumentRef {
+                authority,
+                identity,
+            },
+            stamp: observation.stamp,
+            order_key,
+        });
+    }
+    Ok(TraceInput::Timestamped {
+        observations,
+        progress: view.progress,
+        window: Box::new(view.window.clone()),
+    })
 }
 
 /// Why `over` did not resolve in the observation at position 0.
@@ -2788,13 +2868,9 @@ fn admit_and_evaluate(
         valuation,
         tape,
         values,
-        timestamped_view,
+        timestamped_view: supplied_view,
         model_activation,
     } = *request;
-    let input = TemporalInput {
-        trace,
-        timestamped: timestamped_view,
-    };
     let carried_admission = tape
         .and_then(|tape| tape.admission)
         .or_else(|| values.map(|readers| readers.admission));
@@ -2873,10 +2949,23 @@ fn admit_and_evaluate(
             Ok(selection) => selection,
             Err(disposition) => return early(*disposition),
         };
+    let mut owned_timestamped = None;
+    let mut timestamped_view = supplied_view;
+    if let Some(view) = supplied_view.filter(|view| {
+        view.window.late.cutoff.is_some() || !view.window.late.admit_late.is_empty()
+    }) {
+        owned_timestamped = match materialize_timestamped_view(view) {
+            Ok(trace) => Some(trace),
+            Err(disposition) => return early(disposition),
+        };
+        timestamped_view = None;
+    }
+    let source_trace = owned_timestamped.as_ref().unwrap_or(trace);
+
     // FR-330-AC-18: past admission a record sample is its index. A carried
     // state names its samples by index already.
-    let listed = trace;
-    let renamed = (timestamped_view.is_none()
+    let listed = source_trace;
+    let renamed = (supplied_view.is_none()
         && tape.is_none()
         && over.is_none()
         && matches!(clause.over().1, ValueType::Composite(_)))
@@ -2895,8 +2984,9 @@ fn admit_and_evaluate(
                 progress,
                 window,
             } => Some(TimestampedReadView {
-                source: observations.as_slice(),
+                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
                 progress: *progress,
+                validated_prefix: 0,
                 window,
             }),
             _ => None,
@@ -2922,7 +3012,15 @@ fn admit_and_evaluate(
         }) {
             return early(refused("invalid-value", BTreeMap::new()));
         }
-        for index in 0..view.len() {
+        for (index, interval) in view
+            .window
+            .late
+            .intervals
+            .iter()
+            .enumerate()
+            .skip(view.validated_prefix)
+            .filter_map(|(index, interval)| interval.map(|interval| (index, interval)))
+        {
             let Some(observation) = view.source.get(index) else {
                 return early(ClauseDisposition::EvaluateFault(
                     filament_semantic_value::catalog::InternalFault::new(
@@ -2931,15 +3029,7 @@ fn admit_and_evaluate(
                     ),
                 ));
             };
-            if view
-                .window
-                .late
-                .intervals
-                .get(index)
-                .copied()
-                .flatten()
-                .is_some_and(|interval| !interval.admits(observation.stamp))
-            {
+            if !interval.admits(observation.stamp) {
                 return early(refused(
                     "invalid-value",
                     BTreeMap::from([
@@ -2968,6 +3058,10 @@ fn admit_and_evaluate(
         }
     };
     let trace = screened.as_ref().map_or(trace, |screened| &screened.trace);
+    let input = TemporalInput {
+        trace,
+        timestamped: timestamped_view,
+    };
 
     // A ledger retains progress; a trace that asserts none has nothing to
     // retain (FR-502 Behavior).
@@ -3425,8 +3519,14 @@ fn admit_and_evaluate(
         } else {
             disposition
         };
-        let (disposition, counterexample) =
-            with_evidence_window(node.clause(), trace, tape, disposition, timed.undefined);
+        let (disposition, counterexample) = with_evidence_window(
+            node.clause(),
+            trace,
+            tape,
+            disposition,
+            timed.undefined,
+            timestamped_view,
+        );
         let usage = ClauseRunUsage::from_admission(admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
@@ -3580,7 +3680,6 @@ fn admit_and_evaluate(
                 tape.map_or(0, |tape| {
                     usize::try_from(tape.listing_base).unwrap_or(usize::MAX)
                 }),
-                    timestamped_view,
                 timestamped_view,
             ) {
                 Ok((updated, count)) => {
@@ -3590,8 +3689,10 @@ fn admit_and_evaluate(
                 Err(disposition) => return late(disposition),
             },
             None => {
-                let Some((assertion, positions)) = input.progress() else {
-                    return early(refused("invalid-value", BTreeMap::new()));
+                let (assertion, positions) = match input.progress() {
+                    Ok(Some(progress)) => progress,
+                    Ok(None) => return early(refused("invalid-value", BTreeMap::new())),
+                    Err(requested) => return late(native_allocation_disposition(requested)),
                 };
                 ledger_positions = positions.len();
                 match admit_progress(
@@ -3641,6 +3742,7 @@ fn admit_and_evaluate(
             tape,
             window.disposition,
             window.undefined,
+            timestamped_view,
         );
         // FR-504: a progressed trace's violation reads its decisive atom
         // through the finite-trace evaluator, over the supplied trace. A
@@ -3735,8 +3837,9 @@ fn admit_and_evaluate(
                 progress,
                 window,
             } => Some(TimestampedReadView {
-                source: observations.as_slice(),
+                source: TimestampedObservationSourceRef::Slice(observations.as_slice()),
                 progress: *progress,
+                validated_prefix: 0,
                 window,
             }),
             _ => None,
@@ -3771,6 +3874,7 @@ fn admit_and_evaluate(
             tape,
             window.disposition,
             window.undefined,
+            timestamped_view,
         );
         let accepted = !matches!(
             disposition.category(),
@@ -4833,10 +4937,31 @@ fn with_evidence_window(
     tape: Option<TapeInput<'_>>,
     disposition: ClauseDisposition,
     undefined: Option<FirstUndefined>,
+    timestamped_view: Option<&TimestampedReadView<'_>>,
 ) -> (
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
+    let needs_counterexample = matches!(
+        disposition,
+        ClauseDisposition::Temporal(
+            TemporalVerdict::Violated { .. }
+                | TemporalVerdict::Undefined { .. }
+                | TemporalVerdict::SharedWindowUndefined(_)
+        )
+    );
+    let owned_trace = if needs_counterexample {
+        match timestamped_view {
+            Some(view) => match materialize_timestamped_view(view) {
+                Ok(trace) => Some(trace),
+                Err(disposition) => return (disposition, None),
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+    let trace = owned_trace.as_ref().unwrap_or(trace);
     let Some(tape) = tape.filter(|tape| tape.evidence_base > 0) else {
         return with_counterexample(clause, trace, disposition, undefined);
     };

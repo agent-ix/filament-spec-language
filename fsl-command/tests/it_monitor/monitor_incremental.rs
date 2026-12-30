@@ -143,6 +143,23 @@ impl<'a> MonitorSession<'a> {
         })
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn step_with_test_timestamped_progress_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        failed_slot: usize,
+    ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+        crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
+            self.0.step_with_test_timestamped_progress_allocation_failure(
+                observation,
+                cancel,
+                context,
+                failed_slot,
+            )
+        })
+    }
+
     pub(crate) fn assert_progress(
         &mut self,
         progress: impl AssertionArgument,
@@ -2389,6 +2406,69 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
     }
     assert_eq!(failed_outcome.settlements, control_outcome.settlements);
     assert_eq!(failed_outcome.ledger, control_outcome.ledger);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-643-AC-29")]
+fn timestamped_progress_allocation_refusal_rolls_back_session() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using w over (r: Reading) clock \"plant-ms\" on origin {{ holds(r.level < 2) }}"
+    ));
+    let names = ["First"];
+    let cancel = Cancel::new();
+    let open = || {
+        MonitorSession::open(
+            world.unit.package(),
+            MonitorOpen {
+                clauses: clauses(&names),
+                kind: MonitorTraceKind::Timestamped,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: Some(stamped_binding()),
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &limits(DEFAULT_RETAINED_POSITIONS),
+            &cancel,
+        )
+        .expect("opens")
+    };
+    let response = text(0);
+    let mut failed = open();
+    let mut control = open();
+    let before = failed.checkpoint().unwrap();
+    let Err(StageFailure::Refused(MonitorRefusal::NativeConstruction(
+        fsl_replay::spine::NativeConstructionFailure::Allocation {
+            requested,
+            location,
+        },
+    ))) = failed.step_with_test_timestamped_progress_allocation_failure(
+        stamped(&response, 0),
+        &cancel,
+        0,
+    )
+    else {
+        panic!("the borrowed progress reservation reports a native allocation refusal");
+    };
+    assert_eq!(
+        requested,
+        std::mem::size_of::<fsl_replay_spine::spine::progress::ObservedPosition>()
+    );
+    assert!(location.is_none());
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    let retried = failed.step(stamped(&response, 0), &cancel).unwrap();
+    let uninterrupted = control.step(stamped(&response, 0), &cancel).unwrap();
+    assert_eq!(retried.statuses.len(), uninterrupted.statuses.len());
+    assert_eq!(
+        qsl_2750_report_fields(retried.statuses[0].1.record().report()),
+        qsl_2750_report_fields(uninterrupted.statuses[0].1.record().report())
+    );
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), control.checkpoint().unwrap().as_bytes());
 }
 
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {

@@ -1480,6 +1480,24 @@ impl<'a> MonitorSession<'a> {
         })
     }
 
+    /// Test-support failure of a timestamped carried-progress reservation.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[implements("FR-643-AC-29")]
+    pub fn step_with_test_timestamped_progress_allocation_failure(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        failed_slot: usize,
+    ) -> Result<MonitorStep, Failure> {
+        self.step_with_slot_reservation(observation, cancel, context, &|| {}, &mut |slot, mark| {
+            if slot == failed_slot {
+                mark.fail_timestamped_progress_reservation();
+            }
+        })
+    }
+
     #[implements("FR-643-AC-29")]
     fn step_with_slot_reservation<F>(
         &mut self,

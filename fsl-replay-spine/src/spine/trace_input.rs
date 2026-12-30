@@ -356,7 +356,7 @@ pub fn document_identity_labels(authority: &str, document: &str) -> String {
     )
 }
 
-fn indexed_sample_labels(authority: &str, identity: &str) -> Option<(u64, Option<&str>)> {
+fn indexed_sample_labels<'a>(authority: &str, identity: &'a str) -> Option<(u64, Option<&'a str>)> {
     if authority != SAMPLE_AUTHORITY {
         return None;
     }
@@ -488,6 +488,54 @@ pub trait TimestampedObservationSource {
 
     /// The row at `index`, borrowed from its owner.
     fn get(&self, index: usize) -> Option<TimestampedObservationRef<'_>>;
+
+    /// Whether test support should fail the progress-position reservation.
+    #[doc(hidden)]
+    fn fail_progress_reservation(&self, _requested_bytes: usize) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub enum TimestampedObservationSourceRef<'a> {
+    /// A normal owned observation slice.
+    Slice(&'a [TimestampedObservation]),
+    /// A temporary borrowed monitor adapter.
+    Borrowed(&'a dyn TimestampedObservationSource),
+}
+
+impl<'a> TimestampedObservationSourceRef<'a> {
+    /// Number of source rows.
+    pub fn len(self) -> usize {
+        match self {
+            Self::Slice(rows) => rows.len(),
+            Self::Borrowed(source) => source.len(),
+        }
+    }
+
+    /// Borrow one source row.
+    pub fn get(self, index: usize) -> Option<TimestampedObservationRef<'a>> {
+        match self {
+            Self::Slice(rows) => {
+                let observation = rows.get(index)?;
+                Some(TimestampedObservationRef {
+                    authority: &observation.document.authority,
+                    identity: &observation.document.identity,
+                    stamp: observation.stamp,
+                    order_key: observation.order_key.as_ref(),
+                })
+            }
+            Self::Borrowed(source) => source.get(index),
+        }
+    }
+
+    fn fail_progress_reservation(self, requested_bytes: usize) -> bool {
+        match self {
+            Self::Slice(_) => false,
+            Self::Borrowed(source) => source.fail_progress_reservation(requested_bytes),
+        }
+    }
 }
 
 impl TimestampedObservationSource for [TimestampedObservation] {
@@ -528,13 +576,28 @@ impl TimestampedReadView<'_> {
     }
 
     /// Progress and listed rows starting at `from`.
-    pub fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+    pub fn progress_from(
+        &self,
+        from: usize,
+    ) -> Result<Option<(ProgressAssertion, Vec<ObservedPosition>)>, usize> {
         let mut positions = Vec::new();
-        positions.try_reserve_exact(self.len().saturating_sub(from)).ok()?;
-        for index in from..self.len() {
-            positions.push(self.position_at(index)?);
+        let requested = self
+            .len()
+            .saturating_sub(from)
+            .saturating_mul(std::mem::size_of::<ObservedPosition>());
+        if self.source.fail_progress_reservation(requested) {
+            return Err(requested);
         }
-        Some((self.progress, positions))
+        positions
+            .try_reserve_exact(self.len().saturating_sub(from))
+            .map_err(|_| requested)?;
+        for index in from..self.len() {
+            let Some(position) = self.position_at(index) else {
+                return Ok(None);
+            };
+            positions.push(position);
+        }
+        Ok(Some((self.progress, positions)))
     }
 
     /// The finite trace shape represented by this view.
@@ -551,9 +614,11 @@ impl TimestampedReadView<'_> {
 #[doc(hidden)]
 pub struct TimestampedReadView<'a> {
     /// The source rows, in the evaluator's read order.
-    pub source: &'a dyn TimestampedObservationSource,
+    pub source: TimestampedObservationSourceRef<'a>,
     /// The progress assertion for this read.
     pub progress: ProgressAssertion,
+    /// Prefix already validated by the carried admission.
+    pub validated_prefix: usize,
     /// The finite-window profile and late-data controls.
     pub window: &'a TimestampedWindow,
 }

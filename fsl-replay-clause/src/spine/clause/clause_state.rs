@@ -29,7 +29,7 @@ mod snapshot;
 pub use progress::{ClauseProgress, ClauseProgressMark};
 pub use refusal::ClauseRefusal;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -81,8 +81,8 @@ use fsl_replay_spine::spine::progress::{
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, sample_position, LateInputs, OverObject, TimedObservation,
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedObservationRef, TimestampedObservationSource, TimestampedReadView, TimestampedWindow,
-    TraceInput,
+    TimestampedObservationRef, TimestampedObservationSource, TimestampedObservationSourceRef,
+    TimestampedReadView, TimestampedWindow, TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -337,6 +337,9 @@ struct SeenTimestampedReadSource<'a> {
     from: usize,
     pending_order: &'a [usize],
     canonical_identities: &'a [(usize, String)],
+    projection_cursor: Cell<usize>,
+    #[cfg(feature = "test-support")]
+    fail_progress_reservation: bool,
 }
 
 impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
@@ -351,12 +354,27 @@ impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
             *self.pending_order.get(index.checked_sub(self.from)?)?
         };
         let position = self.seen.get(source)?;
-        let projected = self
-            .canonical_identities
-            .binary_search_by_key(&index, |(at, _)| *at)
-            .ok()
-            .and_then(|slot| self.canonical_identities.get(slot))
-            .map(|(_, identity)| identity.as_str());
+        let cursor = self.projection_cursor.get();
+        let projected = if index < self.canonical_identities.get(cursor).map_or(usize::MAX, |entry| entry.0) {
+            self.canonical_identities
+                .binary_search_by_key(&index, |(at, _)| *at)
+                .ok()
+                .and_then(|slot| self.canonical_identities.get(slot))
+        } else {
+            let mut slot = cursor;
+            while self
+                .canonical_identities
+                .get(slot)
+                .is_some_and(|(at, _)| *at < index)
+            {
+                slot = slot.saturating_add(1);
+            }
+            self.projection_cursor.set(slot);
+            self.canonical_identities
+                .get(slot)
+                .filter(|(at, _)| *at == index)
+        }
+        .map(|(_, identity)| identity.as_str());
         Some(TimestampedObservationRef {
             authority: projected.map_or(position.reference.authority.as_str(), |_| {
                 fsl_replay_spine::spine::SAMPLE_AUTHORITY
@@ -365,6 +383,17 @@ impl TimestampedObservationSource for SeenTimestampedReadSource<'_> {
             stamp: position.stamp,
             order_key: position.order_key.as_ref(),
         })
+    }
+
+    fn fail_progress_reservation(&self, _requested_bytes: usize) -> bool {
+        #[cfg(feature = "test-support")]
+        {
+            self.fail_progress_reservation
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            false
+        }
     }
 }
 
@@ -866,6 +895,8 @@ pub struct ClauseMark {
     fail_snapshot_environment_reservation: bool,
     #[cfg(feature = "test-support")]
     fail_tape_append_reservation: bool,
+    #[cfg(feature = "test-support")]
+    fail_timestamped_progress_reservation: bool,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
@@ -884,6 +915,12 @@ impl ClauseMark {
     #[doc(hidden)]
     pub fn fail_tape_append_reservation(&mut self) {
         self.fail_tape_append_reservation = true;
+    }
+
+    /// Inject a failure at the borrowed progress-position reservation.
+    #[doc(hidden)]
+    pub fn fail_timestamped_progress_reservation(&mut self) {
+        self.fail_timestamped_progress_reservation = true;
     }
 }
 
@@ -1502,6 +1539,8 @@ impl<'a> ClauseState<'a> {
             fail_snapshot_environment_reservation: false,
             #[cfg(feature = "test-support")]
             fail_tape_append_reservation: false,
+            #[cfg(feature = "test-support")]
+            fail_timestamped_progress_reservation: false,
             admission: self.admission.borrow().mark(),
             open_admission: self.open_admission.borrow().mark(),
             timed: self.timed.borrow().mark(),
@@ -2966,14 +3005,16 @@ impl<'a> ClauseState<'a> {
                 projected_additional = projected_additional.saturating_add(1);
             }
         }
-        cache
-            .canonical_identities
-            .try_reserve_exact(projected_additional)
-            .map_err(|_| {
-                allocation_refusal(projected_additional.saturating_mul(std::mem::size_of::<(
-                    usize, String,
-                )>()))
-            })?;
+        if projected_additional != 0 {
+            cache
+                .canonical_identities
+                .try_reserve(projected_additional)
+                .map_err(|_| {
+                    allocation_refusal(projected_additional.saturating_mul(std::mem::size_of::<(
+                        usize, String,
+                    )>()))
+                })?;
+        }
         missing.try_reserve(missing_additional).map_err(|_| {
             allocation_refusal(
                 missing_additional
@@ -3258,9 +3299,7 @@ impl<'a> ClauseState<'a> {
         let timed = if open { &self.open_timed } else { &self.timed };
         if self.reading == Reading::Snapshot {
             let mut report = self.with_snapshot_tape(|snapshot| {
-                run_package_temporal_over(
-                    &request,
-                    Some(TapeInput {
+                let tape = Some(TapeInput {
                         tape: &self.tape,
                         view: None,
                         values: &self.values,
@@ -3274,9 +3313,13 @@ impl<'a> ClauseState<'a> {
                         origin_stamp: self.progress_origin.unwrap_or(0),
                         evidence_base: self.evidence_base(),
                         monitor_progress: self.monitor_progress,
-                    }),
-                    ctx,
-                )
+                    });
+                match timestamped_view {
+                    Some(view) => run_package_temporal_with_timestamped_view(
+                        &request, tape, None, view, ctx,
+                    ),
+                    None => run_package_temporal_over(&request, tape, ctx),
+                }
             });
             self.expire_observed_prefix(&mut report);
             return report;
@@ -3521,6 +3564,11 @@ impl<'a> ClauseState<'a> {
                         .or_else(|| sample_prefix.and_then(|_| self.report.ledger.clone()))
                 };
                 let mut report = if self.open.kind == ClauseTraceKind::Timestamped {
+                    let validated_prefix = self
+                        .provisional_trace
+                        .borrow()
+                        .as_ref()
+                        .map_or(0, |cache| cache.dirty_from.min(self.seen.len()));
                     // Seed the canonical index before a resumed state uses it,
                     // then build the cache while it addresses source slots.
                     self.provisional_timestamped_trace(provisional_assertion, ctx)?;
@@ -3542,10 +3590,14 @@ impl<'a> ClauseState<'a> {
                         from,
                         pending_order: &self.pending_order,
                         canonical_identities: &cache.canonical_identities,
+                        projection_cursor: Cell::new(0),
+                        #[cfg(feature = "test-support")]
+                        fail_progress_reservation: mark.fail_timestamped_progress_reservation,
                     };
                     let view = TimestampedReadView {
-                        source: &source,
+                        source: TimestampedObservationSourceRef::Borrowed(&source),
                         progress: *progress,
+                        validated_prefix,
                         window,
                     };
                     self.run_with_monitor_window_view(&cache.trace, self.seen.len(), &view, ctx)
@@ -6746,6 +6798,9 @@ mod tests {
             from: 0,
             pending_order: &[0],
             canonical_identities: &projected,
+            projection_cursor: Cell::new(0),
+            #[cfg(feature = "test-support")]
+            fail_progress_reservation: false,
         };
         let window = TimestampedWindow {
             binding: None,
@@ -6755,13 +6810,14 @@ mod tests {
             late: LateInputs::default(),
         };
         let view = TimestampedReadView {
-            source: &source,
+            source: TimestampedObservationSourceRef::Borrowed(&source),
             progress: ProgressAssertion {
                 watermark: 12,
                 completeness: ProgressCompleteness::Incomplete,
                 scope: ProgressClosure::Open,
                 execution: ProgressClosure::Open,
             },
+            validated_prefix: 0,
             window: &window,
         };
         let row = view.source.get(0).expect("one canonical row is present");
