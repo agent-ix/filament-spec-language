@@ -53,8 +53,7 @@ fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let (bounds, storage) = execution();
     let role = filament_exact::Role::construct(role.to_owned(), &bounds, &storage)
         .expect("an admissible role");
-    filament_exact::Origin::construct(role, ordinal, &bounds, &storage)
-        .expect("an admissible occurrence")
+    filament_exact::Origin::construct(role, ordinal)
 }
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";

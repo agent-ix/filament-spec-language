@@ -587,10 +587,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         filament_exact::Origin::construct(
             filament_exact::Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
             named.occurrence.ordinal,
-            &bounds,
-            &storage,
-        )
-        .unwrap(),
+        ),
     );
     // The production metadata seam indexes this authentic owner once and
     // expands only the requested clause through the existing formula walker.

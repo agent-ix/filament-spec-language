@@ -45,15 +45,15 @@ fn map_of(keys: impl IntoIterator<Item = NodeKey>) -> PackageSourceMap {
                 let (b, s) = crate::emit::tests::execution();
                 filament_exact::Origin::construct(
                     {
-                        let (b, s) = crate::emit::tests::execution();
-                        filament_exact::Role::construct(String::from("expression"), &b, &s)
+                        filament_exact::Role::construct(
+                            String::from("expression"),
+                            &b,
+                            &s,
+                        )
                             .expect("a role")
                     },
                     0,
-                    &b,
-                    &s,
                 )
-                .expect("an origin")
             }),
             vec![region],
         )

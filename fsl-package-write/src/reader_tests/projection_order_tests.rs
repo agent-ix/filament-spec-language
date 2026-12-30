@@ -81,10 +81,7 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                 filament_exact::Role::construct("claim".to_owned(), &bounds, &storage)
                     .expect("a role"),
                 name.occurrence,
-                &bounds,
-                &storage,
-            )
-            .expect("an origin"),
+            ),
         );
         let subject =
             fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration, &bounds, &storage).unwrap();
@@ -234,10 +231,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
                 filament_exact::Role::construct("claim".to_owned(), &bounds, &storage)
                     .expect("a role"),
                 name.occurrence,
-                &bounds,
-                &storage,
-            )
-            .expect("an origin"),
+            ),
     );
     let subject = fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration, &bounds, &storage).unwrap();
     let position = subject.expect("the generous fixture allowance admits")

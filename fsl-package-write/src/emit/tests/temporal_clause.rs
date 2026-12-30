@@ -807,10 +807,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             Origin::construct(
                 filament_exact::Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
                 u64::MAX,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         );
         assert!(partial
             .identity(crate::EmissionIdentityKind::StateGraph, &unknown)
@@ -822,10 +819,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
                 filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
                     .unwrap(),
                 0,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         );
         assert!(partial
             .identity(crate::EmissionIdentityKind::StateGraph, &wrong_role)
@@ -1919,10 +1913,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
         Origin::construct(
             Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
             ordinal,
-            &bounds,
-            &storage,
         )
-        .unwrap()
     };
     let foreign = [
         OccurrenceKey::new(
@@ -1935,10 +1926,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
             Origin::construct(
                 Role::construct("invariant".to_owned(), &bounds, &storage).unwrap(),
                 ordinal,
-                &bounds,
-                &storage,
-            )
-            .unwrap(),
+            ),
         ),
         OccurrenceKey::new(node, claim(ordinal + 1)),
     ];
