@@ -615,7 +615,6 @@ impl PackedLayout {
         updates: &[super::super::runtime_contract::RowUpdate<'_>],
         out: &mut RowBuffer,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -638,13 +637,6 @@ impl PackedLayout {
             if parent.schema() != self.schema.row {
                 return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
             }
-            let target_bytes = updates
-                .len()
-                .checked_mul(std::mem::size_of::<Target>())
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            let _target_lease = storage
-                .reserve(u64::try_from(target_bytes).unwrap_or(u64::MAX))
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
@@ -775,7 +767,7 @@ impl PackedLayout {
                         }
                         if field
                             .value
-                            .validate_bits(&mut parent_reader, bounds, storage)
+                            .validate_bits_unbudgeted(&mut parent_reader, bounds)
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
                             .is_none()
                         {
@@ -794,9 +786,6 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
-            let _row_lease = storage
-                .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
-                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
@@ -1059,12 +1048,6 @@ impl PackedLayout {
                     .value
                     .bit_len()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let encoded_bytes = packed_word_count(field_bits)
-                    .and_then(|words| words.checked_mul(8))
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let _encoded_lease = storage
-                    .reserve(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
                 let mut encoded = BitWriter::with_capacity(field_bits)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 let payload_offset = field_offset + usize::from(field.optional);
@@ -1072,7 +1055,7 @@ impl PackedLayout {
                     FieldValue::Present(value) => {
                         if field
                             .value
-                            .pack(value, &mut encoded, bounds, storage)
+                            .pack_unbudgeted(value, &mut encoded, bounds)
                             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
                             .is_none()
                             || encoded.failed
@@ -2512,6 +2495,23 @@ impl PackedValueType {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<()>, Stop> {
+        self.validate_bits_with_storage(reader, bounds, Some(storage))
+    }
+
+    fn validate_bits_unbudgeted(
+        &self,
+        reader: &mut BitReader<'_>,
+        bounds: &Bounds,
+    ) -> Result<Option<()>, Stop> {
+        self.validate_bits_with_storage(reader, bounds, None)
+    }
+
+    fn validate_bits_with_storage(
+        &self,
+        reader: &mut BitReader<'_>,
+        bounds: &Bounds,
+        storage: Option<&StorageBudget>,
+    ) -> Result<Option<()>, Stop> {
         Ok(match self {
             Self::Boolean => reader.read_bit().map(|_| ()),
             Self::Binary64 => reader.read(64).map(|_| ()),
@@ -2519,12 +2519,17 @@ impl PackedValueType {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                let distance = completed(evaluate_integer_arithmetic(
-                    IntegerArithmetic::Subtract(upper, lower),
-                    None,
-                    bounds,
-                    storage,
-                ))?;
+                let distance = if let Some(storage) = storage {
+                    completed(evaluate_integer_arithmetic(
+                        IntegerArithmetic::Subtract(upper, lower),
+                        None,
+                        bounds,
+                        storage,
+                    ))?
+                } else {
+                    bounds.poll()?;
+                    upper.sub(lower)
+                };
                 distance
                     .to_u64()
                     .filter(|maximum| offset <= *maximum)
@@ -2545,7 +2550,7 @@ impl PackedValueType {
             Self::Option { payload, .. } => {
                 if let Some(present) = reader.read_bit() {
                     if present {
-                        payload.validate_bits(reader, bounds, storage)?
+                        payload.validate_bits_with_storage(reader, bounds, storage)?
                     } else {
                         let Some(payload_bits) = payload.bit_len() else {
                             return Ok(None);
@@ -2635,7 +2640,10 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if element.validate_bits(reader, bounds, storage)?.is_none() {
+                    if element
+                        .validate_bits_with_storage(reader, bounds, storage)?
+                        .is_none()
+                    {
                         return Ok(None);
                     }
                 }
@@ -2705,8 +2713,12 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if key.validate_bits(reader, bounds, storage)?.is_none()
-                        || value.validate_bits(reader, bounds, storage)?.is_none()
+                    if key
+                        .validate_bits_with_storage(reader, bounds, storage)?
+                        .is_none()
+                        || value
+                            .validate_bits_with_storage(reader, bounds, storage)?
+                            .is_none()
                     {
                         return Ok(None);
                     }
@@ -2898,6 +2910,25 @@ impl PackedValueType {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<()>, Stop> {
+        self.pack_with_storage(value, writer, bounds, Some(storage))
+    }
+
+    fn pack_unbudgeted(
+        &self,
+        value: &Value,
+        writer: &mut BitWriter,
+        bounds: &Bounds,
+    ) -> Result<Option<()>, Stop> {
+        self.pack_with_storage(value, writer, bounds, None)
+    }
+
+    fn pack_with_storage(
+        &self,
+        value: &Value,
+        writer: &mut BitWriter,
+        bounds: &Bounds,
+        storage: Option<&StorageBudget>,
+    ) -> Result<Option<()>, Stop> {
         match (self, value) {
             (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
             (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
@@ -2907,12 +2938,17 @@ impl PackedValueType {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
                 }
-                let offset = completed(evaluate_integer_arithmetic(
-                    IntegerArithmetic::Subtract(value, lower),
-                    None,
-                    bounds,
-                    storage,
-                ))?;
+                let offset = if let Some(storage) = storage {
+                    completed(evaluate_integer_arithmetic(
+                        IntegerArithmetic::Subtract(value, lower),
+                        None,
+                        bounds,
+                        storage,
+                    ))?
+                } else {
+                    bounds.poll()?;
+                    value.sub(lower)
+                };
                 let Some(offset) = offset.to_u64() else {
                     return Ok(None);
                 };
@@ -2948,7 +2984,7 @@ impl PackedValueType {
             ) if value.payload_type() == &**payload_type => match value.payload() {
                 Some(value) => {
                     writer.write_bit(true);
-                    return payload.pack(value, writer, bounds, storage);
+                    return payload.pack_with_storage(value, writer, bounds, storage);
                 }
                 None => {
                     writer.write_bit(false);
@@ -2975,7 +3011,10 @@ impl PackedValueType {
                 writer.write(count, *length_bits);
                 for item in value.elements() {
                     bounds.poll()?;
-                    if element.pack(item, writer, bounds, storage)?.is_none() {
+                    if element
+                        .pack_with_storage(item, writer, bounds, storage)?
+                        .is_none()
+                    {
                         return Ok(None);
                     }
                 }
@@ -3004,48 +3043,58 @@ impl PackedValueType {
                     return Ok(None);
                 }
                 let mut ordered = Vec::<usize>::new();
-                let Some(order_bytes) = value
+                let order_bytes = value
                     .entries()
                     .len()
-                    .checked_mul(std::mem::size_of::<usize>())
-                else {
-                    return Ok(None);
-                };
-                let Ok(_order_lease) = storage.reserve(filament_exact::length_amount(order_bytes))
-                else {
-                    return Ok(None);
+                    .checked_mul(std::mem::size_of::<usize>());
+                let _order_lease = match (storage, order_bytes) {
+                    (Some(storage), Some(order_bytes)) => {
+                        match storage.reserve(filament_exact::length_amount(order_bytes)) {
+                            Ok(lease) => Some(lease),
+                            Err(_) => return Ok(None),
+                        }
+                    }
+                    (Some(_), None) => return Ok(None),
+                    (None, _) => None,
                 };
                 if ordered.try_reserve_exact(value.entries().len()).is_err() {
                     return Ok(None);
                 }
-                for index in 0..value.entries().len() {
-                    bounds.poll()?;
-                    let mut insert_at = ordered.len();
-                    for (position, prior) in ordered.iter().copied().enumerate() {
-                        let Some(order) = compare_packed_map_keys(
-                            &value.entries()[index].0,
-                            &value.entries()[prior].0,
-                            bounds,
-                            storage,
-                        )?
-                        else {
-                            return Ok(None);
-                        };
-                        if order == Ordering::Equal {
-                            return Ok(None);
+                if let Some(storage) = storage {
+                    for index in 0..value.entries().len() {
+                        bounds.poll()?;
+                        let mut insert_at = ordered.len();
+                        for (position, prior) in ordered.iter().copied().enumerate() {
+                            let Some(order) = compare_packed_map_keys(
+                                &value.entries()[index].0,
+                                &value.entries()[prior].0,
+                                bounds,
+                                storage,
+                            )?
+                            else {
+                                return Ok(None);
+                            };
+                            if order == Ordering::Equal {
+                                return Ok(None);
+                            }
+                            if order == Ordering::Less {
+                                insert_at = position;
+                                break;
+                            }
                         }
-                        if order == Ordering::Less {
-                            insert_at = position;
-                            break;
-                        }
+                        ordered.insert(insert_at, index);
                     }
-                    ordered.insert(insert_at, index);
+                } else {
+                    for index in 0..value.entries().len() {
+                        bounds.poll()?;
+                        ordered.push(index);
+                    }
                 }
                 writer.write(count, *length_bits);
                 for index in ordered {
                     bounds.poll()?;
                     let (entry_key, entry_value) = &value.entries()[index];
-                    match key.pack(entry_key, writer, bounds, storage) {
+                    match key.pack_with_storage(entry_key, writer, bounds, storage) {
                         Ok(Some(())) => {}
                         Ok(None) => return Ok(None),
                         Err(Stop::Cancelled { cause }) => {
@@ -3053,7 +3102,7 @@ impl PackedValueType {
                         }
                         Err(_) => return Ok(None),
                     }
-                    match item_type.pack(entry_value, writer, bounds, storage) {
+                    match item_type.pack_with_storage(entry_value, writer, bounds, storage) {
                         Ok(Some(())) => {}
                         Ok(None) => return Ok(None),
                         Err(Stop::Cancelled { cause }) => {
@@ -3856,7 +3905,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -3917,7 +3965,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4083,7 +4130,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4104,7 +4150,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4154,7 +4199,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4187,7 +4231,6 @@ mod tests {
                         ],
                         &mut reverse_output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4207,7 +4250,6 @@ mod tests {
                 }],
                 &mut removed_output,
                 bounds,
-                storage,
             )
         })
         .expect("existing object removes");
@@ -4235,7 +4277,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4290,7 +4331,6 @@ mod tests {
                         }],
                         &mut updated_bytes,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4367,7 +4407,6 @@ mod tests {
                         ],
                         &mut created_null,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4394,7 +4433,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4418,7 +4456,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4436,10 +4473,8 @@ mod tests {
         let parent = RowRef::try_from_bytes(&invalid_bytes, layout.row_schema())
             .expect("outer padding remains canonical");
         let mut output = RowBuffer::new();
-        let error = roomy(|bounds, storage| {
-            layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("invalid untouched payload is rejected");
+        let error = roomy(|bounds, storage| layout.apply_updates(parent, &[], &mut output, bounds))
+            .expect_err("invalid untouched payload is rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
         assert!(output.as_slice().is_empty(), "refusal clears output");
 
@@ -4458,11 +4493,84 @@ mod tests {
         invalid_nested[0] |= 1 << 2;
         let parent = RowRef::try_from_bytes(&invalid_nested, option_layout.row_schema())
             .expect("outer padding remains canonical");
-        let error = roomy(|bounds, storage| {
-            option_layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("unused nested Option payload bits are rejected");
+        let error =
+            roomy(|bounds, storage| option_layout.apply_updates(parent, &[], &mut output, bounds))
+                .expect_err("unused nested Option payload bits are rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn packed_update_encodes_admitted_reverse_insertion_map_without_storage_budget() {
+        roomy(|bounds, storage| {
+            let entries = || {
+                from_admitted_map(
+                    MapType::new(
+                        integer_type(0, 3),
+                        ValueType::Boolean,
+                        Some(filament_exact::CardinalityBound::new(0, 3).expect("bound")),
+                    )
+                    .expect("integer map key is a leaf"),
+                    vec![
+                        (Value::Integer(Integer::from(2_i64)), Value::Boolean(false)),
+                        (Value::Integer(Integer::from(1_i64)), Value::Boolean(true)),
+                    ],
+                    bounds,
+                    storage,
+                )
+                .expect("reverse insertion map is admitted and normalized")
+            };
+            let reference = object_reference();
+            let references =
+                BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+            let layout_map_type = MapType::new(
+                integer_type(0, 3),
+                ValueType::Boolean,
+                Some(filament_exact::CardinalityBound::new(0, 3).expect("bound")),
+            )
+            .expect("integer map key is a leaf");
+            let layout =
+                layout_with_references(ValueType::Map(admitted(layout_map_type)), &references);
+            let empty_map = from_admitted_map(
+                MapType::new(
+                    integer_type(0, 3),
+                    ValueType::Boolean,
+                    Some(filament_exact::CardinalityBound::new(0, 3).expect("bound")),
+                )
+                .expect("empty map type is admitted"),
+                Vec::new(),
+                bounds,
+                storage,
+            )
+            .expect("empty map is admitted");
+            let parent = pack(&layout, &state_with_value(empty_map)).expect("empty row packs");
+            let map_value = entries();
+            let expected =
+                pack(&layout, &state_with_value(entries())).expect("canonical map state packs");
+            let mut output = RowBuffer::new();
+            parent
+                .with_row_view(|row| {
+                    layout.apply_updates(
+                        row,
+                        &[RowUpdate::Field {
+                            population: &declaration("population"),
+                            object: &reference,
+                            field: &declaration("field"),
+                            value: &FieldValue::Present(map_value),
+                        }],
+                        &mut output,
+                        bounds,
+                    )
+                })
+                .expect("parent row remains retained")
+                .expect("map update applies without a StorageBudget argument");
+            assert_eq!(
+                output.as_slice(),
+                expected
+                    .with_row_bytes(<[u8]>::to_vec)
+                    .expect("expected row remains retained")
+            );
+        });
     }
 
     #[trace("FR-1097-AC-7")]
@@ -4497,7 +4605,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -4816,7 +4923,7 @@ mod tests {
             let mut output = RowBuffer::new();
             assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("reordered set entries are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4829,7 +4936,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("duplicate set members are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4868,7 +4975,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("reordered map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -4881,7 +4988,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("duplicate map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -5020,7 +5127,7 @@ mod tests {
             let mut output = RowBuffer::new();
             row.with_row_view(|parent| {
                 layout
-                    .apply_updates(parent, &[], &mut output, bounds, storage)
+                    .apply_updates(parent, &[], &mut output, bounds)
                     .expect("nested map keys validate under Exact ordering")
             })
             .expect("row remains retained");
