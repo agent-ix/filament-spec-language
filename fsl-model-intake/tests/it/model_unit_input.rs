@@ -254,7 +254,7 @@ fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
 /// A hierarchical package identity keeps every path segment in the emitted
 /// package and construct module identities, while malformed segments still
 /// refuse at the authored domain string.
-#[trace("FR-710-AC-25", "TC-1942")]
+#[trace("FR-710-AC-17", "FR-710-AC-25", "TC-1942")]
 #[test]
 fn a_hierarchical_domain_identity_is_compiled_without_truncation() {
     let parser = fsl_cst::ParserContext::new();

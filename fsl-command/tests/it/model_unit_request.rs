@@ -2741,9 +2741,15 @@ fn a_model_unit_opening_with_a_comment_is_a_model_unit() {
 }
 
 #[test]
-#[trace("TC-1942", "FR-710-AC-17")]
+#[trace("TC-1942", "FR-710-AC-17", "FR-710-AC-25")]
 fn a_domain_without_the_owner_name_form_is_refused_at_the_unit() {
-    for domain in ["acme/shop/orders", "shop", "Acme/shop", "acme/"] {
+    let accepted = check_model_unit(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         domain \"example/qsl-5114/hanoi\";\n\
+         object Order { total: Int[0, 9]; }\npopulation orders: Order;\n",
+    );
+    assert_eq!(accepted["category"], "success", "{accepted}");
+    for domain in ["acme//shop", "shop", "Acme/shop", "acme/shop/"] {
         let model = format!(
             "language \"ix:native\" edition \"1-draft\";\ndomain \"{domain}\";\n\
              object Order {{ total: Int[0, 9]; }}\npopulation orders: Order;\n"
@@ -2755,7 +2761,7 @@ fn a_domain_without_the_owner_name_form_is_refused_at_the_unit() {
         assert!(
             diagnostic["message"]
                 .as_str()
-                .is_some_and(|message| message.contains("<owner>/<name>")),
+                .is_some_and(|message| message.contains("segments")),
             "{refused}"
         );
         let start = model.find(&format!("\"{domain}\"")).unwrap();

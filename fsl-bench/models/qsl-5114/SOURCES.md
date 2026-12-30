@@ -21,7 +21,10 @@ sources; executable initial valuations are the snapshot documents mapped in
 `INSTANCES.md`. Hanoi, Die Hard and Coffee Can additionally have prepared
 `native-analyze/1` requests. Each request selects a `native-model-unit/1`
 domain source with `domain` immediately after the language declaration, a
-separate importing rule program, and initial snapshot documents. No request
-has been admitted or run: the public `fsl` executable is absent on titan.
-The other nine families have no prepared request in the accepted model-source
-form. `RESULTS.md` records this route status separately from TLC results.
+separate importing rule program, and initial snapshot documents. The recorded
+public Driver runs used its pre-pin FSL/CoreData dependencies and were refused
+by that older FCD schema; they are not results from this branch's updated
+pins. Post-pin public reruns are pending a Driver build consuming the merged
+CoreData and FSL heads. The other nine families have no prepared request in
+the accepted model-source form. `RESULTS.md` records this route status
+separately from TLC results.
