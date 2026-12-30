@@ -542,8 +542,8 @@ impl PackedLayout {
         population: &DeclarationKey,
         object: &ObjectReference,
         field: &DeclarationKey,
-    ) -> Result<FieldId, super::runtime_contract::RowLayoutError> {
-        use super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+    ) -> Result<FieldId, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let (wanted_population, wanted_object) = self
             .object_slot(population, object)
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
@@ -581,12 +581,12 @@ impl PackedLayout {
     pub fn apply_updates(
         &self,
         parent: RowRef<'_>,
-        updates: &[super::runtime_contract::RowUpdate<'_>],
+        updates: &[super::super::runtime_contract::RowUpdate<'_>],
         out: &mut RowBuffer,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<(), super::runtime_contract::RowLayoutError> {
-        use super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
         #[derive(Clone, Eq, PartialEq)]
         enum Target {
@@ -686,7 +686,7 @@ impl PackedLayout {
                 if let Target::Membership(population, object) = target {
                     if targets.iter().any(|candidate| {
                         matches!(candidate, Target::Field(field_population, field_object, _)
-                            if field_population == population && field_object == object)
+                            if *field_population == population && *field_object == object)
                     }) {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     }
@@ -707,8 +707,8 @@ impl PackedLayout {
                 let object = self
                     .schema
                     .populations
-                    .get(*population_index)
-                    .and_then(|population| population.objects.get(*object_index))
+                    .get(population_index)
+                    .and_then(|population| population.objects.get(object_index))
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let variant = object
                     .variants
@@ -792,8 +792,8 @@ impl PackedLayout {
                                 (
                                     RowUpdate::ObjectMembership { variant, .. },
                                     Target::Membership(candidate_population, candidate_object),
-                                ) if candidate_population == population_index
-                                    && candidate_object == object_index =>
+                                ) if *candidate_population == population_index
+                                    && *candidate_object == object_index =>
                                 {
                                     Some(*variant)
                                 }
@@ -804,7 +804,7 @@ impl PackedLayout {
                     let Some(identity) = selected else {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidPath));
                     };
-                    let object = object_start(*population_index, *object_index)
+                    let object = object_start(population_index, object_index)
                         .map(|(_, object)| object)
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                     Some(
@@ -817,11 +817,11 @@ impl PackedLayout {
                             })?,
                     )
                 } else {
-                    parent_variant(*population_index, *object_index)?
+                    parent_variant(population_index, object_index)?
                 };
                 let variant_index = variant_index
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-                let object = object_start(*population_index, *object_index)
+                let object = object_start(population_index, object_index)
                     .map(|(_, object)| object)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 if !object.variants.get(variant_index).is_some_and(|variant| {
@@ -840,7 +840,7 @@ impl PackedLayout {
                 let Target::Membership(population_index, object_index) = target else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
-                let (start, object) = object_start(*population_index, *object_index)
+                let (start, object) = object_start(population_index, object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 zero_row_bits(
                     &mut bytes,
@@ -868,7 +868,7 @@ impl PackedLayout {
                 let Target::Field(population_index, object_index, field_key) = target else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
-                let (object_start, object) = object_start(*population_index, *object_index)
+                let (object_start, object) = object_start(population_index, object_index)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 let variant_index = active_variants[index]
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
@@ -2946,6 +2946,7 @@ impl<'a> BitReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::runtime_contract::{RowLayoutErrorCode, RowUpdate};
     use super::super::native_ir::NativeFiniteCode;
     use super::*;
     use filament_exact::FloatType;
@@ -3209,7 +3210,7 @@ mod tests {
                 roomy(|bounds, storage| {
                     layout.apply_updates(
                         row,
-                        &[super::super::runtime_contract::RowUpdate::Field {
+                        &[RowUpdate::Field {
                             field,
                             value: &Value::Boolean(true),
                         }],
@@ -3261,11 +3262,11 @@ mod tests {
                     layout.apply_updates(
                         row,
                         &[
-                            super::super::runtime_contract::RowUpdate::Field {
+                            RowUpdate::Field {
                                 field,
                                 value: &Value::Boolean(true),
                             },
-                            super::super::runtime_contract::RowUpdate::Field {
+                            RowUpdate::Field {
                                 field,
                                 value: &Value::Boolean(false),
                             },
@@ -3278,10 +3279,7 @@ mod tests {
             })
             .expect("parent row remains retained")
             .expect_err("duplicate target is rejected");
-        assert_eq!(
-            error.code,
-            super::super::runtime_contract::RowLayoutErrorCode::DuplicateTarget
-        );
+        assert_eq!(error.code, RowLayoutErrorCode::DuplicateTarget);
         assert!(
             output.as_slice().is_empty(),
             "refusal clears pending output"
@@ -3335,10 +3333,7 @@ mod tests {
                 &declaration("field"),
             )
             .expect_err("ambiguous reference owner is not admitted to either population");
-        assert_eq!(
-            error.code,
-            super::super::runtime_contract::RowLayoutErrorCode::UnknownTarget
-        );
+        assert_eq!(error.code, RowLayoutErrorCode::UnknownTarget);
     }
 
     #[trace("FR-1097-AC-7")]
@@ -3369,12 +3364,12 @@ mod tests {
                     layout.apply_updates(
                         row,
                         &[
-                            super::super::runtime_contract::RowUpdate::ObjectMembership {
+                            RowUpdate::ObjectMembership {
                                 population: &declaration("population"),
                                 object: &reference,
                                 variant: Some(&declaration("object-type")),
                             },
-                            super::super::runtime_contract::RowUpdate::Field {
+                            RowUpdate::Field {
                                 field,
                                 value: &Value::Boolean(true),
                             },
@@ -3400,13 +3395,11 @@ mod tests {
                 roomy(|bounds, storage| {
                     layout.apply_updates(
                         row,
-                        &[
-                            super::super::runtime_contract::RowUpdate::ObjectMembership {
-                                population: &declaration("population"),
-                                object: &reference,
-                                variant: Some(&declaration("object-type")),
-                            },
-                        ],
+                        &[RowUpdate::ObjectMembership {
+                            population: &declaration("population"),
+                            object: &reference,
+                            variant: Some(&declaration("object-type")),
+                        }],
                         &mut refused,
                         bounds,
                         storage,
@@ -3415,10 +3408,7 @@ mod tests {
             })
             .expect("parent row remains retained")
             .expect_err("active nonoptional field cannot be left uninitialized");
-        assert_eq!(
-            error.code,
-            super::super::runtime_contract::RowLayoutErrorCode::InvalidPath
-        );
+        assert_eq!(error.code, RowLayoutErrorCode::InvalidPath);
         assert!(
             refused.as_slice().is_empty(),
             "refusal clears pending output"

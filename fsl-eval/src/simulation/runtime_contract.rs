@@ -111,7 +111,7 @@ pub trait RowLayout: Send + Sync {
         out.clear();
         match self
             .encode_fields(state, out)
-            .and_then(|()| out.try_row(self.schema()).map(|_| ()).map_err(Into::into))
+            .and_then(|()| self.validate(out.as_slice()).map(|_| ()))
         {
             Ok(()) => Ok(()),
             Err(error) => {
