@@ -1959,7 +1959,7 @@ pub fn analyze_with_providers_and_limits(
 /// # Errors
 ///
 /// As [`analyze_with_providers_and_limits`].
-#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-18", "FR-127-AC-23")]
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_with_providers_and_limits_observing_routes(
     path: &Path,

@@ -1138,7 +1138,7 @@ fn an_item_over_budget_is_incomplete_and_outranks_a_violation() {
 /// A handle that already carries its cause when the call starts settles every
 /// item of the decoded request `incomplete` with that cause, exit 22, and
 /// reports no run diagnostic in its place.
-#[trace("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
+#[trace("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21", "FR-127-AC-23")]
 #[test]
 fn a_cancelled_run_settles_every_item_incomplete() {
     let items = json!([{"claim": "WithinCapacity"}, {"claim": "NeverFull"}]);
@@ -1180,6 +1180,7 @@ fn a_cancelled_run_settles_every_item_incomplete() {
         let observed_outcome =
             super::Outcome::from_value(observed_result.value.as_value(), observed_result.exit_code);
         assert_eq!(observed_outcome.bytes, outcome.bytes);
+        assert_eq!(observed_outcome.exit, outcome.exit);
         assert_eq!(observed_routes, 0);
 
         for (item, claim) in outcome.document["items"]
