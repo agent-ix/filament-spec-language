@@ -3011,6 +3011,7 @@ fn action_sum(
         let next = values
             .get(&edge.target)
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        check_scalar(next, limits)?;
         let weighted = if let Some(reward) = reward {
             let cost = reward
                 .costs
