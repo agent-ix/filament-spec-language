@@ -1023,8 +1023,8 @@ type AppliedAt = (String, Option<BTreeSet<ModelTransition>>, bool);
 /// A memoized application result.
 #[derive(Clone)]
 enum AppliedKind {
-    /// The applications of the original attempt.
-    Applications(Arc<Applications>),
+    /// The applications and candidate counts of the original attempt.
+    Applications(Arc<Applications>, Arc<[(ModelTransition, u64)]>),
     Enabled(Vec<ModelTransition>),
 }
 
@@ -1064,7 +1064,7 @@ fn restricted(
 
 /// The memoized applications of one run, by observed state identity, then by
 /// attempt.
-type AppliedByObservation = BTreeMap<(Vec<u8>, String), BTreeMap<AppliedAt, AppliedKind>>;
+type AppliedByObservation = BTreeMap<(Vec<u8>, String), BTreeMap<AppliedAt, (AppliedKind, u64)>>;
 
 /// The applications of one run's attempts. An application is a function of
 /// the observed state, the attempt and the checked identities, so a state seen
@@ -1257,17 +1257,31 @@ impl<'a> ModelSystem<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Arc<Applications>, ExpansionFailure> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), false);
-        if let Some(AppliedKind::Applications(found)) = self.remembered(&observed.identity, &at) {
+        if let Some((AppliedKind::Applications(found, _), charged)) =
+            self.remembered(&observed.identity, &at)
+        {
+            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
             return Ok(found);
         }
         if let Some(selected) = selected_transitions {
             let every = (attempt.to_owned(), None, false);
-            if let Some(AppliedKind::Applications(all)) =
+            if let Some((AppliedKind::Applications(all, by_transition), charged)) =
                 self.remembered(&observed.identity, &every)
             {
+                let unselected: u64 = by_transition
+                    .iter()
+                    .filter(|(transition, _)| !selected.contains(transition))
+                    .map(|(_, charged)| charged)
+                    .sum();
+                let charged = charged
+                    .checked_sub(unselected)
+                    .ok_or_else(|| stop(BROKEN))?;
+                budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
                 return Ok(Arc::new(restricted(&all, selected, ctx)?));
             }
         }
+        let before = budget.used();
+        let mut by_transition = Vec::new();
         let mut walk = self.walk_observed(observed, ctx)?;
         // Protocol attempts with a result constraint must consider every
         // value in the operation's result domain. The ordinary model walk
@@ -1275,14 +1289,21 @@ impl<'a> ModelSystem<'a> {
         // Boolean result appear to be only `false` and incorrectly block an
         // attempt whose binder constraint admits `true`.
         walk.result_policy = super::walk::ResultPolicy::AllResults;
-        let applications =
-            self.apply_walk(&walk, operation, select, selected_transitions, budget, None);
+        let applications = self.apply_walk(
+            &walk,
+            operation,
+            select,
+            selected_transitions,
+            budget,
+            Some(&mut by_transition),
+        );
         self.keep_observation(observed, walk.observation.into_owned());
         let applications = Arc::new(applications?);
         self.remember(
             &observed.identity,
             at,
-            AppliedKind::Applications(Arc::clone(&applications)),
+            AppliedKind::Applications(Arc::clone(&applications), by_transition.into()),
+            budget.used() - before,
         );
         Ok(applications)
     }
@@ -1307,9 +1328,13 @@ impl<'a> ModelSystem<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), true);
-        if let Some(AppliedKind::Enabled(found)) = self.remembered(&observed.identity, &at) {
+        if let Some((AppliedKind::Enabled(found), charged)) =
+            self.remembered(&observed.identity, &at)
+        {
+            budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
             return Ok(found);
         }
+        let before = budget.used();
         let walk = self.walk_observed(observed, ctx)?;
         let enabled = self.enabled_walk(&walk, operation, select, selected_transitions, budget);
         self.keep_observation(observed, walk.observation.into_owned());
@@ -1318,6 +1343,7 @@ impl<'a> ModelSystem<'a> {
             &observed.identity,
             at,
             AppliedKind::Enabled(enabled.clone()),
+            budget.used() - before,
         );
         Ok(enabled)
     }
@@ -1346,22 +1372,26 @@ impl<'a> ModelSystem<'a> {
     pub(super) fn forget_bounded_expansions(&self) {}
 
     /// The remembered application `at` of the observed state `identity`.
-    fn remembered(&self, identity: &ObservedIdentity, at: &AppliedAt) -> Option<AppliedKind> {
+    fn remembered(
+        &self,
+        identity: &ObservedIdentity,
+        at: &AppliedAt,
+    ) -> Option<(AppliedKind, u64)> {
         let identity = identity.as_ref()?;
         let applied = self.lock_applied();
         applied.get(identity)?.get(at).cloned()
     }
 
     /// Remember the application `at` of the observed state `identity`.
-    fn remember(&self, identity: &ObservedIdentity, at: AppliedAt, kind: AppliedKind) {
+    fn remember(&self, identity: &ObservedIdentity, at: AppliedAt, kind: AppliedKind, charged: u64) {
         let Some(identity) = identity else {
             return;
         };
         let mut applied = self.lock_applied();
         if let Some(entries) = applied.get_mut(identity) {
-            entries.insert(at, kind);
+            entries.insert(at, (kind, charged));
         } else {
-            applied.insert(identity.clone(), BTreeMap::from([(at, kind)]));
+            applied.insert(identity.clone(), BTreeMap::from([(at, (kind, charged))]));
         }
     }
 }

@@ -1377,7 +1377,11 @@ fn cross_evaluate(
     for (index, positions) in traces.iter().enumerate() {
         #[cfg(feature = "test-support")]
         let staging_started = std::time::Instant::now();
-        context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+        context.begin_dispatch().expect("diagnostic dispatch count");
+        context
+            .bounds()
+            .poll()
+            .map_err(TlLoweringError::Stopped)?;
         // Resolve producer atom columns by binary search in the arena-ordered
         // atom table. A repeated linear lookup made this staging path
         // quadratic in the number of atoms.
@@ -1390,6 +1394,10 @@ fn cross_evaluate(
             .unwrap_or(positions.readings.len())
             .max(positions.readings.len());
         let atom_count = lowered.atoms.len();
+        context
+            .bounds()
+            .poll()
+            .map_err(TlLoweringError::Stopped)?;
         let staged_bytes = staged_rows
             .checked_mul(atom_count)
             .and_then(|cells| {
@@ -1413,7 +1421,6 @@ fn cross_evaluate(
         let mut columns = Vec::new();
         reserve_adapter_vec(&mut columns, atom_count)?;
         for (atom, _) in &lowered.atoms {
-            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
             let column = positions
                 .atoms
                 .binary_search(atom)
@@ -1425,8 +1432,11 @@ fn cross_evaluate(
         // and rescanned each row once per atom.
         let mut trace: Vec<Vec<bool>> = Vec::new();
         reserve_adapter_vec(&mut trace, positions.readings.len())?;
+        context
+            .bounds()
+            .poll()
+            .map_err(TlLoweringError::Stopped)?;
         for row in &positions.readings {
-            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
             let mut values = Vec::new();
             reserve_adapter_vec(&mut values, columns.len())?;
             values.resize(columns.len(), false);
@@ -1645,7 +1655,7 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         {
             self.polls_by_phase[self.phase] = self.polls_by_phase[self.phase].saturating_add(1);
         }
-        self.context.begin_dispatch().map(drop).map_err(|stop| {
+        self.context.bounds().poll().map_err(|stop| {
             self.stop = Some(stop);
             tl_mltl::discrete::HostStop::Storage(())
         })
@@ -1655,15 +1665,11 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
         &mut self,
         _units: u64,
     ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
-        let result = self.context.begin_dispatch().map(drop).map_err(|stop| {
-            self.stop = Some(stop);
-            tl_mltl::discrete::HostStop::Storage(())
-        });
         #[cfg(feature = "test-support")]
-        if result.is_ok() {
+        {
             self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
         }
-        result
+        Ok(())
     }
 
     fn reserve_storage(
@@ -2039,8 +2045,11 @@ fn shared_verdicts<'graph>(
         if required > owned_values.len() {
             let additional = required - owned_values.len();
             reserve_adapter_vec(&mut owned_values, additional)?;
+            context
+                .bounds()
+                .poll()
+                .map_err(TlLoweringError::Stopped)?;
             for cursor in owned_values.len()..required {
-                context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
                 let source = prefix
                     .checked_add((cursor - prefix) % loop_len)
                     .ok_or(TlLoweringError::TraceTooLong)?;

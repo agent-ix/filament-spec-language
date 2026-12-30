@@ -41,7 +41,8 @@ use std::vec::Vec;
 use filament_checked::node::CheckedNode;
 use filament_eval::origins::{CheckedOrigins, OriginScope};
 use filament_eval::{
-    Evaluation, Exec, FamilyOutcome, FrameRecord, StopRecord as EvalStopRecord, StorageLimits,
+    Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StopRecord as EvalStopRecord,
+    StorageLimits,
 };
 use filament_exact::{
     Bounds, Cancel, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget,
@@ -234,6 +235,13 @@ impl<'b> EvalContext<'b> {
     #[must_use]
     pub const fn execution(&self) -> &Exec<'b> {
         &self.eval
+    }
+
+    /// Retain source compatibility with callers that carried an exact-step
+    /// replay request. Dispatch stops are no longer replayed by FSL.
+    #[must_use]
+    pub fn stopping_at(self, _stop_at: StopAtStep) -> Self {
+        self
     }
 
     /// The immutable value limits and cancellation handle.
