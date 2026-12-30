@@ -4342,6 +4342,9 @@ impl<'a> ModelSystem<'a> {
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
         };
+        for state in &mut system.initial_base {
+            state.bind_initial_owner(&system.observation_owner);
+        }
         system.bind_applications(applications, bounds, storage)?;
         Ok(system)
     }

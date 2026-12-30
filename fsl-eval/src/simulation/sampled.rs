@@ -388,6 +388,18 @@ impl<'a> ChoiceSource<'a> {
         weights: &[Rational],
         ctx: &EvalContext<'_>,
     ) -> Result<usize, DrawError> {
+        // The internal sampler only receives admitted weights. Public callers
+        // can also supply a singleton, which skips the weighted sampler entirely.
+        if let [weight] = weights {
+            if weight.is_zero() || weight.numerator().is_negative() {
+                return Err(
+                    ItemDrawRefusal::Weights(WeightsRefusal::NotPositive { index: 0 })
+                        .sample_stop()
+                        .into(),
+                );
+            }
+            ctx.bounds().poll().map_err(DrawError::from)?;
+        }
         match &mut self.0 {
             ChoiceInput::Seeded(source) => source.choose(weights, ctx).map_err(Into::into),
             ChoiceInput::Recorded(source) => source.choose(weights, ctx),

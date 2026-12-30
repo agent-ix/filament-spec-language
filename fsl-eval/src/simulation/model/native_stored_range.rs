@@ -105,6 +105,9 @@ impl NativeStoredParentRow {
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Self, NativeStoredParentOriginError<E>> {
+        if !state.admitted_by(&system.observation_owner) {
+            return Err(NativeStoredParentOriginError::ModelMismatch);
+        }
         let checked_layout = system
             .native_state_layout(ctx, meter)
             .map_err(NativeStoredParentOriginError::Layout)?;
@@ -172,6 +175,8 @@ impl NativeStoredParentRow {
 /// Failure while pairing a stored row with native provenance custody.
 #[derive(Debug)]
 pub enum NativeStoredParentOriginError<E> {
+    /// The state was never admitted by this prepared model.
+    ModelMismatch,
     /// Exporting the exact system-owned checked state layout stopped.
     Layout(NativeIrExportError<E>),
     /// The checked layout could not form its packed descriptor.
@@ -862,8 +867,8 @@ mod tests {
     }
 
     #[test]
-    fn stored_parent_pairs_exact_reference_custody_and_omits_it_for_bare_states() {
-        super::super::origin_custody_tests::fixture(|mut system, _| {
+    fn stored_parent_pairs_exact_reference_custody_and_rejects_foreign_or_bare_states() {
+        super::super::origin_custody_tests::fixture(|mut system, other| {
             stage_equal_reference(&mut system);
             let bounds = test_route::bounds();
             let ctx = test_route::root(&bounds);
@@ -955,9 +960,22 @@ mod tests {
                 &bare,
                 &ctx,
                 &mut || Ok::<(), std::convert::Infallible>(()),
-            )
-            .expect("reference-free state packed and interned");
-            assert!(bare_parent.origin_custody.is_none());
+            );
+            assert!(matches!(
+                bare_parent,
+                Err(super::NativeStoredParentOriginError::ModelMismatch)
+            ));
+            assert!(matches!(
+                NativeStoredParentRow::from_model_state(
+                    NativeParentOrdinal(20),
+                    &arena,
+                    &other,
+                    state,
+                    &ctx,
+                    &mut || Ok::<(), std::convert::Infallible>(()),
+                ),
+                Err(super::NativeStoredParentOriginError::ModelMismatch)
+            ));
         });
     }
 }

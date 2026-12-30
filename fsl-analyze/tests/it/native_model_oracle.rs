@@ -4536,25 +4536,60 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
                 assert!(relation
                     .expand(
                         row,
-                        &other.context(ordinal),
+                        &other.context(ordinal, row).unwrap(),
                         &mut ctx,
                         &mut scratch,
                         &mut actual
                     )
                     .is_err());
+                if seen.len() == 2 {
+                    relation
+                        .root()
+                        .with_row_view(|first| {
+                            assert_ne!(first.bytes(), row.bytes());
+                            let stale = relation.context(ordinal, first).unwrap();
+                            assert!(relation
+                                .expand(row, &stale, &mut ctx, &mut scratch, &mut actual)
+                                .is_err());
+                        })
+                        .unwrap();
+                }
                 assert_eq!(actual.positions, 0);
-                let summary = relation
-                    .expand(
-                        row,
-                        &relation.context(ordinal),
-                        &mut ctx,
-                        &mut scratch,
-                        &mut actual,
-                    )
+                let context = relation.context(ordinal, row).unwrap();
+                let mut choices = Vec::new();
+                relation
+                    .visit_choices(&context, &ctx, |_, choice| {
+                        choices.push(choice);
+                        Ok(())
+                    })
                     .unwrap();
-                assert_eq!(summary.candidates, 9);
-                assert_eq!(actual.positions, 9);
+                let summary = relation
+                    .expand(row, &context, &mut ctx, &mut scratch, &mut actual)
+                    .unwrap();
+                assert_eq!(summary.candidates, source.operations.len() as u64);
+                assert_eq!(actual.positions, source.operations.len() as u128);
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
+                assert_eq!(choices.len(), actual.edges.len());
+                for (choice, expected) in choices.into_iter().zip(&actual.edges) {
+                    let mut single = Edges {
+                        ctx: &keys,
+                        edges: Vec::new(),
+                        positions: choice.occurrence().ordinal().0,
+                    };
+                    let selected = relation
+                        .execute_choice(choice, &context, &mut ctx, &mut scratch, &mut single)
+                        .unwrap();
+                    assert_eq!(selected.candidates, 1);
+                    assert_eq!(single.edges.as_slice(), std::slice::from_ref(expected));
+                    let retained = relation
+                        .retained_label(choice.occurrence(), ordinal, &keys)
+                        .unwrap();
+                    assert_eq!(retained.key.as_ref(), expected.0.as_slice());
+                    let other_visit = relation.context(ordinal, row).unwrap();
+                    assert!(relation
+                        .execute_choice(choice, &other_visit, &mut ctx, &mut scratch, &mut single)
+                        .is_err());
+                }
             })
             .unwrap();
         let mut expected = Vec::new();
@@ -4570,5 +4605,33 @@ fn borrowed_commit_matches_every_reference_edge_without_a_compiler() {
         actual.edges.sort();
         assert_eq!(actual.edges, expected);
     }
-    assert!(seen.len() > 9);
+    assert_eq!(seen.len(), 18);
+
+    let mut invalid = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let participant = invalid.objects[0]
+        .1
+        .iter_mut()
+        .find(|(field, _)| field == "participant0")
+        .unwrap();
+    participant.1 = 2;
+    let bad_world =
+        fsl_bench::world::World::build_with_context(&invalid, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let bad =
+        fsl_eval::simulation::model::ModelSystem::new(bad_world.simulation(), &mut ctx).unwrap();
+    let initial = bad.initial_states(&ctx).unwrap().remove(0);
+    let relation = bad
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert!(!relation
+        .root()
+        .with_row_view(|row| relation.holds(row))
+        .unwrap()
+        .unwrap());
+    assert!(!bad
+        .successors(&initial, &mut ctx)
+        .unwrap()
+        .findings
+        .is_empty());
 }

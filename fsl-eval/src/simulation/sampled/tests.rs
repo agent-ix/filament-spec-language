@@ -236,6 +236,10 @@ fn choice_source_reuses_recorded_draws_and_rejects_missing_extra_and_shifted_cho
             choice: 0,
         };
         let mut replay = ChoiceSource::recorded(at, &draws);
+        for value in [0_i64, -1] {
+            let invalid = numbers.rational(&Integer::from(value)).unwrap();
+            assert!(replay.choose(&[invalid], ctx).is_err());
+        }
         assert_eq!(replay.choose(&weights[..1], ctx).unwrap(), 0);
         assert_eq!(replay.choose(&weights, ctx).unwrap(), selected);
         assert!(replay.finish().unwrap().is_empty());

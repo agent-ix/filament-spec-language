@@ -129,6 +129,7 @@ impl ModelSimState {
         Ok(Self {
             state,
             provenance,
+            admission: self.admission.clone(),
             origin_indices,
             origin_writes,
             canonical_key: Arc::clone(&self.canonical_key),

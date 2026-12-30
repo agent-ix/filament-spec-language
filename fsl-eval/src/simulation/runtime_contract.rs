@@ -11,6 +11,7 @@ use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
 };
@@ -215,7 +216,7 @@ pub struct Observation<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct ObservationContext<'a> {
     pub(super) owner: &'a std::sync::Arc<()>,
-    pub(super) relation: Option<(u64, super::NativeParentOrdinal)>,
+    pub(super) relation: Option<(u64, super::NativeParentOrdinal, u64, RowRef<'a>)>,
     /// Complete ordered set of participating rows.
     pub(super) observations: &'a [Observation<'a>],
     /// Required ordered model and product history.
@@ -328,6 +329,7 @@ enum OccurrenceSource {
     General {
         relation: u64,
         parent: super::NativeParentOrdinal,
+        visit: u64,
         ordinal: NativeRowOrdinal,
     },
 }
@@ -341,13 +343,35 @@ impl ActionOccurrence {
     pub(super) fn general(
         relation: u64,
         parent: super::NativeParentOrdinal,
+        visit: u64,
         ordinal: NativeRowOrdinal,
     ) -> Self {
         Self(OccurrenceSource::General {
             relation,
             parent,
+            visit,
             ordinal,
         })
+    }
+
+    pub(super) fn issued_for(self, session: u64) -> bool {
+        matches!(self.0, OccurrenceSource::General { visit, .. } if visit == session)
+    }
+
+    pub(super) fn index_in(
+        self,
+        binding: u64,
+        parent_id: super::NativeParentOrdinal,
+    ) -> Option<usize> {
+        match self.0 {
+            OccurrenceSource::General {
+                relation,
+                parent,
+                ordinal,
+                ..
+            } if relation == binding && parent == parent_id => usize::try_from(ordinal.0).ok(),
+            _ => None,
+        }
     }
 
     /// Original position for ordered publication. This alone is not an identity.
@@ -365,9 +389,43 @@ pub(super) trait TransitionLabel {
         -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError>;
 }
 
+/// A selected deterministic choice, issued only for a legal successor.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundChoice<'a> {
+    pub(super) parent: RowRef<'a>,
+    pub(super) occurrence: ActionOccurrence,
+}
+
+impl BoundChoice<'_> {
+    /// Position of this legal alternative in the original parent expansion.
+    pub fn occurrence(self) -> ActionOccurrence {
+        self.occurrence
+    }
+}
+
+/// A retained reference-free row with its original typed occurrence.
+#[derive(Clone, Debug)]
+pub struct RetainedStep {
+    row: ModelRowId,
+    occurrence: ActionOccurrence,
+}
+
+impl RetainedStep {
+    /// Exact row in the original C1 owner.
+    pub fn row(&self) -> &ModelRowId {
+        &self.row
+    }
+
+    /// Resolve the selected transition through the issuing relation.
+    pub fn occurrence(&self) -> ActionOccurrence {
+        self.occurrence
+    }
+}
+
 /// One indivisible successful occurrence. All views borrow the same emission.
 #[derive(Clone, Copy)]
 pub struct StepRef<'a> {
+    pub(super) parent: RowRef<'a>,
     pub(super) post_state: RowRef<'a>,
     pub(super) operation: &'a DeclarationKey,
     pub(super) receiver: Option<&'a ObjectReference>,
@@ -390,6 +448,27 @@ impl std::fmt::Debug for StepRef<'_> {
 }
 
 impl<'a> StepRef<'a> {
+    /// Select this legal occurrence without exposing a constructor for arbitrary choices.
+    pub fn bound_choice(self) -> BoundChoice<'a> {
+        BoundChoice {
+            parent: self.parent,
+            occurrence: self.occurrence,
+        }
+    }
+
+    /// The current interpreted fragment is reference-free. Native pages with
+    /// origin custody continue to use their checked adopt_successor operation.
+    #[implements("FR-1097-AC-9")]
+    pub fn retain(self, owner: &mut impl SchemaRows) -> Result<RetainedStep, ModelRowError> {
+        if owner.schema() != self.post_state.schema() {
+            return Err(ModelRowError::WrongSchema);
+        }
+        Ok(RetainedStep {
+            row: owner.intern_row(self.post_state)?,
+            occurrence: self.occurrence,
+        })
+    }
+
     /// Canonical successor row, valid for the duration of this visit.
     pub fn post_state(self) -> RowRef<'a> {
         self.post_state
