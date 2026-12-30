@@ -1225,7 +1225,7 @@ mod tests {
         for enabled in [Vec::new(), vec![BTreeSet::new()]] {
             let quotient = Quotient {
                 ids: QuotientStateIds::new(),
-                edges: vec![Vec::new(); enabled.len()],
+                edges: enabled.iter().map(|_| Vec::new()).collect(),
                 enabled,
                 acceptance: vec![BTreeSet::from([foreign])],
             };
