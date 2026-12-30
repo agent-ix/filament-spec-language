@@ -6075,6 +6075,19 @@ impl<'a> ModelSystem<'a> {
         result_type: &ValueType,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
+        Ok(self
+            .finite_native_result_candidates(package, declaring, operation, result_type, ctx)?
+            .map(frames::CandidateValues::into_values))
+    }
+
+    pub(super) fn finite_native_result_candidates(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<frames::CandidateValues>, ExpansionFailure> {
         let operation_clauses = package
             .checked()
             .operation_clauses()

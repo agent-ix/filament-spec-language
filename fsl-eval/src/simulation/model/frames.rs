@@ -99,6 +99,95 @@ impl OrderedValues {
     }
 }
 
+/// Finite authored constants and the backing capacity admitted while building
+/// them. The lease stays live while these candidates are ordered.
+pub(super) struct CandidateValues {
+    pub(super) values: Vec<Value>,
+    _lease: Option<StorageLease>,
+}
+
+impl CandidateValues {
+    pub(super) fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+}
+
+struct CandidateBuffer {
+    values: Vec<Value>,
+    lease: Option<StorageLease>,
+    reserved: u64,
+}
+
+impl CandidateBuffer {
+    fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            lease: None,
+            reserved: 0,
+        }
+    }
+
+    fn push(&mut self, storage: &StorageBudget, value: Value) -> Result<(), Stop> {
+        if self.values.len() == self.values.capacity() {
+            let old_capacity = self.values.capacity();
+            let capacity = old_capacity.saturating_mul(2).max(old_capacity + 1);
+            let new_bytes = capacity
+                .checked_mul(std::mem::size_of::<Value>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: usize::MAX,
+                    })
+                })?;
+            let peak = self.reserved.checked_add(new_bytes).ok_or_else(|| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                })
+            })?;
+            match self.lease.as_mut() {
+                Some(lease) => lease.resize(peak)?,
+                None => self.lease = Some(storage.reserve(peak)?),
+            }
+            self.values
+                .try_reserve_exact(capacity.saturating_sub(self.values.len()))
+                .map_err(|_| {
+                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: usize::try_from(new_bytes).unwrap_or(usize::MAX),
+                    })
+                })?;
+            let actual_growth = self
+                .values
+                .capacity()
+                .checked_sub(old_capacity)
+                .and_then(|elements| elements.checked_mul(std::mem::size_of::<Value>()))
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: usize::MAX,
+                    })
+                })?;
+            let actual = self.reserved.checked_add(actual_growth).ok_or_else(|| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                })
+            })?;
+            if let Some(lease) = self.lease.as_mut() {
+                lease.resize(actual)?;
+            }
+            self.reserved = actual;
+        }
+        self.values.push(value);
+        Ok(())
+    }
+
+    fn finish(self) -> CandidateValues {
+        CandidateValues {
+            values: self.values,
+            _lease: self.lease,
+        }
+    }
+}
+
 /// One physical backing owner for every allocation used to order result keys:
 /// a reusable encoded-key scratch buffer, packed retained key bytes, compact
 /// result descriptors and the duplicate table. Each vector's capacity growth
@@ -293,57 +382,8 @@ struct KeySink<'a> {
     failure: Option<ExpansionFailure>,
 }
 
-/// The canonical writer's own nested-object scratch is a separate physical
-/// owner from the packed result-key buffers. Its reservation is held only for
-/// the duration of one encoding and comes from the same storage budget.
-struct WriterStorageAdmission<'a> {
-    storage: &'a StorageBudget,
-    lease: Option<StorageLease>,
-    reserved: u64,
-    failure: Option<filament_exact::Stop>,
-}
-
-impl<'a> WriterStorageAdmission<'a> {
-    fn new(storage: &'a StorageBudget) -> Self {
-        Self {
-            storage,
-            lease: None,
-            reserved: 0,
-            failure: None,
-        }
-    }
-}
-
-impl filament_canonical::Reservation for WriterStorageAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        let bytes = u64::try_from(bytes).map_err(|_| filament_canonical::ReservationDenied)?;
-        let needed = self
-            .reserved
-            .checked_add(bytes)
-            .ok_or(filament_canonical::ReservationDenied)?;
-        if needed == self.reserved {
-            return Ok(());
-        }
-        let admitted = match self.lease.as_mut() {
-            Some(lease) => lease.resize(needed),
-            None => self
-                .storage
-                .reserve(needed)
-                .map(|lease| self.lease = Some(lease)),
-        };
-        match admitted {
-            Ok(()) => {
-                self.reserved = needed;
-                Ok(())
-            }
-            Err(stop) => {
-                self.failure = Some(stop);
-                Err(filament_canonical::ReservationDenied)
-            }
-        }
-    }
-}
-
+/// The key sink owns retained canonical bytes; the one-shot writer scratch is
+/// bounded by the existing value/input limits and is dropped after each key.
 impl filament_canonical::Sink for KeySink<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         let needed = self.scratch.len().checked_add(bytes.len()).ok_or(
@@ -393,24 +433,22 @@ fn order_result_candidates(
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut sink = workspace.begin_key(storage);
-        let mut writer_admission = WriterStorageAdmission::new(storage);
-        let encoded = filament_canonical::encode_with_reservation(
-            &mut sink,
-            &value_enc(&value, typing),
-            text_limits(),
-            &mut writer_admission,
-        );
-        if let Some(stop) = writer_admission.failure.take() {
-            return Err(ExpansionFailure::from_stop(stop));
-        }
+        let encoded =
+            encode::bounded::write_value_into(&value, typing, identity_limits(), ctx, &mut sink);
         if let Some(failure) = sink.failure.take() {
             return Err(failure);
         }
-        drop(writer_admission);
-        if encoded.is_err() {
-            return Err(stop(BROKEN));
-        }
         drop(sink);
+        match encoded {
+            Ok(()) => {}
+            Err(super::ModelKeyError::Stopped(record)) => {
+                return Err(ExpansionFailure::Stopped(record));
+            }
+            Err(super::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+            )) => return Err(ExpansionFailure::allocation(requested)),
+            Err(_) => return Err(stop(BROKEN)),
+        }
         workspace.insert(storage, value)?;
     }
 
@@ -724,7 +762,7 @@ pub(super) fn finite_result_constants<'a>(
     result_type: &ValueType,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Option<Vec<Value>>, Stop> {
+) -> Result<Option<CandidateValues>, Stop> {
     for clause in clauses {
         if clause.kind() != OperationClauseKind::Ensures || !clause.has_result() {
             continue;
@@ -779,7 +817,7 @@ pub(super) fn finite_state_result_constants<'a>(
     result_type: &ValueType,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Option<Vec<Value>>, Stop> {
+) -> Result<Option<CandidateValues>, Stop> {
     for clause in clauses {
         if clause.kind() != filament_semantic_value::temporal::StateClauseKind::Postcondition
             || clause.operation().is_none()
@@ -844,7 +882,7 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
     result_type: &ValueType,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Option<Vec<Value>>, Stop> {
+) -> Result<Option<CandidateValues>, Stop> {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         bounds.poll()?;
@@ -854,16 +892,18 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
             continue;
         }
         if let Some(values) = result_constant_disjunction(node, result_slot, bounds, storage)? {
-            let mut admitted = Vec::new();
-            admitted
-                .try_reserve_exact(values.len())
-                .map_err(|_| allocation::<Value>(values.len()))?;
+            let mut admitted = CandidateBuffer::new();
+            let CandidateValues {
+                values,
+                _lease: source_lease,
+            } = values;
             for value in values {
                 if result_type.admits(&value, bounds, storage)? {
-                    admitted.push(value);
+                    admitted.push(storage, value)?;
                 }
             }
-            return Ok(Some(admitted));
+            drop(source_lease);
+            return Ok(Some(admitted.finish()));
         }
     }
     Ok(None)
@@ -876,9 +916,9 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     result_slot: usize,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Option<Vec<Value>>, Stop> {
+) -> Result<Option<CandidateValues>, Stop> {
     let mut pending = vec![node];
-    let mut values = Vec::new();
+    let mut values = CandidateBuffer::new();
     while let Some(node) = pending.pop() {
         bounds.poll()?;
         let constant = match node.kind() {
@@ -902,10 +942,9 @@ fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
         let Some(value) = typed_literal(constant, bounds, storage)? else {
             return Ok(None);
         };
-        values.try_reserve(1).map_err(|_| allocation::<Value>(1))?;
-        values.push(value);
+        values.push(storage, value)?;
     }
-    Ok((!values.is_empty()).then_some(values))
+    Ok((!values.values.is_empty()).then_some(values.finish()))
 }
 
 /// The stop a refused native allocation of `count` values of `T` reports.
@@ -3890,7 +3929,7 @@ impl Run<'_, '_, '_, '_> {
             let declaring = &self.application.declaring;
             let name = &self.application.name;
             let values = match system.source_package() {
-                Some(package) => system.finite_native_result_values(
+                Some(package) => system.finite_native_result_candidates(
                     package,
                     declaring,
                     name,
@@ -3898,7 +3937,7 @@ impl Run<'_, '_, '_, '_> {
                     &self.walk.ctx(),
                 )?,
                 None if self.walk.candidate_visitor.is_some() => system
-                    .finite_package_result_values(
+                    .finite_package_result_candidates(
                         declaring,
                         name,
                         result_type,
@@ -3914,8 +3953,10 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
+            let CandidateValues { values, _lease } = values;
             let values =
                 order_result_candidates(values, self.walk.system.typing(), &self.walk.ctx())?;
+            drop(_lease);
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 

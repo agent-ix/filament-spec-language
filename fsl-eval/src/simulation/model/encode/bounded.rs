@@ -56,15 +56,18 @@ impl<'a> Scope<'a> {
         self.admission.grow(values, extra)
     }
 
-    /// Reserve `bytes` of builder storage for as long as the lease lives.
+    /// Keep retained fragment storage bounded by the original builder owner.
     fn retain(&self, bytes: usize) -> Result<filament_exact::StorageLease, ModelKeyError> {
-        self.admission.lease(bytes)
+        self.admission
+            .storage()
+            .reserve(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)
+            .map_err(ModelKeyError::from)
     }
 
     /// Reserve `bytes` of builder storage for the scope's lifetime.
     #[implements("FR-226-AC-13")]
     fn admit(&self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.admission.reserve(bytes)
+        self.admission.reserve_growth(bytes)
     }
 
     fn bytes(&self, size: usize) -> Result<(), ModelKeyError> {
@@ -1152,6 +1155,32 @@ pub(crate) fn value_bytes<'k>(
     value_bytes_normalized(value, typing, identity, ctx, false)
 }
 
+/// Project one typed value through the bounded arena and stream its canonical
+/// bytes into the caller's already-owned sink. No intermediate owned `Enc`
+/// tree or returned `Vec` is created.
+pub(super) fn write_value_into<'k, S: Sink + ?Sized>(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    ctx: &impl KeyRoute<'k>,
+    sink: &mut S,
+) -> Result<(), ModelKeyError> {
+    let scope = Scope::admitted(identity, ctx);
+    let mut arena = Bounded::new(&scope);
+    projection::project_value(&mut arena, value, typing, None, false)?;
+    let root = arena
+        .root
+        .ok_or(ModelKeyError::Unsupported("identity root"))?;
+    // The canonical writer is one-shot scratch bounded by the existing input
+    // limit. Retained/reusable projection and result-order buffers are admitted
+    // at their actual growth sites; this ephemeral writer must not take the
+    // shared storage lock for every tiny scalar scratch growth.
+    let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
+    let result = write_arena_using(&scope, &arena.nodes, root, &mut writer, false)
+        .and_then(|()| writer.finish().map(|_| ()));
+    scope.encoding_result(result, false)
+}
+
 /// The same native projection with its caller's original normalization mode.
 /// Sort keys use the flag already selected by the retained projection recipe.
 pub(super) fn value_bytes_normalized<'k>(
@@ -1395,7 +1424,6 @@ fn pending_document(
 ) -> Result<filament_canonical::Document, ModelKeyError> {
     scope.bytes(bytes.len())?;
     scope.poll()?;
-    scope.admit(bytes.len())?;
     let parsed = filament_canonical::read_with_reservation(
         bytes,
         scope.identity.input_bytes,
