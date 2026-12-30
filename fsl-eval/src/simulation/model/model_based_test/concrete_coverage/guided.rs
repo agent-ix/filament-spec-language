@@ -26,7 +26,7 @@ use super::catalog::{CoverageIndex, PreparedTransitionCatalog};
 use super::supports_explicit_snapshots;
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
-    BoundedCoverageReport, ConcreteModelEdge, ModelSystem,
+    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
 };
 use crate::context::EvalContext;
 use crate::execution::walk::SampledWalkBackend;
@@ -327,6 +327,7 @@ fn run_guided(
     let mut timings = GuidedSuiteTimings::default();
     let memo = WalkMemo::new();
     let catalog = PreparedTransitionCatalog::from_parts(
+        &suite.coverage.feasible_edges,
         &suite.coverage.feasible_pairs,
         &suite.coverage.outgoing,
     )
