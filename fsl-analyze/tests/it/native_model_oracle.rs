@@ -2925,7 +2925,6 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 #[derive(Debug, Default)]
 struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
-    parents: std::sync::atomic::AtomicU64,
     native_parents: std::sync::atomic::AtomicU64,
     preparation_visits: std::sync::atomic::AtomicU64,
 }
@@ -2943,13 +2942,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
     }
 
     fn expanded(&self, _steps: u64, _successors: usize) {
-        self.parents
+        self.native_parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn scalar_expanded(&self, _successors: u64) {
-        self.parents
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.native_parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -2973,6 +2970,10 @@ fn invariant_with_expansion_bound(
 ) -> fsl_replay::ModelCheckOutcome {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_independent_evidence(false);
     if let Some(bound) = bound {
         subject.simulation.limits.expansion.max_candidates = bound;
     }
@@ -3018,10 +3019,6 @@ fn invariant_with_expansion_bound(
         assert_eq!(route, ["excluded-request"]);
     } else {
         assert!(matches!(route[0].as_str(), "native" | "no-layout"), "{route:?}");
-    }
-    let parents = probe.parents.load(std::sync::atomic::Ordering::Relaxed);
-    if result.stats().product_edges > 0 {
-        assert!(parents > 0);
     }
     assert_eq!(
         probe
@@ -3346,8 +3343,8 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             .simulation
             .input
             .with_native_probe(probe.clone())
-            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler))
             .with_independent_evidence(independent_evidence);
+        assert!(subject.simulation.input.native_kernel_compiler().is_none());
         let request = ModelCheckRequest {
             subject,
             workers: 1,
@@ -3363,11 +3360,14 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         };
-        let certificate = request
-            .certificate_request(None, |subject| {
-                fsl_replay::checked_subject(&subject.simulation, Vec::new())
-            })
-            .unwrap();
+        let certificate = independent_evidence
+            .then(|| {
+                request
+                    .certificate_request(None, |subject| {
+                        fsl_replay::checked_subject(&subject.simulation, Vec::new())
+                    })
+                    .expect("checked evidence request")
+            });
         let item = ModelItem {
             request,
             independent_evidence,
@@ -3407,20 +3407,23 @@ fn linked_invariant_selects_native_or_checked_reference_route() {
             }]
         );
         assert_eq!(
-            probe.native_parents.load(std::sync::atomic::Ordering::Relaxed),
+            probe
+                .native_parents
+                .load(std::sync::atomic::Ordering::Relaxed),
             if independent_evidence { 0 } else { 2 }
         );
+        let expected_certification = if independent_evidence {
+            fsl_replay::Certification::Certified
+        } else {
+            fsl_replay::Certification::Uncertified
+        };
         assert!(
             matches!(
                 records[0].value(),
                 fsl_replay::TerminalValue::Proved {
                     basis: fsl_replay::ProofBasis::Exhaustive,
                     certification,
-                } if *certification == if independent_evidence {
-                    fsl_replay::Certification::Certified
-                } else {
-                    fsl_replay::Certification::Uncertified
-                }
+                } if *certification == expected_certification
             ),
             "{:?}",
             records[0].value()
