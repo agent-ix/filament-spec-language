@@ -58,11 +58,11 @@ impl RowLayout for Flags {
     fn contains(&self, _row: RowRef<'_>, _object: &RowObject) -> Result<bool, RowLayoutError> {
         Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
     }
-    fn variant(
-        &self,
+    fn variant<'a>(
+        &'a self,
         _row: RowRef<'_>,
         _object: &RowObject,
-    ) -> Result<Option<fsl_eval_kernel::row_view::RowVariant>, RowLayoutError> {
+    ) -> Result<Option<fsl_eval_kernel::row_view::RowVariant<'a>>, RowLayoutError> {
         Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
     }
     fn encode_fields(

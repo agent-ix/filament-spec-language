@@ -655,6 +655,7 @@ enum PackedValueType {
     Reference {
         target: EffectiveId,
         references: Vec<ObjectReference>,
+        identity_bytes: Vec<Vec<u8>>,
         bits: u8,
     },
     Option {
@@ -1533,6 +1534,45 @@ impl PackedLayout {
         Ok(bytes)
     }
 
+    fn reference_identity_bytes(
+        reference: &ObjectReference,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(value);
+            Ok(())
+        }
+
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            let length = u64::try_from(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
+        }
+
+        let mut bytes = Vec::new();
+        sized(&mut bytes, reference.object().as_str().as_bytes())?;
+        let universe = Self::node_identity_bytes(reference.universe().root_type(), bounds)?;
+        sized(&mut bytes, &universe)?;
+        let object_type = reference.object_type();
+        let original = object_type.original();
+        sized(&mut bytes, original.package().as_bytes())?;
+        sized(&mut bytes, original.node().as_bytes())?;
+        let owner_count = u64::try_from(object_type.owner_chain().len())
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        append(&mut bytes, &owner_count.to_le_bytes())?;
+        for owner in object_type.owner_chain() {
+            sized(&mut bytes, owner.package().as_bytes())?;
+            sized(&mut bytes, owner.node().as_bytes())?;
+        }
+        Ok(bytes)
+    }
+
     fn enum_family_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
         self.schema
             .enum_family_bytes
@@ -1727,19 +1767,7 @@ impl PackedLayout {
             }
             Value::Reference(value) => {
                 byte(&mut bytes, 12)?;
-                sized(&mut bytes, value.object().as_str().as_bytes())?;
-                node(&mut bytes, &value.universe().root_type(), bounds)?;
-                let object_type = value.object_type();
-                let original = object_type.original();
-                sized(&mut bytes, original.package().as_bytes())?;
-                sized(&mut bytes, original.node().as_bytes())?;
-                let owners = u64::try_from(object_type.owner_chain().len())
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-                append(&mut bytes, &owners.to_le_bytes())?;
-                for owner in object_type.owner_chain() {
-                    sized(&mut bytes, owner.package().as_bytes())?;
-                    sized(&mut bytes, owner.node().as_bytes())?;
-                }
+                append(&mut bytes, &Self::reference_identity_bytes(value, bounds)?)?;
             }
             Value::Option(value) => {
                 byte(&mut bytes, 13)?;
@@ -4735,12 +4763,12 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         Ok(false)
     }
 
-    fn variant(
-        &self,
+    fn variant<'a>(
+        &'a self,
         row: RowRef<'_>,
         object: &fsl_eval_kernel::row_view::RowObject,
     ) -> Result<
-        Option<fsl_eval_kernel::row_view::RowVariant>,
+        Option<fsl_eval_kernel::row_view::RowVariant<'a>>,
         super::super::runtime_contract::RowLayoutError,
     > {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
@@ -4769,15 +4797,13 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
         )
         .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-        if usize::try_from(ordinal)
-            .ok()
-            .is_none_or(|index| index >= packed_object.variants.len())
-        {
-            return Err(fail(RowLayoutErrorCode::NonCanonicalPadding));
-        }
+        let variant = packed_object
+            .variants
+            .get(usize::try_from(ordinal).map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?)
+            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
         self.schema
             .payload_issuer
-            .variant(object.id(), ordinal)
+            .variant(object.id(), &variant.identity, ordinal)
             .map(Some)
             .map_err(Self::row_error)
     }
@@ -4885,17 +4911,23 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
                 })
             }
             PackedValueType::Reference {
-                references, bits, ..
+                references,
+                identity_bytes,
+                bits,
+                ..
             } => {
                 let ordinal = usize::try_from(
                     read_row_bits(row.bytes(), offset, *bits)
                         .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
                 )
                 .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                let reference = references
+                let _reference = references
                     .get(ordinal)
                     .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
-                Ok(ValueRef::Reference(reference.object().as_str().as_bytes()))
+                let identity = identity_bytes
+                    .get(ordinal)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                Ok(ValueRef::Reference(identity))
             }
             PackedValueType::Dynamic(value_type) => {
                 let ordinal = usize::try_from(
@@ -5092,11 +5124,17 @@ impl PackedValueType {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<filament_exact::VariantId>()),
             ),
-            Self::Reference { references, .. } => inline.saturating_add(
-                references
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<ObjectReference>()),
-            ),
+            Self::Reference {
+                references,
+                identity_bytes,
+                ..
+            } => inline
+                .saturating_add(
+                    references
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                )
+                .saturating_add(identity_bytes.iter().map(Vec::capacity).sum::<usize>()),
             Self::Option {
                 payload,
                 payload_type,
@@ -5165,6 +5203,7 @@ impl PackedValueType {
                 target,
                 references,
                 bits,
+                ..
             } => {
                 let mut copied = fallible_vec(references.len())?;
                 for reference in references {
@@ -8056,9 +8095,18 @@ mod tests {
 
         let low = object_reference_named("object-type", "a");
         let high = object_reference_named("object-type", "z");
+        let references = vec![high, low];
+        let identity_bytes = roomy(|bounds, _storage| {
+            references
+                .iter()
+                .map(|reference| PackedLayout::reference_identity_bytes(reference, bounds))
+                .collect::<Result<Vec<_>, _>>()
+                .expect("prepared reference identities encode")
+        });
         let reference_code = PackedValueType::Reference {
-            target: low.object_type().clone(),
-            references: vec![high, low],
+            target: references[1].object_type().clone(),
+            references,
+            identity_bytes,
             bits: 1,
         };
         let high_rank = 0_u64.to_le_bytes();
@@ -8703,6 +8751,10 @@ mod tests {
             .expect("present object has an active variant");
         assert_eq!(active.object(), object_id);
         assert_eq!(active.schema_id(), layout.schema().id());
+        assert_eq!(
+            active.declaration(),
+            &layout.schema.populations[0].objects[0].variants[0].identity
+        );
         assert_eq!(active.ordinal(), 0, "zero-field variants remain observable");
         let absent_bytes = [0; 8];
         let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
@@ -8931,6 +8983,49 @@ mod tests {
                 })
                 .expect("reference row remains retained");
         });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn fixed_reference_reader_returns_the_complete_typed_identity_payload() {
+        let reference = object_reference();
+        let target = reference.object_type().clone();
+        let references = BTreeMap::from([(target.clone(), vec![reference.clone()])]);
+        let mut layout = layout_with_references(ValueType::Reference(target.clone()), &references);
+        let identity_bytes = roomy(|bounds, _storage| {
+            PackedLayout::reference_identity_bytes(&reference, bounds)
+                .expect("fixed reference identity prepares")
+        });
+        let schema = SharedArc::get_mut(&mut layout.schema).expect("test layout has one owner");
+        let field = &mut schema.populations[0].objects[0].variants[0].fields[0];
+        field.bit_len = 1;
+        field.value = PackedValueType::Reference {
+            target,
+            references: vec![reference.clone()],
+            identity_bytes,
+            bits: 1,
+        };
+        schema.populations[0].objects[0].payload_bits = 1;
+        schema.field_descriptors[0].bit_len = 1;
+
+        let packed = pack(&layout, &state_with_value(Value::Reference(reference.clone())))
+            .expect("fixed reference state packs");
+        packed
+            .with_row_view(|row| {
+                let field = RowLayout::field(&layout, layout.schema().field_id(0))
+                    .expect("field handle resolves");
+                let ValueRef::Reference(identity) =
+                    RowLayout::read(&layout, row, &field).expect("fixed reference reads")
+                else {
+                    panic!("fixed reference keeps the typed reference view");
+                };
+                let expected = roomy(|bounds, _storage| {
+                    PackedLayout::reference_identity_bytes(&reference, bounds)
+                        .expect("canonical reference identity encodes")
+                });
+                assert_eq!(identity, expected);
+            })
+            .expect("fixed reference row remains retained");
     }
 
     #[trace("FR-1097-AC-7")]
