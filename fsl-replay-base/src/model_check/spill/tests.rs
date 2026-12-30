@@ -40,6 +40,58 @@ fn unbounded_breadth_first_storage_never_creates_scratch() {
 }
 
 #[test]
+#[trace("FR-126-AC-34", "FR-126-AC-35")]
+fn frontier_and_seen_growth_preflight_replacement_capacity() {
+    let mut frontier = Frontier::new(None);
+    let mut scratch = None;
+    let setup = Resident::capacity_owner(u64::MAX);
+    assert!(frontier.reserve_memory_push(&setup).unwrap());
+    frontier.push_back(0, &mut scratch).unwrap();
+    while frontier.memory.len() < frontier.memory.capacity() {
+        let next = frontier.memory.len();
+        frontier.push_back(next, &mut scratch).unwrap();
+    }
+    let old_frontier_capacity = frontier.memory.capacity();
+    let old_frontier_bytes = old_frontier_capacity * size_of::<usize>();
+    let replacement_frontier_capacity = old_frontier_capacity
+        .saturating_mul(2)
+        .max(frontier.memory.len().saturating_add(1));
+    let frontier_ceiling = u64::try_from(
+        old_frontier_bytes
+            .saturating_add(replacement_frontier_capacity * size_of::<usize>())
+            .saturating_sub(1),
+    )
+    .unwrap();
+    let frontier_owner = Resident::capacity_owner(frontier_ceiling);
+    assert!(frontier_owner.reserve_capacity(old_frontier_bytes as u64));
+    assert!(!frontier.reserve_memory_push(&frontier_owner).unwrap());
+    assert_eq!(frontier.memory.capacity(), old_frontier_capacity);
+    assert_eq!(frontier.pop_front().unwrap(), Some(0));
+
+    let mut seen = SeenSet::new();
+    for index in 0usize..44 {
+        seen.insert(&index.to_le_bytes(), index, None, &mut scratch)
+            .unwrap();
+    }
+    let old_seen_slots = seen.memory.slots.capacity();
+    let old_seen_bytes = old_seen_slots * size_of::<Option<MemorySeenEntry>>()
+        + seen.memory.keys.capacity();
+    let replacement_seen_slots = old_seen_slots.saturating_mul(2);
+    let replacement_seen_bytes = replacement_seen_slots * size_of::<Option<MemorySeenEntry>>();
+    let seen_ceiling = u64::try_from(
+        old_seen_bytes
+            .saturating_add(replacement_seen_bytes)
+            .saturating_sub(1),
+    )
+    .unwrap();
+    let seen_owner = Resident::capacity_owner(seen_ceiling);
+    assert!(seen_owner.reserve_capacity(old_seen_bytes as u64));
+    assert!(!seen.reserve_memory_insert(1, &seen_owner).unwrap());
+    assert_eq!(seen.memory.slots.capacity(), old_seen_slots);
+    assert_eq!(seen.get(&0usize.to_le_bytes()).unwrap(), Some(0));
+}
+
+#[test]
 #[cfg(feature = "test-support")]
 #[trace("TC-3245", "FR-126-AC-35")]
 fn failed_journal_verification_preserves_the_first_error_and_closes_the_file() {
@@ -91,7 +143,8 @@ fn journal_and_both_stores_stream_long_keys_across_resizes_and_reverse_walks() {
                 .unwrap();
             queue.push_back(id, &mut scratch).unwrap();
         }
-        assert_eq!(seen.memory.capacity(), 0);
+        assert_eq!(seen.memory.slots.capacity(), 0);
+        assert_eq!(seen.memory.keys.capacity(), 0);
         assert_eq!(queue.memory.capacity(), 0);
         assert_eq!(seen.get(&key).unwrap(), Some(0));
         for id in 1usize..513 {

@@ -1059,13 +1059,12 @@ fn rates(work: &Work, seconds: f64) -> String {
         }
     };
     format!(
-        "states={} edges={} samples={} key_bytes={} fingerprint_key_inputs={} stored_state_bytes={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
+        "states={} edges={} samples={} key_bytes={} fingerprint_key_inputs={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
         work.states,
         work.edges,
         work.samples,
         work.key_bytes,
         work.fingerprint_key_inputs,
-        work.stored_state_bytes,
         per(work.states),
         per(work.edges),
         per(work.samples)

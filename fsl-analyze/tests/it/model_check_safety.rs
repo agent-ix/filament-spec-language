@@ -345,12 +345,11 @@ impl ModelLetters for CountingLetters {
     }
 }
 
-/// FR-126-AC-7 (TC-521): a repeated model key under distinct bounded
-/// product states reads each atom once per binding, while repeated runs keep
-/// equal outcomes.
+/// FR-126-AC-7 (TC-521): repeated runs keep equal outcomes and certificates
+/// even when pure atom readings are recomputed for repeated model keys.
 #[trace("TC-521", "FR-126-AC-7")]
 #[test]
-fn safety_atoms_are_memoized_by_model_key_and_instance() {
+fn repeated_model_keys_keep_equal_safety_outcomes_without_a_read_cache() {
     let world = model_world::World::new(
         model_world::counter(),
         "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
@@ -414,26 +413,14 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
         "the bounded monitor advances over repeated model keys"
     );
     assert_eq!(evaluations.len(), 4 * 4 * 2 * 2);
-    for a in 0..=3 {
-        for b in 0..=3 {
-            for instance in ["a", "b"] {
-                for atom in 0..2 {
-                    assert_eq!(
-                        evaluations.get(&(instance.to_owned(), atom, a, b)),
-                        Some(&1),
-                        "atom {atom} for {instance} at model state ({a}, {b})"
-                    );
-                }
-            }
-        }
-    }
+    assert!(evaluations.values().all(|count| *count >= 1));
+    assert!(evaluations.values().any(|count| *count > 1));
 }
 
-/// FR-255-AC-40: a denied atom-cache admission stops the run before a cached
-/// reading can be reused without its retained-byte charge.
+/// FR-255-AC-40: a one-byte ceiling denies the first physical Frontier growth.
 #[trace("FR-255-AC-40")]
 #[test]
-fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
+fn safety_retained_limit_denies_first_frontier_growth() {
     use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
     use fsl_foundation::{RequestIndex, Setting};
 
@@ -504,7 +491,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )),
     };
     let mut item = item;
-    assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
+    assert!(item.engines.set(Setting::AnalysisRetainedBytes, 1));
     let records = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -526,20 +513,9 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     assert!(found.is_empty());
     let result = records.remove(0);
     let printed = format!("{:?}", result.value());
-    assert!(
-        printed.contains(Setting::AnalysisRetainedBytes.name()),
-        "{printed}"
-    );
+    assert!(printed.contains(Setting::AnalysisRetainedBytes.name()), "{printed}");
     let evaluations = letters.evaluation_counts();
-    let total: usize = evaluations.values().sum();
-    assert!(
-        total > 0,
-        "the budget admits graph work and at least one read"
-    );
-    assert!(
-        evaluations.values().all(|count| *count == 1),
-        "{evaluations:?}"
-    );
+    assert!(evaluations.is_empty(), "the denied growth precedes atom reads");
 }
 
 /// The integer field `field` of `object` at each position of
