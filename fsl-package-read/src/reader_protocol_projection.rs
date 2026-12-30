@@ -8417,7 +8417,7 @@ fn literal_value_using(
                 }
             };
             match crate::exact::unless_refused(
-                Timestamp::from_canonical_text(&spelling, bounds, storage),
+                Timestamp::from_canonical_text(&spelling, bounds),
                 |stop| matches!(stop, filament_exact::SemanticStop::Construction(_)),
             ) {
                 Ok(Some(timestamp)) => Value::Timestamp(timestamp),
@@ -8460,10 +8460,7 @@ fn literal_value_using(
             }
             // Keep the original native copy and its allocator contract. The
             // caller admitted its actual case bytes and outgoing node handle.
-            match filament_exact::EnumMember::construct(variant.clone(), rank, bounds, storage) {
-                Ok(member) => Value::Enum(member),
-                Err(stop) => return Some(Err(stop)),
-            }
+            Value::Enum(filament_exact::EnumMember::construct(variant.clone(), rank))
         }
         _ => return None,
     }))
