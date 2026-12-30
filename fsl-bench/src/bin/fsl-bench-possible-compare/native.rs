@@ -97,20 +97,21 @@ pub(super) fn validate(
     {
         return Err("automatic Possible request unexpectedly names a method or backend".into());
     }
+    const DRIVER_INCONCLUSIVE_EXIT: i32 = 22;
+    if exit != Some(DRIVER_INCONCLUSIVE_EXIT) || record["result"] != "inconclusive" {
+        return Err(format!(
+            "expected an inconclusive Driver result, received exit {exit:?}"
+        ));
+    }
     if horizon == size + 1 {
-        if exit != Some(30)
-            || record["result"] != "inconclusive"
-            || record["cause"]["kind"] != "bound-reached"
+        if record["cause"]["kind"] != "bound-reached"
             || record["cause"]["depth"].as_u64() != u64::try_from(horizon).ok()
         {
             return Err("shorter Possible did not return the completed bounded-open result".into());
         }
         return Ok(());
     }
-    if exit != Some(30)
-        || record["result"] != "inconclusive"
-        || record["cause"]["kind"] != "well-definedness-unchecked"
-        || !record["certification"].is_null()
+    if record["cause"]["kind"] != "well-definedness-unchecked" || !record["certification"].is_null()
     {
         return Err(
             "first-hit Possible lacks the required bounded unchecked-well-definedness result"
