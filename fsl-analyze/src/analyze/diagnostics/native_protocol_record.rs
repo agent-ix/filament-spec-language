@@ -454,7 +454,7 @@ mod tests {
         for incomplete in [false, true] {
             let admission = AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: BTreeMap::new(),
+                fields: BTreeMap::new().into(),
                 path: Vec::new(),
                 kernel: None,
             };

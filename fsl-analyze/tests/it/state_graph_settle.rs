@@ -1104,7 +1104,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     );
     assert_eq!(
         record.fields,
-        BTreeMap::from([("requested", "7333".to_owned())])
+        BTreeMap::from([("requested", "7333".to_owned())]).into()
     );
 }
 

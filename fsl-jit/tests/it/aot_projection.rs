@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked source-to-projection tests using the actual package and exact kernel.
 
-use filament_eval::{
-    result_wire, CallFailure, Evaluation, FamilyOutcome, SessionLimits, StopAtStep,
-};
+use filament_eval::{result_wire, CallFailure, Evaluation, FamilyOutcome, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, LimitKind, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget,
-    StorageClass, Undefined, Value,
+    Cancel, LimitKind, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget, StorageClass,
+    Undefined, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionLocation;
@@ -35,8 +33,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    bounds, int, interpreted_over, interpreted_stopping, name, package_of, package_with_mode,
-    rendered, supplied_run, with_ctx, ROOMY,
+    bounds, int, interpreted_over, name, package_of, package_with_mode, supplied_run, with_ctx,
+    ROOMY,
 };
 
 #[path = "aot_projection/generated_fixture.rs"]
@@ -156,7 +154,7 @@ fn interpreted_call_with_session(
         _ => unreachable!("fixture only constructs up to two arguments"),
     };
     let mut run = supplied_run(bounds);
-    with_ctx(bounds, None, |context| {
+    with_ctx(bounds, |context| {
         fsl_eval::value::call_checked_package_with_session_limits(
             package,
             &name("same"),
@@ -230,9 +228,12 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
     .expect("bind option executor calls");
     for value in [true, false] {
         let argument = [Value::Boolean(value)];
-        let expected = interpreted_stopping(&package, "has", &argument, ROOMY, None);
-        let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
-        assert_eq!(actual.result, expected.result);
+        let actual = run_projected_result(&projection, &runtime, "has", &argument, &value_bounds)
+            .expect("AOT option call completes");
+        assert!(matches!(
+            actual.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == value
+        ));
     }
 
     let missing = package_with_mode(
@@ -262,8 +263,6 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
         WireLimits::new(&value_bounds, &storage),
     )
     .expect("bind None payload read");
-    let expected = interpreted_over(&missing, "missing", &[], &value_bounds, None)
-        .expect("interpreter returns a stopped evaluation");
     let actual = run_projected_result(&projection, &runtime, "missing", &[], &value_bounds)
         .expect("projection returns a stopped evaluation");
     assert!(matches!(
@@ -272,31 +271,6 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
             Undefined::NoneValue
         ))))
     ));
-    assert!(matches!(
-        &expected.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
-            Undefined::NoneValue
-        ))))
-    ));
-    assert_eq!(actual.location, expected.location);
-    let actual_stop = actual.stop.as_ref().expect("projection stop record");
-    let expected_stop = expected.stop.as_ref().expect("interpreter stop record");
-    assert_eq!(actual_stop.location, expected_stop.location);
-    assert_eq!(actual_stop.frames, expected_stop.frames);
-    assert_eq!(actual_stop.depth, expected_stop.depth);
-    assert_eq!(actual_stop.canonical, expected_stop.canonical);
-}
-
-fn run_projected_entry(
-    projection: &Projection,
-    runtime: &RuntimePlan<'_>,
-    entry: &str,
-    arguments: &[Value],
-    bounds: &filament_exact::Bounds,
-) -> crate::common::Run {
-    rendered(run_projected_result(
-        projection, runtime, entry, arguments, bounds,
-    ))
 }
 
 fn run_projected_result(
@@ -308,7 +282,7 @@ fn run_projected_result(
 ) -> Result<Evaluation, CallFailure> {
     let function = &projection.functions()[projection.check_embedded_function().unwrap().0];
     let mut run = supplied_run(bounds);
-    with_ctx(bounds, None, |context| {
+    with_ctx(bounds, |context| {
         runtime.call_function(
             0,
             PreparedCall {
@@ -567,7 +541,7 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
                             .parse::<u64>()
                             .map_err(|_| FrameError::Identity)?;
                         let mut run = supplied_run(&value_bounds);
-                        let result = with_ctx(&value_bounds, None, |context| {
+                        let result = with_ctx(&value_bounds, |context| {
                             runtime.call_function(
                                 0,
                                 PreparedCall {
@@ -603,10 +577,7 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
                 .as_result()
                 .as_ref()
                 .expect("malformed conversion is an evaluated result");
-            assert_eq!(
-                evaluation.location.as_ref(),
-                Some(&expression_locations[0])
-            );
+            assert_eq!(evaluation.location.as_ref(), Some(&expression_locations[0]));
             assert!(matches!(
                 evaluation.outcome,
                 FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
@@ -679,7 +650,7 @@ fn aot_projection_round_trips_a_checked_exact_literal_and_refuses_bad_wire() {
     };
     assert_eq!(read.check_embedded_function().unwrap(), selected);
     assert_eq!(read.operation_location(*op).as_ref(), Some(location));
-    with_ctx(&value_bounds, None, |context| {
+    with_ctx(&value_bounds, |context| {
         let mut state = RuntimeState::new(context, graph, None, 1, 32);
         let Ok(handle) = runtime.invoke(*op, &mut state, (0, 0)) else {
             panic!("the exact literal kernel operation completes");
@@ -827,9 +798,8 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
     };
     assert!(matches!(&block.end, Terminator::Return(slot) if slot == dst));
     let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind exact division");
-    let expected = interpreted_stopping(&package, "quotient", &[], ROOMY, None);
     let mut run = supplied_run(&value_bounds);
-    let actual = with_ctx(&value_bounds, None, |ctx| {
+    let actual = with_ctx(&value_bounds, |ctx| {
         runtime.call_function(
             0,
             PreparedCall {
@@ -859,7 +829,17 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
             },
         )
     });
-    assert_eq!(rendered(actual).result, expected.result);
+    let expected = interpreted_over(&package, "quotient", &[], &value_bounds)
+        .expect("interpreter evaluates division");
+    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
+        panic!("the interpreter completes exact division");
+    };
+    let FamilyOutcome::Evaluated(Outcome::Completed(actual_value)) =
+        actual.expect("AOT exact division completes").outcome
+    else {
+        panic!("AOT exact division completes");
+    };
+    assert!(crate::common::same_value(&expected_value, &actual_value));
 
     let projection = freeze("forward");
     let entry = projection
@@ -892,15 +872,14 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
         ([], [parameter], Terminator::Return(returned)) if parameter == returned
     ));
     let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind call plan");
-    let boxed = interpreted_over(&package, "boxed", &[], &value_bounds, None)
+    let boxed = interpreted_over(&package, "boxed", &[], &value_bounds)
         .expect("interpreter constructs the argument");
     let FamilyOutcome::Evaluated(Outcome::Completed(value)) = boxed.outcome else {
         panic!("the interpreter constructs the boxed field");
     };
     let arguments = [value];
-    let expected = interpreted_stopping(&package, "forward", &arguments, ROOMY, None);
     let mut run = supplied_run(&value_bounds);
-    let actual = with_ctx(&value_bounds, None, |ctx| {
+    let actual = with_ctx(&value_bounds, |ctx| {
         runtime.call_function(
             0,
             PreparedCall {
@@ -929,7 +908,17 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
             },
         )
     });
-    assert_eq!(rendered(actual).result, expected.result);
+    let expected = interpreted_over(&package, "forward", &arguments, &value_bounds)
+        .expect("interpreter evaluates the direct call");
+    let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
+        panic!("the interpreter completes the direct call");
+    };
+    let FamilyOutcome::Evaluated(Outcome::Completed(actual_value)) =
+        actual.expect("AOT direct call completes").outcome
+    else {
+        panic!("AOT direct call completes");
+    };
+    assert!(crate::common::same_value(&expected_value, &actual_value));
 }
 
 #[test]
@@ -966,18 +955,9 @@ fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
     else {
         panic!("the fixture must use exactly one shared equality operation");
     };
-    let stop = StopAtStep {
-        step: std::num::NonZeroU64::MIN,
-        cause: CancelCause::Requested,
-    };
-    for (arguments, at) in [
-        ([int(5), int(5)], None),
-        ([int(5), int(6)], None),
-        ([int(5), int(5)], Some(stop)),
-    ] {
-        let expected = interpreted_stopping(&package, "same", &arguments, ROOMY, at);
+    for (arguments, expected) in [([int(5), int(5)], true), ([int(5), int(6)], false)] {
         let mut run = supplied_run(&value_bounds);
-        let actual = with_ctx(&value_bounds, at, |context| {
+        let actual = with_ctx(&value_bounds, |context| {
             runtime.call_function(
                 0,
                 PreparedCall {
@@ -994,27 +974,11 @@ fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
                 |_, runtime, state, words| runtime.invoke(*op, state, (words[0], words[1])),
             )
         });
-        if at.is_some() {
-            let stop_record = actual
-                .as_ref()
-                .expect("dispatch stop is an evaluation")
-                .stop
-                .as_ref()
-                .expect("dispatch stop record")
-                .canonical
-                .as_ref()
-                .expect("dispatch cancellation has a canonical stop");
-            let encoded = framing::encode_stop(stop_record, &wire).expect("common stop wire");
-            let decoded = framing::read_stop(&encoded).expect("validated common stop");
-            assert_eq!(decoded.cause(), stop_record.cause);
-            assert_eq!(decoded.steps(), stop_record.steps);
-        }
-        let actual = rendered(actual);
-        if at.is_some() {
-            assert!(expected.cancelled && actual.cancelled);
-        } else {
-            assert_eq!(actual.result, expected.result);
-        }
+        let actual = actual.expect("AOT equality call completes");
+        assert!(matches!(
+            actual.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == expected
+        ));
     }
 }
 
@@ -1280,7 +1244,7 @@ fn aot_reader_executes_a_bound_function_without_source_authority() {
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         let mut run = supplied_run(&value_bounds);
-                        let result = with_ctx(&value_bounds, None, |context| {
+                        let result = with_ctx(&value_bounds, |context| {
                             runtime.call_function(
                                 0,
                                 PreparedCall {

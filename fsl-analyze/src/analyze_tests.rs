@@ -414,7 +414,7 @@ mod tests {
         ] {
             let record = filament_semantic_value::admission::AdmissionRecord {
                 catalog: CatalogCode::new(code, cause),
-                fields: std::collections::BTreeMap::new(),
+                fields: std::collections::BTreeMap::new().into(),
                 path: Vec::new(),
                 kernel: None,
             };

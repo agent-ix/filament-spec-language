@@ -58,7 +58,7 @@ fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
 fn record(code: Code, cause: &'static str) -> AdmissionRecord {
     AdmissionRecord {
         catalog: CatalogCode::new(code.as_str(), cause),
-        fields: BTreeMap::new(),
+        fields: BTreeMap::new().into(),
         path: Vec::new(),
         kernel: None,
     }
@@ -195,7 +195,8 @@ fn selected_snapshot_admission_keeps_its_document_locus() {
         ("object", "worker-1".into()),
         ("member", "enabled".into()),
         ("path", "/populations/0/objects/0/fields/enabled".into()),
-    ]);
+    ])
+    .into();
     let failure = AdmissionFailure::Refused(Box::new(admission));
 
     let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, detail, diagnostic) =
