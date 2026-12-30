@@ -46,9 +46,21 @@ pub(super) struct OrderedFrontier<K> {
 }
 
 impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
+    #[cfg(test)]
     pub(super) fn new(max_states: usize) -> Self {
+        Self::with_store(ExactStateStore::new(max_states))
+    }
+
+    pub(super) fn for_relation(
+        max_states: usize,
+        relation: fsl_eval::simulation::runtime_contract::BorrowedRelationKey,
+    ) -> Self {
+        Self::with_store(ExactStateStore::for_relation(max_states, relation))
+    }
+
+    fn with_store(store: ExactStateStore<K>) -> Self {
         Self {
-            store: ExactStateStore::new(max_states),
+            store,
             pending: VecDeque::new(),
             depth: 0,
             remaining: 0,

@@ -323,6 +323,10 @@ impl<'a> ExpansionScratch<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActionOccurrence(OccurrenceSource);
 
+/// Opaque identity of the prepared relation that issues checked steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BorrowedRelationKey(pub(super) u64);
+
 /// Lossless compact storage for a general checked occurrence. The issuing
 /// relation, parent, visit and position are retained without a public
 /// constructor; only successful producer events can use this representation.
@@ -511,12 +515,18 @@ impl std::fmt::Debug for StepRef<'_> {
 impl<'a> StepRef<'a> {
     /// Check that this emission came from the exact borrowed parent visit at
     /// the store's checked publication ordinal.
-    pub fn is_successor_of(self, row: RowRef<'_>, ordinal: super::NativeParentOrdinal) -> bool {
+    pub fn is_successor_of(
+        self,
+        owner: BorrowedRelationKey,
+        row: RowRef<'_>,
+        ordinal: super::NativeParentOrdinal,
+    ) -> bool {
         self.parent.schema() == row.schema()
             && std::ptr::eq(self.parent.bytes(), row.bytes())
             && matches!(
                 self.occurrence.0,
-                OccurrenceSource::General { parent, enabled: true, .. } if parent == ordinal
+                OccurrenceSource::General { relation, parent, enabled: true, .. }
+                    if relation == owner.0 && parent == ordinal
             )
     }
 

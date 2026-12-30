@@ -1526,7 +1526,12 @@ fn check_safety<'a>(
             probe_limits.max_states = probe_limits.max_states.min(cap);
             return borrowed_checkpoint::measure(&system, name, probe_limits, ctx).map_err(|error| {
                 eprintln!("QSL-5107 checkpoint stopped: {error}");
-                fault("borrowed-checkpoint-incomplete")
+                match error {
+                    borrowed_checkpoint::CheckpointError::Refusal(refusal) => refusal,
+                    borrowed_checkpoint::CheckpointError::Diagnostic(_) => {
+                        fault("borrowed-checkpoint-incomplete")
+                    }
+                }
             });
         }
         match native_prepare::prepare(request, &system, native_meter, retained, ctx)

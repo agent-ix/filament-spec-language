@@ -4994,3 +4994,77 @@ fn borrowed_argument_choices_recover_typed_labels_and_post_states() {
 mod borrowed_families;
 #[path = "native_model_oracle/arithmetic.rs"]
 mod arithmetic;
+
+#[test]
+#[trace("FR-1097-AC-8")]
+fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
+    use fsl_bench::field_fixture::{fixture, Family, Variant};
+    use fsl_engine_kernel::model_check::runtime_contract::{Insertion, StoreErrorCode};
+    use fsl_engine_kernel::model_check::store::ExactStateStore;
+    use fsl_eval::simulation::runtime_contract::{
+        ActionKernel, ExpansionEvent, ExpansionScratch, StepRef, SuccessorSink,
+    };
+    use fsl_eval::simulation::ExpansionFailure;
+
+    struct Sink<F>(F);
+    impl<F: FnMut(StepRef<'_>)> SuccessorSink for Sink<F> {
+        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+            if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) = event {
+                (self.0)(step);
+            }
+            Ok(())
+        }
+    }
+
+    let source = fixture(Family::TwoPhaseCommit, 2, Variant::Split);
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let owning = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let foreign = system
+        .borrowed_relation(&initial, "TypeSafety", &mut ctx)
+        .unwrap()
+        .unwrap();
+
+    owning
+        .root()
+        .with_row_view(|row| {
+            let mut store = ExactStateStore::<Box<[u8]>>::for_relation(8, owning.discovery_key());
+            let Insertion::New(root) = store
+                .discover_root(row.bytes(), || Ok(Box::from(row.bytes())))
+                .unwrap()
+            else {
+                panic!("the original root must publish");
+            };
+            let mut rejected = 0;
+            let mut sink = Sink(|step: StepRef<'_>| {
+                let refusal = store
+                    .discover_step(root, row, step, || {
+                        panic!("foreign step must refuse before retention")
+                    })
+                    .unwrap_err();
+                assert_eq!(refusal.code, StoreErrorCode::UnknownId);
+                rejected += 1;
+            });
+            foreign
+                .expand(
+                    row,
+                    &foreign.context(NativeParentOrdinal(0), row).unwrap(),
+                    &mut ctx,
+                    &mut ExpansionScratch::new(&mut []),
+                    &mut sink,
+                )
+                .unwrap();
+            assert!(rejected > 0);
+            assert_eq!(store.len(), 1);
+        })
+        .unwrap();
+}

@@ -19,7 +19,10 @@ use fsl_foundation::stop_record::StopRecord;
 
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness;
-use super::{widen, EvalContext, ModelCheckLimit, ModelCheckOutcome, ModelSystem, RunStats};
+use super::{
+    widen, EvalContext, ModelCheckLimit, ModelCheckOutcome, ModelCheckRefusal, ModelSystem,
+    RunStats,
+};
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
@@ -120,6 +123,10 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         }
         let insertion = insertion.map_err(|error| match error {
             FrontierError::Stopped(record) => record.into(),
+            FrontierError::QueueAllocation(_) => ExpansionFailure::allocation(0),
+            FrontierError::Store(error) if error.code == StoreErrorCode::Allocation => {
+                ExpansionFailure::allocation(0)
+            }
             _ => checkpoint_fault("borrowed-checkpoint-store-insert"),
         })?;
         let Insertion::New(id) = insertion else {
@@ -162,19 +169,39 @@ impl<K: RetainedKey> Successors<'_, '_, '_, K> {
 
 /// Explore the draft producer from one admitted root. The probe grants no
 /// proof until the producer carries value-size and selected-edge semantics.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum CheckpointError {
+    #[error("{0}")]
+    Diagnostic(String),
+    #[error("{0:?}")]
+    Refusal(ModelCheckRefusal),
+}
+
+impl From<String> for CheckpointError {
+    fn from(message: String) -> Self {
+        Self::Diagnostic(message)
+    }
+}
+
+impl From<&str> for CheckpointError {
+    fn from(message: &str) -> Self {
+        Self::Diagnostic(message.to_owned())
+    }
+}
+
 pub(super) fn measure(
     system: &ModelSystem<'_>,
     invariant: &str,
     limits: ExplorationLimits,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelCheckOutcome, String> {
+) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut roots = system.initial_for_search(limits.max_states, None, None, None);
     let initial = roots
         .next_with(ctx)
         .ok_or("the borrowed probe needs an initial state")?
         .map_err(|error| format!("initial admission: {error:?}"))?;
     if roots.next_with(ctx).is_some() {
-        return Err("the draft relation lends only its selected initial row".to_owned());
+        return Err("the draft relation lends only its selected initial row".into());
     }
     let relation = system
         .borrowed_relation(&initial, invariant, ctx)
@@ -202,8 +229,9 @@ fn measure_retention<K: RetainedKey>(
     root: &[u8],
     limits: ExplorationLimits,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelCheckOutcome, String> {
-    let mut frontier = OrderedFrontier::<K>::new(limits.max_states);
+) -> Result<ModelCheckOutcome, CheckpointError> {
+    let mut frontier =
+        OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
     frontier
         .admit_root(root, || {
             K::retain(root).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
@@ -274,7 +302,7 @@ fn measure_retention<K: RetainedKey>(
                 labels.len(),
             );
             return Err(
-                "selected labels recovered; ordinary witness settlement remains open".to_owned(),
+                "selected labels recovered; ordinary witness settlement remains open".into(),
             );
         }
         match expansion {
@@ -283,7 +311,12 @@ fn measure_retention<K: RetainedKey>(
                 stop = Some(record);
                 break;
             }
-            Err(error) => return Err(format!("borrowed expansion: {error:?}")),
+            Err(error @ ExpansionFailure::Allocation { .. }) => {
+                return Err(CheckpointError::Refusal(
+                    ModelCheckRefusal::StateUnobservable(error),
+                ));
+            }
+            Err(error) => return Err(format!("borrowed expansion: {error:?}").into()),
         }
     }
     eprintln!(
@@ -292,9 +325,9 @@ fn measure_retention<K: RetainedKey>(
     );
     match stop {
         Some(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
-        None => Err(
-            "borrowed traversal closed; the ordinary proof settlement gate remains open".to_owned(),
-        ),
+        None => {
+            Err("borrowed traversal closed; the ordinary proof settlement gate remains open".into())
+        }
     }
 }
 
@@ -320,6 +353,7 @@ mod tests {
     use std::hash::DefaultHasher;
 
     #[test]
+    #[ix_trace_rs::trace("FR-1097-AC-8")]
     fn inline_key_keeps_length_in_exact_borrowed_identity() {
         let short = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 0]).unwrap();
         let other = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 1]).unwrap();

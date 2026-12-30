@@ -28,6 +28,7 @@ pub struct ExactStateStore<K> {
     max_states: usize,
     owner: u64,
     next_root_ordinal: u64,
+    relation: Option<fsl_eval::simulation::runtime_contract::BorrowedRelationKey>,
 }
 
 impl<K> ExactStateStore<K> {
@@ -42,7 +43,19 @@ impl<K> ExactStateStore<K> {
             max_states,
             owner: next_store_owner(),
             next_root_ordinal: 0,
+            relation: None,
         }
+    }
+
+    /// Bind this new store to one prepared relation. An equal model prepared
+    /// separately cannot publish step predecessors into this history.
+    pub fn for_relation(
+        max_states: usize,
+        relation: fsl_eval::simulation::runtime_contract::BorrowedRelationKey,
+    ) -> Self {
+        let mut store = Self::new(max_states);
+        store.relation = Some(relation);
+        store
     }
 
     /// Number of states in discovery order.
@@ -114,8 +127,12 @@ impl<K> ExactStateStore<K> {
         K: Borrow<[u8]> + Eq + Hash,
     {
         let index = self.validate_id(parent)?;
+        let relation = self
+            .relation
+            .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
         if self.keys[index].borrow() != parent_row.bytes()
             || !step.is_successor_of(
+                relation,
                 parent_row,
                 fsl_eval::simulation::NativeParentOrdinal(index as u128),
             )
