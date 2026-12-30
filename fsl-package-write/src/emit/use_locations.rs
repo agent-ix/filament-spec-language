@@ -386,6 +386,7 @@ fn excluded_reset_regions<'a>(
     let mut merged = Vec::new();
     if ordered {
         for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+            budget.visit(1, SourceUseLocus::SourceMap(index))?;
             if excluded_keys.contains(key) {
                 for region in &entry.regions {
                     push_merged(
@@ -402,6 +403,7 @@ fn excluded_reset_regions<'a>(
 
     let mut unordered = Vec::new();
     for (index, (key, entry)) in source_keys.iter().zip(source_map).enumerate() {
+        budget.visit(1, SourceUseLocus::SourceMap(index))?;
         if excluded_keys.contains(key) {
             for region in &entry.regions {
                 reserve_slot(&mut unordered, budget, SourceUseLocus::SourceMap(index))?;
