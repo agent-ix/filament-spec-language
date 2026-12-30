@@ -101,18 +101,38 @@ impl OrderedValues {
 
 /// Finite authored constants and the backing capacity admitted while building
 /// them. The lease stays live while these candidates are ordered.
-pub(super) struct CandidateValues {
-    pub(super) values: Vec<Value>,
+pub struct CandidateValues {
+    inline: [Option<Value>; 4],
+    inline_len: usize,
+    values: Vec<Value>,
     _lease: Option<StorageLease>,
 }
 
 impl CandidateValues {
-    pub(super) fn into_values(self) -> Vec<Value> {
-        self.values
+    /// Number of retained finite candidates.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.inline_len + self.values.len()
+    }
+
+    /// Whether this finite candidate set is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.inline_len == 0 && self.values.is_empty()
+    }
+
+    /// Borrow candidates in their authored order.
+    pub fn iter(&self) -> impl Iterator<Item = &Value> {
+        self.inline[..self.inline_len]
+            .iter()
+            .filter_map(Option::as_ref)
+            .chain(self.values.iter())
     }
 }
 
 struct CandidateBuffer {
+    inline: [Option<Value>; 4],
+    inline_len: usize,
     values: Vec<Value>,
     lease: Option<StorageLease>,
     reserved: u64,
@@ -121,6 +141,8 @@ struct CandidateBuffer {
 impl CandidateBuffer {
     fn new() -> Self {
         Self {
+            inline: std::array::from_fn(|_| None),
+            inline_len: 0,
             values: Vec::new(),
             lease: None,
             reserved: 0,
@@ -128,6 +150,11 @@ impl CandidateBuffer {
     }
 
     fn push(&mut self, storage: &StorageBudget, value: Value) -> Result<(), Stop> {
+        if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+            return Ok(());
+        }
         if self.values.len() == self.values.capacity() {
             let old_capacity = self.values.capacity();
             let capacity = old_capacity.saturating_mul(2).max(old_capacity + 1);
@@ -182,6 +209,8 @@ impl CandidateBuffer {
 
     fn finish(self) -> CandidateValues {
         CandidateValues {
+            inline: self.inline,
+            inline_len: self.inline_len,
             values: self.values,
             _lease: self.lease,
         }
@@ -193,7 +222,7 @@ impl CandidateBuffer {
 /// result descriptors and the duplicate table. Each vector's capacity growth
 /// is admitted before its allocator is asked to grow it.
 struct ResultOrderWorkspace {
-    scratch: Vec<u8>,
+    scratch: KeyScratch,
     keys: Vec<u8>,
     entries: Vec<ResultOrderEntry>,
     slots: Vec<usize>,
@@ -201,10 +230,51 @@ struct ResultOrderWorkspace {
     reserved: u64,
 }
 
+/// Eight bytes of stack-local key scratch cover common scalar keys without a
+/// shared storage admission. Larger keys spill into an admitted reusable Vec.
+struct KeyScratch {
+    inline: [u8; 8],
+    inline_len: usize,
+    spill: Vec<u8>,
+}
+
+impl Default for KeyScratch {
+    fn default() -> Self {
+        Self {
+            inline: [0; 8],
+            inline_len: 0,
+            spill: Vec::new(),
+        }
+    }
+}
+
+impl KeyScratch {
+    fn clear(&mut self) {
+        self.inline_len = 0;
+        self.spill.clear();
+    }
+
+    fn len(&self) -> usize {
+        if self.spill.capacity() == 0 {
+            self.inline_len
+        } else {
+            self.spill.len()
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        if self.spill.capacity() == 0 {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.spill
+        }
+    }
+}
+
 impl Default for ResultOrderWorkspace {
     fn default() -> Self {
         Self {
-            scratch: Vec::new(),
+            scratch: KeyScratch::default(),
             keys: Vec::new(),
             entries: Vec::new(),
             slots: Vec::new(),
@@ -284,7 +354,7 @@ impl ResultOrderWorkspace {
     }
 
     fn insert(&mut self, storage: &StorageBudget, value: Value) -> Result<(), ExpansionFailure> {
-        let hash = result_key_hash(&self.scratch);
+        let hash = result_key_hash(self.scratch.as_slice());
         if !self.slots.is_empty() {
             let mask = self.slots.len() - 1;
             let mut slot = hash as usize & mask;
@@ -295,7 +365,8 @@ impl ResultOrderWorkspace {
                 }
                 let entry = &self.entries[stored - 1];
                 if entry.hash == hash
-                    && self.keys[entry.start..entry.start + entry.length] == self.scratch
+                    && &self.keys[entry.start..entry.start + entry.length]
+                        == self.scratch.as_slice()
                 {
                     return Ok(());
                 }
@@ -357,7 +428,7 @@ impl ResultOrderWorkspace {
         )?;
         let start = self.keys.len();
         let length = self.scratch.len();
-        self.keys.extend_from_slice(&self.scratch);
+        self.keys.extend_from_slice(self.scratch.as_slice());
         self.entries.push(ResultOrderEntry {
             start,
             length,
@@ -376,7 +447,7 @@ impl ResultOrderWorkspace {
 
 struct KeySink<'a> {
     storage: &'a StorageBudget,
-    scratch: &'a mut Vec<u8>,
+    scratch: &'a mut KeyScratch,
     lease: &'a mut Option<StorageLease>,
     reserved: &'a mut u64,
     failure: Option<ExpansionFailure>,
@@ -391,17 +462,37 @@ impl filament_canonical::Sink for KeySink<'_> {
                 requested: usize::MAX,
             },
         )?;
-        if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
+        if self.scratch.spill.capacity() == 0 && needed <= self.scratch.inline.len() {
+            let start = self.scratch.inline_len;
+            self.scratch.inline[start..needed].copy_from_slice(bytes);
+            self.scratch.inline_len = needed;
+            return Ok(());
+        }
+        if self.scratch.spill.capacity() == 0 {
+            if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
+                self.storage,
+                self.lease,
+                self.reserved,
+                &mut self.scratch.spill,
+                needed,
+            ) {
+                self.failure = Some(failure);
+                return Err(filament_canonical::Error::Allocation { requested: needed });
+            }
+            self.scratch
+                .spill
+                .extend_from_slice(&self.scratch.inline[..self.scratch.inline_len]);
+        } else if let Err(failure) = ResultOrderWorkspace::ensure_capacity(
             self.storage,
             self.lease,
             self.reserved,
-            self.scratch,
+            &mut self.scratch.spill,
             needed,
         ) {
             self.failure = Some(failure);
             return Err(filament_canonical::Error::Allocation { requested: needed });
         }
-        self.scratch.extend_from_slice(bytes);
+        self.scratch.spill.extend_from_slice(bytes);
         Ok(())
     }
 }
@@ -433,8 +524,13 @@ fn order_result_candidates(
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut sink = workspace.begin_key(storage);
-        let encoded =
-            encode::bounded::write_value_into(&value, typing, identity_limits(), ctx, &mut sink);
+        let encoded = encode::bounded::write_key_value_into(
+            &value,
+            typing,
+            identity_limits(),
+            ctx,
+            &mut sink,
+        );
         if let Some(failure) = sink.failure.take() {
             return Err(failure);
         }
@@ -894,10 +990,12 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
         if let Some(values) = result_constant_disjunction(node, result_slot, bounds, storage)? {
             let mut admitted = CandidateBuffer::new();
             let CandidateValues {
+                inline,
                 values,
                 _lease: source_lease,
+                ..
             } = values;
-            for value in values {
+            for value in inline.into_iter().flatten().chain(values) {
                 if result_type.admits(&value, bounds, storage)? {
                     admitted.push(storage, value)?;
                 }
@@ -3929,7 +4027,7 @@ impl Run<'_, '_, '_, '_> {
             let declaring = &self.application.declaring;
             let name = &self.application.name;
             let values = match system.source_package() {
-                Some(package) => system.finite_native_result_candidates(
+                Some(package) => system.finite_native_result_values(
                     package,
                     declaring,
                     name,
@@ -3937,7 +4035,7 @@ impl Run<'_, '_, '_, '_> {
                     &self.walk.ctx(),
                 )?,
                 None if self.walk.candidate_visitor.is_some() => system
-                    .finite_package_result_candidates(
+                    .finite_package_result_values(
                         declaring,
                         name,
                         result_type,
@@ -3953,9 +4051,17 @@ impl Run<'_, '_, '_, '_> {
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
-            let CandidateValues { values, _lease } = values;
-            let values =
-                order_result_candidates(values, self.walk.system.typing(), &self.walk.ctx())?;
+            let CandidateValues {
+                inline,
+                values,
+                _lease,
+                ..
+            } = values;
+            let values = order_result_candidates(
+                inline.into_iter().flatten().chain(values),
+                self.walk.system.typing(),
+                &self.walk.ctx(),
+            )?;
             drop(_lease);
             return Ok(Some(OrderedResults::Ordinary(values)));
         };

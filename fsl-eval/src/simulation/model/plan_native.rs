@@ -75,18 +75,6 @@ impl ModelSystem<'_> {
         operation: &str,
         result_type: &ValueType,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
-        Ok(self
-            .finite_package_result_candidates(declaring, operation, result_type, ctx)?
-            .map(frames::CandidateValues::into_values))
-    }
-
-    pub(super) fn finite_package_result_candidates(
-        &self,
-        declaring: &EffectiveId,
-        operation: &str,
-        result_type: &ValueType,
-        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<frames::CandidateValues>, PendingPackageForm> {
         use crate::value::plan_nodes::ReaderNode;
         let Some(input) = self.input.package_owner() else {

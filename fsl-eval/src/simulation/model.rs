@@ -53,6 +53,7 @@ pub(crate) use footprints::universe::UniverseError;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
+pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod native_expansion;
@@ -6068,19 +6069,6 @@ impl<'a> ModelSystem<'a> {
     /// The stop of copying or admitting a result constant under `ctx`'s bounds.
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     pub fn finite_native_result_values(
-        &self,
-        package: &CheckedPackage,
-        declaring: &EffectiveId,
-        operation: &str,
-        result_type: &ValueType,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
-        Ok(self
-            .finite_native_result_candidates(package, declaring, operation, result_type, ctx)?
-            .map(frames::CandidateValues::into_values))
-    }
-
-    pub(super) fn finite_native_result_candidates(
         &self,
         package: &CheckedPackage,
         declaring: &EffectiveId,

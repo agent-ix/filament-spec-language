@@ -241,6 +241,10 @@ impl<'a> KeyAdmission<'a> {
     pub(super) fn reserve_growth(&self, bytes: usize) -> Result<(), ModelKeyError> {
         let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
         let lease = self.kernel.storage.reserve(bytes)?;
+        self.retain(lease)
+    }
+
+    fn retain(&self, lease: filament_exact::StorageLease) -> Result<(), ModelKeyError> {
         let mut held = self.held.borrow_mut();
         match held.as_mut() {
             Some(held) => held.merge(lease).map_err(|_| ModelKeyError::SizeOverflow),
@@ -304,17 +308,43 @@ impl<'a> KeyAdmission<'a> {
         if needed <= values.capacity() {
             return Ok(());
         }
-        let target = values
-            .capacity()
+        let old_capacity = values.capacity();
+        let target = old_capacity
             .checked_mul(2)
             .map_or(needed, |doubled| needed.max(doubled));
-        let added = (target - values.capacity())
+        let target_bytes = target
             .checked_mul(size_of::<T>())
             .ok_or(ModelKeyError::SizeOverflow)?;
-        self.reserve_growth(added)?;
+        let old_bytes = values
+            .capacity()
+            .checked_mul(size_of::<T>())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        // The old and replacement allocations coexist during Vec growth. The
+        // admission held by this key already covers `old_bytes`; this scoped
+        // lease admits the replacement before allocation.
+        let replacement = self
+            .kernel
+            .storage
+            .reserve(u64::try_from(target_bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
         values
             .try_reserve_exact(target - values.len())
-            .map_err(|_| EncodingRefusal::Allocation { requested: added }.into())
+            .map_err(|_| {
+                EncodingRefusal::Allocation {
+                    requested: target_bytes,
+                }
+                .into()
+            })?;
+        let actual_bytes = values
+            .capacity()
+            .checked_mul(size_of::<T>())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        let actual_bytes = u64::try_from(actual_bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        let actual_growth = actual_bytes
+            .checked_sub(u64::try_from(old_bytes).map_err(|_| ModelKeyError::SizeOverflow)?)
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        replacement.resize(actual_bytes)?;
+        replacement.resize(actual_growth)?;
+        self.retain(replacement)
     }
 }
 

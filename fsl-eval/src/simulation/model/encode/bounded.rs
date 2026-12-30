@@ -326,7 +326,6 @@ fn write_arena_using<S: Sink + ?Sized>(
     scope.reserve(&mut pending, 1).map_err(refuse)?;
     pending.push(Emit::Node(root));
     while let Some(event) = pending.pop() {
-        scope.poll().map_err(refuse)?;
         match event {
             Emit::Name(name) => writer.name(name)?,
             Emit::EndArray => writer.end_array()?,
@@ -359,7 +358,6 @@ fn write_arena_using<S: Sink + ?Sized>(
                             for at in 1..ordered_members.len() {
                                 let mut next = at;
                                 while next > 0 {
-                                    scope.poll().map_err(refuse)?;
                                     let left = ordered_members[next - 1]
                                         .name
                                         .ok_or_else(|| unsupported("object member"))?;
@@ -1158,27 +1156,29 @@ pub(crate) fn value_bytes<'k>(
 /// Project one typed value through the bounded arena and stream its canonical
 /// bytes into the caller's already-owned sink. No intermediate owned `Enc`
 /// tree or returned `Vec` is created.
-pub(super) fn write_value_into<'k, S: Sink + ?Sized>(
+pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
     ctx: &impl KeyRoute<'k>,
     sink: &mut S,
 ) -> Result<(), ModelKeyError> {
-    let scope = Scope::admitted(identity, ctx);
-    let mut arena = Bounded::new(&scope);
-    projection::project_value(&mut arena, value, typing, None, false)?;
-    let root = arena
-        .root
-        .ok_or(ModelKeyError::Unsupported("identity root"))?;
     // The canonical writer is one-shot scratch bounded by the existing input
     // limit. Retained/reusable projection and result-order buffers are admitted
     // at their actual growth sites; this ephemeral writer must not take the
     // shared storage lock for every tiny scalar scratch growth.
     let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
-    let result = write_arena_using(&scope, &arena.nodes, root, &mut writer, false)
-        .and_then(|()| writer.finish().map(|_| ()));
-    scope.encoding_result(result, false)
+    if let Value::Boolean(value) = value {
+        writer
+            .bool(*value)
+            .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
+    } else {
+        write_value_into(value, typing, identity, ctx, &mut writer)?;
+    }
+    writer
+        .finish()
+        .map(|_| ())
+        .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))
 }
 
 /// The same native projection with its caller's original normalization mode.
