@@ -23,13 +23,7 @@ pub(in crate::model_check) fn membership_bytes(bits: u32, max_states: usize) -> 
         return (words as u64).checked_mul(8);
     }
     let states = usize::try_from(1_u64.checked_shl(bits)?.min(max_states as u64)).ok()?;
-    let key_capacity = key_capacity_for(states)?;
-    let mut index = StateKeyIndex::default();
-    let index_capacity = index.planned_capacity_for(states).ok()?;
-    let key_bytes = key_capacity.checked_mul(size_of::<u64>())?;
-    let index_bytes =
-        StateKeyIndex::<RandomState>::resident_bytes_for_capacity(index_capacity).ok()?;
-    u64::try_from(key_bytes.checked_add(index_bytes)?).ok()
+    sparse_peak_bytes(states)
 }
 
 pub(super) struct ScalarSeen {
@@ -46,11 +40,46 @@ struct Sparse {
     lease: StorageLease,
 }
 
-fn key_capacity_for(states: usize) -> Option<usize> {
-    if states == 0 {
-        return Some(0);
+fn sparse_retained_bytes(key_capacity: usize, index_capacity: usize) -> Option<usize> {
+    key_capacity.checked_mul(size_of::<u64>())?.checked_add(
+        StateKeyIndex::<RandomState>::resident_bytes_for_capacity(index_capacity).ok()?,
+    )
+}
+
+// Growth replaces both compact arrays while their old allocation remains
+// live. Compute each logarithmic capacity transition, not every state, and
+// report the largest old-plus-new peak needed before reaching `states`.
+fn sparse_peak_bytes(states: usize) -> Option<u64> {
+    let mut key_capacity = 0_usize;
+    let mut index_capacity = 0_usize;
+    let mut indexed_states = 0_usize;
+    let mut peak = 0_usize;
+
+    while indexed_states < states {
+        let next_len = if index_capacity == 0 {
+            1
+        } else {
+            key_capacity.min(index_capacity / 2).checked_add(1)?
+        };
+        if next_len > states {
+            break;
+        }
+        let next_key_capacity = if next_len > key_capacity {
+            key_capacity.checked_mul(2)?.max(4).max(next_len)
+        } else {
+            key_capacity
+        };
+        let index = StateKeyIndex::<RandomState>::default();
+        let next_index_capacity = index.planned_capacity_for(next_len).ok()?;
+        let old_bytes = sparse_retained_bytes(key_capacity, index_capacity)?;
+        let new_bytes = sparse_retained_bytes(next_key_capacity, next_index_capacity)?;
+        peak = peak.max(old_bytes.checked_add(new_bytes)?);
+        key_capacity = next_key_capacity;
+        index_capacity = next_index_capacity;
+        indexed_states = next_len;
     }
-    states.max(4).checked_next_power_of_two()
+
+    u64::try_from(peak).ok()
 }
 
 fn allocate(
@@ -290,15 +319,15 @@ mod tests {
         let mut seen = ScalarSeen::new(32, 3, &budget).unwrap();
         assert_eq!(
             membership_bytes(32, 3),
-            Some(
-                (4 * size_of::<u64>()
-                    + StateKeyIndex::<RandomState>::resident_bytes_for_capacity(8).unwrap())
-                    as u64
-            )
+            Some((old_bytes + new_bytes) as u64)
         );
         assert_eq!(
-            membership_bytes(34, 10_000_000),
-            membership_bytes(30, 10_000_000)
+            membership_bytes(30, 10_000_000),
+            Some((1_u64 << 24) * size_of::<u64>() as u64)
+        );
+        assert_eq!(membership_bytes(34, 3), membership_bytes(30, 3));
+        assert!(
+            membership_bytes(34, 10_000_000).unwrap() > membership_bytes(30, 10_000_000).unwrap()
         );
         assert_eq!(membership_bytes(64, 3), None);
         seen.mark(0).unwrap();
