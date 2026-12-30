@@ -257,6 +257,11 @@ struct SampleHost<'a, 'ctx> {
     stopped: Option<Stop>,
 }
 
+// A single copied row index and anchor plus the two-node graph walks:
+// one leaf per visited/slot set and traversal vectors of at most two entries.
+// TL includes evaluation rows, memo and evidence in its own leases.
+const EVALUATION_SETUP_BYTES: u64 = 1024;
+
 fn allocation(requested: usize) -> Stop {
     Stop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
 }
@@ -330,11 +335,6 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
     // sample. Actual storage is reserved against the original caller budget.
     const MAX_WORK: u64 = 64;
     const MAX_BYTES: u64 = 4096;
-    // A single copied row index and anchor plus the two-node graph walks:
-    // one leaf per visited/slot set and traversal vectors of at most two
-    // entries. TL includes evaluation rows, memo and evidence in its own
-    // leases, so this covers only the distinct pre-reservation setup.
-    const EVALUATION_SETUP_BYTES: u64 = 1024;
     let extent = DiscreteExtent::Closed { last: 0 };
     let nodes = [
         DiscreteNode {
@@ -473,5 +473,43 @@ fn evaluate_sample(atom: bool, ctx: &mut EvalContext<'_>) -> Result<bool, Stop> 
             }
         },
         _ => Err(super::plan::fault("closed-sample-must-complete-once").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_eval::StorageLimits;
+    use fsl_foundation::stop_record::StopCause;
+
+    use crate::context::StorageSettings;
+
+    use super::{evaluate_sample, EvalContext, Stop, EVALUATION_SETUP_BYTES};
+
+    #[test]
+    fn closed_sample_setup_uses_the_original_builder_storage() {
+        let bounds = crate::temporal::testing::bounds();
+        let limit = EVALUATION_SETUP_BYTES - 1;
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                builder_bytes: limit,
+                ..StorageLimits::default()
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let Err(Stop::Incomplete(stop)) = evaluate_sample(true, &mut ctx) else {
+            panic!("the original storage owner refuses the setup");
+        };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
+        assert_eq!(stop.setting, Some("storage.builder_bytes"));
+        assert_eq!(stop.bound, Some(limit));
+        assert!(matches!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(bytes)) if bytes >= EVALUATION_SETUP_BYTES
+        ));
+        assert_eq!(ctx.builder().live(), 0);
     }
 }
