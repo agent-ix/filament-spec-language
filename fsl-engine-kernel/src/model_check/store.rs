@@ -86,6 +86,15 @@ impl ExactKeyIndex {
         }
     }
 
+    /// Current slot capacity of the selected exact-membership backend.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        match &self.backend {
+            ExactKeyIndexBackend::Sparse(index) => index.capacity(),
+            ExactKeyIndexBackend::Dense { slots, .. } => slots.len(),
+        }
+    }
+
     /// Look up a generic borrowed projection using exact caller comparison.
     pub fn get_by<'a, K: 'a, Q: Hash + ?Sized>(
         &self,
