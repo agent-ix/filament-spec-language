@@ -461,7 +461,7 @@ fn handoff_emits_zero_or_two_sidecars_and_document_alone_selects_the_second() {
     );
 }
 
-#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10")]
+#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10", "FR-1074-AC-6")]
 #[test]
 fn matching_model_test_retains_the_source_record_without_source() {
     let directory = fixture();
@@ -473,10 +473,26 @@ fn matching_model_test_retains_the_source_record_without_source() {
         expected.1["model_based_test"]["result"], "tested",
         "{expected:?}"
     );
-    assert_eq!(expected.1["model_based_test"]["cases"]["generated"], 20);
+    assert_eq!(
+        expected.1["model_based_test"]["guided"]["status"], "bounded",
+        "{expected:?}"
+    );
+    let selected_ordinals = expected.1["model_based_test"]["guided"]["selected_ordinals"]
+        .as_array()
+        .expect("guided result carries selected ordinals");
+    assert!(!selected_ordinals.is_empty(), "{expected:?}");
+    assert_eq!(
+        expected.1["model_based_test"]["cases"]["generated"],
+        selected_ordinals.len(),
+        "generated case count must follow selected guided ordinals: {expected:?}"
+    );
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "checked-package `fsl run` did not dispatch guided model testing: {actual:?}"
+    );
     assert_json_equal(
         &actual.1["model_based_test"],
         &expected.1["model_based_test"],
@@ -563,7 +579,7 @@ fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
 #[trace("FR-1074-AC-6")]
 #[test]
 fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
-    let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note?: Boolean;");
+    let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note: Boolean?;");
     let directory = fixture_with_model_and_program(&model, PROGRAM);
     let actual = run(
         directory.path(),
@@ -719,7 +735,9 @@ fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
     "FR-1039-AC-20",
     "FSpec-FR-190-AC-5",
     "FSpec-FR-190-AC-10",
-    "FSpec-FR-190-AC-32"
+    "FSpec-FR-190-AC-32",
+    "FR-1074-AC-3",
+    "FR-1074-AC-6"
 )]
 #[test]
 fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
@@ -730,6 +748,7 @@ fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
     assert_eq!(expected.0, 10, "{expected:?}");
     let record = &expected.1["model_based_test"];
     assert_eq!(record["result"], "refuted", "{record}");
+    assert_eq!(record["guided"]["status"], "bounded", "{record}");
     assert_eq!(
         record["retained"],
         json!({"minimality":"1-minimal","replay":"reproduced","disposition":"invariant-violated"})
@@ -743,6 +762,10 @@ fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, 10, "{actual:?}");
+    assert_eq!(
+        actual.1["model_based_test"]["guided"]["status"], "bounded",
+        "checked-package guided run did not preserve the planted finding: {actual:?}"
+    );
     assert_json_equal(&actual.1["model_based_test"], record);
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], *record);

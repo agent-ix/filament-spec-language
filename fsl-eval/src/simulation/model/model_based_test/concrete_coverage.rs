@@ -23,14 +23,17 @@ mod guided;
 #[implements("FR-1074-AC-2")]
 pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
     let request = &system.worker_request;
+    let source_owner =
+        request.input.source_package().is_some() && request.input.reference_budget().is_none();
+    let package_owner =
+        request.input.package_owner().is_some() && request.input.reference_budget().is_some();
     let covered = system.worker_initial_set == super::super::InitialSet::Snapshots
         && !system.initial_domain
         && !system.probability_worker
         && system.shared_expansions.is_none()
         && system.worker_other_populations.is_none()
         && system.worker_selections.len() == 1
-        && request.input.source_package().is_some()
-        && request.input.reference_budget().is_none()
+        && (source_owner || package_owner)
         && request.input.source_read.is_none()
         && request.input.claim_expansions.is_none()
         && request.input.timed_models.is_empty()
