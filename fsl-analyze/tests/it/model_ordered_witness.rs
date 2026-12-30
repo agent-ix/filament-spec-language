@@ -52,10 +52,14 @@ fn counter_value(key: &fsl_eval::simulation::StateKey) -> String {
     value.clone()
 }
 
-fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample {
+fn check_ordered<R>(
+    roots: &[(&str, i64)],
+    maximum: i64,
+    inspect: impl FnOnce(fsl_engine_explicit::model_check::ModelBoundOutcome<'_>, &str) -> R,
+) -> R {
     let document = counter::document(false);
     let body = format!(
-        "{CONTRACT}invariant AtMostTwo using v on M::Counter at current {{ self.value <= 2 }}\n"
+        "{CONTRACT}invariant Bounded using v on M::Counter at current {{ self.value <= {maximum} }}\n"
     );
     let package = counter::package(&document, &body);
     let mut documents = crate::shared_world::ModelDocuments::new(document);
@@ -68,7 +72,7 @@ fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample 
         .checked()
         .state_clauses()
         .iter()
-        .find(|clause| clause.name() == "AtMostTwo")
+        .find(|clause| clause.name() == "Bounded")
         .expect("the invariant checks");
     let receiver = counter::reference(&package, &documents, "a");
     let cancel = filament_exact::Cancel::new();
@@ -103,29 +107,34 @@ fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample 
         &mut ctx,
     )
     .expect("the exact model run completes");
-    let receiver_text =
-        fsl_eval::simulation::model::reference_canonical_text(&receiver)
-            .expect("the fixture receiver encodes");
+    let receiver_text = fsl_eval::simulation::model::reference_canonical_text(&receiver)
+        .expect("the fixture receiver encodes");
     let bound = match run.into_bound_outcome() {
         Ok(bound) => bound,
         Err(_) => panic!("the explorer issues an owner-bound outcome"),
     };
-    bound.with_parts(|_subject, _claim, _system, outcome, history| {
-        assert!(matches!(
-            outcome,
-            RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { .. })
-        ));
-        let history = history.expect("the selected finding retains its issuing history");
-        let witness = history
-            .selected_end()
-            .expect("the selected endpoint belongs to this history")
-            .reconstruct()
-            .expect("the issuing history reconstructs its selected witness");
-        assert!(witness.prefix.iter().all(|step| {
-            step.transition.receiver() == Some(receiver_text.as_str())
-                && step.transition.arguments().is_empty()
-        }));
-        witness
+    inspect(bound, &receiver_text)
+}
+
+fn ordered_witness(roots: &[(&str, i64)]) -> fsl_replay::TemporalCounterexample {
+    check_ordered(roots, 2, |bound, receiver_text| {
+        bound.with_parts(|_subject, _claim, _system, outcome, history| {
+            assert!(matches!(
+                outcome,
+                RuntimeOutcome::Exploration(ModelCheckOutcome::Violated { .. })
+            ));
+            let history = history.expect("the selected finding retains its issuing history");
+            let witness = history
+                .selected_end()
+                .expect("the selected endpoint belongs to this history")
+                .reconstruct()
+                .expect("the issuing history reconstructs its selected witness");
+            assert!(witness.prefix.iter().all(|step| {
+                step.transition.receiver() == Some(receiver_text)
+                    && step.transition.arguments().is_empty()
+            }));
+            witness
+        })
     })
 }
 
@@ -160,4 +169,21 @@ fn explorer_handoff_keeps_the_selected_multiple_root() {
         1,
         &["2", "3"],
     );
+}
+
+#[trace("FR-951-AC-2", "FR-127-AC-22")]
+#[test]
+fn explorer_handoff_reports_ordinary_closure() {
+    check_ordered(&[("root", 0)], 3, |bound, _| {
+        bound.with_parts(|_subject, claim, _system, outcome, history| {
+            assert!(claim.is_some());
+            assert!(history.is_none());
+            let stats = match outcome {
+                RuntimeOutcome::Exhaustive { stats }
+                | RuntimeOutcome::Exploration(ModelCheckOutcome::HoldsUnchecked { stats }) => stats,
+                other => panic!("expected ordinary exact closure: {other:?}"),
+            };
+            assert_eq!(stats.product_states, 4);
+        });
+    });
 }
