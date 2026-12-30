@@ -581,10 +581,12 @@ fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
 fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
     let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note: Boolean?;");
     let directory = fixture_with_model_and_program(&model, PROGRAM);
+    let mut request = model_test("Ready");
+    request["model_based_test"]["max_value_bits"] = json!(8);
     let actual = run(
         directory.path(),
         false,
-        model_test("Ready"),
+        request,
         &BTreeMap::new(),
     );
 
@@ -604,6 +606,7 @@ fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() 
 
     let mut explicit_request = model_test("Ready");
     explicit_request["model_based_test"]["guided"] = json!({});
+    explicit_request["model_based_test"]["max_value_bits"] = json!(8);
     let explicit = run(directory.path(), false, explicit_request, &BTreeMap::new());
     assert_eq!(explicit.0, 20, "{}", explicit.1);
     assert_eq!(explicit.1["cause"], "unsupported-subject", "{}", explicit.1);
