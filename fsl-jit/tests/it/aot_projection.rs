@@ -603,7 +603,10 @@ fn aot_reader_child_preserves_malformed_conversion_reason() {
                 .as_result()
                 .as_ref()
                 .expect("malformed conversion is an evaluated result");
-            assert_eq!(evaluation.location, expression_locations[0]);
+            assert_eq!(
+                evaluation.location.as_ref(),
+                Some(&expression_locations[0])
+            );
             assert!(matches!(
                 evaluation.outcome,
                 FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
