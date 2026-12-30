@@ -521,14 +521,16 @@ pub fn run_native(
     let mut prefix_steps = 0;
     let mut steps_to_95 = None;
     for trace in &selected_traces {
+        let mut source = trace.trace.initial.clone();
         for step in &trace.trace.steps {
             prefix_steps += 1;
             let edge = fsl_eval::simulation::model::ConcreteModelEdge {
-                source: step.source.clone(),
+                source: source.clone(),
                 transition: step.transition.clone(),
                 ordinal: step.ordinal,
-                target: step.target.clone(),
+                target: step.key.clone(),
             };
+            source = step.key.clone();
             if report
                 .feasible_edges
                 .iter()
@@ -555,17 +557,25 @@ pub fn run_native(
         "reachable_edges": report.feasible_edges.len(),
         "executed_edges": report.observed_edges.len(),
         "observed_pairs": report.observed_pairs.len(),
-        "selected": selected_traces.iter().zip(selected).map(|(trace, ordinal)| json!({
-            "ordinal": ordinal,
-            "initial": hex(trace.trace.initial.as_bytes()),
-            "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
-            "steps": trace.trace.steps.iter().map(|edge| json!({
-                "source": hex(edge.source.as_bytes()),
-                "operation": edge.transition.operation(),
-                "ordinal": edge.ordinal,
-                "target": hex(edge.target.as_bytes()),
-            })).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        "selected": selected_traces.iter().zip(selected).map(|(trace, ordinal)| {
+            let mut source = trace.trace.initial.clone();
+            let steps = trace.trace.steps.iter().map(|step| {
+                let edge = json!({
+                    "source": hex(source.as_bytes()),
+                    "operation": step.transition.operation(),
+                    "ordinal": step.ordinal,
+                    "target": hex(step.key.as_bytes()),
+                });
+                source = step.key.clone();
+                edge
+            }).collect::<Vec<_>>();
+            json!({
+                "ordinal": ordinal,
+                "initial": hex(trace.trace.initial.as_bytes()),
+                "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
+                "steps": steps,
+            })
+        }).collect::<Vec<_>>(),
     });
     let output_started = Instant::now();
     fs::create_dir_all(artifact_dir).map_err(|error| {
