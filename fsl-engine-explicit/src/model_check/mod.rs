@@ -32,6 +32,7 @@ mod scripted_tests;
 pub use fsl_engine_kernel::model_check::{
     fair_summary, fair_walk, false_extension, graph, instance_end, product, reduce, scc,
 };
+mod discovery_outcome;
 mod hyper;
 mod initial;
 mod liveness;
@@ -75,6 +76,9 @@ pub use check::{
 };
 #[cfg(feature = "test-support")]
 pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
+pub use discovery_outcome::{
+    ModelBoundOutcome, ModelDiscoveryHistory, ModelWitnessEnd, ModelWitnessError,
+};
 use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
 #[cfg(test)]
 use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
