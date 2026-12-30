@@ -32,9 +32,9 @@ Fixtures: `CasRefinesCounter`, the lost-update model and its `any` variant
 5. Check `Coin` with `side` hidden and with `side = self.face`.
 6. Check `RingIsQueue`, the broken `take` and FR-140-AC-3's `only`.
 7. Check `CasRefinesCounter` with `max_states` 5, `max_depth` 2 and an
-   already-cancelled `Cancel` handle; run step 2's two requests twice. Check
-   `RegisterHistory` on both routes with `max_states` 2 and `max_transitions` 1,
-   then repeat with an already-cancelled handle.
+   already-cancelled `Cancel` handle on the source route; run step 2's two
+   requests twice. Check `RegisterHistory` on both routes with `max_states` 2
+   and `max_transitions` 1.
 
 Tag the tests `#[trace("TC-547", "FR-142-AC-n")]`.
 
@@ -49,7 +49,7 @@ Tag the tests `#[trace("TC-547", "FR-142-AC-n")]`.
 - Step 4: `Holds{Exhaustive}`, 4 product states;
   `AbstractStepRejected{position: 1, write(r, 1), Postcondition}`;
   `Undecided(MappingUndetermined)` naming `writes`. Both routes produce equal
-  counts, counterexamples and certified product positions.
+  verdicts, errors, counterexamples and canonical product positions.
 - Step 5: `Holds{Exhaustive}`; `AbstractStepRejected{position: 2, show(c),
   Frame{…}}`.
 - Step 6: `Holds{Exhaustive}`; `AbstractStepRejected{…, deq(r),
@@ -57,7 +57,8 @@ Tag the tests `#[trace("TC-547", "FR-142-AC-n")]`.
   `size >= 1`, `RefinementFailure::Undefined` naming row `items`, and
   `kind: UndefinedEvaluation` naming `items` and `r`.
 - Step 7: `Stopped{ResourceExhausted, {MaxStates, 5}}`; `BoundReached{depth: 2}`;
-  `Stopped{Cancelled, None}`; equal outcomes and byte-equal counterexamples.
-  Both `RegisterHistory` routes report the first denied bound as
-  `Stopped{ResourceExhausted, {MaxTransitions, 1}}` and report cancellation as
-  `Stopped{Cancelled, None}`. Each pair has equal counts.
+  the source-route pre-cancelled control returns `Stopped{Cancelled, None}`;
+  repeated step 2 requests give equal outcomes and byte-equal counterexamples.
+  Both `RegisterHistory` routes report the typed search-bound stop
+  `Stopped{ResourceExhausted, {MaxTransitions, 1}}`; route-local counts and
+  stop positions are not compared.

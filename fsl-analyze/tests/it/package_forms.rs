@@ -169,7 +169,8 @@ fn source_and_package_enum_members_preserve_order() {
             format!("{:?}", source_result.outcome),
             format!("{:?}", package_result.outcome)
         );
-        assert_eq!(source_result.location, package_result.location);
+        assert_eq!(source_result.location, None);
+        assert_eq!(package_result.location, None);
         match (function, source_result.outcome) {
             (
                 "pickFirst" | "pickSecond",

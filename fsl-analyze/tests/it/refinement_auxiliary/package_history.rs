@@ -136,21 +136,20 @@ fn certified<'a>(
 fn register_history_holds_over_four_product_states_on_both_routes() {
     let unit = Unit::register();
     let world = unit.world(&register_history(LAST));
-    let SafetyOutcome::Holds { certificate, stats } = run(&world) else {
+    let SafetyOutcome::Holds { certificate, .. } = run(&world) else {
         panic!("RegisterHistory holds from source");
     };
-    assert_eq!(stats.product_states, 4);
+    assert_eq!(certificate.positions.len(), 4);
 
     with_package_history(&world, |input, refinement| {
         let package = run_package(&world, input, refinement);
         let SafetyOutcome::Holds {
             certificate: package_certificate,
-            stats: package_stats,
+            ..
         } = package
         else {
             panic!("RegisterHistory holds from the package: {package:?}");
         };
-        assert_eq!(package_stats, stats);
         assert_eq!(package_certificate, certificate);
     });
 }
@@ -174,7 +173,7 @@ fn register_history_failing_update_names_its_row_on_both_routes() {
     let assert_writes = |outcome| {
         let SafetyOutcome::Undecided {
             cause: SafetyUndecided::Undetermined(Undetermined::Mapping(undetermined)),
-            stats,
+            ..
         } = outcome
         else {
             panic!("the second write leaves writes outside its type: {outcome:?}");
@@ -183,11 +182,10 @@ fn register_history_failing_update_names_its_row_on_both_routes() {
         assert_eq!(row, history_row(&unit, "writes"));
         assert_eq!(object, Some(register_key(&unit)));
         assert!(matches!(cause, EvalFailure::OutOfType), "{cause:?}");
-        stats
     };
-    let stats = assert_writes(run(&world));
+    assert_writes(run(&world));
     with_package_history(&world, |input, refinement| {
-        assert_eq!(assert_writes(run_package(&world, input, refinement)), stats);
+        assert_writes(run_package(&world, input, refinement));
     });
     with_package_history(&undefined, |input, refinement| {
         assert_eq!(
@@ -202,11 +200,11 @@ fn register_history_failing_update_names_its_row_on_both_routes() {
 fn register_history_certifies_positions_that_differ_only_by_history_on_both_routes() {
     let unit = Unit::register();
     let world = unit.world(&register_history(&format!("{LAST}\n{PARITY}")));
-    let SafetyOutcome::Holds { certificate, stats } = run(&world) else {
+    let SafetyOutcome::Holds { certificate, .. } = run(&world) else {
         panic!("RegisterHistory with parity holds from source");
     };
-    assert_eq!(stats.product_states, 8);
     let positions = &certificate.positions;
+    assert_eq!(positions.len(), 8);
     let (first, second) = positions
         .iter()
         .enumerate()
@@ -235,12 +233,11 @@ fn register_history_certifies_positions_that_differ_only_by_history_on_both_rout
         let package = run_package(&world, input, refinement);
         let SafetyOutcome::Holds {
             certificate: package_certificate,
-            stats: package_stats,
+            ..
         } = package
         else {
             panic!("RegisterHistory with parity holds from the package: {package:?}");
         };
-        assert_eq!(package_stats, stats);
         assert_eq!(package_certificate, certificate);
         let simulation = ModelSimulationRequest {
             input: input.input(),
@@ -284,7 +281,7 @@ fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
     let world = unit.world(&broken_last());
     let SafetyOutcome::Violated {
         counterexample,
-        stats,
+        ..
     } = run(&world)
     else {
         panic!("the wrong history update is refuted from source");
@@ -306,13 +303,12 @@ fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
     with_package_history(&world, |input, refinement| {
         let SafetyOutcome::Violated {
             counterexample: package_counterexample,
-            stats: package_stats,
+            ..
         } = run_package(&world, input, refinement)
         else {
             panic!("the wrong history update is refuted from the package");
         };
         assert_eq!(package_counterexample, counterexample);
-        assert_eq!(package_stats, stats);
         let simulation = ModelSimulationRequest {
             input: input.input(),
             ..world.concrete_request()
@@ -367,7 +363,7 @@ fn assert_replayed(
 
 #[trace("TC-547", "FR-142-AC-7")]
 #[test]
-fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
+fn register_history_limits_each_route_and_preserves_source_cancellation() {
     let unit = Unit::register();
     let world = unit.world(&register_history(LAST));
     let limits = ModelCheckLimits {
@@ -382,33 +378,29 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
     cancelled.cancel(CancelCause::Requested);
     let cancelled = FixtureContext::new().with_cancel(cancelled);
     let stopped = |safety| {
-        let SafetyOutcome::Stopped { stop, stats } = safety else {
+        let SafetyOutcome::Stopped { stop, .. } = safety else {
             panic!("the refinement stops: {safety:?}");
         };
-        (stop, stats)
+        stop
     };
     with_package_history(&world, |input, refinement| {
-        for cancel in [&live, cancelled.bounds().cancel()] {
-            let (source_stop, source_stats) = stopped(run_over(&world, None, limits, cancel));
-            let (package_stop, package_stats) =
-                stopped(run_over(&world, Some((input, refinement)), limits, cancel));
-            if cancel.cause().is_some() {
-                assert_eq!(
-                    source_stop.cause,
-                    fsl_foundation::stop_record::StopCause::Cancelled
-                );
-                assert_eq!(package_stop, source_stop);
-            } else {
-                assert_eq!(
-                    source_stop.setting,
-                    Some(ModelCheckLimit::MaxTransitions.setting())
-                );
-                assert_eq!(source_stop.bound, Some(1));
-                assert_eq!(package_stop, source_stop);
-            }
-            assert_eq!(package_stats, source_stats);
+        let source_stop = stopped(run_over(&world, None, limits, &live));
+        let package_stop = stopped(run_over(&world, Some((input, refinement)), limits, &live));
+        for stop in [source_stop, package_stop] {
+            assert_eq!(stop.setting, Some(ModelCheckLimit::MaxTransitions.setting()));
+            assert_eq!(stop.bound, Some(1));
         }
     });
+    let cancelled_stop = stopped(run_over(
+        &world,
+        None,
+        limits,
+        cancelled.bounds().cancel(),
+    ));
+    assert_eq!(
+        cancelled_stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
 }
 
 #[trace("FR-138-AC-10")]

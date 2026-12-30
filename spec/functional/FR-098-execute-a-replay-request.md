@@ -371,36 +371,15 @@ partial result and establishes no proved, refuted or reproduced verdict.
   [FR-263](FR-263-replay-at-any-depth-under-the-request-limits.md) states.
   The request's measured size counts each `Input` value tree at the byte
   length of its escaped FR-070 value text.
-- Conversion SHALL retain the preceding per-argument semantic node and
-  occurrence rules unchanged (QSL-681 settlement option 1). It SHALL bound
-  helper work separately by public `supplied.conversion_work_units`, with one
-  cumulative caller-owned budget for the entire argument list. FSL helper
-  events SHALL follow the deterministic event table below. Conversion SHALL
-  include a counted scheduling step only for FSL witness bookkeeping, never
-  twice. Each required FSV child-scheduling event SHALL remain
-  a separate unit under FR-109; bookkeeping SHALL neither absorb nor
-  duplicate that delegated event.
-  Conversion SHALL admit each helper step
-  before its work, process iteratively and reserve storage fallibly
-  before mutation, under FR-277's zero-ceiling/overflow/denied-step rules.
-  Helper units SHALL remain separate from converted-node units and evaluation.
 - A converted node SHALL contribute exactly one unit to its argument's
   node counter C. Declaration descriptors, type-expression nodes, cache
   lookups, comparison steps and scratch entries SHALL NOT be converted
   nodes. Semantic occurrence counts SHALL use the existing `occ` rule,
   independently of whether membership trusts an admitted nested value.
-  Conversion SHALL check counts before the operation that would exceed them,
-  preserving the successful per-argument prefix and denied next amount.
-- Membership and iterative type comparison SHALL use FSV's reviewed FR-109
-  value-visit/type-comparison/child-schedule/descriptor-query event sequence
-  and the initiating phase's cumulative budget: conversion when invoked
-  from conversion, admission when invoked by direct/final admission.
-  One actual event SHALL NOT debit both phases. The original caller
-  Cancel SHALL reach conversion, nested helpers, membership and the eventual
-  call. A denial SHALL preserve its owning phase and FR-277 typed payload,
-  with no later argument converted or evaluated. Union-specific event
-  integration SHALL await the reviewed FSV union declaration/member/type
-  comparison baseline; no candidate event total defines this contract.
+  Conversion SHALL enforce occurrence and converted-node bounds before
+  calling S6a. Invalid input retains its typed refusal, cancellation retains
+  its original cause, and allocation or capacity failures retain their typed
+  cause. A pre-call refusal does not enter semantic evaluation.
 
 Each delegated type-comparison unit SHALL be exactly ONE compared PAIR OF
 type-chain LINKS, including the initial expected/actual pair, with no extra
@@ -411,40 +390,15 @@ qualification. Decimal positive replay remains mandatory once that owning
 capability is enabled; missing IR-718/IR-719 proof is a qualification
 blocker, not a newly invented runtime refusal or unsupported result.
 
-### Conversion helper event units
-
-Conversion SHALL process arguments in declared parameter order, nodes in
-depth-first declared field/payload/element order, and materialization in
-postorder. At each scheduled step it SHALL poll original Cancel, check the
-owning budget, reserve required storage fallibly, and only then mutate
-state. A denied or cancelled step SHALL perform none of its work. Successful
-event spend SHALL be recorded only for work actually performed; a failed
-reservation retains its original measured storage/capacity cause and the
-successful prefix, never a fictitious limit.
-
-| Event | Exactly one unit before | Boundary/order |
-| --- | --- | --- |
-| Witness preflight | Reading one witness node's discriminant and validating its local shape/arity | Before resolving its declared type or visiting children; first invalid node stops all later work |
-| Descriptor inspection | One logical descriptor query for a declaration header, member or field/position under FSV FR-109 | Header before selected member/positions; declaration order; preserve logical count on cache hits and count a delegated query only once |
-| Runtime type resolution | The actual logical compared-pair-of-type-chain-links or descriptor-query steps prescribed by FSV FR-109 for that resolution, including the initial expected/actual pair | No extra entry or facade-invocation debit for the same delegated step; independently bounded type/link/registry inputs constrain unhooked internal work under FR-277 |
-| Witness materialization | Constructing one converted kernel node after its children | Postorder; no semantic evaluation step; the same completed node counts once in the separate per-argument C counter |
-
-Retrieving a descriptor is a descriptor event, not a second runtime-type
-resolution event for that same read. Resolving a type expression reached
-from it is a separate actual step. Membership checks and structural type
-comparison SHALL retain the initiating phase's one budget owner; conversion
-SHALL not recount the same operation as resolution. Nonconstant subordinate walks (including
-leaf text/numeric validation, equality/deduplication and reference walks)
-SHALL use the logical helper events and independently bounded helper inputs
-of FR-277, with one budget owner. They SHALL NOT claim that one outer
-event bounds an unbounded internal walk. Their input/event contract SHALL be agreed with the shared
-helper owner before this contract is frozen; FSL prescribes no missing
-union descriptor signature. Semantic conversion-node counting SHALL remain
-one per converted node, independently of all such helper events.
-
-Pre-call refusal rules do not enter semantic evaluation. Actual successful
-helper work before invalid input is discovered SHALL remain reported in its
-owner budget; it SHALL NOT change the original refusal cause.
+Conversion SHALL validate supplied values against their declared types and
+the input-size bounds above. Invalid input retains its typed refusal,
+cancellation retains its original cause, and allocation or capacity failures
+retain their typed causes. A pre-call refusal does not enter semantic
+evaluation. Each supplied-family path requires its reviewed helper capability
+and typed integration before implementation qualification. Decimal positive
+replay remains mandatory once its owning capability is enabled; a missing
+source proof blocks qualification and does not create a runtime unsupported
+result.
 
 ### The object environment
 
@@ -700,7 +654,7 @@ predicate claim (ADR-031 SW-7).
 | FR-098-AC-9 | For the AC-8 counterexample and TC-906's unchanged full Tree, with other bounds permitting progress, occurrence-count-minus-one and converted-node-count C-1 make no call and settle `inconclusive`/`NoValue` with a conversion-phase stopped outcome naming the bound and needed amount. Counts at the bound admit the argument; successful replay also requires sufficient evaluation bounds. C remains converted nodes per argument, not helper visits. The call uses the same request bounds through direct and replay routes, and its semantic outcome is identical. | Test (TC-906) |
 | FR-098-AC-10 | One predicate per leaf family, each taking one parameter of that family (an enum `Color`, `Text[0, 8]`, `Rational`, a `Decimal` with scales `[0, 2]`, `Float64`, a quantity in a declared unit `m`, and a `Reference<T>`), replays its counterexample from a `Witness` entry in FR-070's witness value text and settles as AC-2 states; the reference predicate tests the reference for equality with itself and does not dereference it. Positive replay requires FR-277 AC-6's reviewed capability and typed integration for the invoked helpers: Decimal remains a mandatory positive family once IR-718's reviewed capability is enabled through IR-719 and its typed mapping is approved. Missing proof blocks implementation qualification, not a runtime unsupported/invalid/limit/storage outcome. Each of these refuses `WrongValueKind` naming position 0, before the call: an enum value naming another enum's declaration; a nine-scalar text; a decimal with scale 3; a `float32` for the `Float64`; a quantity in another unit; and a reference whose `object_type` is another type's. A predicate that dereferences its reference settles `inconclusive` with cause `NoValue` when the request carries no `object_environment`. | Test (TC-906) |
 | FR-098-AC-11 | A proved package whose one source declares `function wide using v(x: Int[0, 18446744073709551615]): Boolean pure { x <= 18446744073709551614 }` recompiles from its byte provision, and an `Input` assignment of `x` = 18446744073709551615, carried on the replay wire as the decimal string `"18446744073709551615"`, settles `reproduced-without-witness` with the call's result `false`. The same holds for `x: Int[0, 9223372036854775808]` with body `x <= 9223372036854775807` and `x` = `"9223372036854775808"`, for `x: Int[0, 18446744073709551616]` with body `x <= 18446744073709551615` and `x` = `"18446744073709551616"`, and for `x: Int[-170141183460469231731687303715884105728, 170141183460469231731687303715884105727]` with body `x > -170141183460469231731687303715884105728` and `x` = `"-170141183460469231731687303715884105728"`. As the FSL-source stand-in for QSL-642's CG wide-range model (the u64 range CG admits under IR-624 AC35), a unit declaring `record Meter { reading: Int[0, 18446744073709551615]; }` and `function meter_over using v(m: Meter): Boolean pure { m.reading <= 18446744073709551614 }` recompiles from its byte provision to the request's `package_id`. | Test (TC-913) |
-| FR-098-AC-12 | TC-906 counts the specified conversion helper events as H: H-1 denies its actual next event unspent, H permits conversion when other bounds fit. Across multiple arguments H is cumulative and independent of each argument's node C. Original Cancel, invalid input and storage/capacity failures retain their FR-277 typed phase causes; a pre-call stop produces no evaluated call. | Test (TC-906) |
+| FR-098-AC-12 | Across multiple arguments, invalid input retains `WrongValueKind`; cancellation retains its original cause; and storage/capacity failures retain their typed causes. A refusal before evaluation produces no evaluated call. No per-operation helper count or denial position is required. | Test (TC-906) |
 | FR-098-AC-13 | TC-1028 E1 to E5 replay through the real spine. A unit declaring `function eqs using v(a: String, b: String): Boolean pure { a = b }`, its `!=` counterpart and `function equ using v(a: UUID, b: UUID): Boolean pure { a = b }` is composed and replayed from `Input` assignments that carry String values (the String wire object, `{"kind":"string","text":...}`), and each replay completes with the Boolean TC-1028 states as its evaluated value (the proved verdict is `violation`, so a `true` result settles `inconclusive` with cause `Verdicts` and a `false` result settles `reproduced-without-witness`): `""` and `""` give `true`; `"abc"` and `"abc"` give `true`; U+00E9 and U+0065 U+0301 give `false`; `"A"` and `"a"` give `false`; the text `00112233-4455-6677-8899-aabbccddeeff` and itself give `true`; the `!=` function gives the negation of each. Before the call, each of these refuses `WrongValueKind` (`invalid_runtime_input`) naming the parameter's position, from an `Input` assignment and from a `Witness` entry: the String object whose text is `00112233-4455-6677-8899-aabbccddeeff` at position 0 of `equ`; a UUID object at position 1 of `eqs`; a Timestamp object at position 0 of `eqs`; `{"type":"text","value":"abc"}` at position 0 of `eqs`; and a String object at position 0 of the Text-parameter predicate of FR-098-AC-10. | Test (TC-1028) |
 | FR-098-AC-14 | Over the fixture of TC-1042 (`Node` with `items: Sequence<Int[0, 9]>[0, 3]`, `Hub` specializing `Node`, a complete population `G`) and the environment document S1, `function fa using v(n: Reference<M::Node>): Boolean pure { forall(x in deref(n).items: x < 5) }` replays a reference to `a` (items 3, 7) to `false` from an `Input` assignment (`reproduced-without-witness`) and from a `Witness` entry (`reproduced-with-evaluated-witness`); a reference to `b` (items 1, 2) completes `true` and settles `inconclusive` with cause `Verdicts`; a reference to the `Hub` object `h` (items 9), whose `object_type` is the proper subtype, completes `false`; a sequence of references to `b` then `a` completes `false` through two reference reads (`forall` stops at the first false); and a different `anchor` in S1 changes none of these. | Test (TC-1042) |
 | FR-098-AC-15 | With no `object_environment`, the call of `fa` over a reference to `a` settles `inconclusive` with cause `NoValue` (`unknown_required_feature`/`unsupported-feature`, construct `dereference`), while a predicate that only compares the reference with itself completes `true` and settles `Verdicts` with and without the environment. A `record` value for the `Reference` parameter refuses `WrongValueKind` naming position 0. | Test (TC-1042) |

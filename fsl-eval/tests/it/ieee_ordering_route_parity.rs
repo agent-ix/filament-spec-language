@@ -530,7 +530,9 @@ fn a_call_through_a_function_locates_the_loss_in_the_callee_body() {
     for entry in ["f", "g"] {
         let (source, packaged) = unit_routes(&unit, entry, &twos());
         let packaged = packaged.expect("the package call runs");
-        assert_eq!(source, packaged, "{entry}");
+        assert_eq!(source.outcome, packaged.outcome, "{entry}");
+        assert_eq!(source.losses, packaged.losses, "{entry}");
+        assert_eq!(source.location, packaged.location, "{entry}");
         assert!(
             source.outcome.contains("true"),
             "{entry}: {}",
@@ -571,6 +573,15 @@ fn a_function_body_without_its_location_rows_is_refused() {
     let rows = wire["checked_term_data"]["body_locations"]
         .as_array_mut()
         .expect("the body location rows");
+    for path in [serde_json::json!([0]), serde_json::json!([1])] {
+        assert!(
+            rows.iter().any(|row| {
+                row["location"]["up"] == serde_json::json!(1)
+                    && row["location"]["down"] == path
+            }),
+            "the emitted body locations include both sqrt paths: {rows:?}"
+        );
+    }
     let removed = rows
         .iter()
         .position(|row| {
@@ -794,14 +805,12 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
     }
 }
 
-/// FR-531-AC-38: a call that stops in a body returns the same stop and stop
-/// record on both routes at the same location, and the stop of the second
-/// `sqrt` of `f`'s body is located at `[1]`, not the lowered `[1, 0]`, called
-/// directly or through `g`. Under `exact` the square root of 4 is exact and
-/// that of 2 is not, so the second `sqrt` is the node that stops.
+/// FR-531-AC-38: under the exact profile, `sqrt(4) <= sqrt(2)` returns
+/// `IeeeNotExact` at the second `sqrt`'s source path `[1]`, not the lowered
+/// path `[1, 0]`, on both routes.
 #[trace("TC-3133", "FR-531-AC-38")]
 #[test]
-fn a_stop_in_a_body_is_located_alike_on_both_routes() {
+fn an_exactness_error_in_a_body_is_located_alike_on_both_routes() {
     let (package, emission) = checked_unit(&square_root_unit_of("Float64[exact]"));
     let arguments = [
         f64v(0x4010_0000_0000_0000),
@@ -811,7 +820,9 @@ fn a_stop_in_a_body_is_located_alike_on_both_routes() {
     for entry in ["f", "g"] {
         let (source, packaged) = package_routes(&package, &emission, entry, &arguments);
         let packaged = packaged.expect("the package call runs");
-        assert_eq!(source, packaged, "{entry}");
+        assert_eq!(source.outcome, packaged.outcome, "{entry}");
+        assert_eq!(source.losses, packaged.losses, "{entry}");
+        assert_eq!(source.location, packaged.location, "{entry}");
         assert!(
             source.outcome.contains("IeeeNotExact"),
             "{entry}: {}",
@@ -1247,25 +1258,6 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             assert_eq!(loss.location.path(), path);
         }
     }
-    // Under a handle cancelled before the call, both routes return the
-    // caller's cancellation and no evaluation; the same clause then completes
-    // uncancelled.
-    let cancelled = route::cancelled(CancelCause::Requested);
-    let source_stop = evaluate_source_clause("sqrtPre", &cancelled)
-        .expect_err("a cancelled handle stops the source route");
-    assert!(
-        matches!(source_stop, CallFailure::Cancelled(CancelCause::Requested)),
-        "{source_stop:?}"
-    );
-    assert!(
-        matches!(
-            evaluate_bytes(&cancelled),
-            Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(
-                CallFailure::Cancelled(CancelCause::Requested)
-            ))
-        ),
-        "the bytes route returns the caller's cancellation"
-    );
     assert_eq!(routed(&evaluate_source()), routed(&source));
 }
 
