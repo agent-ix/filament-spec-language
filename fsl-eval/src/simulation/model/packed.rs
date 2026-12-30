@@ -9131,39 +9131,92 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7", "FR-120-AC-16")]
     fn decimal_rows_retain_ordinary_scale_and_use_it_for_exact_identity() {
-        roomy(|bounds, _storage| {
-            let reference = object_reference();
-            let layout = layout_with_references(
-                decimal_type(u32::MAX, bounds),
-                &BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]),
-            );
+        super::super::origin_custody_tests::fixture(|mut system, _| {
+            let mut limits = crate::test_support::value_limits();
+            limits.scale_expansion = u64::from(u32::MAX);
+            let bounds = &Bounds::new(limits, filament_exact::Cancel::new());
+            let (_, storage) = crate::test_support::context();
+            let population = system.populations[0].key.clone();
+            let object_type = system.populations[0].member_types[0].clone();
+            let fields = system
+                .fields
+                .get_mut(&object_type)
+                .expect("the fixture type has fields");
+            let mut decimal_field = fields
+                .iter()
+                .find(|field| field.name == "versionNumber")
+                .expect("the fixture supplies the version field")
+                .clone();
+            let declared_type = decimal_type(u32::MAX, bounds);
+            decimal_field.value_type = StorageBox::admitted(
+                declared_type
+                    .checked_copy(bounds, &storage)
+                    .expect("admitted Decimal type copies"),
+                bounds,
+                &storage,
+            )
+            .expect("Decimal field type is retained");
+            let field_key = decimal_field.key.clone();
+            *fields = Arc::new(vec![decimal_field]);
+
+            let reference = system
+                .reference_model()
+                .object_reference(&object_type, "c1", bounds, &storage)
+                .expect("the fixture's checked reference resolves");
+            let layout = <PackedLayout as RowLayout>::try_new(&system, bounds)
+                .expect("the generic layout prepares the declared Decimal field");
             let field = layout
-                .field_id(
-                    &declaration("population"),
-                    &reference,
-                    &declaration("field"),
-                )
+                .field_id(&population, &reference, &field_key)
                 .and_then(|id| RowLayout::field(&layout, id))
                 .expect("the Decimal field resolves");
-            let encode = |value| {
-                let state = ModelSimState::new(
-                    state_with_value(value),
+            let state_for = |value| {
+                assert!(declared_type
+                    .admits(&value, bounds)
+                    .expect("Decimal membership completes"));
+                ModelSimState::new(
+                    ModelState {
+                        populations: BTreeMap::from([(
+                            population.clone(),
+                            Arc::new(BTreeMap::from([(
+                                Arc::<str>::from("c1"),
+                                Arc::new(StateObject {
+                                    type_identity: object_type.clone(),
+                                    fields: BTreeMap::from([(
+                                        field_key.clone(),
+                                        StorageBox::admitted(value, bounds, &storage)
+                                            .expect("the admitted Decimal value is retained"),
+                                    )]),
+                                }),
+                            )])),
+                        )]),
+                        extents: Vec::new(),
+                    },
                     ModelStateProvenance::RestoredFromKey { effect: None },
-                );
+                )
+            };
+            let encode = |state: &ModelSimState| {
                 let mut row = RowBuffer::new();
                 layout
-                    .encode(&state, &mut row, bounds)
+                    .encode(state, &mut row, bounds)
                     .expect("encode Decimal row");
                 row
             };
-            let one = decimal_value(10, 1, bounds);
-            let two = decimal_value(100, 2, bounds);
-            assert_ne!(decimal_value_key(&one), decimal_value_key(&two));
+            let one = state_for(decimal_value(10, 1, bounds));
+            let two = state_for(decimal_value(100, 2, bounds));
+            super::super::key_purpose_tests::with_context(|ctx| {
+                let key = |state: &ModelSimState| {
+                    system
+                        .state_key(state, system.identity_limits(), ctx)
+                        .expect("the ordinary state key encodes")
+                        .1
+                };
+                assert_ne!(key(&one), key(&two));
+            });
 
             let schema = layout.row_schema();
             let mut arena = ModelRowArena::new();
-            let first = arena.intern(encode(one).try_row(schema).unwrap()).unwrap();
-            let second = arena.intern(encode(two).try_row(schema).unwrap()).unwrap();
+            let first = arena.intern(encode(&one).try_row(schema).unwrap()).unwrap();
+            let second = arena.intern(encode(&two).try_row(schema).unwrap()).unwrap();
             assert_ne!(
                 first, second,
                 "differently scaled values retain distinct rows"
@@ -9191,9 +9244,9 @@ mod tests {
                 .apply_updates(
                     left,
                     &[RowUpdate::Field {
-                        population: &declaration("population"),
+                        population: &population,
                         object: &reference,
-                        field: &declaration("field"),
+                        field: &field_key,
                         value: &FieldValue::Present(decimal_value(100, 2, bounds)),
                     }],
                     &mut updated,
@@ -9205,7 +9258,7 @@ mod tests {
                 second
             );
 
-            let high_scale = encode(decimal_value(1, u32::MAX, bounds));
+            let high_scale = encode(&state_for(decimal_value(1, u32::MAX, bounds)));
             assert_eq!(
                 layout
                     .read(high_scale.try_row(schema).unwrap(), &field)
