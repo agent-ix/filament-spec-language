@@ -7635,6 +7635,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     // Preserve the canonical evidence-validation precedence over materialization.
     if matches!(model.value().native_value(), TerminalValue::Refuted)
         && model.counterexample().is_none()
+        && model.finding().is_none()
     {
         return Err(NativeModelRetention::Terminal(Box::new(
             fsl_replay::ModelCheckTerminalRetentionError::Terminal {
