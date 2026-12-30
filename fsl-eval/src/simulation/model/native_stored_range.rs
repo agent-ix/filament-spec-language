@@ -99,7 +99,7 @@ impl NativeStoredParentRow {
     /// with a different state's origins.
     pub fn from_model_state<E>(
         ordinal: NativeParentOrdinal,
-        arena: &ModelRowArena,
+        arena: &mut ModelRowArena,
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
@@ -118,22 +118,13 @@ impl NativeStoredParentRow {
             .pack_state(state, ctx)
             .map_err(NativeStoredParentOriginError::Pack)?
             .ok_or(NativeStoredParentOriginError::UnpackableState)?;
-        let row = packed
-            .with_row_bytes(|bytes| {
-                let logical = bytes.get(..layout.logical_byte_len).ok_or(
-                    NativeStoredParentOriginError::PackedRow(NativePackedRowError::LogicalLength {
-                        expected: layout.logical_byte_len,
-                        actual: bytes.len(),
-                    }),
-                )?;
-                let padded = layout
-                    .pad_logical_row(logical)
-                    .map_err(NativeStoredParentOriginError::PackedRow)?;
-                arena
-                    .intern(&padded)
-                    .map_err(NativeStoredParentOriginError::RowStorage)
-            })
-            .map_err(NativeStoredParentOriginError::PackedRowStorage)??;
+        let row = arena
+            .intern(
+                packed
+                    .row_view()
+                    .map_err(NativeStoredParentOriginError::RowStorage)?,
+            )
+            .map_err(NativeStoredParentOriginError::RowStorage)?;
         let origin_custody = if !layout_has_reference_fields(&checked_layout) {
             None
         } else if let Some((indices, writes)) = state.origin_custody() {
@@ -873,10 +864,10 @@ mod tests {
             let bounds = test_route::bounds();
             let ctx = test_route::root(&bounds);
             let state = &system.initial_base[0];
-            let arena = ModelRowArena::default();
+            let mut arena = ModelRowArena::default();
             let parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(17),
-                &arena,
+                &mut arena,
                 &system,
                 state,
                 &ctx,
@@ -919,7 +910,7 @@ mod tests {
                 .expect("fixture generator yields a state");
             let written_parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(19),
-                &arena,
+                &mut arena,
                 &system,
                 &written,
                 &ctx,
@@ -955,7 +946,7 @@ mod tests {
                 super::super::ModelSimState::new(state.state().clone(), state.provenance().clone());
             let bare_parent = NativeStoredParentRow::from_model_state(
                 NativeParentOrdinal(18),
-                &arena,
+                &mut arena,
                 &system,
                 &bare,
                 &ctx,

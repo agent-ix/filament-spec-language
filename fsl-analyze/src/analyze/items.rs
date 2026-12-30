@@ -357,7 +357,6 @@ fn settle_model_item_inner(
             stutter_closure,
             evidence_mode,
             &retained,
-            engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
         )
@@ -368,7 +367,6 @@ fn settle_model_item_inner(
             stutter_closure,
             evidence_mode,
             &retained,
-            engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
         )

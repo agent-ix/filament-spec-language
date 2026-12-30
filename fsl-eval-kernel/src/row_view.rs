@@ -3,6 +3,17 @@
 
 use ix_trace_rs::implements;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_ROW_OWNER: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn try_next_owner() -> Option<u64> {
+    NEXT_ROW_OWNER
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            next.checked_add(1)
+        })
+        .ok()
+}
 
 /// Stable identity of one immutable row schema.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -10,7 +21,30 @@ pub struct RowSchemaId(pub u128);
 
 /// Owner-local identity of immutable variable-sized value storage.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct SegmentId(pub u64);
+pub struct SegmentId {
+    owner: u64,
+    index: u64,
+}
+
+impl SegmentId {
+    /// Construct an owner-scoped segment identity.
+    #[must_use]
+    pub const fn new(owner: u64, index: u64) -> Self {
+        Self { owner, index }
+    }
+
+    /// Return the segment owner identity.
+    #[must_use]
+    pub const fn owner(self) -> u64 {
+        self.owner
+    }
+
+    /// Return the segment's owner-local index.
+    #[must_use]
+    pub const fn index(self) -> u64 {
+        self.index
+    }
+}
 
 /// Stable reference to bytes in an owner-held immutable value segment.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -35,21 +69,38 @@ pub struct RowSchema {
 }
 
 /// Caller-owned row encoding buffer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RowBuffer {
+    owner: Option<u64>,
     bytes: Vec<u8>,
+    payloads: Vec<Vec<u8>>,
+    payload_locations: Vec<SegmentSlice>,
+}
+
+impl Default for RowBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RowBuffer {
     /// Create an empty row buffer.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { bytes: Vec::new() }
+    pub fn new() -> Self {
+        Self {
+            owner: try_next_owner(),
+            bytes: Vec::new(),
+            payloads: Vec::new(),
+            payload_locations: Vec::new(),
+        }
     }
 
     /// Clear bytes from a prior encoding before reuse.
     pub fn clear(&mut self) {
+        self.owner = try_next_owner();
         self.bytes.clear();
+        self.payloads.clear();
+        self.payload_locations.clear();
     }
 
     /// Reserve and append encoded bytes without panicking on allocation failure.
@@ -61,10 +112,61 @@ impl RowBuffer {
         Ok(())
     }
 
+    /// Retain one ordered variable payload and return its pending row-local
+    /// locator. The arena remaps this locator atomically when the row is interned.
+    pub fn try_push_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
+        let owner = self.owner.ok_or(RowBufferError::Allocation)?;
+        let ordinal = u64::try_from(self.payloads.len()).map_err(|_| RowBufferError::Allocation)?;
+        let length = u64::try_from(payload.len()).map_err(|_| RowBufferError::Allocation)?;
+        self.payloads
+            .try_reserve(1)
+            .map_err(|_| RowBufferError::Allocation)?;
+        self.payload_locations
+            .try_reserve(1)
+            .map_err(|_| RowBufferError::Allocation)?;
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(payload.len())
+            .map_err(|_| RowBufferError::Allocation)?;
+        retained.extend_from_slice(payload);
+        let location = SegmentSlice {
+            segment: SegmentId::new(owner, ordinal),
+            offset: 0,
+            length,
+        };
+        self.payloads.push(retained);
+        self.payload_locations.push(location);
+        Ok(location)
+    }
+
+    /// Validate the pending row schema and payload locators, then lend it
+    /// without copying any bytes. The returned view expires with this buffer borrow.
+    pub fn try_row(&self, schema: RowSchema) -> Result<RowRef<'_>, RowReadError> {
+        match self.owner {
+            Some(owner) => RowRef::try_from_parts(
+                &self.bytes,
+                schema,
+                owner,
+                &self.payloads,
+                &self.payload_locations,
+            ),
+            None if self.payload_locations.is_empty() => {
+                RowRef::try_from_bytes(&self.bytes, schema)
+            }
+            None => Err(RowReadError::InvalidSchema),
+        }
+    }
+
     /// Borrow the currently encoded bytes.
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// Take the fixed header bytes after validation or handoff is complete.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 }
 
@@ -154,6 +256,9 @@ impl RowField {
 pub struct RowRef<'a> {
     bytes: &'a [u8],
     schema: RowSchema,
+    owner: Option<u64>,
+    segments: &'a [Vec<u8>],
+    payloads: &'a [SegmentSlice],
 }
 
 impl<'a> RowRef<'a> {
@@ -161,7 +266,49 @@ impl<'a> RowRef<'a> {
     #[implements("FR-1097-AC-7")]
     pub fn try_from_bytes(bytes: &'a [u8], schema: RowSchema) -> Result<Self, RowReadError> {
         schema.validate(bytes)?;
-        Ok(Self { bytes, schema })
+        Ok(Self {
+            bytes,
+            schema,
+            owner: None,
+            segments: &[],
+            payloads: &[],
+        })
+    }
+
+    /// Validate a row header and its owner-local payload directory.
+    pub(crate) fn try_from_parts(
+        bytes: &'a [u8],
+        schema: RowSchema,
+        owner: u64,
+        segments: &'a [Vec<u8>],
+        payloads: &'a [SegmentSlice],
+    ) -> Result<Self, RowReadError> {
+        schema.validate(bytes)?;
+        for payload in payloads {
+            if payload.segment.owner != owner {
+                return Err(RowReadError::InvalidSchema);
+            }
+            let segment = usize::try_from(payload.segment.index)
+                .ok()
+                .and_then(|index| segments.get(index))
+                .ok_or(RowReadError::InvalidSchema)?;
+            let start = usize::try_from(payload.offset).map_err(|_| RowReadError::InvalidSchema)?;
+            let length =
+                usize::try_from(payload.length).map_err(|_| RowReadError::InvalidSchema)?;
+            let end = start
+                .checked_add(length)
+                .ok_or(RowReadError::InvalidSchema)?;
+            if segment.get(start..end).is_none() {
+                return Err(RowReadError::InvalidSchema);
+            }
+        }
+        Ok(Self {
+            bytes,
+            schema,
+            owner: Some(owner),
+            segments,
+            payloads,
+        })
     }
 
     /// Read a checked byte range without copying the row.
@@ -180,6 +327,71 @@ impl<'a> RowRef<'a> {
             return Err(RowReadError::WrongSchema);
         }
         self.read(field.range.clone())
+    }
+
+    /// Resolve one row-local payload locator against the owner-held immutable
+    /// payload segments. The requested range must stay within the selected payload.
+    pub fn payload(self, location: SegmentSlice) -> Result<&'a [u8], RowReadError> {
+        if self.owner != Some(location.segment.owner) {
+            return Err(RowReadError::InvalidSchema);
+        }
+        let requested_end = location
+            .offset
+            .checked_add(location.length)
+            .ok_or(RowReadError::InvalidSchema)?;
+        let payload = self
+            .payloads
+            .iter()
+            .find(|payload| {
+                payload.segment == location.segment
+                    && location.offset >= payload.offset
+                    && requested_end <= payload.offset.saturating_add(payload.length)
+            })
+            .ok_or(RowReadError::InvalidSchema)?;
+        let segment = usize::try_from(payload.segment.index)
+            .ok()
+            .and_then(|index| self.segments.get(index))
+            .ok_or(RowReadError::InvalidSchema)?;
+        let start = usize::try_from(location.offset).map_err(|_| RowReadError::InvalidSchema)?;
+        let end = usize::try_from(requested_end).map_err(|_| RowReadError::InvalidSchema)?;
+        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+    }
+
+    fn resolve_payload(self, payload: SegmentSlice) -> Result<&'a [u8], RowReadError> {
+        let segment = usize::try_from(payload.segment.index)
+            .ok()
+            .and_then(|index| self.segments.get(index))
+            .ok_or(RowReadError::InvalidSchema)?;
+        let start = usize::try_from(payload.offset).map_err(|_| RowReadError::InvalidSchema)?;
+        let end = payload
+            .offset
+            .checked_add(payload.length)
+            .and_then(|end| usize::try_from(end).ok())
+            .ok_or(RowReadError::InvalidSchema)?;
+        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+    }
+
+    /// Number of ordered variable payloads retained with this row.
+    #[must_use]
+    pub const fn payload_count(self) -> usize {
+        self.payloads.len()
+    }
+
+    /// Borrow one ordered payload by its row-local ordinal.
+    pub fn payload_at(self, ordinal: usize) -> Result<&'a [u8], RowReadError> {
+        let payload = self
+            .payloads
+            .get(ordinal)
+            .ok_or(RowReadError::InvalidSchema)?;
+        self.resolve_payload(*payload)
+    }
+
+    /// Return the owner-scoped locator for one ordered payload.
+    pub fn payload_locator(self, ordinal: usize) -> Result<SegmentSlice, RowReadError> {
+        self.payloads
+            .get(ordinal)
+            .copied()
+            .ok_or(RowReadError::InvalidSchema)
     }
 
     /// Borrow all canonical row bytes.
@@ -216,6 +428,28 @@ pub enum ValueRef<'a> {
     Binary64Bits(u64),
     /// A canonical rational encoding.
     Rational(&'a [u8]),
+    /// Exact decimal coefficient and scale, retaining Exact key semantics.
+    Decimal {
+        /// Signed coefficient in canonical integer bytes.
+        coefficient: &'a [u8],
+        /// Decimal scale.
+        scale: i32,
+    },
+    /// Exact rational magnitude together with its checked unit identity.
+    Quantity {
+        /// Signed rational numerator in canonical integer bytes.
+        numerator: &'a [u8],
+        /// Positive rational denominator in canonical integer bytes.
+        denominator: &'a [u8],
+        /// Canonical checked unit identity.
+        unit_identity: &'a [u8],
+    },
+    /// A reference to a checked model clock.
+    ClockReference(&'a str),
+    /// A UUID in canonical network byte order.
+    Uuid(&'a [u8; 16]),
+    /// Exact signed nanoseconds from the epoch.
+    Timestamp(i128),
     /// A fixed multiword scalar in canonical byte order.
     FixedWords(&'a [u8]),
     /// A validated UTF-8 text value.
@@ -264,6 +498,15 @@ pub enum ValueRef<'a> {
         ordinal: u128,
         /// Canonical variant payload.
         value: &'a [u8],
+    },
+    /// A checked union declaration, selected member, and ordered payload.
+    Union {
+        /// Canonical checked declaration identity.
+        declaration: &'a [u8],
+        /// Selected member ordinal in declaration order.
+        member: u128,
+        /// Ordered canonical field payload for the selected member.
+        payload: &'a [u8],
     },
     /// A dynamic value with an explicit type identity and payload.
     Dynamic {
@@ -343,6 +586,52 @@ mod tests {
         assert_eq!(
             RowRef::try_from_bytes(&data[..10], schema),
             Err(RowReadError::InvalidLength)
+        );
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn pending_payloads_are_borrowed_and_owner_scoped() {
+        let schema = RowSchema::new(RowSchemaId(22), 1, 8);
+        let mut first = RowBuffer::new();
+        let mut second = RowBuffer::new();
+        first.try_extend_from_slice(&[7]).unwrap();
+        second.try_extend_from_slice(&[7]).unwrap();
+        let first_location = first.try_push_payload(b"payload").unwrap();
+        let second_location = second.try_push_payload(b"payload").unwrap();
+        assert_eq!(
+            first_location.segment.index(),
+            second_location.segment.index()
+        );
+        assert_ne!(
+            first_location.segment.owner(),
+            second_location.segment.owner()
+        );
+        let first_row = first.try_row(schema).unwrap();
+        let second_row = second.try_row(schema).unwrap();
+        assert_eq!(first_row.payload(first_location).unwrap(), b"payload");
+        assert_eq!(
+            first_row.payload(second_location),
+            Err(RowReadError::InvalidSchema)
+        );
+        assert_eq!(second_row.payload(second_location).unwrap(), b"payload");
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-7")]
+    fn cleared_buffer_invalidates_prior_payload_locators() {
+        let schema = RowSchema::new(RowSchemaId(23), 1, 8);
+        let mut buffer = RowBuffer::new();
+        buffer.try_extend_from_slice(&[1]).unwrap();
+        let stale = buffer.try_push_payload(b"old").unwrap();
+        buffer.clear();
+        buffer.try_extend_from_slice(&[1]).unwrap();
+        let current = buffer.try_push_payload(b"new").unwrap();
+        assert_eq!(current.segment.index(), stale.segment.index());
+        assert_ne!(current.segment.owner(), stale.segment.owner());
+        assert_eq!(
+            buffer.try_row(schema).unwrap().payload(stale),
+            Err(RowReadError::InvalidSchema)
         );
     }
 }

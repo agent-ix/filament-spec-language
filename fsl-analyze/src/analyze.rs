@@ -1127,7 +1127,6 @@ pub const ENGINE_SETTINGS: [Setting; 54] = {
         Setting::ZoneCheckMaxCheckWork,
         Setting::TaskProductMaxWork,
         Setting::AnalysisRetainedBytes,
-        Setting::AnalysisPackingWorkspaceBytes,
         Setting::SimulationMaxSteps,
         Setting::ScheduleMaxDemandPoints,
         Setting::ExactProbMaxStates,
@@ -1170,14 +1169,6 @@ impl Default for EngineBounds {
 }
 
 impl EngineBounds {
-    /// The optional capacity passed to a typed model product. The product
-    /// uses native retention when this is absent or zero.
-    #[must_use]
-    #[implements("FR-255-AC-82")]
-    pub fn packing_workspace_bytes(&self) -> Option<u64> {
-        self.get(Setting::AnalysisPackingWorkspaceBytes)
-    }
-
     fn index(setting: Setting) -> Option<usize> {
         ENGINE_SETTINGS.iter().position(|engine| *engine == setting)
     }
