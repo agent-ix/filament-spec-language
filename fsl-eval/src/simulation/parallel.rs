@@ -27,6 +27,7 @@ pub use subject::{
 };
 
 const CANCELLED: CatalogCode = CatalogCode::new("cancelled", "caller-cancelled");
+const DEADLINE: CatalogCode = CatalogCode::new("cancelled", "deadline");
 
 /// Explore an admitted subject with canonical result publication and isolated
 /// guard scans on up to `workers` threads.
@@ -207,11 +208,15 @@ impl Search {
                 cause: CANCELLED,
             });
         }
-        if ctx.poll().is_err() {
+        if let Err(record) = ctx.poll() {
             return Some(Outcome::Cancelled {
                 stats: self.stats,
                 frontier: self.frontier(None),
-                cause: CANCELLED,
+                cause: if record.cause == fsl_foundation::stop_record::StopCause::Deadline {
+                    DEADLINE
+                } else {
+                    CANCELLED
+                },
             });
         }
         None

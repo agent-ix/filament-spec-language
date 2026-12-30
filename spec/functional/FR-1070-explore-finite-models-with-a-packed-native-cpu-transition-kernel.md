@@ -46,16 +46,13 @@ They do not affect reference-engine requests or protocol subjects.
 
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
-- The request's `native_prepare_limits` value, with independent
-  `compile_work_units` and `code_bytes` bounds. `compile_work_units` counts
-  each checked model node visit made while deriving the finite layout and
-  transition kernel; `code_bytes` counts bytes emitted for executable code
+- The request's `native_prepare_limits` value, with a `code_bytes` bound.
+  `code_bytes` counts bytes emitted for executable code
   and immutable generated tables, charging before each output chunk is
   retained. These are distinct from FR-294's entry-translation
   `PrepareLimits`. The fields are caller limits mapped by FR-255 to
-  `model_check.native_prepare_work_units` and
-  `model_check.native_prepare_code_bytes`; their independent defaults are
-  16777216 visits and 67108864 bytes.
+  `model_check.native_prepare_code_bytes`; its published default is
+  67108864 bytes.
 - The request cancellation handle for native-kernel preparation.
 - The request's `native_execution_limits` value, which independently bounds
   resident candidate-tile rows and bytes, staged-output slots and bytes, merge
@@ -81,12 +78,10 @@ The preparation limit contract is owned by this requirement:
 
 ```rust
 pub struct NativePreparationLimits {
-    pub compile_work_units: u64,
     pub code_bytes: u64,
 }
 
 pub enum NativePreparationLimit {
-    CompileWorkUnits,
     CodeBytes,
 }
 
@@ -193,12 +188,10 @@ and a plan's own fields cannot act as the trust root for that binding.
 - When a request requires liveness, fairness, symmetry or product exploration,
   the EN-1 router SHALL route it to the current exact reference engine.
 - While native-kernel preparation is active, the EN-1 router SHALL charge
-  `compile_work_units` for every checked model node visit used to derive the
-  finite layout and transition kernel, and SHALL charge `code_bytes` for the
+  `code_bytes` for the
   exact output bytes before retaining generated executable code or immutable
-  tables. These bounds are supplied through `NativePreparationLimits`, are
-  configured by `model_check.native_prepare_work_units` and
-  `model_check.native_prepare_code_bytes`, and are independent of
+  tables. This bound is supplied through `NativePreparationLimits`, is
+  configured by `model_check.native_prepare_code_bytes`, and is independent of
   `prepare.compile_steps` and `prepare.code_bytes`.
 - When native-kernel preparation reaches either configured bound, it SHALL
   return the typed `NativePreparationFailure::Limit` with the limit kind,
@@ -238,7 +231,6 @@ and a plan's own fields cannot act as the trust root for that binding.
 | FR-1070-AC-3 | Independent replay checking is opt-in and disabled by default. When explicitly enabled, native counterexample fixtures replay through the existing runtime and check semantic verdict and ordered trace; ordinary execution does not invoke the checker or write replay evidence. | Test, Inspection |
 | FR-1070-AC-4 | Requests that require liveness, fairness, symmetry, or product exploration reach their current exact EN-1 implementations until that capability is separately admitted. | Inspection |
 | FR-1070-AC-5 | The published admission profile lists each supported construct and finite value domain, and each excluded construct's typed refusal cause and source-locus rule. | Inspection |
-| FR-1070-AC-6 | A native preparation whose checked-model node visits exceed `model_check.native_prepare_work_units` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full visit count is known, `AtLeast(n)` when only a visit lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a visit count. A request at the exact needed bound prepares successfully, and one below it stops before the denied visit. | Test |
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |
 | FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |

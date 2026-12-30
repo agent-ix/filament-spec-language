@@ -66,6 +66,12 @@ family's kind").
 - EN-1 SHALL explore the subject's reachable states, evaluating `I` at each
   stored state, and SHALL report `Violated` at the first state in its search
   order where `I` is false or undefined.
+- EN-1 SHALL preserve every admitted proof basis, including
+  `finite-induction{depth}`. The settlement map SHALL validate that basis
+  against the invariant item and its finite-induction contract regardless of
+  whether evidence writing or checking is selected. An admitted basis settles
+  `proved`; certification is `certified` only after a selected check accepts
+  supplied evidence, and otherwise is `uncertified`.
 - The closure checker SHALL resolve the invariant root in the recompiled
   package, rederive `I`, and reject the certificate with `BadState` at a
   product state whose model state makes `I` false or undefined.
@@ -82,7 +88,7 @@ family's kind").
 | FR-951-AC-2 | `invariant AtMostTwo` (`self.value <= 2`) over the same subject settles `refuted`, `backend` `en-1`; when evidence writing and checking are selected, its counterexample's finite prefix ends at the state where `value = 3`, its `loop` is empty, its `over_binding` is `null` and its `fairness` is `[]` (FSpec FR-364-AC-2), and FR-128 replay settles `reproduced-with-evaluated-witness` with `trace_position` the last state's position. | Test (TC-2661) |
 | FR-951-AC-3 | Negative: AC-2's counterexample truncated to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed; AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state; and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
-| FR-951-AC-5 | Over the Counter subject, an ordinary `finite-induction` proof of `invariant AtMostThree` settles `proved` with that basis and certification `uncertified` when `proof_evidence` is omitted. No closure certificate is constructed, no counterexample replay runs, and the invariant's semantic result is unchanged. | Test |
+| FR-951-AC-5 | Over the Counter subject, an ordinary `finite-induction` proof of `invariant AtMostThree` settles `proved` with that basis and certification `uncertified` when no supplied-evidence check is selected. Writing evidence emits the selected document without checking it; checking consumes a supplied certificate and certifies only after acceptance. No closure certificate is constructed by default, and the invariant's semantic result is unchanged. | Test |
 
 ## Dependencies
 

@@ -58,10 +58,10 @@ limits. A candidate that cannot beat the current best
 under the exact score may omit replay and effect construction only after its
 complete seeded native walk has been drawn and its score is known. That
 omission cannot alter the feasible denominator, an oracle result, or an earlier
-candidate's score. The selected path SHALL replay natively
-before any edge or pair is committed to observed coverage; a stopped or
-disagreeing replay contributes no coverage and returns its original typed
-failure. Ties retain the earliest ordinal. The scorer is separate from
+candidate's score. When evidence writing is selected, the selected path SHALL
+replay natively before its witness is emitted; a stopped or disagreeing replay
+returns its original typed failure. Without that selection, semantic scoring
+and coverage do not require replay. Ties retain the earliest ordinal. The scorer is separate from
 `run_model_based_test`: it does not suppress, reorder or replace that route's
 clause evaluations, first failure or native shrinking.
 

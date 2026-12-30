@@ -377,7 +377,6 @@ its row (FR-315 "Size limits").
 | `model_check.max_store_buffer` | `max_store_buffer` | EN-1 weak memory | `ModelCheckRequest` max_store_buffer | 4 entries | FR-225 |
 | `model_check.max_messages` | `max_messages` | EN-1 weak memory and protocol channels: the live messages per location after garbage collection under `ra`, and each channel's occupancy, counted per channel | `ModelCheckRequest` max_messages | 4 messages | FR-225 |
 | `model_check.spill_memory_ceiling_bytes` | `spill_memory_bytes` | EN-1 resident frontier and seen-set memory ceiling | `ModelCheckRequest.spill_memory_ceiling_bytes` | unset (in-memory) | FR-126 |
-| `model_check.native_prepare_work_units` | `native_prepare_work_units` | EN-1 native kernel preparation node visits | FR-1070 extension: `ModelCheckRequest.native_prepare_limits.compile_work_units` | 16777216 visits | FR-1070 |
 | `model_check.native_prepare_code_bytes` | `native_prepare_code_bytes` | EN-1 native kernel generated code and immutable-table bytes | FR-1070 extension: `ModelCheckRequest.native_prepare_limits.code_bytes` | 67108864 bytes | FR-1070 |
 | `model_check.native_execution_candidate_tile_rows` | `native_execution_candidate_tile_rows` | EN-1 resident native candidate-tile row count | FR-1070 extension: `ModelCheckRequest.native_execution_limits.candidate_tile_rows` | `TBD(measurement; draft-only)` rows | FR-1070 |
 | `model_check.native_execution_candidate_tile_bytes` | `native_execution_candidate_tile_bytes` | EN-1 resident candidate-tile bytes, including pinned parents, variable keys, diagnostics, and candidate events | FR-1070 extension: `ModelCheckRequest.native_execution_limits.candidate_tile_bytes` | `TBD(measurement; draft-only)` bytes | FR-1070 |
@@ -669,13 +668,12 @@ search that reaches the bound where the claim is not already held settles
 
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
-- The nineteen `model_check.*` names are `model_check.max_states`,
+- The eighteen `model_check.*` names are `model_check.max_states`,
   `model_check.max_transitions`, `model_check.max_automaton_states`,
   `model_check.witness_samples`, `model_check.max_walk_steps`,
   `model_check.max_witness_set`, `model_check.max_relation_tuples`,
   `model_check.max_live_instances`, `model_check.max_store_buffer`,
   `model_check.max_messages`, `model_check.spill_memory_ceiling_bytes`,
-  `model_check.native_prepare_work_units`,
   `model_check.native_prepare_code_bytes`,
   `model_check.native_execution_candidate_tile_rows`,
   `model_check.native_execution_candidate_tile_bytes`,

@@ -299,7 +299,7 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
   map (ADR-018 DS-2) construct the values of their backends; this
   settlement map covers FSL's native engine, EN-1, and the SMT certificate
   check.
-- **Opted-in bounded-complete basis check.** When `proof_evidence` is true,
+- **Bounded-complete basis check.** Independently of `proof_evidence`,
   before it settles an SMT
   `BoundedComplete{depth}` result, with a certificate or without one, and
   before every other rule for that result above, the settlement map SHALL
