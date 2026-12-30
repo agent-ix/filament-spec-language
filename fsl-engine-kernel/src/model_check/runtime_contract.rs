@@ -11,39 +11,133 @@ use fsl_eval::simulation::Permutation;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
-use super::graph::ProductStateId;
+/// Opaque handle issued by one exact discovery store.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct StoreProductStateId {
+    owner: u64,
+    index: usize,
+}
+
+static NEXT_STORE_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(super) fn next_store_owner() -> u64 {
+    NEXT_STORE_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl StoreProductStateId {
+    pub(super) const fn new(owner: u64, index: usize) -> Self {
+        Self { owner, index }
+    }
+
+    pub(super) const fn owner(self) -> u64 {
+        self.owner
+    }
+
+    pub(super) const fn index(self) -> usize {
+        self.index
+    }
+}
 
 /// Stable root position used to select a first predecessor.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RootOrdinal(pub u64);
 
 /// Stable identity of the first transition that discovered a product state.
+/// Its fields are private: the discovery owner creates roots and steps whose
+/// parent is checked against the same store before publication.
+#[derive(Debug)]
+pub struct Predecessor {
+    pub(super) owner: u64,
+    pub(super) record: PredecessorRecord,
+    pub(super) details: Option<PredecessorDetails>,
+}
+
 #[derive(Clone, Debug)]
-pub enum Predecessor {
-    /// The state was admitted as an initial root.
+pub(super) enum PredecessorRecord {
     Root(RootOrdinal),
-    /// The state was admitted from one canonical parent candidate.
     Step {
-        /// Parent product state.
-        parent: ProductStateId,
-        /// Candidate occurrence in canonical enumeration order.
+        parent: usize,
         occurrence: ActionOccurrence,
-        /// Selected choice within that occurrence.
         choice: NativeRank,
-        /// Canonical origin delta retained for witness reconstruction.
-        origin_delta: Option<std::sync::Arc<NativeCandidateOriginDelta>>,
-        /// Optional symmetry permutation applied to the edge.
-        permutation: Option<Permutation>,
     },
+}
+
+#[derive(Debug)]
+pub(super) struct PredecessorDetails {
+    pub origin_delta: Option<std::sync::Arc<NativeCandidateOriginDelta>>,
+    pub permutation: Option<Permutation>,
+}
+
+impl Predecessor {
+    pub(crate) fn owner(&self) -> u64 {
+        self.owner
+    }
+    pub(super) fn record(&self) -> &PredecessorRecord {
+        &self.record
+    }
+}
+
+/// Borrowed view of a compact first-predecessor record and its optional sparse sidecar.
+#[derive(Clone, Copy, Debug)]
+pub struct PredecessorView<'a> {
+    pub(super) owner: u64,
+    pub(super) record: &'a PredecessorRecord,
+    pub(super) details: Option<&'a PredecessorDetails>,
+}
+
+impl PredecessorView<'_> {
+    /// Root stream position when this state was an initial state.
+    pub fn root_ordinal(&self) -> Option<RootOrdinal> {
+        match self.record {
+            PredecessorRecord::Root(ordinal) => Some(*ordinal),
+            PredecessorRecord::Step { .. } => None,
+        }
+    }
+
+    /// Compact first-discovery edge, with exceptional witness data borrowed
+    /// from the store's separate sidecar.
+    pub fn step(&self) -> Option<PredecessorStep<'_>> {
+        let PredecessorRecord::Step {
+            parent,
+            occurrence,
+            choice,
+        } = self.record
+        else {
+            return None;
+        };
+        let details = self.details;
+        Some(PredecessorStep {
+            parent: StoreProductStateId::new(self.owner, *parent),
+            occurrence: *occurrence,
+            choice: *choice,
+            origin_delta: details.and_then(|details| details.origin_delta.as_deref()),
+            permutation: details.and_then(|details| details.permutation.as_ref()),
+        })
+    }
+}
+
+/// Borrowed description of a state’s first-discovery edge.
+#[derive(Clone, Copy, Debug)]
+pub struct PredecessorStep<'a> {
+    /// Already-published parent in the same discovery store.
+    pub parent: StoreProductStateId,
+    /// Canonical action occurrence.
+    pub occurrence: ActionOccurrence,
+    /// Selected choice within the action occurrence.
+    pub choice: NativeRank,
+    /// Exceptional origin evidence, when this transition supplied it.
+    pub origin_delta: Option<&'a NativeCandidateOriginDelta>,
+    /// Exceptional symmetry mapping, when one was applied.
+    pub permutation: Option<&'a Permutation>,
 }
 
 /// Outcome of an exact insertion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Insertion {
     /// A new state and its first predecessor were published atomically.
-    New(ProductStateId),
+    New(StoreProductStateId),
     /// The exact state already existed; its predecessor was left unchanged.
-    Existing(ProductStateId),
+    Existing(StoreProductStateId),
 }
 
 /// Stable code for one discovery-store failure.
@@ -57,6 +151,8 @@ pub enum StoreErrorCode {
     IdOverflow,
     /// A spill-backed read failed.
     Read,
+    /// A lazy key builder returned a key different from its borrowed probe.
+    KeyMismatch,
     /// The requested product state identifier does not exist.
     UnknownId,
 }
@@ -86,7 +182,7 @@ impl StoreError {
 pub trait StateStore<K> {
     /// Find a state by borrowing its complete exact key.
     #[implements("FR-1097-AC-8")]
-    fn lookup<Q>(&self, key: &Q) -> Result<Option<ProductStateId>, StoreError>
+    fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
         K: Borrow<Q>,
         Q: Eq + Hash + ?Sized;
@@ -97,22 +193,25 @@ pub trait StateStore<K> {
 
     /// Borrow a retained key for one visitor, including spill storage.
     #[implements("FR-1097-AC-8")]
-    fn with_key<R>(&self, id: ProductStateId, visit: impl FnOnce(&K) -> R)
-        -> Result<R, StoreError>;
+    fn with_key<R>(
+        &self,
+        id: StoreProductStateId,
+        visit: impl FnOnce(&K) -> R,
+    ) -> Result<R, StoreError>;
 
     /// Borrow the immutable first predecessor for one visitor.
     #[implements("FR-1097-AC-8")]
     fn with_predecessor<R>(
         &self,
-        id: ProductStateId,
-        visit: impl FnOnce(&Predecessor) -> R,
+        id: StoreProductStateId,
+        visit: impl FnOnce(&PredecessorView<'_>) -> R,
     ) -> Result<R, StoreError>;
 
     /// Visit keys and predecessors in stable discovery order.
     #[implements("FR-1097-AC-8")]
     fn visit(
         &self,
-        visit: impl FnMut(ProductStateId, &K, &Predecessor) -> Result<(), StoreError>,
+        visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
     ) -> Result<(), StoreError>;
 }
 
@@ -166,7 +265,7 @@ mod compile_controls {
     struct Store<K>(PhantomData<K>);
 
     impl<K> StateStore<K> for Store<K> {
-        fn lookup<Q>(&self, _key: &Q) -> Result<Option<ProductStateId>, StoreError>
+        fn lookup<Q>(&self, _key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
         where
             K: Borrow<Q>,
             Q: Eq + Hash + ?Sized,
@@ -180,7 +279,7 @@ mod compile_controls {
 
         fn with_key<R>(
             &self,
-            _id: ProductStateId,
+            _id: StoreProductStateId,
             _visit: impl FnOnce(&K) -> R,
         ) -> Result<R, StoreError> {
             Err(StoreError::new(StoreErrorCode::UnknownId))
@@ -188,15 +287,15 @@ mod compile_controls {
 
         fn with_predecessor<R>(
             &self,
-            _id: ProductStateId,
-            _visit: impl FnOnce(&Predecessor) -> R,
+            _id: StoreProductStateId,
+            _visit: impl FnOnce(&PredecessorView<'_>) -> R,
         ) -> Result<R, StoreError> {
             Err(StoreError::new(StoreErrorCode::UnknownId))
         }
 
         fn visit(
             &self,
-            _visit: impl FnMut(ProductStateId, &K, &Predecessor) -> Result<(), StoreError>,
+            _visit: impl FnMut(StoreProductStateId, &K, &PredecessorView<'_>) -> Result<(), StoreError>,
         ) -> Result<(), StoreError> {
             Ok(())
         }

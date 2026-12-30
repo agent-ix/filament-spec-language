@@ -84,6 +84,18 @@ impl Default for StateKeyIndex<RandomState> {
 
 #[implements("FR-1097-AC-8")]
 impl<S: BuildHasher> StateKeyIndex<S> {
+    /// Size of the occupied hash-and-handle entry, excluding its empty marker.
+    #[must_use]
+    pub const fn index_entry_size_bytes() -> usize {
+        std::mem::size_of::<Entry>()
+    }
+
+    /// Size of one allocated optional slot, including its empty marker.
+    #[must_use]
+    pub const fn slot_entry_size_bytes() -> usize {
+        std::mem::size_of::<Option<Entry>>()
+    }
+
     /// Construct an empty exact-key index with the provided hasher.
     #[must_use]
     pub fn with_hasher(hasher: S) -> Self {
@@ -241,14 +253,14 @@ impl<S: BuildHasher> StateKeyIndex<S> {
     pub fn resident_capacity_bytes(&self) -> usize {
         self.slots
             .capacity()
-            .saturating_mul(std::mem::size_of::<Option<Entry>>())
+            .saturating_mul(Self::slot_entry_size_bytes())
     }
 
     /// Slot-array bytes required for a planned capacity.
     #[must_use]
     pub fn resident_bytes_for_capacity(capacity: usize) -> Result<usize, StateKeyIndexError> {
         capacity
-            .checked_mul(std::mem::size_of::<Option<Entry>>())
+            .checked_mul(Self::slot_entry_size_bytes())
             .ok_or(StateKeyIndexError)
     }
 
