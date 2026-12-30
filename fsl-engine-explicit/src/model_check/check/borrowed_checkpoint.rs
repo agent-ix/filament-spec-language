@@ -84,6 +84,17 @@ fn checkpoint_fault(cause: &'static str) -> ExpansionFailure {
     ))
 }
 
+fn frontier_failure(error: FrontierError) -> ExpansionFailure {
+    match error {
+        FrontierError::Stopped(record) => record.into(),
+        FrontierError::QueueAllocation(_) => ExpansionFailure::allocation(0),
+        FrontierError::Store(error) if error.code == StoreErrorCode::Allocation => {
+            ExpansionFailure::allocation(0)
+        }
+        _ => checkpoint_fault("borrowed-checkpoint-store-insert"),
+    }
+}
+
 impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
     fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
         *self.positions += 1;
@@ -121,14 +132,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         if let Some(error) = retention_error {
             return Err(error);
         }
-        let insertion = insertion.map_err(|error| match error {
-            FrontierError::Stopped(record) => record.into(),
-            FrontierError::QueueAllocation(_) => ExpansionFailure::allocation(0),
-            FrontierError::Store(error) if error.code == StoreErrorCode::Allocation => {
-                ExpansionFailure::allocation(0)
-            }
-            _ => checkpoint_fault("borrowed-checkpoint-store-insert"),
-        })?;
+        let insertion = insertion.map_err(frontier_failure)?;
         let Insertion::New(id) = insertion else {
             return Ok(());
         };
@@ -189,6 +193,16 @@ impl From<&str> for CheckpointError {
     }
 }
 
+impl CheckpointError {
+    fn from_expansion(error: ExpansionFailure) -> Self {
+        if matches!(error, ExpansionFailure::Allocation { .. }) {
+            Self::Refusal(ModelCheckRefusal::StateUnobservable(error))
+        } else {
+            Self::Diagnostic(format!("borrowed expansion: {error:?}"))
+        }
+    }
+}
+
 pub(super) fn measure(
     system: &ModelSystem<'_>,
     invariant: &str,
@@ -232,11 +246,17 @@ fn measure_retention<K: RetainedKey>(
 ) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
-    frontier
-        .admit_root(root, || {
-            K::retain(root).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
-        })
-        .map_err(|error| error.to_string())?;
+    if let Err(error) = frontier.admit_root(root, || {
+        K::retain(root).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
+    }) {
+        return match frontier_failure(error) {
+            ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
+                stop,
+                stats: RunStats::default(),
+            }),
+            error => Err(CheckpointError::from_expansion(error)),
+        };
+    }
     let mut stats = RunStats {
         product_states: 1,
         ..RunStats::default()
@@ -252,12 +272,17 @@ fn measure_retention<K: RetainedKey>(
             .store()
             .with_key(parent.id, |retained| {
                 let retained = retained.borrow();
-                parent_bytes.try_reserve_exact(retained.len())?;
+                parent_bytes
+                    .try_reserve_exact(retained.len())
+                    .map_err(|_| {
+                        CheckpointError::from_expansion(ExpansionFailure::allocation(
+                            retained.len(),
+                        ))
+                    })?;
                 parent_bytes.extend_from_slice(retained);
-                Ok::<(), std::collections::TryReserveError>(())
+                Ok::<(), CheckpointError>(())
             })
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())??;
         // The bytes are a private copy from this relation's exact store.
         // Reopen them under the immutable schema lent by the original root.
         let row = RowRef::try_from_bytes(&parent_bytes, schema)
@@ -311,12 +336,7 @@ fn measure_retention<K: RetainedKey>(
                 stop = Some(record);
                 break;
             }
-            Err(error @ ExpansionFailure::Allocation { .. }) => {
-                return Err(CheckpointError::Refusal(
-                    ModelCheckRefusal::StateUnobservable(error),
-                ));
-            }
-            Err(error) => return Err(format!("borrowed expansion: {error:?}").into()),
+            Err(error) => return Err(CheckpointError::from_expansion(error)),
         }
     }
     eprintln!(
@@ -350,10 +370,11 @@ fn resident_sample() -> (Option<u64>, Option<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
     use std::hash::DefaultHasher;
 
     #[test]
-    #[ix_trace_rs::trace("FR-1097-AC-8")]
+    #[trace("FR-1097-AC-8")]
     fn inline_key_keeps_length_in_exact_borrowed_identity() {
         let short = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 0]).unwrap();
         let other = InlineKey::<8>::retain(&[1, 2, 0, 0, 0, 0, 0, 1]).unwrap();
