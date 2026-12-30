@@ -60,7 +60,10 @@ fn assert_counterexample_binding(item: &Value, result: &Value) {
     assert!(
         prefix.iter().all(|step| {
             step["transition"]["operation"] == "ix://test/counter/Counter/inc"
+                && step["transition"]["arguments"] == json!([])
                 && step["transition"]["receiver"]["identity"] == "61"
+                && step["transition"]["receiver"]["universe"] == binding["universe"]
+                && step["transition"]["receiver"]["object_type"] == binding["object_type"]
         }),
         "the witness increments the bound Counter: {result}"
     );
@@ -83,6 +86,10 @@ fn counter_state_value(post_state: &Value) -> String {
         .iter()
         .find(|field| field["name"] == "value")
         .expect("the Counter.value field");
+    assert_eq!(
+        field["value"]["type"], "integer",
+        "the Counter scalar type"
+    );
     field["value"]["value"]
         .as_str()
         .expect("the canonical integer")
