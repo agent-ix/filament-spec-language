@@ -80,17 +80,6 @@ impl CompiledClauses {
         ir: &NativeModelIr,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
-        let mut module = packed_module()?;
-        let pointer = module.target_config().pointer_type();
-        let mut signature = module.make_signature();
-        signature.params.extend([
-            AbiParam::new(pointer),    // pre-state packed bytes
-            AbiParam::new(pointer),    // post/current-state packed bytes
-            AbiParam::new(pointer),    // local packed ordinals
-            AbiParam::new(types::I64), // receiver identity ordinal
-            AbiParam::new(pointer),    // full-width result rank
-        ]);
-
         let mut clauses = Vec::new();
         let invariants = (0..ir.invariants.len()).collect::<Vec<_>>();
         clauses.extend(ir.invariants.iter().map(ClauseJob::predicate));
@@ -132,6 +121,49 @@ impl CompiledClauses {
                     .collect::<Result<Vec<_>, CompileError>>()
             })
             .collect::<Result<Vec<_>, CompileError>>()?;
+        meter_table::<usize>(meter, invariants.capacity())?;
+        meter_nested(meter, &preconditions)?;
+        meter_nested(meter, &postconditions)?;
+        meter_nested(meter, &relations)?;
+        Ok(Self {
+            code: Self::emit(ir, meter, clauses)?,
+            invariants,
+            preconditions,
+            postconditions,
+            relations,
+        })
+    }
+
+    pub(super) fn predicates(
+        ir: &NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+        selected: Vec<&NativeClause>,
+    ) -> Result<Self, CompileError> {
+        let jobs = selected.into_iter().map(ClauseJob::predicate).collect();
+        Ok(Self {
+            code: Self::emit(ir, meter, jobs)?,
+            invariants: Vec::new(),
+            preconditions: Vec::new(),
+            postconditions: Vec::new(),
+            relations: Vec::new(),
+        })
+    }
+
+    fn emit(
+        ir: &NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+        clauses: Vec<ClauseJob<'_>>,
+    ) -> Result<PackedModule, CompileError> {
+        let mut module = packed_module()?;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.params.extend([
+            AbiParam::new(pointer),    // pre-state packed bytes
+            AbiParam::new(pointer),    // post/current-state packed bytes
+            AbiParam::new(pointer),    // local packed ordinals
+            AbiParam::new(types::I64), // receiver identity ordinal
+            AbiParam::new(pointer),    // full-width result rank
+        ]);
         let ids = clauses
             .iter()
             .enumerate()
@@ -157,23 +189,19 @@ impl CompiledClauses {
         meter_table::<FuncId>(meter, ids.capacity())?;
         meter_table::<usize>(meter, local_slots.capacity())?;
         meter_table::<usize>(meter, result_slots.capacity())?;
-        meter_table::<usize>(meter, invariants.capacity())?;
-        meter_nested(meter, &preconditions)?;
-        meter_nested(meter, &postconditions)?;
-        meter_nested(meter, &relations)?;
         for (id, job) in ids.iter().zip(&clauses) {
             emit_clause(&mut module, *id, &signature, job, ir, meter)?;
         }
         module
             .finalize_definitions()
             .map_err(|_| CompileError::Finalize)?;
-        Ok(Self {
-            code: PackedModule::new(module, ids, state_bytes, local_slots, Some(result_slots)),
-            invariants,
-            preconditions,
-            postconditions,
-            relations,
-        })
+        Ok(PackedModule::new(
+            module,
+            ids,
+            state_bytes,
+            local_slots,
+            Some(result_slots),
+        ))
     }
 
     pub(super) fn entry(&self, index: usize) -> Option<ClauseEntry> {

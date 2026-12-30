@@ -6,6 +6,9 @@
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
 //! No contract here can become undefined between discovery and FIFO dequeue.
 
+mod borrowed;
+pub(super) use borrowed::compile_rows;
+
 use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
@@ -391,7 +394,8 @@ fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
             observation,
             ..
         } => {
-            observation == phase
+            (observation == phase
+                || (phase == NativeObservation::Post && observation == NativeObservation::Pre))
                 && object.is_none_or(|index| {
                     matches!(clause.nodes.get(index).map(|n| &n.expression),
                 Some(Expr::Local(slot)) if receiver(*slot))
@@ -404,6 +408,11 @@ fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
         }
         Expr::Literal(NativeLiteral::EnumMember(rank)) => matches!(&node.domain,
             Domain::Enumeration { variants, .. } if (rank as usize) < variants.len()),
+        Expr::Pre(_) | Expr::IntegerAdd(..) | Expr::IntegerSubtract(..)
+            if phase == NativeObservation::Post =>
+        {
+            true
+        }
         Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
         | Expr::IntegerIdentity(_)
         | Expr::IntegerAdd(..)
@@ -549,12 +558,7 @@ fn lower_operation(
     mut action: Action,
     pending: &mut Vec<usize>,
 ) -> Option<Action> {
-    if !op.parameters.is_empty()
-        || !op
-            .preconditions
-            .iter()
-            .all(|clause| pure_predicate(clause, NativeObservation::Pre))
-    {
+    if !op.parameters.is_empty() {
         return None;
     }
     let mut frame = 0;
@@ -617,6 +621,13 @@ pub(super) fn prepare<'a>(
         let fields = &object.variants[0].fields;
         for (operation, op) in ir.operations.iter().enumerate() {
             ctx.bounds().poll()?;
+            if !op
+                .preconditions
+                .iter()
+                .all(|clause| pure_predicate(clause, NativeObservation::Pre))
+            {
+                return Ok(None);
+            }
             let action = Action {
                 copies: reserved(fields.len())?,
                 ..Action::default()
