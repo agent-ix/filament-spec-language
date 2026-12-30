@@ -626,7 +626,7 @@ pub fn is_clock_unit_node(
             None,
         ) => Ok(last == timestamp_unit),
         (Some(Segment::Text(declared)), None, None, None) => Ok(declared == timestamp_unit
-            && filament_exact::is_identifier(timestamp_unit, bounds, storage)?),
+            && filament_exact::is_identifier(timestamp_unit, bounds)?),
         _ => Ok(false),
     }
 }

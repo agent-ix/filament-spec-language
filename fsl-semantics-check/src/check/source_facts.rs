@@ -538,7 +538,7 @@ pub(crate) fn copy_body(body: &CheckedBody, exact: Exact<'_>) -> Result<CheckedB
 fn copy_kind(kind: &NodeKind<NodeId>, exact: Exact<'_>) -> Result<NodeKind<NodeId>, Stop> {
     Ok(match kind {
         NodeKind::Literal(CheckedLiteral(value)) => NodeKind::Literal(CheckedLiteral(
-            value.checked_copy(exact.bounds(), exact.storage())?,
+            value.checked_copy(exact.bounds())?,
         )),
         other => other.map_ref(
             |child| *child,

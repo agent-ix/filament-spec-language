@@ -119,7 +119,7 @@ impl Typer<'_> {
                 } else {
                     magnitude.as_str().to_owned()
                 };
-                let timestamp = match Timestamp::from_canonical_text(&count, bounds, storage) {
+                let timestamp = match Timestamp::from_canonical_text(&count, bounds) {
                     Ok(timestamp) => timestamp,
                     Err(Stop::Semantic(_)) => return Err(mismatch(location)),
                     Err(stop) => return Err(self.stopped(location, &stop)),

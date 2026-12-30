@@ -197,7 +197,7 @@ impl<'a> Exact<'a> {
 
     /// `text` as an identifier, or `None` when it is not one.
     pub(crate) fn identifier(&self, text: &str) -> Result<Option<Identifier>, Stop> {
-        if !is_identifier(text, self.bounds, self.storage)? {
+        if !is_identifier(text, self.bounds)? {
             return Ok(None);
         }
         Identifier::construct(text.to_owned(), self.bounds, self.storage).map(Some)

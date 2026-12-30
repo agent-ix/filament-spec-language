@@ -586,7 +586,7 @@ fn join(
                         });
                         match latch.ok(held) {
                             Some(true) => {
-                                match latch.ok(key.checked_copy(exact.bounds(), exact.storage())) {
+                                match latch.ok(key.checked_copy(exact.bounds())) {
                                     Some(copy) => common.push(copy),
                                     None => return StorageBox::clone(left),
                                 }
@@ -1079,7 +1079,7 @@ impl<'a> Definedness<'a> {
         match node.kind() {
             NodeKind::Literal(CheckedLiteral(value)) => self
                 .latch
-                .ok(value.checked_copy(self.exact.bounds(), self.exact.storage())),
+                .ok(value.checked_copy(self.exact.bounds())),
             _ => None,
         }
     }
@@ -1461,7 +1461,7 @@ impl<'a> Definedness<'a> {
             } else if let Some(literal) = literal {
                 let mut literals = Vec::new();
                 for held in facts.map_literals.get(&collection).into_iter().flatten() {
-                    literals.push(held.checked_copy(exact.bounds(), exact.storage())?);
+                    literals.push(held.checked_copy(exact.bounds())?);
                 }
                 literals.push(literal);
                 when_true
@@ -2978,7 +2978,7 @@ fn conjoin(into: &mut Facts, other: &Facts, exact: Exact<'_>) -> Result<bool, St
             .flatten()
             .chain(&incoming)
         {
-            merged.push(literal.checked_copy(exact.bounds(), exact.storage())?);
+            merged.push(literal.checked_copy(exact.bounds())?);
         }
         into.map_literals.insert(key, exact.retain(merged)?);
     }

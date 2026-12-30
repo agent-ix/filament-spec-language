@@ -1911,12 +1911,7 @@ impl OccurrenceRole {
 
     /// The kernel origin of this role's occurrence at `ordinal`.
     pub(crate) fn origin(self, ordinal: u64, exact: Exact<'_>) -> Result<Origin, Stop> {
-        Origin::construct(
-            self.kernel_role(exact)?,
-            ordinal,
-            exact.bounds(),
-            exact.storage(),
-        )
+        Ok(Origin::construct(self.kernel_role(exact)?, ordinal))
     }
 
     /// The role a kernel role carries, or `None` for a spelling FSL never

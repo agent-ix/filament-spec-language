@@ -22,7 +22,7 @@ impl Domain {
         Ok(match self {
             Self::Values { values, index } => values
                 .get(*index)
-                .map(|value| value.checked_copy(exact.bounds(), exact.storage()))
+                .map(|value| value.checked_copy(exact.bounds()))
                 .transpose()?,
             Self::Integers { current, .. } => Some(Value::Integer(exact.copy(current)?)),
             Self::Empty => None,
@@ -117,7 +117,7 @@ fn check_reward(
                         support
                             .value()
                             .0
-                            .checked_copy(exact.bounds(), exact.storage())
+                            .checked_copy(exact.bounds())
                     })
                     .collect::<Result<_, _>>()
                     .map_err(stopped)?,
@@ -143,7 +143,7 @@ fn check_reward(
 
         let copied = arguments
             .iter()
-            .map(|argument| argument.checked_copy(exact.bounds(), exact.storage()))
+            .map(|argument| argument.checked_copy(exact.bounds()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(stopped)?;
         match evaluator
@@ -223,9 +223,7 @@ fn finite_domain(ty: &ValueType, exact: Exact<'_>) -> Result<Option<Domain>, Sto
                     Ok(Value::Enum(EnumMember::construct(
                         variant.clone(),
                         u32::try_from(rank).expect("enum rank fits u32"),
-                        exact.bounds(),
-                        exact.storage(),
-                    )?))
+                    )))
                 })
                 .collect::<Result<Vec<_>, Stop>>()?;
             if values.is_empty() {
@@ -243,12 +241,7 @@ fn representative(ty: &ValueType, exact: Exact<'_>) -> Result<Value, Stop> {
         ValueType::Boolean => Value::Boolean(false),
         ValueType::Integer | ValueType::Int(_) => Value::Integer(Integer::from(0_i64)),
         ValueType::Enum(shape) => match shape.variants().next() {
-            Some(variant) => Value::Enum(EnumMember::construct(
-                variant.clone(),
-                0,
-                exact.bounds(),
-                exact.storage(),
-            )?),
+            Some(variant) => Value::Enum(EnumMember::construct(variant.clone(), 0)),
             None => Value::Boolean(false),
         },
         _ => Value::Boolean(false),

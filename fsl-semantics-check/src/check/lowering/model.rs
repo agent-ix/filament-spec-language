@@ -1708,7 +1708,7 @@ impl AdmittedModel {
         let Some(name) = Self::relationship_export_spelling(relationship) else {
             return Ok(None);
         };
-        let identifier = filament_exact::is_identifier(name, exact.bounds(), exact.storage())?;
+        let identifier = filament_exact::is_identifier(name, exact.bounds())?;
         Ok(identifier.then_some(name))
     }
 
@@ -3708,7 +3708,7 @@ impl<'a> Lowering<'a> {
             )
             .ok_or_else(unknown)?;
             let exact = self.exact();
-            if !filament_exact::is_identifier(segment, exact.bounds(), exact.storage())
+            if !filament_exact::is_identifier(segment, exact.bounds())
                 .map_err(super::stopped(location))?
             {
                 return Err(unknown());

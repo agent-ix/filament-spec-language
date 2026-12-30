@@ -249,7 +249,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
                 Err(LiteralRefused::Stopped(stop)) => return Err(stop),
             };
-            if !declared.admits(&initial, exact.bounds(), exact.storage())? {
+            if !declared.admits(&initial, exact.bounds())? {
                 self.findings.refuse(row.initial_span, mismatch());
                 continue;
             }
@@ -319,12 +319,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     let rank = shape
                         .checked_rank(variant, bounds, storage)?
                         .ok_or_else(mismatch)?;
-                    Ok(Value::Enum(EnumMember::construct(
-                        variant.clone(),
-                        rank,
-                        bounds,
-                        storage,
-                    )?))
+                    Ok(Value::Enum(EnumMember::construct(variant.clone(), rank)))
                 }
                 (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
                     Ok(Value::Integer(integer.to_integer(bounds, storage)?))
