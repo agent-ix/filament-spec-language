@@ -1203,7 +1203,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "r",
                     target
-                        .checked_copy(&crate::kernel::bounds())
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
                         .expect("copied"),
                     Presence::Required,
                 )]),

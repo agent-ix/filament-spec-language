@@ -568,11 +568,11 @@ fn copy_integer(value: &Integer) -> Integer {
 }
 
 fn copy_rational(value: &Rational) -> Rational {
-    crate::kernel::built(value.checked_copy(&crate::kernel::bounds()))
+    crate::kernel::built(value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()))
 }
 
 fn same_literal(left: &CheckedLiteral, right: &CheckedLiteral) -> bool {
-    crate::kernel::built(left.equals(right, &crate::kernel::bounds(), &crate::kernel::storage()))
+    crate::kernel::built(left.equals(right, &crate::kernel::bounds()))
 }
 
 fn same_support(left: &[SupportValue], right: &[SupportValue]) -> bool {
