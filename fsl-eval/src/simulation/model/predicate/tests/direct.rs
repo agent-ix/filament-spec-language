@@ -2,14 +2,29 @@
 //! C4 reads the owner's typed value, without unpacking a model state.
 
 use super::*;
-use crate::simulation::runtime_contract::{row_field, RowLayoutErrorCode};
+use crate::simulation::runtime_contract::RowLayoutErrorCode;
 use crate::simulation::sampled::world::BOOLEAN;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowField, RowRef, RowSchema, ValueChild, ValueSelector,
 };
 
-#[derive(Default)]
-struct Flags(std::sync::atomic::AtomicUsize);
+struct Flags {
+    reads: std::sync::atomic::AtomicUsize,
+    schema: RowSchema,
+    issuer: fsl_eval_kernel::row_view::PayloadIssuer,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        let (schema, issuer) =
+            fsl_eval_kernel::row_view::PayloadIssuer::try_new(1, 2).expect("test row schema");
+        Self {
+            reads: std::sync::atomic::AtomicUsize::default(),
+            schema,
+            issuer,
+        }
+    }
+}
 
 impl RowLayout for Flags {
     type State<'a>
@@ -25,7 +40,7 @@ impl RowLayout for Flags {
         Ok(Self::default())
     }
     fn schema(&self) -> RowSchema {
-        RowSchema::try_new(1, 2).expect("two Boolean test slots")
+        self.schema
     }
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
         if field.schema_id() != self.schema().id() {
@@ -34,7 +49,9 @@ impl RowLayout for Flags {
         if field.ordinal() >= 2 {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         }
-        Ok(row_field(self.schema().id(), field, 0, 1))
+        self.issuer
+            .field(field, 0, 1)
+            .map_err(Into::into)
     }
     fn encode_fields(
         &self,
@@ -44,15 +61,15 @@ impl RowLayout for Flags {
     ) -> Result<(), RowLayoutError> {
         Ok(out.try_extend_from_slice(&[u8::from(state[0]) | (u8::from(state[1]) << 1)])?)
     }
-    fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError> {
-        row.read_field(&self.field(field)?)?;
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(ValueRef::Bool(row.bytes()[0] & (1 << field.ordinal()) != 0))
+    fn read<'a>(&'a self, row: RowRef<'a>, field: &RowField) -> Result<ValueRef<'a>, RowLayoutError> {
+        row.read_field(field)?;
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(ValueRef::Bool(row.bytes()[0] & (1 << field.id().ordinal()) != 0))
     }
     fn visit_children<'a>(
         &'a self,
         row: RowRef<'a>,
-        field: FieldId,
+        field: &RowField,
         path: &[ValueSelector],
         _: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
     ) -> Result<(), RowLayoutError> {
@@ -216,11 +233,12 @@ fn direct_boolean_decisions_read_only_the_selected_operands() {
                 receiver,
                 ObservationPhase::Parent,
                 |_, field| {
-                    Ok(FieldId::new(match field.name.as_str() {
+                    let ordinal = match field.name.as_str() {
                         "ready" => 0,
                         "done" => 1,
                         other => panic!("unexpected field {other}"),
-                    }))
+                    };
+                    Ok(layout.schema().field_id(ordinal))
                 },
             )
             .unwrap()
