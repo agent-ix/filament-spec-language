@@ -52,8 +52,8 @@ pub mod check;
 pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
-pub mod example_inventory;
 pub mod example_edit_replay;
+pub mod example_inventory;
 pub mod example_phases;
 pub mod external_examples;
 pub mod field_fixture;
@@ -75,16 +75,16 @@ pub mod parse_bytes;
 pub mod prop;
 // Fuzz-only harness: the `protocol_source` fuzz target and `fsl-replay`'s
 // protocol round-trip tests enable it through `test-support`.
+pub mod product_runner;
 #[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
 pub mod prove;
-pub mod product_runner;
 pub mod qsl5114;
 pub mod recursion;
 pub mod request_intake;
-pub mod run_record;
 pub mod route;
 pub mod rss;
+pub mod run_record;
 // Fuzz-only harness: the `snapshot_json` fuzz target enables it through
 // `test-support`.
 #[cfg(any(feature = "test-support", test))]
