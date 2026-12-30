@@ -739,8 +739,8 @@ The release declaration has format `product-release-scorecard/1` and a nonempty
 | `maximum_noise_ppm` | Ceiling for the larger of the two relative median absolute deviations. Set it before the campaign using paired unchanged controls |
 | `maximum_candidate_to_baseline_ppm` | Optional hard ratio limit. For example, `1000000` requires a candidate median no greater than the baseline median |
 
-The gate checks the declared routes against each observation and verifies the
-exact semantic outcomes. It recalculates the timing summary from the retained
+The gate checks the declared routes against the captured product output and
+verifies the exact semantic outcomes. It recalculates the timing summary from the retained
 observations. A regression greater than both 5% and measured session noise
 fails qualification. A declared ratio limit applies even if the comparison
 falls within the noise, and excessive noise fails the row.

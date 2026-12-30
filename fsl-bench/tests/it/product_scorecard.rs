@@ -169,11 +169,10 @@ fn complete_scorecard_passes_and_binds_evidence() {
 
 #[test]
 #[trace("NFR-141-AC-33")]
-fn captured_route_receipt_qualifies_when_outcome_omits_class() {
+fn saved_runner_receipt_cannot_substitute_for_public_route() {
     let mut campaign = campaign();
     campaign["observations"][1]["stdout"] = json!(outcome(None).to_string());
-    let (exit_code, decision) = gate(&campaign, &[required_row("closure", "campaign.json")]);
-    assert_eq!(exit_code, Some(0), "{decision}");
+    assert_rejected(&campaign, "required route receipt is missing or incomplete");
 }
 
 #[test]
@@ -226,7 +225,6 @@ fn partial_fallback_blocks_release() {
 #[trace("NFR-141-AC-33")]
 fn missing_receipt_blocks_release_even_with_a_complete_verdict() {
     let mut campaign = campaign();
-    campaign["observations"][1]["stdout"] = json!(outcome(None).to_string());
     campaign["observations"][1]["route_evidence"] = json!([]);
     assert_rejected(&campaign, "required route receipt is missing or incomplete");
 }

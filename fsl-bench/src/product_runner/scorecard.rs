@@ -2,9 +2,9 @@
 //! Release decisions from saved complete product request campaigns.
 
 use super::{
-    evaluate_campaign, explicit_execution_class, has_complete_analysis_result,
-    has_qualified_product_route, item_backends, parse_product_outcome, project_outcome,
-    ProductCampaign, ProductExecutionClass, ProductObservation,
+    evaluate_campaign, has_complete_analysis_result, has_qualified_product_route, item_backends,
+    parse_product_outcome, product_route_evidence, project_outcome, ProductCampaign,
+    ProductExecutionClass, ProductObservation,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -261,22 +261,25 @@ impl RequiredRow {
         let mut fallback = false;
         observation.route_qualified = outcome.as_ref().is_some_and(|outcome| {
             let backends = item_backends(outcome);
-            // The runner can collect execution metadata separately from the
-            // outcome. When both carry a route, they must agree.
+            let published = product_route_evidence(outcome, &arm.backend, expected_class);
             fallback = backends.iter().any(|backend| backend != &arm.backend)
-                || observation.route_evidence.iter().any(|item| {
-                    item.backend
-                        .as_deref()
-                        .is_some_and(|backend| backend != arm.backend)
-                        || arm.is_different_class(item.execution_class)
-                })
-                || outcome["items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(explicit_execution_class)
-                    .any(|class| arm.is_different_class(class));
+                || published
+                    .iter()
+                    .chain(&observation.route_evidence)
+                    .any(|item| {
+                        item.backend
+                            .as_deref()
+                            .is_some_and(|backend| backend != arm.backend)
+                            || arm.is_different_class(item.execution_class)
+                    });
             !fallback
+                && has_qualified_product_route(
+                    outcome,
+                    &backends,
+                    &published,
+                    &arm.backend,
+                    expected_class,
+                )
                 && has_qualified_product_route(
                     outcome,
                     &backends,
