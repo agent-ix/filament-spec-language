@@ -197,14 +197,15 @@ fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
     assert_eq!(resident_miss.get_projection(&key).unwrap(), None);
 
     let mut spilled = SeenSet::new();
-    let mut scratch = Some(Scratch::create("seen-set").unwrap());
+    let mut spilled_scratch = Some(Scratch::create("seen-set-hit").unwrap());
     spilled
-        .insert(&bytes, 73, Some(1), &mut scratch)
+        .insert(&bytes, 73, Some(1), &mut spilled_scratch)
         .expect("the key is retained in spill storage");
     assert_eq!(spilled.get_projection(&key).unwrap(), Some(73));
     let mut spilled_miss = SeenSet::new();
+    let mut spilled_miss_scratch = Some(Scratch::create("seen-set-miss").unwrap());
     spilled_miss
-        .insert(&unequal_tail, 74, Some(1), &mut scratch)
+        .insert(&unequal_tail, 74, Some(1), &mut spilled_miss_scratch)
         .expect("the unequal-tail key is retained in spill storage");
     assert_eq!(spilled_miss.get_projection(&key).unwrap(), None);
     spilled.close().unwrap();
