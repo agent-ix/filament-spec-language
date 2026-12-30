@@ -52,6 +52,7 @@ pub(super) fn emit_checked_with_typed_graph(
 pub(super) fn emit_checked_with_reset_region_index(
     package: &CheckedPackage,
     duplicate_source_region_ties: bool,
+    reverse_source_map: bool,
 ) -> (Emission, Vec<(bool, usize, usize)>) {
     let mut events = Vec::new();
     let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
@@ -65,8 +66,12 @@ pub(super) fn emit_checked_with_reset_region_index(
         }
     };
     let probe = crate::test_support::EmissionProbe::new(&mut observer);
-    let probe = if duplicate_source_region_ties {
+    let probe = if duplicate_source_region_ties && reverse_source_map {
+        probe.with_source_map_override(duplicate_and_reverse_source_regions)
+    } else if duplicate_source_region_ties {
         probe.with_source_map_override(duplicate_source_regions)
+    } else if reverse_source_map {
+        probe.with_source_map_override(reverse_source_regions)
     } else {
         probe
     };
@@ -75,6 +80,24 @@ pub(super) fn emit_checked_with_reset_region_index(
         .map(owned)
         .expect("the package emits through the ordinary writer");
     (emission, events)
+}
+
+fn reverse_source_regions(
+    _keys: &[filament_exact::NodeKey],
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+    let mut rows = rows.to_vec();
+    rows.reverse();
+    Some(rows)
+}
+
+fn duplicate_and_reverse_source_regions(
+    keys: &[filament_exact::NodeKey],
+    rows: &[filament_contract_model::CheckedSourceMapEntry],
+) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+    let mut rows = duplicate_source_regions(keys, rows)?;
+    rows.reverse();
+    Some(rows)
 }
 
 fn duplicate_source_regions(

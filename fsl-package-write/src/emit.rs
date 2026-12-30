@@ -12,7 +12,6 @@
 use ix_trace_rs::implements;
 
 use std::{
-    cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     marker::PhantomData,
     rc::Rc,

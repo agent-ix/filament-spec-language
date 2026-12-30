@@ -1044,8 +1044,8 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
     }
 
     let package = CheckedPackage::link(graph);
-    let (emission, index_events) = emit_checked_with_reset_region_index(&package, true);
-    let (without_ties, _) = emit_checked_with_reset_region_index(&package, false);
+    let (emission, index_events) = emit_checked_with_reset_region_index(&package, true, false);
+    let (without_ties, _) = emit_checked_with_reset_region_index(&package, false, false);
     assert_eq!(
         emission.package().bytes(),
         without_ties.package().bytes(),
@@ -1105,27 +1105,19 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         "the real clock-union reset projection removes its source region from canonical use rows"
     );
 
-    let unordered_source = clocked_unit(
-        "post Zeta using v on Config::ConfigVersion::attemptUpdate { \
-         self.p = Config::Phase::Idle }\n\
-         post Alpha using v on Config::ConfigVersion::attemptUpdate { \
-         self.p = Config::Phase::Armed(0 ms) }\n",
+    let (unordered_tied, unordered_events) =
+        emit_checked_with_reset_region_index(&package, true, true);
+    let (unordered_untied, _) = emit_checked_with_reset_region_index(&package, false, true);
+    assert_eq!(
+        unordered_tied.package().bytes(),
+        unordered_untied.package().bytes(),
+        "unordered source-region ties preserve canonical package bytes"
     );
-    let unordered_graph = assemble_with_models(unordered_source.as_bytes(), &packages)
-        .expect("reversed reset declarations assemble")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("reversed reset declarations check");
-    let (_, unordered_events) =
-        emit_checked_with_reset_region_index(&CheckedPackage::link(unordered_graph), false);
     assert!(
         unordered_events
             .iter()
             .any(|(ordered, source, _)| !ordered && *source >= 2),
-        "the real emitter sorts source-region rows when declaration order is reversed"
+        "the real emitter sorts unordered source-region rows and preserves tie output"
     );
 }
 
