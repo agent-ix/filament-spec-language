@@ -182,13 +182,14 @@ pub struct RowObject {
 
 /// Active variant selected for a present object in one issuing schema.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct RowVariant {
+pub struct RowVariant<'a> {
     schema: RowSchemaId,
     object: RowObjectId,
+    declaration: &'a filament_checked::key::DeclarationKey,
     ordinal: u32,
 }
 
-impl RowVariant {
+impl<'a> RowVariant<'a> {
     /// Object whose variant is selected by this handle.
     #[must_use]
     pub const fn object(self) -> RowObjectId {
@@ -199,6 +200,12 @@ impl RowVariant {
     #[must_use]
     pub const fn ordinal(self) -> u32 {
         self.ordinal
+    }
+
+    /// Checked declaration identity selected by this object in the row.
+    #[must_use]
+    pub const fn declaration(self) -> &'a filament_checked::key::DeclarationKey {
+        self.declaration
     }
 
     /// Schema identity that issued this active variant handle.
@@ -282,13 +289,19 @@ impl PayloadIssuer {
     }
 
     /// Issue an active-variant handle for an object in this exact schema.
-    pub fn variant(&self, object: RowObjectId, ordinal: u32) -> Result<RowVariant, RowReadError> {
+    pub fn variant<'a>(
+        &self,
+        object: RowObjectId,
+        declaration: &'a filament_checked::key::DeclarationKey,
+        ordinal: u32,
+    ) -> Result<RowVariant<'a>, RowReadError> {
         if object.schema_id() != self.0.id() {
             return Err(RowReadError::WrongSchema);
         }
         Ok(RowVariant {
             schema: self.0.id(),
             object,
+            declaration,
             ordinal,
         })
     }
