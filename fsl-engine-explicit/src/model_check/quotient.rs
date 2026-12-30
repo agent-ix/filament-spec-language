@@ -425,6 +425,12 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
     /// The verdict for a component that holds an edge: acceptance, then the
     /// weak constraints in fairness-set order, then the strong ones together.
     fn classify(&mut self, states: Vec<ProductStateId>) -> Result<Classified, QuotientStop> {
+        if states
+            .iter()
+            .any(|state| self.quotient.index_of(*state).is_none())
+        {
+            return Err(QuotientStop::Fault("a-state-is-a-quotient-state"));
+        }
         let members: BTreeSet<ProductStateId> = states.iter().copied().collect();
         if self
             .quotient
@@ -601,6 +607,12 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
         &mut self,
         members: &BTreeSet<ProductStateId>,
     ) -> Result<Spanning, QuotientStop> {
+        if members
+            .iter()
+            .any(|state| self.quotient.index_of(*state).is_none())
+        {
+            return Err(QuotientStop::Fault("a-state-is-a-quotient-state"));
+        }
         let entry = *members
             .first()
             .ok_or(QuotientStop::Fault("a-component-has-a-state"))?;
@@ -1176,6 +1188,24 @@ mod tests {
 
         assert_eq!(left.index_of(left_id), Some(0));
         assert_eq!(right.index_of(left_id), None);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn classify_rejects_foreign_ids_before_acceptance_can_hide_them() {
+        let (_, mut left) = configs();
+        let (_, right) = configs();
+        left.acceptance = vec![BTreeSet::from([left.id_at(0).unwrap()])];
+        let foreign = right.id_at(0).unwrap();
+        let constraints = [];
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
+        let mut analyzer = filter(&left, &constraints, &route, 1 << 30);
+
+        assert!(matches!(
+            analyzer.classify(vec![foreign]),
+            Err(QuotientStop::Fault("a-state-is-a-quotient-state"))
+        ));
     }
 
     fn population() -> DeclarationKey {

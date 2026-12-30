@@ -230,7 +230,10 @@ impl Run<'_, '_> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
             let target = stored(edge.target)?;
-            let permutation = run.graph.permutation(edge);
+            let permutation = run
+                .graph
+                .permutation(edge)
+                .ok_or_else(|| fault("a-retained-edge-belongs-to-the-graph"))?;
             let transition = run
                 .graph
                 .transition(edge)

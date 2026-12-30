@@ -1649,7 +1649,8 @@ impl<'a> Run<'_, 'a> {
             .find(|vertex| graph.id_at(vertex.index()) == Some(entry))
             .ok_or_else(|| fault("an-entry-is-a-vertex"))?;
         let loop_path = Self::loop_path(&model, graph, passing, vertex)?;
-        let (root, mut stem) = tree_path(graph, first);
+        let (root, mut stem) = tree_path(graph, first)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         stem.extend(connect);
         let mut path = stem.clone();
         path.extend(loop_path.iter().copied());
@@ -2618,7 +2619,8 @@ impl<'a> Run<'_, 'a> {
         found: Found,
         ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
-        let (root, path) = tree_path(&run.graph, at);
+        let (root, path) = tree_path(&run.graph, at)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let lifted = self.lift(run, root, &path, ctx)?;
         // The stored state the finding was made at, as the concrete tuple of
         // the lifted path (FR-174): its components, and what the finding says
@@ -3092,7 +3094,8 @@ impl<'a> Run<'_, 'a> {
             .graph
             .id_at(entry.index())
             .expect("fair entry names a retained state");
-        let (root, stem) = tree_path(&run.graph, entry);
+        let (root, stem) = tree_path(&run.graph, entry)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
         let components = run.state_at(root, ctx)?.components.len();

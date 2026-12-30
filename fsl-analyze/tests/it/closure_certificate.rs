@@ -2781,7 +2781,14 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         .map(|(index, _)| {
             let state = explored
                 .graph
-                .state_at(&product, ProductStateId::from_index(index), &exec)
+                .state_at(
+                    &product,
+                    explored
+                        .graph
+                        .id_at(index)
+                        .expect("retained graph issues ids"),
+                    &exec,
+                )
                 .expect("the retained product path replays");
             product_state_key(&product.key(&state), Default::default()).expect("key")
         })

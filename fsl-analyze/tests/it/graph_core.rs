@@ -122,7 +122,7 @@ fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
     let restored = graph
         .state_at(
             &model,
-            ProductStateId::from_index(2),
+            graph.id_at(2).expect("retained graph issues ids"),
             &TestRoot::new().exec(),
         )
         .expect("the retained metadata restores the target state");
@@ -216,7 +216,11 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
             .states()
             .iter()
             .enumerate()
-            .map(|(index, _)| retained(&graph, &model, ProductStateId::from_index(index)))
+            .map(|(index, _)| retained(
+                &graph,
+                &model,
+                graph.id_at(index).expect("retained graph issues ids")
+            ))
             .collect::<Vec<_>>(),
         [0, 8, 1, 2]
     );
@@ -237,14 +241,18 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
     assert_eq!(graph.edges()[0].transition, graph.edges()[1].transition);
     assert_ne!(graph.edges()[0].transition, graph.edges()[2].transition);
     for edge in graph.edges() {
-        assert!(graph.permutation(edge).is_identity());
+        assert!(graph.permutation(edge).unwrap().is_identity());
     }
     for (index, state) in graph.states().iter().enumerate() {
         assert!(state.expanded);
         assert!(state.state.is_none(), "expanded payloads are released");
         assert_eq!(
             state.findings,
-            [retained(&graph, &model, ProductStateId::from_index(index))]
+            [retained(
+                &graph,
+                &model,
+                graph.id_at(index).expect("retained graph issues ids")
+            )]
         );
         let id = graph
             .initial()
@@ -628,7 +636,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
             let state = graph
                 .state_at(
                     &product,
-                    ProductStateId::from_index(index),
+                    graph.id_at(index).expect("retained graph issues ids"),
                     &TestRoot::new().exec(),
                 )
                 .expect("the product path replays");
@@ -665,7 +673,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
                 (target.model, target.property),
             ))
             .or_insert(0) += 1;
-        assert!(graph.permutation(edge).is_identity());
+        assert!(graph.permutation(edge).unwrap().is_identity());
     }
     // Independently authored transition relation for the supplied automaton.
     let mut expected_edges = BTreeMap::new();
@@ -857,7 +865,13 @@ fn a_deep_chain_and_cycle_are_retained_on_a_small_stack() {
                 .collect::<Vec<_>>();
             let keys = |graph: &Graph, model: &Model| {
                 (0..graph.states().len())
-                    .map(|index| retained(graph, model, ProductStateId::from_index(index)))
+                    .map(|index| {
+                        retained(
+                            graph,
+                            model,
+                            graph.id_at(index).expect("retained graph issues ids"),
+                        )
+                    })
                     .collect::<Vec<_>>()
             };
             let chain = run(&model);
@@ -958,7 +972,7 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
                 let state = graph
                     .state_at(
                         &product,
-                        ProductStateId::from_index(index),
+                        graph.id_at(index).expect("retained graph issues ids"),
                         &TestRoot::new().exec(),
                     )
                     .expect("the product path replays");

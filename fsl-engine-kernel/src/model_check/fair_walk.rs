@@ -79,7 +79,8 @@ pub fn fairness_constraints(
 pub fn tree_path<S, T, F, R>(
     graph: &RetainedGraph<S, T, F, R>,
     at: ProductStateId,
-) -> (ProductStateId, Vec<&RetainedEdge<T>>) {
+) -> Option<(ProductStateId, Vec<&RetainedEdge<T>>)> {
+    graph.index_of(at)?;
     let mut discovered_by: BTreeMap<ProductStateId, &RetainedEdge<T>> = BTreeMap::new();
     let initial: BTreeSet<ProductStateId> = graph.initial().iter().copied().collect();
     for edge in graph.edges() {
@@ -94,7 +95,7 @@ pub fn tree_path<S, T, F, R>(
         cursor = edge.source;
     }
     path.reverse();
-    (cursor, path)
+    Some((cursor, path))
 }
 
 /// One graph as the fairness kernels read it: vertices and edges of the

@@ -369,7 +369,7 @@ pub struct RetainedState<S, F, R> {
 }
 
 /// An immutable retained graph, possibly partial when exploration stopped.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RetainedGraph<S, T, F, R> {
     pub(super) states: Vec<RetainedState<S, F, R>>,
     pub(super) edges: Vec<RetainedEdge<T>>,
@@ -380,6 +380,53 @@ pub struct RetainedGraph<S, T, F, R> {
     fingerprint_key_inputs: u64,
     owner: u64,
 }
+
+impl<S: Clone, T: Clone, F: Clone, R: Clone> Clone for RetainedGraph<S, T, F, R> {
+    fn clone(&self) -> Self {
+        let owner = next_store_owner();
+        let remap = |id: ProductStateId| ProductStateId::new(owner, id.index());
+        let mut clone = Self {
+            states: self.states.clone(),
+            edges: self.edges.clone(),
+            transitions: self.transitions.clone(),
+            outgoing: self.outgoing.clone(),
+            initial: self.initial.iter().copied().map(remap).collect(),
+            fingerprint_key_inputs: self.fingerprint_key_inputs,
+            owner,
+        };
+        for edge in &mut clone.edges {
+            edge.source = remap(edge.source);
+            edge.target = remap(edge.target);
+        }
+        clone
+    }
+}
+
+impl<S: PartialEq, T: PartialEq, F: PartialEq, R: PartialEq> PartialEq
+    for RetainedGraph<S, T, F, R>
+{
+    fn eq(&self, other: &Self) -> bool {
+        let edges_equal = self.edges.len() == other.edges.len()
+            && self.edges.iter().zip(&other.edges).all(|(left, right)| {
+                left.source.index() == right.source.index()
+                    && left.target.index() == right.target.index()
+                    && left.transition == right.transition
+                    && left.permutation == right.permutation
+            });
+        self.states == other.states
+            && edges_equal
+            && self.transitions == other.transitions
+            && self.outgoing == other.outgoing
+            && self
+                .initial
+                .iter()
+                .map(|id| id.index())
+                .eq(other.initial.iter().map(|id| id.index()))
+            && self.fingerprint_key_inputs == other.fingerprint_key_inputs
+    }
+}
+
+impl<S: Eq, T: Eq, F: Eq, R: Eq> Eq for RetainedGraph<S, T, F, R> {}
 
 impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// States in canonical breadth-first discovery order.
@@ -402,13 +449,19 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     }
     /// The transition identity interned for a retained edge.
     pub fn transition(&self, edge: &RetainedEdge<T>) -> Option<&T> {
+        self.index_of(edge.source)?;
+        self.index_of(edge.target)?;
         self.transitions.get(edge.transition)
     }
     /// The target permutation, or identity when symmetry is trivial.
-    pub fn permutation(&self, edge: &RetainedEdge<T>) -> Permutation {
-        edge.permutation
-            .clone()
-            .unwrap_or_else(Permutation::identity)
+    pub fn permutation(&self, edge: &RetainedEdge<T>) -> Option<Permutation> {
+        self.index_of(edge.source)?;
+        self.index_of(edge.target)?;
+        Some(
+            edge.permutation
+                .clone()
+                .unwrap_or_else(Permutation::identity),
+        )
     }
     /// Distinct admitted initial states, in canonical key order.
     pub fn initial(&self) -> &[ProductStateId] {
@@ -1964,6 +2017,7 @@ mod discovery_admission_tests {
 #[cfg(test)]
 mod graph_id_tests {
     use super::RetainedGraph;
+    use crate::model_check::fair_walk::tree_path;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1981,5 +2035,47 @@ mod graph_id_tests {
         assert_eq!(left.index_of(right_id), None);
         assert!(left.push_edge(left_id, right_id, 7).is_err());
         assert_eq!(left.edge_count(), 0);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn cloned_graph_has_a_new_owner_but_compares_by_graph_contents() {
+        let mut graph = RetainedGraph::<u8, u8, (), ()>::store();
+        let first = graph.push_state(1, ());
+        let second = graph.push_state(2, ());
+        graph.push_edge(first, second, 7).unwrap();
+
+        let clone = graph.clone();
+        assert_eq!(graph, clone);
+        assert!(clone.state(first).is_none());
+        assert_eq!(clone.edges()[0].source, clone.id_at(0).unwrap());
+        assert_eq!(clone.edges()[0].target, clone.id_at(1).unwrap());
+
+        let mut equivalent = RetainedGraph::<u8, u8, (), ()>::store();
+        let equivalent_first = equivalent.push_state(1, ());
+        let equivalent_second = equivalent.push_state(2, ());
+        equivalent
+            .push_edge(equivalent_first, equivalent_second, 7)
+            .unwrap();
+        assert_eq!(graph, equivalent);
+
+        let other = RetainedGraph::<u8, u8, (), ()>::store();
+        assert_ne!(graph, other);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn foreign_edges_and_tree_path_handles_are_rejected() {
+        let mut source = RetainedGraph::<u8, u8, (), ()>::store();
+        let source_id = source.push_state(1, ());
+        let mut target = RetainedGraph::<u8, u8, (), ()>::store();
+        let target_id = target.push_state(2, ());
+        target.push_edge(target_id, target_id, 9).unwrap();
+        let foreign_edge = target.edges()[0].clone();
+
+        assert!(source.transition(&foreign_edge).is_none());
+        assert!(source.permutation(&foreign_edge).is_none());
+        assert!(tree_path(&source, target_id).is_none());
+        assert!(tree_path(&source, source_id).is_some());
     }
 }

@@ -1732,7 +1732,8 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
                 )
             }
         };
-        let (root, path) = tree_path(graph, at);
+        let (root, path) =
+            tree_path(graph, at).ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let steps = self.model_steps(&path, ctx)?;
         // A stutter step follows a terminal state, which reads its letter once.
         if steps.len() != path.len() {

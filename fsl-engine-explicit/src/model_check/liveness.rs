@@ -3755,7 +3755,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 outgoing.push(QuotientEdge {
                     label,
                     target: ids.issue(edge.target.index()),
-                    permutation: graph.permutation(edge),
+                    permutation: graph
+                        .permutation(edge)
+                        .ok_or_else(|| fault("a-retained-edge-belongs-to-the-graph"))?,
                 });
             }
             edges.push(outgoing);
@@ -4909,7 +4911,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     let Some(parent) = live_product(live, state_key, *at) else {
                         return Err(fault("a-dead-root-was-reached-from-a-product-state").into());
                     };
-                    let (start, path) = tree_path(&run.graph, parent);
+                    let (start, path) = tree_path(&run.graph, parent)
+                        .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
                     let (initial, mut lift) = self.lift_start(run, start, ctx)?;
                     self.lift_edges(run, &mut lift, &path, ctx)?;
                     if let ProductTransition::Model(transition) = transition {
@@ -4990,7 +4993,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         mut kind: CounterexampleKind,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Built<Tr<S>>, ModelCheckRefusal> {
-        let (root, path) = tree_path(&run.graph, at);
+        let (root, path) = tree_path(&run.graph, at)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let lifted = (|| -> Result<(usize, Lift<'_, S>), LiftStop> {
             let (initial, mut lift) = self.lift_start(run, root, ctx)?;
             self.lift_edges(run, &mut lift, &path, ctx)?;
@@ -5045,7 +5049,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 continue;
             };
             let target = run.state_at(edge.target, ctx).map_err(LiftStop::from)?;
-            let permutation = run.graph.permutation(edge);
+            let permutation = run
+                .graph
+                .permutation(edge)
+                .ok_or_else(|| LiftStop::from(fault("a-retained-edge-belongs-to-the-graph")))?;
             lift.edge(transition, &target.model, &permutation, ctx)?;
         }
         Ok(())
@@ -5201,7 +5208,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         pass: impl FnOnce(&Permutation, &mut EvalContext<'_>) -> Result<Vec<LoopEdge>, LoopStop>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
-        let (root, stem) = tree_path(&run.graph, entry);
+        let (root, stem) = tree_path(&run.graph, entry)
+            .ok_or_else(|| fault("a-state-belongs-to-the-retained-graph"))?;
         let lifted = (|| -> Result<TemporalCounterexample<Tr<S>>, LoopStop> {
             let (initial_state, mut lift) = self.lift_start(run, root, ctx)?;
             self.lift_edges(run, &mut lift, &stem, ctx)?;
@@ -5465,7 +5473,9 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 outgoing.push(QuotientEdge {
                     label,
                     target: ids.issue(edge.target.index()),
-                    permutation: graph.permutation(edge),
+                    permutation: graph
+                        .permutation(edge)
+                        .ok_or_else(|| fault("a-retained-edge-belongs-to-the-graph"))?,
                 });
             }
             edges.push(outgoing);
