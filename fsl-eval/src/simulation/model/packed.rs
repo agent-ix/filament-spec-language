@@ -12,6 +12,8 @@ use filament_exact::{
     IntegerArithmetic, MapType, ObjectReference, OptionValue, OriginalDeclarationKey, Outcome,
     PhysicalStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
+use filament_semantic_value::declaration::CompositeShape as PackedCompositeShape;
+use filament_semantic_value::relationship_extent::TypeEnvironmentOwner;
 #[cfg(test)]
 use fsl_eval_kernel::model_rows::ModelRowArena;
 use fsl_eval_kernel::model_rows::{ModelRowError, RowTiles};
@@ -57,7 +59,7 @@ struct PackedSchema {
     object_slots: HashMap<PackedObjectIdentity, PackedObjectSlot>,
     field_descriptors: Vec<PackedFieldDescriptor>,
     field_lookup: HashMap<(PackedObjectIdentity, DeclarationKey), u32>,
-    composites: Vec<(filament_exact::NodeKey, PackedCompositeShape)>,
+    composites: CompositeDescriptors,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
@@ -70,107 +72,24 @@ struct PackedSchema {
     model_owner: Arc<()>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum PackedCompositeShape {
-    Record(Vec<PackedCompositeField>),
-    Tuple(Vec<StorageBox<ValueType>>),
-    Union(Vec<PackedUnionMember>),
+/// Keep the original checked declarations alive. No copies of member types,
+/// union positions or nested descriptors are needed to borrow a child.
+#[derive(Debug, Default)]
+struct CompositeDescriptors(Option<Arc<dyn TypeEnvironmentOwner>>);
+
+impl CompositeDescriptors {
+    fn iter(&self) -> impl Iterator<Item = (filament_exact::NodeKey, &PackedCompositeShape)> {
+        self.0.iter().flat_map(|owner| {
+            owner.type_environment().composites().map(|declaration| {
+                (declaration.key(), declaration.shape())
+            })
+        })
+    }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedCompositeField {
-    presence: filament_exact::Presence,
-    value_type: StorageBox<ValueType>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedUnionMember {
-    identifier: String,
-    positions: Vec<StorageBox<ValueType>>,
-}
-
-impl PackedCompositeShape {
-    fn from_checked(
-        shape: &filament_semantic_value::declaration::CompositeShape,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-
-        let copy_type = |value_type: &ValueType| {
-            value_type
-                .checked_copy(bounds, storage)
-                .and_then(|value_type| StorageBox::admitted(value_type, bounds, storage))
-                .map_err(|stop| match stop {
-                    Stop::Physical(PhysicalStop::Allocation { .. }) => {
-                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
-                    }
-                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
-                })
-        };
-
-        match shape {
-            filament_semantic_value::declaration::CompositeShape::Record(fields) => {
-                let mut packed = Vec::new();
-                packed
-                    .try_reserve_exact(fields.len())
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                for field in fields {
-                    bounds
-                        .poll()
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                    packed.push(PackedCompositeField {
-                        presence: field.presence(),
-                        value_type: copy_type(field.value_type())?,
-                    });
-                }
-                Ok(Self::Record(packed))
-            }
-            filament_semantic_value::declaration::CompositeShape::Tuple(fields) => {
-                let mut packed = Vec::new();
-                packed
-                    .try_reserve_exact(fields.len())
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                for field in fields {
-                    bounds
-                        .poll()
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                    packed.push(copy_type(field)?);
-                }
-                Ok(Self::Tuple(packed))
-            }
-            filament_semantic_value::declaration::CompositeShape::Union(members) => {
-                let mut packed = Vec::new();
-                packed
-                    .try_reserve_exact(members.len())
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                for member in members {
-                    bounds
-                        .poll()
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                    let mut identifier = String::new();
-                    identifier
-                        .try_reserve_exact(member.identifier().len())
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                    identifier.push_str(member.identifier());
-                    let mut positions = Vec::new();
-                    positions
-                        .try_reserve_exact(member.positions().len())
-                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-                    for position in member.positions() {
-                        bounds
-                            .poll()
-                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
-                        positions.push(copy_type(position)?);
-                    }
-                    packed.push(PackedUnionMember {
-                        identifier,
-                        positions,
-                    });
-                }
-                Ok(Self::Union(packed))
-            }
-        }
+impl PartialEq for CompositeDescriptors {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
     }
 }
 
@@ -1341,39 +1260,39 @@ impl PackedLayout {
             .ok_or_else(invalid)?;
         let (row, payload_issuer) = PayloadIssuer::try_new(row_bytes, bit_len)
             .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        let mut composites = Vec::new();
-        composites
-            .try_reserve_exact(system.types.composites().count())
-            .map_err(|_| allocation())?;
-        for declaration in system.types.composites() {
-            composites.push((
-                declaration.key(),
-                PackedCompositeShape::from_checked(declaration.shape(), bounds, storage)?,
-            ));
-        }
+        let count = system.types.composites().count();
+        let composites = if count == 0 {
+            CompositeDescriptors::default()
+        } else {
+            let owner = system
+                .reference_model()
+                .retained_type_environment_owner()
+                .ok_or_else(invalid)?;
+            if !std::ptr::eq(owner.type_environment(), system.types) {
+                return Err(invalid());
+            }
+            CompositeDescriptors(Some(Arc::clone(owner)))
+        };
         let mut composite_record_bases = HashMap::new();
         composite_record_bases
-            .try_reserve(composites.len())
+            .try_reserve(count)
+            .map_err(|_| allocation())?;
+        let mut composite_node_bytes = Vec::new();
+        composite_node_bytes
+            .try_reserve_exact(count)
             .map_err(|_| allocation())?;
         let mut next_composite_field =
             u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
-        for (declaration, shape) in &composites {
+        for (declaration, shape) in composites.iter() {
+            bounds.poll().map_err(|_| stopped())?;
             if let PackedCompositeShape::Record(fields) = shape {
                 composite_record_bases.insert(declaration.clone(), next_composite_field);
                 next_composite_field = next_composite_field
                     .checked_add(u32::try_from(fields.len()).map_err(|_| invalid())?)
                     .ok_or_else(invalid)?;
             }
-        }
-        let mut composite_node_bytes = Vec::new();
-        composite_node_bytes
-            .try_reserve_exact(composites.len())
-            .map_err(|_| allocation())?;
-        for (declaration, _) in &composites {
-            composite_node_bytes.push((
-                declaration.clone(),
-                Self::node_identity_bytes(declaration, bounds)?,
-            ));
+            let bytes = Self::node_identity_bytes(&declaration, bounds)?;
+            composite_node_bytes.push((declaration, bytes));
         }
         let mut enum_declarations = Vec::new();
         let mut reference_universe_bytes = Vec::new();
@@ -1756,11 +1675,7 @@ impl PackedLayout {
             }
             Value::Composite(value) => {
                 let shape = self
-                    .schema
-                    .composites
-                    .iter()
-                    .find(|(key, _)| key == value.declaration())
-                    .map(|(_, shape)| shape)
+                    .composite_shape(value.declaration())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
                 match shape {
                     PackedCompositeShape::Record(fields) => {
@@ -1768,7 +1683,7 @@ impl PackedLayout {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
                         for (field, slot) in fields.iter().zip(value.slots()) {
-                            if field.presence == filament_exact::Presence::Required
+                            if field.presence() == filament_exact::Presence::Required
                                 && !matches!(slot, FieldValue::Present(_))
                             {
                                 return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -1831,11 +1746,7 @@ impl PackedLayout {
                 byte(&mut bytes, 15)?;
                 node(&mut bytes, value.declaration(), bounds)?;
                 let shape = self
-                    .schema
-                    .composites
-                    .iter()
-                    .find(|(key, _)| key == value.declaration())
-                    .map(|(_, shape)| shape)
+                    .composite_shape(value.declaration())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
                 let PackedCompositeShape::Union(members) = shape
                 else {
@@ -1843,9 +1754,9 @@ impl PackedLayout {
                 };
                 let member_ordinal = members
                     .iter()
-                    .position(|member| member.identifier == value.member().identifier())
+                    .position(|member| member.identifier() == value.member().identifier())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                if members[member_ordinal].positions.len() != value.payload().len() {
+                if members[member_ordinal].positions().len() != value.payload().len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
                 let member_ordinal = u64::try_from(member_ordinal)
@@ -2020,11 +1931,15 @@ impl PackedLayout {
         &self,
         key: &filament_exact::NodeKey,
     ) -> Option<&PackedCompositeShape> {
+        // Keys were prepared in the immutable environment's declaration order.
+        // Use the borrowed keys here so a read never clones a declaration key.
+        let owner = self.schema.composites.0.as_ref()?;
         self.schema
-            .composites
+            .composite_node_bytes
             .iter()
-            .find(|(candidate, _)| candidate == key)
-            .map(|(_, shape)| shape)
+            .zip(owner.type_environment().composites())
+            .find(|((candidate, _), _)| candidate == key)
+            .map(|(_, declaration)| declaration.shape())
     }
 
     fn compare_map_keys_exact(
@@ -2363,16 +2278,16 @@ impl PackedLayout {
                     let state = *bytes.get(cursor).ok_or_else(invalid)?;
                     cursor = cursor.checked_add(1).ok_or_else(invalid)?;
                     let child = match state {
-                        0 if field.presence == filament_exact::Presence::Optional => {
+                        0 if field.presence() == filament_exact::Presence::Optional => {
                             ValueRef::Absent
                         }
-                        1 if matches!(&*field.value_type, ValueType::Option(_)) => {
+                        1 if matches!(field.value_type(), ValueType::Option(_)) => {
                             ValueRef::Optional(&[])
                         }
                         2 => {
                             let nested =
                                 Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
-                            self.payload_value(nested, &field.value_type)?
+                            self.payload_value(nested, field.value_type())?
                         }
                         _ => return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)),
                     };
@@ -2387,7 +2302,7 @@ impl PackedLayout {
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&selector) {
-                        self.visit_payload_children(child, &field.value_type, &path[1..], visit)?;
+                        self.visit_payload_children(child, field.value_type(), &path[1..], visit)?;
                     }
                 }
                 if cursor != bytes.len() {
@@ -2460,7 +2375,7 @@ impl PackedLayout {
                 };
                 let member = usize::try_from(member).map_err(|_| invalid())?;
                 let declaration = members.get(member).ok_or_else(invalid)?;
-                let positions = &declaration.positions;
+                let positions = declaration.positions();
                 let mut cursor = 0usize;
                 let count =
                     usize::try_from(Self::read_u64(payload, &mut cursor).ok_or_else(invalid)?)
@@ -2652,16 +2567,14 @@ impl PackedLayout {
                 }
                 let base = *self.schema.composite_record_bases.get(key)?;
                 let index = usize::try_from(field.ordinal().checked_sub(base)?).ok()?;
-                fields.get(index).map(|field| &*field.value_type)
+                fields.get(index).map(|field| field.value_type())
             }
             (ValueRef::Tuple(_), ValueType::Composite(key), ValueSelector::Element(index)) => {
                 let PackedCompositeShape::Tuple(fields) = self.composite_shape(key)?
                 else {
                     return None;
                 };
-                fields
-                    .get(usize::try_from(index).ok()?)
-                    .map(|value_type| &**value_type)
+                fields.get(usize::try_from(index).ok()?)
             }
             (
                 ValueRef::Union { member, .. },
@@ -2674,9 +2587,8 @@ impl PackedLayout {
                 };
                 members
                     .get(usize::try_from(member).ok()?)?
-                    .positions
+                    .positions()
                     .get(usize::try_from(index).ok()?)
-                    .map(|value_type| &**value_type)
             }
             (
                 ValueRef::Sequence(_) | ValueRef::Set(_) | ValueRef::Bag(_),
@@ -4047,7 +3959,7 @@ impl PackedLayout {
             object_slots,
             field_descriptors,
             field_lookup,
-            composites: Vec::new(),
+            composites: CompositeDescriptors::default(),
             composite_node_bytes: Vec::new(),
             enum_family_bytes: Vec::new(),
             reference_universe_bytes: Vec::new(),
@@ -7962,17 +7874,18 @@ mod tests {
     ) -> PackedLayout {
         let composite_storage =
             StorageBudget::new(filament_exact::StorageClass::Workspace, 1024 * 1024);
-        let composites = composites
-            .iter()
-            .map(|(key, shape)| {
-                Ok((
-                    key.clone(),
-                    PackedCompositeShape::from_checked(shape, bounds, &composite_storage)
-                        .expect("test composite shape is retained"),
-                ))
-            })
-            .collect::<Result<Vec<_>, super::super::runtime_contract::RowLayoutError>>()
-            .expect("test composite schema is retained");
+        use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
+        let environment = TypeEnvironment::bounded(
+            composites.into_iter().enumerate().map(|(index, (key, shape))| {
+                CompositeDeclaration::new(key, format!("Shape{index}"), shape)
+            }),
+            [],
+            Default::default(),
+            bounds,
+            &composite_storage,
+        )
+        .expect("fixture declarations are admitted");
+        let composites = CompositeDescriptors(Some(Arc::new(environment)));
         let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
@@ -7998,7 +7911,7 @@ mod tests {
         };
         let mut composite_record_bases = HashMap::new();
         let mut next_composite_field = 1u32;
-        for (key, shape) in &composites {
+        for (key, shape) in composites.iter() {
             if let PackedCompositeShape::Record(fields) = shape {
                 composite_record_bases.insert(key.clone(), next_composite_field);
                 next_composite_field += u32::try_from(fields.len())
@@ -8010,7 +7923,7 @@ mod tests {
             .map(|(key, _)| {
                 (
                     key.clone(),
-                    PackedLayout::node_identity_bytes(key, bounds)
+                    PackedLayout::node_identity_bytes(&key, bounds)
                         .expect("test composite identity encodes"),
                 )
             })
@@ -8922,6 +8835,12 @@ mod tests {
                     Vec::new(),
                     bounds,
                 );
+                let owner = layout.schema.composites.0.as_ref().unwrap();
+                let original = owner.type_environment().composites().next().unwrap();
+                assert!(std::ptr::eq(
+                    layout.composite_shape(&key).unwrap(),
+                    original.shape()
+                ));
                 let selector = match shape_kind {
                     0 => ValueSelector::Field(layout.schema().field_id(1)),
                     _ => ValueSelector::Element(0),
