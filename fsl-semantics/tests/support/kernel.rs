@@ -189,7 +189,7 @@ pub(crate) fn variant_id(owner: NodeKey, case: impl Into<String>) -> Result<Vari
 }
 
 pub(crate) fn enum_member(variant: VariantId, rank: u32) -> EnumMember {
-    built(EnumMember::construct(variant, rank, &bounds(), &storage()))
+    EnumMember::construct(variant, rank)
 }
 
 pub(crate) fn decimal(coefficient: Integer, scale: u32) -> Decimal {
@@ -244,7 +244,7 @@ pub(crate) fn operation_copy(declaration: &OperationDeclaration) -> OperationDec
 /// `1` and `1001` format alike: compare values with this, never by their
 /// `Debug` text.
 pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
-    match member_equal(left, right, &bounds(), &storage()) {
+    match member_equal(left, right, &bounds()) {
         Outcome::Completed(same) => same,
         Outcome::Stopped(stop) => panic!("the roomy test limits stop nothing: {stop:?}"),
     }
