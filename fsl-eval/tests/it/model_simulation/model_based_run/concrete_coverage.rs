@@ -492,7 +492,7 @@ fn guided_native_draw_stop_precedes_scoring_and_credits_nothing() {
     let root = scalar_root(&mut fixture, "s0", 0);
     let system = system(&fixture, vec![root], &["c1"]);
     let profile = sampler();
-    let request = GuidedSuiteRequest {
+    let request = || GuidedSuiteRequest {
         sampler: &profile,
         seed: 31,
         candidate_cases: 1,
@@ -509,7 +509,7 @@ fn guided_native_draw_stop_precedes_scoring_and_credits_nothing() {
             step: NonZeroU64::new(stop_step).unwrap(),
             cause: CancelCause::Requested,
         });
-        let suite = run_guided_model_suite(&system, request, &mut ctx).unwrap();
+        let suite = run_guided_model_suite(&system, request(), &mut ctx).unwrap();
         let stopped_at_candidate_zero = match suite.stopped.as_ref() {
             Some(GuidedSuiteStop::StoppedWalk { ordinal: 0, .. }) => true,
             Some(GuidedSuiteStop::Replay { ordinal: 0, cause }) => matches!(
