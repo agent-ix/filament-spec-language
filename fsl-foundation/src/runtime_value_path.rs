@@ -2,7 +2,7 @@
 //! Bounded exact comparisons for shared FR-207 runtime value paths.
 
 use core::cmp::Ordering;
-use filament_exact::{compare_keys, Bounds, Stop, StorageBudget};
+use filament_exact::{compare_keys_bounded, Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::projection::{
     incomplete_fields, ProjectedFields, ProjectionError,
 };
@@ -198,7 +198,7 @@ pub fn runtime_value_path_equal(
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys(left, right, bounds, storage)
+                compare_keys_bounded(left, right, bounds)
                     .map_err(RuntimeValuePathCompareFailure::Stopped)?
                     == Some(Ordering::Equal)
             }
@@ -380,7 +380,7 @@ pub fn runtime_value_path_cmp(
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left.cmp(right),
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left.cmp(right),
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys(left, right, bounds, storage)
+                compare_keys_bounded(left, right, bounds)
                     .map_err(RuntimeValuePathCompareFailure::Stopped)?
                     .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
             }

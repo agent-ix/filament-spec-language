@@ -5,7 +5,8 @@ use super::*;
 use crate::simulation::runtime_contract::RowLayoutErrorCode;
 use crate::simulation::sampled::world::BOOLEAN;
 use fsl_eval_kernel::row_view::{
-    FieldId, RowBuffer, RowField, RowRef, RowSchema, ValueChild, ValueSelector,
+    FieldId, RowBuffer, RowField, RowObject, RowObjectId, RowRef, RowSchema, ValueChild,
+    ValueSelector,
 };
 
 struct Flags {
@@ -49,9 +50,13 @@ impl RowLayout for Flags {
         if field.ordinal() >= 2 {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         }
-        self.issuer
-            .field(field, 0, 1)
-            .map_err(Into::into)
+        self.issuer.field(field, 0, 1).map_err(Into::into)
+    }
+    fn object(&self, object: RowObjectId) -> Result<RowObject, RowLayoutError> {
+        self.issuer.object(object).map_err(Into::into)
+    }
+    fn contains(&self, _row: RowRef<'_>, _object: &RowObject) -> Result<bool, RowLayoutError> {
+        Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
     }
     fn encode_fields(
         &self,
@@ -61,10 +66,17 @@ impl RowLayout for Flags {
     ) -> Result<(), RowLayoutError> {
         Ok(out.try_extend_from_slice(&[u8::from(state[0]) | (u8::from(state[1]) << 1)])?)
     }
-    fn read<'a>(&'a self, row: RowRef<'a>, field: &RowField) -> Result<ValueRef<'a>, RowLayoutError> {
+    fn read<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: &RowField,
+    ) -> Result<ValueRef<'a>, RowLayoutError> {
         row.read_field(field)?;
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(ValueRef::Bool(row.bytes()[0] & (1 << field.id().ordinal()) != 0))
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(ValueRef::Bool(
+            row.bytes()[0] & (1 << field.id().ordinal()) != 0,
+        ))
     }
     fn visit_children<'a>(
         &'a self,

@@ -158,8 +158,7 @@ impl EnumMemberPreimage {
         let declaration = document.declaration_node_id.key(bounds, storage)?;
         let declaration = match declaration {
             Some(declaration)
-                if document.version == MEMBER_VERSION
-                    && is_identifier(&document.case, bounds, storage)? =>
+                if document.version == MEMBER_VERSION && is_identifier(&document.case, bounds)? =>
             {
                 declaration
             }
@@ -182,7 +181,7 @@ impl EnumMemberPreimage {
         storage: &StorageBudget,
     ) -> Result<Self, NominalRefusal> {
         let case = case.into();
-        if !is_identifier(&case, bounds, storage)? {
+        if !is_identifier(&case, bounds)? {
             return Err(refuse(SemanticGraphCause::NonCanonicalPreimage).into());
         }
         Ok(Self { declaration, case })

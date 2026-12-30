@@ -361,16 +361,11 @@ pub fn reference_of(
                 other => ValueWireError::Stopped(other),
             }
         })?;
-    refined(
-        ObjectReference::construct(
-            universe,
-            keys.object_type(object_type, "type")?,
-            object,
-            limits.bounds,
-            limits.storage,
-        ),
-        "reference",
-    )
+    Ok(ObjectReference::construct(
+        universe,
+        keys.object_type(object_type, "type")?,
+        object,
+    ))
 }
 
 /// A canonical decimal integer.
@@ -664,11 +659,7 @@ impl TypeLeafWire {
                 denominator,
             } => {
                 refined(
-                    RationalDomain::construct(
-                        numerator.read(w)?,
-                        denominator.read(w)?,
-                        w.bounds,
-                    ),
+                    RationalDomain::construct(numerator.read(w)?, denominator.read(w)?, w.bounds),
                     "rational domain",
                 )?;
             }
@@ -821,11 +812,7 @@ impl TypeLeafWire {
                 numerator,
                 denominator,
             } => ValueType::Rational(refined(
-                RationalDomain::construct(
-                    numerator.read(w)?,
-                    denominator.read(w)?,
-                    w.bounds,
-                ),
+                RationalDomain::construct(numerator.read(w)?, denominator.read(w)?, w.bounds),
                 "rational domain",
             )?),
             Self::Decimal {
@@ -1000,7 +987,7 @@ impl ScalarWire {
                 Uuid::from_canonical_text(&text).map_err(|_| ValueWireError::Value("text"))?;
             }
             Self::Timestamp { nanoseconds } => {
-                Timestamp::from_canonical_text(&nanoseconds, w.bounds, w.storage)
+                Timestamp::from_canonical_text(&nanoseconds, w.bounds)
                     .map_err(|stop| stopped_member(stop, "nanoseconds"))?;
             }
             Self::Enum { variant, .. } => {
@@ -1127,19 +1114,17 @@ impl ScalarWire {
                 Uuid::from_canonical_text(&text).map_err(|_| ValueWireError::Value("text"))?,
             ),
             Self::Timestamp { nanoseconds } => Value::Timestamp(
-                Timestamp::from_canonical_text(&nanoseconds, w.bounds, w.storage)
+                Timestamp::from_canonical_text(&nanoseconds, w.bounds)
                     .map_err(|stop| stopped_member(stop, "nanoseconds"))?,
             ),
             Self::Enum { variant, rank } => Value::Enum(refined(
-                EnumMember::construct(
+                Ok(EnumMember::construct(
                     spelled(
                         crate::identity_text::variant_from_text(&variant, w),
                         "variant",
                     )?,
                     rank,
-                    w.bounds,
-                    w.storage,
-                ),
+                )),
                 "variant",
             )?),
             Self::Reference {
@@ -2316,12 +2301,22 @@ fn decode_typed_element(
         }
     }
     if root_is_type {
-        match (types.pop(), types.is_empty(), values.is_empty(), collections.is_empty()) {
+        match (
+            types.pop(),
+            types.is_empty(),
+            values.is_empty(),
+            collections.is_empty(),
+        ) {
             (Some(value_type), true, true, true) => Ok(DecodedElement::Type(value_type)),
             _ => Err(underflow()),
         }
     } else {
-        match (values.pop(), values.is_empty(), types.is_empty(), collections.is_empty()) {
+        match (
+            values.pop(),
+            values.is_empty(),
+            types.is_empty(),
+            collections.is_empty(),
+        ) {
             (Some(value), true, true, true) => Ok(DecodedElement::Value(value)),
             _ => Err(underflow()),
         }

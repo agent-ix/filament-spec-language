@@ -10,11 +10,11 @@ use std::cmp::Ordering;
 
 pub use filament_checked::node::Visit;
 use filament_exact::{
-    compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
-    form, form_grouped, Bounds, CollectionKind, CollectionType, CollectionValue, Decimal,
-    DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, MapValue, Needed, PhysicalStop,
-    Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget, Undefined, Value,
-    ValueArc, ValueType,
+    compare_keys_bounded, evaluate_decimal, evaluate_integer_arithmetic,
+    evaluate_rational_arithmetic, form, form_grouped, Bounds, CollectionKind, CollectionType,
+    CollectionValue, Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval,
+    MapValue, Needed, PhysicalStop, Rational, RationalArithmetic, Refusal, SemanticStop, Stop,
+    StorageBudget, Undefined, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::incomplete::first_admitted_member;
 pub use filament_semantic_value::incomplete::OrderedMemberScan;
@@ -186,7 +186,7 @@ fn copy_values(values: &[Value], ctx: &impl Scope) -> Result<Vec<Value>, Stop> {
     )?;
     values
         .iter()
-        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .map(|value| value.checked_copy(ctx.bounds()))
         .collect()
 }
 
@@ -240,7 +240,7 @@ pub fn flatten(
             scratch = replacement;
         }
         for element in inner.elements() {
-            produced.push(element.checked_copy(ctx.bounds(), ctx.builder())?);
+            produced.push(element.checked_copy(ctx.bounds())?);
         }
     }
     // Exact takes custody and charges this buffer's capacity in `form`.
@@ -275,14 +275,14 @@ pub fn convert(
     for element in source.elements() {
         let repeated = match produced.last() {
             Some(previous) if distinct => {
-                compare_keys(previous, element, bounds, storage)? == Some(Ordering::Equal)
+                compare_keys_bounded(previous, element, bounds)? == Some(Ordering::Equal)
             }
             Some(_) | None => false,
         };
         if repeated {
             continue;
         }
-        produced.push(element.checked_copy(bounds, storage)?);
+        produced.push(element.checked_copy(bounds)?);
     }
     // Only a traced run reads the kept elements again.
     let kept = if keep {
@@ -331,11 +331,9 @@ pub fn exact_zero(value_type: &ValueType, ctx: &impl Scope) -> Result<Option<Val
             &Integer::one(),
             bounds,
         )?),
-        ValueType::Decimal(_) => Value::Decimal(Decimal::from_coefficient(
-            Integer::zero(),
-            0,
-            bounds,
-        )?),
+        ValueType::Decimal(_) => {
+            Value::Decimal(Decimal::from_coefficient(Integer::zero(), 0, bounds)?)
+        }
         _ => return Ok(None),
     }))
 }
@@ -361,7 +359,7 @@ pub fn sum_exact(
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let out_of_domain = || ValueCollectionHalt::Stop(undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
-        return Some(match value_type.admits(&summand, bounds, storage) {
+        return Some(match value_type.admits(&summand, bounds) {
             Ok(true) => Ok((summand, None)),
             Ok(false) => Err(ValueCollectionHalt::SumSeedOutOfDomain),
             Err(stop) => Err(stop.into()),
@@ -561,7 +559,7 @@ impl Iteration {
             // Report an unavailable seed through the same next occurrence
             // as every other reached marker.
             if !matches!(first, Value::UnavailableSequenceOccurrence) {
-                let first = first.checked_copy(ctx.bounds(), ctx.builder())?;
+                let first = first.checked_copy(ctx.bounds())?;
                 iteration.accumulator = Some(first);
                 iteration.next = 1;
             }
@@ -652,7 +650,7 @@ impl Iteration {
                 position: self.next,
             });
         }
-        let element = element.checked_copy(ctx.bounds(), ctx.builder())?;
+        let element = element.checked_copy(ctx.bounds())?;
         self.next = self.next.saturating_add(1);
         self.awaiting = true;
         Ok(Flow::Visit {
@@ -676,7 +674,7 @@ impl Iteration {
                     .ok_or(ValueCollectionHalt::Fault(
                         "iteration-source-position-invalid",
                     ))?
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(ValueCollectionHalt::from)
             })
             .collect()
@@ -750,10 +748,9 @@ impl Iteration {
                         .ok_or(ValueCollectionHalt::Fault("only-element-missing"))?,
                 ),
                 Visit::Count => {
-                    let count =
-                        Value::Integer(Integer::from(self.count).checked_copy(bounds)?);
+                    let count = Value::Integer(Integer::from(self.count).checked_copy(bounds)?);
                     if let ValueType::Int(domain) = spec.value_type {
-                        if !spec.value_type.admits(&count, bounds, storage)? {
+                        if !spec.value_type.admits(&count, bounds)? {
                             return Err(refused(Refusal::IntegerOutOfDomain {
                                 target: filament_exact::StorageBox::admitted(
                                     domain.checked_copy(bounds, storage)?,
