@@ -143,6 +143,7 @@ use fsl_eval::temporal::{
     TemporalPosition, TupleLetters,
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::{StopNeeded, StopRecord, StopUnit};
 use fsl_foundation::Setting;
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
@@ -289,6 +290,7 @@ pub fn check_hyper(
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     let result = check_hyper_inner(
         request,
+        EvidenceMode::Checked,
         None,
         None,
         combine_instances,
@@ -350,8 +352,35 @@ pub fn check_hyper_capturing_reductions(
     ) -> Result<ProductStateKey, ModelCheckRefusal>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_capturing_reductions_with_evidence(
+        request,
+        EvidenceMode::Checked,
+        used,
+        accounting,
+        combine_instances,
+        encode_product_key,
+        ctx,
+    )
+}
+
+/// Run the native hyper item with explicit selection of optional closure evidence.
+#[implements("FR-621-AC-37")]
+#[doc(hidden)]
+pub fn check_hyper_capturing_reductions_with_evidence(
+    request: HyperCheckRequest<'_>,
+    evidence_mode: EvidenceMode,
+    used: &std::cell::Cell<bool>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+    combine_instances: CombineHyperInstances,
+    encode_product_key: fn(
+        &fsl_eval::hyper::HyperKey,
+        IdentityLimits,
+    ) -> Result<ProductStateKey, ModelCheckRefusal>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     let result = check_hyper_inner(
         request,
+        evidence_mode,
         Some(used),
         Some(accounting),
         combine_instances,
@@ -364,6 +393,7 @@ pub fn check_hyper_capturing_reductions(
 #[implements("FR-126-AC-33", "FR-126-AC-35", "FR-621-AC-37")]
 fn check_hyper_inner(
     request: HyperCheckRequest<'_>,
+    evidence_mode: EvidenceMode,
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineInstances,
@@ -463,6 +493,7 @@ fn check_hyper_inner(
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
         spill: None,
+        evidence_mode,
         combine_instances,
         encode_product_key,
         accounting: accounting.map(RefCell::new),
@@ -1176,6 +1207,7 @@ type EncodeProductKey =
 
 struct Run<'r, 'a> {
     spill: Option<super::graph::AdmittedSpill>,
+    evidence_mode: EvidenceMode,
     combine_instances: CombineInstances,
     encode_product_key: EncodeProductKey,
     accounting: Option<RefCell<&'r mut Result<ItemAccounting, AccountingError>>>,
@@ -1703,21 +1735,26 @@ impl<'a> Run<'_, 'a> {
                 stats: totals.stats(),
             });
         }
-        Ok(
-            if reductions.is_empty() && self.request.reductions.constraint.is_none() {
-                HyperOutcome::Holds {
-                    certificates: self.certificates(explored, ctx)?,
-                    stats: totals.stats(),
-                }
-            } else {
-                HyperOutcome::HoldsReduced {
-                    certificates: self.certificates(explored, ctx)?,
-                    scope: HyperReducedScope::Product,
-                    reductions,
-                    stats: totals.stats(),
-                }
-            },
-        )
+        let reduced = !reductions.is_empty() || self.request.reductions.constraint.is_some();
+        if !self.evidence_mode.is_checked() {
+            return Ok(HyperOutcome::HoldsProductUnchecked {
+                reductions: reduced.then_some(reductions),
+                stats: totals.stats(),
+            });
+        }
+        Ok(if !reduced {
+            HyperOutcome::Holds {
+                certificates: self.certificates(explored, ctx)?,
+                stats: totals.stats(),
+            }
+        } else {
+            HyperOutcome::HoldsReduced {
+                certificates: self.certificates(explored, ctx)?,
+                scope: HyperReducedScope::Product,
+                reductions,
+                stats: totals.stats(),
+            }
+        })
     }
 
     fn cancelled(&self, totals: &Totals) -> Result<HyperOutcome, ModelCheckRefusal> {

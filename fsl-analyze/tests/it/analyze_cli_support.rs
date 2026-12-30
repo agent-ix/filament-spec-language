@@ -462,14 +462,14 @@ pub(crate) const STAY: &str =
      post Keeps using v on M::Counter::setTo { self.value = n }\n";
 
 /// [`request_over`] for the staying Counter (the contract, [`STAY`] and
-/// `body`) from counter `a` at 0, with `items`.
+/// `body`) from counter `a` at 0, with checked evidence for `items`.
 pub(crate) fn staying_counter_request(ws: &Workspace, body: &str, items: Value) -> PathBuf {
     request_over(
         ws,
         &unit_text(&format!("{CONTRACT}{STAY}{body}")),
         &crate::counter::document_with_ranged_parameter(),
         &[counter_snapshot(&[("a", 0)])],
-        json!({"items": items}),
+        json!({"items": items, "evidence": "checked"}),
     )
 }
 
@@ -869,6 +869,7 @@ pub(crate) fn native_with_search_checkpoint(
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: input.invocation,
             selections: &selections,
         },

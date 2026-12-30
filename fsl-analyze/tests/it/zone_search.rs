@@ -40,6 +40,7 @@ use crate::timed_world::{document, world, World, DENSE};
 mod zone_search_fixtures;
 pub(crate) use zone_search_fixtures::{
     assert_edges_cover, check, claim, claim_occurrence, claim_result, claim_with,
+    claim_with_evidence,
     claim_with_result, deadlock, deadlock_result, deadlock_with, operation, operations, proved,
     request, rpc, rpc_claim, rpc_document, rpc_document_with, rpc_model, rpc_variant, ticker,
     ticker_with, violated, Certificate, Checkable, Outcome, ZoneFixtureFailure, INFINITE, SUBJECT,

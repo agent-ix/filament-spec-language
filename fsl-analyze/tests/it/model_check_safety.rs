@@ -445,7 +445,6 @@ fn safety_retained_limit_denies_first_discovery_storage_growth() {
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
-        independent_evidence: true,
         request: ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -463,6 +462,7 @@ fn safety_retained_limit_denies_first_discovery_storage_growth() {
             reductions: Default::default(),
         },
         stutter_closure: false,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         certificate: Some(
             fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
                 |subject| {
@@ -480,18 +480,18 @@ fn safety_retained_limit_denies_first_discovery_storage_growth() {
                 },
                 Some(&claim),
                 Default::default(),
-            ),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+        ),
         engines: Default::default(),
         value: crate::route::value_limits(),
         clocks: fsl_replay::SettlementClockSelection::Configured(temporal_clock_selections.clone()),
-        replay: Err(fsl_replay::ReplayRefusal::Fault(
+        replay: Some(Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "test",
                 "stopped-replay-not-demanded",
             ),
-        )),
+        ))),
     };
     let mut item = item;
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 1));

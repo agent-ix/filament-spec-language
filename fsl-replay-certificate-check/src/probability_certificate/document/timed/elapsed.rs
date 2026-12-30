@@ -156,7 +156,7 @@ pub(super) fn check(
         if document.values.is_empty() && document.ranking.is_empty() {
             return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                 ProbabilityValueFreeAcceptance {
-                    document: bytes.to_vec().into_boxed_slice(),
+                    document: meter.copy_document(bytes),
                     side: if at_least {
                         ProbabilityBoundSide::AtLeast
                     } else {
@@ -235,7 +235,7 @@ pub(super) fn check(
     )
     .map_err(|error| super::window::graph_failure(&mut work, error))?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
-        accepted.document = Some(bytes.into());
+        accepted.document = meter.copy_document(bytes);
     }
     Ok(checked)
 }
@@ -348,7 +348,7 @@ pub(super) fn check_event(
     )
     .map_err(|error| super::window::graph_failure(&mut work, error))?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
-        accepted.document = Some(bytes.into());
+        accepted.document = meter.copy_document(bytes);
     }
     Ok(checked)
 }

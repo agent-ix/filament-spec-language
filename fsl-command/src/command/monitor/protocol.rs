@@ -40,6 +40,8 @@ pub(super) struct Open<'a, 'n> {
     pub(super) documents: DocumentProvision,
     /// The request's FR-1033 `subject`, read as FR-620 reads it.
     pub(super) subject: SubjectSelection,
+    /// Whether this request enables independently checked evidence.
+    pub(super) evidence_mode: fsl_foundation::evidence::EvidenceMode,
     pub(super) caller: &'a crate::command::limits::CommandLimits,
     pub(super) settle: &'a Settle<'n, 'a>,
 }
@@ -163,6 +165,7 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
 fn event(record: usize, name: &str, settled: bool, body: (&str, Value)) -> Value {
     json!({
         "format": EVENT_FORMAT,
+        "checking": "not-checked",
         "record": record,
         "protocol": name,
         "settled": settled,
@@ -266,6 +269,7 @@ pub(super) fn run(
         catalog,
         documents,
         subject,
+        evidence_mode,
         caller,
         settle,
     } = open;
@@ -290,6 +294,7 @@ pub(super) fn run(
     let mut route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let routed = RoutedItems {
+        evidence_mode,
         bounds: route_ctx.bounds().clone(),
         storage: route_ctx.builder().clone(),
         population_paths: Default::default(),
@@ -627,6 +632,7 @@ fn written(summary: &ProtocolSummary<'_>, name: &str, counts: &Counts) -> Monito
     }
     let mut value = json!({
         "format": SUMMARY_FORMAT,
+        "checking": "not-checked",
         "protocol": protocol,
         "records": counts.read,
         "refused": counts.refused,

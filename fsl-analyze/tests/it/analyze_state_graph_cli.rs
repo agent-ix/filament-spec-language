@@ -29,13 +29,30 @@ fn steps(path: &Value) -> usize {
 #[trace("TC-1588", "FR-628-AC-1", "FR-621-AC-37")]
 #[test]
 fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
-    let run = run(
-        "sg-possible",
+    let ws = Workspace::new("sg-possible");
+    let path = counter_request(
+        &ws,
+        CLAIMS,
         json!([{"claim": "ReachThree"}, {"claim": "NeverAbove"}]),
     );
+    let ordinary = analyze(&path);
+    assert_eq!(label(&ordinary.item(0)), "proved");
+    assert_eq!(ordinary.item(0)["record"]["certification"], "uncertified");
+    assert_eq!(ordinary.item(0)["checking"], "not-checked");
+    let finding = ordinary.item(1);
+    assert_eq!(label(&finding), "refuted");
+    assert_eq!(finding["axes"]["settlement"], "engine-finding");
+    assert_eq!(finding["checking"], "not-checked");
+    assert!(finding.get("replay").is_none());
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["evidence"] = json!("checked");
+    let path = ws.write("checked.json", &serde_json::to_vec(&request).unwrap());
+    let run = analyze(&path);
     let proved = run.item(0);
     assert_eq!(label(&proved), "proved");
     assert_eq!(proved["record"]["certification"], "certified");
+    assert_eq!(proved["checking"], "checked");
     assert_eq!(proved["record"]["evidence"]["arm"], "witness");
     assert_eq!(steps(&proved["record"]["evidence"]["paths"][0]["path"]), 3);
     assert_eq!(
@@ -60,6 +77,8 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
     let refuted = run.item(1);
     assert_eq!(label(&refuted), "refuted");
     assert_eq!(refuted["counterexample"]["arm"], "trap");
+    assert_eq!(refuted["counterexample"], finding["counterexample"]);
+    assert_eq!(refuted["checking"], "checked");
     assert_eq!(refuted["replay"]["reproduced"], true);
     assert_eq!(run.exit, 10);
 }
@@ -77,11 +96,11 @@ fn a_possible_claim_refutes_a_closed_cyclic_trap_under_its_deadline() {
     let item = run.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
     assert_eq!(item["counterexample"]["arm"], "trap", "{item}");
-    assert_eq!(item["axes"]["settlement"], "closed-scope", "{item}");
+    assert_eq!(item["axes"]["settlement"], "engine-finding", "{item}");
     assert_eq!(item["exploration"]["states"], "4", "{item}");
     assert_eq!(item["exploration"]["transitions"], "7", "{item}");
     assert_eq!(item["accounting"]["witness_samples"], 64, "{item}");
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
     assert_eq!(run.exit, 10);
 }
 
@@ -98,7 +117,7 @@ fn an_always_possible_claim_refutes_with_a_path_to_a_trap() {
     assert_eq!(label(&refuted), "refuted");
     assert_eq!(refuted["counterexample"]["arm"], "trap");
     assert_eq!(steps(&refuted["counterexample"]["stem"]), 1);
-    assert_eq!(refuted["replay"]["reproduced"], true);
+    assert!(refuted.get("replay").is_none());
     assert_eq!(label(&run.item(1)), "proved");
     assert_eq!(
         run.item(1)["record"]["basis"]["type"],
@@ -259,7 +278,7 @@ fn a_refuted_unique_path_claim_carries_two_distinct_replaying_paths() {
         counterexample["first"], counterexample["second"],
         "{counterexample}"
     );
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
 }
 
 /// FSpec FR-393: every step of a graph counterexample, in a trap's stem and
@@ -523,6 +542,6 @@ fn symbolic_possible_falls_back_on_the_same_closed_claim() {
     assert_eq!(label(&packed), "refuted", "{packed}");
     assert_eq!(packed["accounting"]["method"], "exploration", "{packed}");
     assert_eq!(packed["counterexample"]["arm"], "trap", "{packed}");
-    assert_eq!(packed["replay"]["reproduced"], true, "{packed}");
+    assert!(packed.get("replay").is_none(), "{packed}");
     assert_symbolic_unavailable(&run.item(1));
 }

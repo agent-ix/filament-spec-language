@@ -523,14 +523,14 @@ impl World {
         )
         .expect("the certificate request names the subject's package and clause");
         let model_item = fsl_analyze::analyze::ModelItem {
-            independent_evidence: true,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request,
             stutter_closure: false,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             certificate: Some(certificate),
             engines: Default::default(),
             value: UNLIMITED,
-            replay: Ok(self.replay_data(clause_index)),
+            replay: Some(Ok(self.replay_data(clause_index))),
         };
         let analyze_item =
             fsl_analyze::analyze::model_item(fsl_foundation::RequestIndex::new(0), model_item)

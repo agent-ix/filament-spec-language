@@ -240,6 +240,7 @@ fn package_item(
             engines: &Engines::fsl().expect("an engine registry"),
             limits: input.limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: input.invocation,
             source_observation: input.source_observation,
         },

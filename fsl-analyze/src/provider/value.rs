@@ -35,6 +35,10 @@ pub(super) fn report(
                     };
                 EngineReport::Provider(Box::new(report))
             }
+            Candidate::Validated => match exec.bounds().poll() {
+                Ok(()) => EngineReport::Provider(Box::new(ProviderReport::Proved)),
+                Err(stop) => EngineReport::Refused(Refusal::KernelStop(stop)),
+            },
             Candidate::Certified(certificate) => match exec.bounds().poll() {
                 Ok(()) => {
                     EngineReport::Provider(Box::new(ProviderReport::AuthoredInduction(certificate)))

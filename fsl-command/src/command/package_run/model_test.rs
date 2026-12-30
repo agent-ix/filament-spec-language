@@ -15,6 +15,7 @@ pub(super) struct Work {
     additional_files: usize,
     dependent_bytes: usize,
     limits: fsl_analyze::analyze::AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 }
 
 #[implements("FR-1039-AC-20")]
@@ -31,6 +32,7 @@ pub(super) fn prepare(
         .model_based_test
         .as_ref()
         .ok_or_else(|| invalid("model_based_test", "a model test is selected"))?;
+    let evidence_mode = super::super::analyze::read_evidence_mode(request.evidence.clone())?;
     if request.call.is_some()
         || request.clause.is_some()
         || request.tl_lowering.is_some()
@@ -96,6 +98,7 @@ pub(super) fn prepare(
             additional_files: intake.additional_files,
             dependent_bytes,
             limits,
+            evidence_mode,
         })),
         certification,
         item_limits: limits,
@@ -315,9 +318,10 @@ pub(super) fn execute(
     model
         .prepare_model_based_target(&request, ctx.bounds(), ctx.builder())
         .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
-    let record = fsl_eval::simulation::model::run_model_based_test(
+    let record = fsl_eval::simulation::model::run_model_based_test_with_evidence_mode(
         ModelBasedTestInput::Package(&model),
         &request,
+        work.evidence_mode,
         &fsl_eval::simulation::model::NativeAdmission,
         &mut ctx,
     )

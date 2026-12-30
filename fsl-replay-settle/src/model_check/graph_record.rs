@@ -69,6 +69,8 @@ pub struct StateGraphRecord {
     pub(crate) walks_stopped: u64,
     pub(crate) end: Option<RunEnd>,
     pub(crate) undefined: Option<GraphUndefined>,
+    pub(crate) independently_checked: bool,
+    pub(crate) replay_reproduced: bool,
     pub(crate) transfer_context: Option<Arc<TransferContextInput>>,
 }
 
@@ -101,6 +103,14 @@ impl StateGraphRecord {
     /// The settlement basis.
     pub fn basis(&self) -> SettlementBasis {
         self.basis
+    }
+    /// Whether the independent check returned a verdict.
+    pub fn independently_checked(&self) -> bool {
+        self.independently_checked
+    }
+    /// Whether replay reproduced the original evidence.
+    pub fn replay_reproduced(&self) -> bool {
+        self.replay_reproduced
     }
     /// The execution status.
     pub fn execution(&self) -> Execution {

@@ -626,7 +626,7 @@ pub(super) fn run<'item>(
         {
             return max_states_limit(&limits, subject, exec);
         }
-        let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
+        let ExactProbabilityCertificateCheck::Accepted(_) = &check else {
             return checked_report_in(
                 Ok(check),
                 certificate,
@@ -660,17 +660,6 @@ pub(super) fn run<'item>(
             Ok(upper) => upper,
             Err(error) => return document_failure_at_claim(error, subject, claim, exec),
         };
-        let accepted_value = match super::arithmetic::owned_copy(exec, accepted.value()) {
-            Ok(value) => value,
-            Err(error) => {
-                return document_failure_at_claim(arithmetic_error(error), subject, claim, exec)
-            }
-        };
-        let evidence = Box::new(ExactProbabilityEvidence {
-            certificate,
-            value: accepted_value,
-            side: accepted.side(),
-        });
         let binding = binding.map(|bound| bound.reference);
         let extremum = match optimization {
             ProbabilityObjective::Maximum => Some(Extremum::Max),
@@ -689,7 +678,7 @@ pub(super) fn run<'item>(
                 },
                 extremum,
                 binding,
-                evidence,
+                certificate,
             })),
             &system,
             exec,

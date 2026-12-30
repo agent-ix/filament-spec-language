@@ -281,6 +281,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: fsl_replay::CertificationPolicy::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             source_observation: None,
         },

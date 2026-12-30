@@ -54,6 +54,13 @@ fn request(items: Value) -> Value {
         "items": items}})
 }
 
+#[cfg(feature = "test-support")]
+fn checked_request(items: Value) -> Value {
+    let mut request = request(items);
+    request["request"]["evidence"] = json!("checked");
+    request
+}
+
 /// A case holding the workflow, its model and snapshot, and `request`.
 fn counter(source: &[u8], request: &Value) -> (Case, std::path::PathBuf) {
     let case = Case::new();
@@ -514,28 +521,22 @@ fn exact_probability_observer_reports_subphases_without_changing_the_outcome() {
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         assert!(
             phases.iter().any(|event| event.phase == phase),
             "missing elapsed-time event for {phase:?}: {phases:?}"
         );
     }
-    assert_eq!(
-        phases
-            .iter()
-            .filter(|event| event.phase == AnalyzePhase::IndependentChecking)
-            .count(),
-        1,
-        "the positive certificate reaches one checker boundary: {phases:?}"
-    );
+    assert!(phases.iter().all(|event| !matches!(
+        event.phase,
+        AnalyzePhase::ExactEvidence | AnalyzePhase::IndependentChecking
+    )));
     for phase in [
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         let elapsed = phases
             .iter()
@@ -618,8 +619,7 @@ fn exact_probability_observer_reports_large_sparse_control() {
         AnalyzePhase::ExactProductConstruction,
         AnalyzePhase::SparseRepeatedMatrix,
         AnalyzePhase::ExactRationalSolve,
-        AnalyzePhase::ExactEvidence,
-        AnalyzePhase::IndependentChecking,
+        AnalyzePhase::ExactValidation,
     ] {
         let elapsed = phases
             .iter()
@@ -685,8 +685,7 @@ fn exact_probability_observer_profiles_nofault_size_ladder() {
             AnalyzePhase::ExactProductConstruction,
             AnalyzePhase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve,
-            AnalyzePhase::ExactEvidence,
-            AnalyzePhase::IndependentChecking,
+            AnalyzePhase::ExactValidation,
         ] {
             let elapsed = phases
                 .iter()
@@ -1314,7 +1313,7 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
         + "terminal Done using values on Queue any;\n";
     let (_case, temporal) = counter(
         branching.as_bytes(),
-        &request(json!([{"claim": "WithinCapacity"}])),
+        &checked_request(json!([{"claim": "WithinCapacity"}])),
     );
     let (_refinement_case, refinement) = refinement_packing_fixture("self.value");
     for (path, claim, max_transitions, attempted_transitions) in [
@@ -1613,7 +1612,7 @@ fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
         + "terminal Done using values on Queue any;\n";
     let (_case, temporal) = counter(
         branching.as_bytes(),
-        &request(json!([{"claim": "NeverFull"}])),
+        &checked_request(json!([{"claim": "NeverFull"}])),
     );
 
     // This map agrees with both roots and the first edge. Its second edge
@@ -1672,7 +1671,9 @@ fn refinement_packing_fixture(mapping: &str) -> (Case, std::path::PathBuf) {
     let input = std::fs::read_to_string(fixture.join("refinement-identity.analyze.json"))
         .expect("the checked refinement request")
         .replace("../../../fsl-conformance/cases/", "");
-    let request = refinement.write("refinement-identity.analyze.json", input.as_bytes());
+    let mut input: Value = serde_json::from_str(&input).expect("checked refinement request shape");
+    input["request"]["evidence"] = json!("checked");
+    let request = refinement.json("refinement-identity.analyze.json", &input);
     (refinement, request)
 }
 

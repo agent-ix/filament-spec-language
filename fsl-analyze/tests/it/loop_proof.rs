@@ -316,7 +316,8 @@ fn analyze_case_items(
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: fsl_analyze::model_check::protocol_certificate_request(
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
                 case.subject("P"),
                 &crate::route::TestRoot::new().exec(),
                 &[],
@@ -327,10 +328,10 @@ fn analyze_case_items(
                 None,
             )
             .expect("the bounded certificate request does not stop")
-            .expect("the protocol item names its package"),
+            .expect("the protocol item names its package")),
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Ok(replay),
+            replay: Some(Ok(replay)),
         };
         indexes.push((kind, derived.index()));
         items.push(

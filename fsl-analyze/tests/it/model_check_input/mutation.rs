@@ -8,7 +8,7 @@ use fsl_analyze::analyze::{
     TemporalItem,
 };
 use fsl_certificate_mutation::{check_document, Fixture, MutationCheckVerdict};
-use fsl_replay::{CounterexampleKind, ModelCheckOutcome, ModelTraceObservation, ModelTraceValue};
+use fsl_replay::{ModelCheckOutcome, ModelTraceObservation, ModelTraceValue, OperationIdentities};
 use fsl_route::request::{DerivedLimits, ItemKind};
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -42,6 +42,7 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         &world.extra.provision,
         occurrence,
         &form,
+        fsl_foundation::evidence::EvidenceMode::Off,
         &source_context,
     )
     .expect("the derived target fits the source bounds")
@@ -83,13 +84,14 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         .expect("the package deadlock subject fits the fixture bounds")
         .model_item()
     };
-    let mut parseable_document = document.clone();
-    parseable_document["kind"] = "formula".into();
-    set_trace_position(&mut parseable_document);
-    let mut baseline_payload =
-        fsl_replay::read_temporal_counterexample::<ModelTransition>(&parseable_document)
+    let package_system =
+        ModelSystem::new(package_item().request.subject.simulation, &mut source_context)
+            .expect("the original package model is admitted");
+    let operations =
+        OperationIdentities::from_identity_texts(package_system.operation_identity_texts());
+    let baseline_payload =
+        fsl_replay::read_temporal_counterexample_in::<ModelTransition>(&document, &operations)
             .expect("the produced deadlock counterexample uses the byte-route schema");
-    baseline_payload.kind = CounterexampleKind::Deadlock;
     let mut baseline_output_owner = fixture_output_admission();
     let baseline = crate::model_settle_support::replay_model_item(
         package_item(),
@@ -123,15 +125,11 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
                 return MutationCheckVerdict::Rejected;
             };
-            let mut parseable = value;
-            parseable["kind"] = "formula".into();
-            set_trace_position(&mut parseable);
-            let Ok(mut payload) =
-                fsl_replay::read_temporal_counterexample::<ModelTransition>(&parseable)
+            let Ok(payload) =
+                fsl_replay::read_temporal_counterexample_in::<ModelTransition>(&value, &operations)
             else {
                 return MutationCheckVerdict::Rejected;
             };
-            payload.kind = CounterexampleKind::Deadlock;
             let mut output_owner = fixture_output_admission();
             match crate::model_settle_support::replay_model_item(
                 package_item(),
@@ -156,12 +154,4 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     )
     .expect("all unlisted replay mutations fail to reproduce");
     assert!(survivors > 0, "the replay document has generated mutations");
-}
-
-fn set_trace_position(document: &mut Value) {
-    let position = document["prefix"]
-        .as_array()
-        .expect("model trace prefix")
-        .len();
-    document["trace_position"] = Value::from(position);
 }

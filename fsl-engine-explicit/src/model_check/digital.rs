@@ -406,7 +406,9 @@ pub fn run_digital<L: ModelLetters>(
         | ModelCheckOutcome::Incomplete { .. }
         | ModelCheckOutcome::FingerprintComplete { .. }
         | ModelCheckOutcome::Violated { .. }
+        | ModelCheckOutcome::ViolatedUnchecked { .. }
         | ModelCheckOutcome::Holds { .. }
+        | ModelCheckOutcome::HoldsUnchecked { .. }
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }

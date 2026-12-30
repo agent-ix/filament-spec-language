@@ -441,7 +441,7 @@ impl ExternalProvider for Certified {
                     )
                 })
             };
-            if self.limit.is_none() {
+            if self.limit.is_none() && request.evidence_mode().is_checked() {
                 let part = |run: &ProofRun<'_, '_>| RefutedQuery {
                     query: run.invocation.query_bytes().to_vec(),
                     proof: run.proof().unwrap().to_vec(),
@@ -807,8 +807,43 @@ fn checked_induction_round_trips_from_source_and_package() {
     provision.remove("documents");
     let (case, inputs) = checked_source_and_package(&source, input);
     let mut exact_queries = None;
-    for input in inputs {
+    for mut input in inputs {
+        let ordinary = prove(&case, &input, vec![engine()]);
+        let ordinary_items = ordinary["items"].as_array().unwrap();
+        assert_eq!(ordinary_items.len(), 2);
+        for (position, (item, claim)) in ordinary_items.iter().zip(["P", "Q"]).enumerate() {
+            assert_eq!(item["request_index"], position);
+            assert_eq!(item["claim_name"], claim);
+            assert_eq!(item["record"]["result"], "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+            assert_eq!(item["checking"], "not-checked", "{item}");
+            assert!(item.get("certificate").is_none(), "{item}");
+        }
+        command::with_analyze_execution(
+            &case.json("analyze.json", &input),
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            vec![engine()],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let result = compute.execute().unwrap();
+                assert_eq!(result.exit_code, 0);
+                assert!(reader.encode(&result, LIMITS).is_err());
+            },
+        )
+        .unwrap();
+
+        input["request"]["evidence"] = json!("checked");
         let document = prove(&case, &input, vec![engine()]);
+        let checked_items = document["items"].as_array().unwrap();
+        assert_eq!(checked_items.len(), ordinary_items.len());
+        for (checked, ordinary) in checked_items.iter().zip(ordinary_items) {
+            assert_eq!(checked["request_index"], ordinary["request_index"]);
+            assert_eq!(checked["request"], ordinary["request"]);
+        }
         check_certificate(&document["items"][0]);
         check_certificate(&document["items"][1]);
         let stored = command::with_analyze_execution(

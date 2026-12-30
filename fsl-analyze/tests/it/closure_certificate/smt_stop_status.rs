@@ -340,6 +340,7 @@ fn linked_temporal_result_in_world(
             diagnostic: None,
         }],
         certification: Default::default(),
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         invocation: None,
     };
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -1303,6 +1304,7 @@ fn settle_under_statuses(
         engines: &engines,
         limits: request_limits,
         certification: Default::default(),
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
         invocation: None,
     };
 

@@ -22,6 +22,12 @@ in exact rational interval arithmetic over the `CheckedHybridModel`, so an
 accepted certificate settles a hybrid proof `certified` and lets a trace
 through a non-polynomial flow refute.
 
+An ordinary `analyze` request keeps certificate parsing and validation that
+establishes its verdict active in both evidence modes. With evidence omitted,
+the outcome omits the portable certificate record. With `evidence: "checked"`,
+the same validated record is exported. The explicit certificate-check entry
+points in this requirement keep their existing behavior.
+
 ## Inputs
 
 The checked hybrid model and claim, the provider's result entry and its
@@ -81,7 +87,11 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
   deadline or cancellation also stops checking directly and establishes no
   result.
 - An accepted certificate SHALL set the proof's certification to
-  `Certified`. A proof certificate the checker rejects SHALL settle the item
+  `Certified` when the request opts into `evidence: "checked"`. With evidence
+  omitted, an accepted certificate that is required to establish the verdict
+  still passes the same rules, but the issued proof remains `uncertified` for
+  a first party or `trusted` for a third party and no portable certificate
+  record is written. A proof certificate the checker rejects SHALL settle the item
   `inconclusive`, basis `unsettled`,
   `Inconclusive(CertificateRejected{rule, at})` with the rejection's `rule`
   and `at` (ADR-018 PC-2, ADR-026 CF-4, ADR-028 CE-5): it SHALL NOT stay
@@ -113,7 +123,7 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-751-AC-1 | FSpec FR-652-AC-1's two `inductive-enclosure` certificates over `Braking` without `t` are accepted, settling `proved`, `Certified`, and rejected at rule (a) with the `Moving` box pointer: the certificate with `Moving: v [0, 19]`, whose enclosure excludes the initial value `v = 20`, settles the item `inconclusive`, `CertificateRejected{rule: a, at: /certificate/boxes/Moving}`, with no `proved` result and no `certification` member; the same entry with no certificate settles `proved`, `Uncertified`. | Test (TC-2101) |
+| FR-751-AC-1 | With `evidence: "checked"`, FSpec FR-652-AC-1's two `inductive-enclosure` certificates over `Braking` without `t` are accepted, settling `proved`, `Certified`, and rejected at rule (a) with the `Moving` box pointer: the certificate with `Moving: v [0, 19]`, whose enclosure excludes the initial value `v = 20`, settles the item `inconclusive`, `CertificateRejected{rule: a, at: /certificate/boxes/Moving}`, with no `proved` result and no `certification` member; the same entry with no certificate settles `proved`, `Uncertified`. | Test (TC-2101) |
 | FR-751-AC-2 | A `flowpipe` step violating the Picard condition is rejected at that step's pointer and settles the item `inconclusive`, `CertificateRejected{rule: picard, at}` with that pointer, never `proved`; FSpec FR-652-AC-3's non-polynomial trace with an accepted witness settles `refuted` and is recorded; with either of its witnesses whose boxes only straddle `v = 30` it stays `inconclusive`, the witness `Rejected { rule: witness-violation }` at its last step. | Test (TC-2101) |
 | FR-751-AC-3 | A check with `hybrid.max_boxes` below the required count stops with `cause: search-limit`, that setting, bound, next needed count and next box position, never `Accepted` or `Rejected`. The same rule applies to constraint and witness counts under `hybrid.max_constraints` and `hybrid.max_witnesses`. A coefficient exceeding `hybrid.max_coefficient_bits` stops with `cause: value-limit` and the rational's position. | Test (TC-2101) |
 | FR-751-AC-4 | The `inductive-enclosure` rules give exactly the outcomes of FSpec FR-652-AC-7 (`Rise`: accepted, `a` and `b` at `/certificate/boxes/Up`) and FSpec FR-652-AC-8 (`c` at `/certificate/boxes/Stopped`, `d` at `/certificate/boxes/Moving` for `h.v < 10` and for the undefined `1 / h.v`, `d` at `/certificate` for the nested `eventually`, and over `Hold` accepted against `always not holds(h.v < 30)` and `d` at `/certificate/boxes/H` against `always not holds(h.v >= 30)`), and FSpec FR-652-AC-21 (`Sw`: `d` at `/certificate` for an `on each` atom reading `q.x`, and accepted when only the activation condition reads `q`). | Test (TC-2101) |
@@ -123,6 +133,8 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
 | FR-751-AC-8 | FSpec FR-652-AC-1's accepted certificate stopped by `hybrid.max_boxes` carries the common `search-limit` stop record, setting, bound, needed count and current certificate position and settles `incomplete`, never `proved` or `inconclusive`; FSpec FR-652-AC-3's nine-step witness stopped by `hybrid.max_witnesses` carries the same stop shape and current step position and settles as FR-450-AC-13 states. | Test (TC-2101) |
 | FR-751-AC-9 | At a shared exact instant, a definitely enabled sole jump with a checked child removes the source reading only when a fixed invariant boundary and a strictly outward rate prove that every endpoint state must stop flowing. A boundary-forced constant-rate jump retains acceptance; an optional jump with room to flow, a zero boundary rate, or a boundary covering only part of the endpoint keeps the source reading. | Test |
 | FR-751-AC-10 | Flowpipe coverage admission independently requires a non-negative duration, the claim's required extent, and its exhaustive clock dimension (except the existing zero-position exemption). Exact boundaries and larger valid extents pass this contract; missing dimensions, shorter extents and mismatched clock/horizon forms fail. The existing dwell coverage rules still verify the stated extent against the certificate. | Test |
+
+| FR-751-AC-11 | The hybrid analyze path retains certificate parsing and any check required to establish the result in both evidence modes. With evidence omitted, a valid first-party `Braking` enclosure settles `proved`, `uncertified`, and exports no portable certificate record; with `evidence: "checked"`, it settles `proved`, `certified`, and exports the accepted record. A mutated enclosure settles `inconclusive`, `certificate-rejected` at rule `a`, in both modes, and exports the rejected record only with checked evidence. The outcome carries `checking: "not-checked"` or `checking: "checked"` as requested. | Test |
 
 ## Dependencies
 

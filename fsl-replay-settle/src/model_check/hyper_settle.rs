@@ -2,13 +2,14 @@
 //! FR-182 (ADR-023 HV-1 to HV-8): the one settlement map from an EN-1 run's
 //! [`HyperOutcome`] over an HP-2, HP-3 or HP-6 item to its terminal record.
 //!
-//! A `Violated` outcome settles `refuted` only on its replay (FR-183): the
-//! settlement invokes
+//! With independent checking selected, a `Violated` outcome settles `refuted`
+//! after the settlement invokes
 //! [`replay_hyper_trace_tuple`](fsl_replay_certificate_check::model_check::hyper_replay::replay_hyper_trace_tuple)
 //! against the original checked request. A refused
 //! replay settles `inconclusive` by `ReplayRefused`, or `failed` for a
 //! fault, and carries no counterexample. Every other row is built by FR-127's
-//! own row builders, so the two maps settle each shared row alike.
+//! own row builders, so the two maps settle each shared row alike. Ordinary
+//! native settlement retains the same concrete finding without replay.
 //!
 //! [`settle_hyper_smt`] settles each EN-2/EN-3 [`HyperSmtOutcome`], replaying
 //! counterexamples and checking a supplied FR-183 match witness itself.
@@ -26,6 +27,7 @@ use filament_checked::model::hyper::HyperForm;
 use fsl_eval::context::EvalContext;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -128,7 +130,8 @@ pub struct HyperRecord {
     /// The limit the run reached, when one stopped it.
     /// The count a counted budget reached (FR-184): one past its value.
     pub(crate) count: Option<u64>,
-    /// The counterexample a `refuted` record carries.
+    /// The concrete finding a `refuted` record carries. Its basis records
+    /// whether replay independently reproduced it.
     pub(crate) counterexample: Option<HyperCounterexample>,
 }
 
@@ -194,12 +197,43 @@ impl HyperRecord {
     /// The counterexample independently reproduced for this result.
     #[implements("FR-289-AC-3")]
     pub fn counterexample(&self) -> Option<&HyperCounterexample> {
-        self.counterexample.as_ref()
+        if self.basis == SettlementBasis::DecisiveCounterexample {
+            self.counterexample.as_ref()
+        } else {
+            None
+        }
     }
     /// Move the original counterexample, consuming its native result owner.
     #[implements("FR-289-AC-3")]
     pub fn into_counterexample(self) -> Option<HyperCounterexample> {
+        if self.basis == SettlementBasis::DecisiveCounterexample {
+            self.counterexample
+        } else {
+            None
+        }
+    }
+
+    /// Borrow the independently reproduced counterexample or the original native finding.
+    pub fn counterexample_or_finding(&self) -> Option<&HyperCounterexample> {
+        self.counterexample.as_ref()
+    }
+
+    /// Move the independently reproduced counterexample or the original native finding.
+    pub fn into_counterexample_or_finding(self) -> Option<HyperCounterexample> {
         self.counterexample
+    }
+
+    /// Whether the record carries the result of an independent evidence check.
+    pub fn evidence_checked(&self) -> bool {
+        self.counterexample().is_some()
+            || is_certified_proof(&self.value)
+            || matches!(
+                self.value,
+                TerminalValue::Inconclusive(
+                    InconclusiveCause::CertificateRejected { .. }
+                        | InconclusiveCause::ReplayParity(_)
+                )
+            )
     }
 }
 
@@ -469,6 +503,31 @@ pub fn settle_hyper_check(
         .map_err(|failure| failure.1)
 }
 
+/// Settle the native outcome without independently checking certificates or replaying traces.
+///
+/// # Errors
+/// Preserves the original typed native refusal or settlement stop.
+pub fn settle_hyper_check_unchecked(
+    outcome: HyperOutcome,
+    limits: &ModelCheckLimits,
+    requested: &[ModelCheckLimit],
+    output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<HyperRecord, HyperSettleRefusal> {
+    settle_hyper_check_with(
+        outcome,
+        limits,
+        requested,
+        None,
+        output,
+        ctx,
+        EvidenceMode::Off,
+        |_, _, _| unreachable!("native settlement does not independently replay traces"),
+    )
+    .map(SettledHyperCheck::into_record)
+    .map_err(|failure| failure.1)
+}
+
 /// Settle through the canonical checker while retaining holding-source custody.
 ///
 /// Borrow the result's record, then consume it into that record or its original
@@ -499,6 +558,7 @@ pub fn settle_hyper_check_with_source(
         Some(CertificateInputs::Product(&certificate)),
         output,
         ctx,
+        EvidenceMode::Checked,
         |payload, _, ctx| request.replay(payload, false, ctx),
     )
 }
@@ -526,6 +586,7 @@ pub fn settle_model_relation_check(
         Some(CertificateInputs::Relation(&certificate)),
         output,
         ctx,
+        EvidenceMode::Checked,
         |payload, _, ctx| request.replay(payload, true, ctx),
     )
     .map(SettledHyperCheck::into_record)
@@ -554,6 +615,7 @@ pub fn settle_package_hyper_check(
         Some(CertificateInputs::PackageHyper(&certificate)),
         output,
         ctx,
+        EvidenceMode::Checked,
         |payload, _, ctx| request.replay(payload, false, ctx),
     )
     .map(SettledHyperCheck::into_record)
@@ -603,6 +665,7 @@ fn settle_hyper_check_with(
     certificate: Option<CertificateInputs<'_, '_>>,
     output: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
+    evidence_mode: EvidenceMode,
     replay: impl FnOnce(
         &HyperCounterexample,
         &mut OutputAdmission,
@@ -734,6 +797,23 @@ fn settle_hyper_check_with(
                 Certification::Uncertified,
                 SettlementBasis::ClosedScope,
             ),
+            HyperOutcome::HoldsProductUnchecked { .. } => {
+                let HyperOutcome::HoldsProductUnchecked { reductions, .. } = outcome
+                    .take()
+                    .expect("the native outcome still owns its reductions")
+                else {
+                    unreachable!("the selected outcome owns its reductions")
+                };
+                let basis = match reductions {
+                    Some(reductions) => ProofBasis::Reduced { reductions },
+                    None => ProofBasis::Exhaustive,
+                };
+                row_proof(
+                    basis,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                )
+            }
             HyperOutcome::HoldsUnchecked { .. } => {
                 row_incomplete(IncompleteCause::CertificateUnchecked)
             }
@@ -768,6 +848,19 @@ fn settle_hyper_check_with(
                     })
                 }
             },
+            HyperOutcome::Violated { .. } if !evidence_mode.is_checked() => {
+                let HyperOutcome::Violated {
+                    counterexample: finding,
+                    ..
+                } = outcome
+                    .take()
+                    .expect("the native outcome still owns its finding")
+                else {
+                    unreachable!("the selected outcome owns its finding")
+                };
+                counterexample = Some(*finding);
+                row_refuted(SettlementBasis::EngineFinding)
+            }
             HyperOutcome::Violated {
                 counterexample: payload,
                 ..
@@ -1234,6 +1327,73 @@ mod replay_refusal_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    fn native_product_settlement_preserves_proof_scope_and_original_finding() {
+        let fixture = FixtureContext::new();
+        let mut ctx = EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+        let limits = ModelCheckLimits::default();
+        let held = settle_hyper_check_unchecked(
+            HyperOutcome::HoldsProductUnchecked {
+                reductions: Some(Vec::new()),
+                stats: Default::default(),
+            },
+            &limits,
+            &[],
+            &mut output,
+            &mut ctx,
+        )
+        .expect("native proof requires no checker subject");
+        assert!(matches!(
+            held.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Reduced { .. },
+                certification: Certification::Uncertified,
+            }
+        ));
+        assert!(held.certificates().is_empty());
+        assert!(!held.evidence_checked());
+
+        let counterexample = Box::new(HyperCounterexample {
+            kind: HyperCounterexampleKind::Projected,
+            instance: Vec::new(),
+            traces: vec![HyperTrace {
+                variable: String::from("trace"),
+                alias: String::from("model"),
+                initial: 0,
+                steps: Vec::new(),
+            }],
+            trace_position: 3,
+        });
+        let trace_name = counterexample.traces[0].variable.as_ptr();
+        let refuted = settle_hyper_check_unchecked(
+            HyperOutcome::Violated {
+                counterexample,
+                stats: Default::default(),
+            },
+            &limits,
+            &[],
+            &mut output,
+            &mut ctx,
+        )
+        .expect("native finding requires no independent replay");
+        assert_eq!(refuted.basis(), SettlementBasis::EngineFinding);
+        assert!(!refuted.evidence_checked());
+        assert!(refuted.counterexample().is_none());
+        let finding = refuted
+            .into_counterexample_or_finding()
+            .expect("concrete finding");
+        assert_eq!(finding.trace_position, 3);
+        assert_eq!(finding.traces[0].variable.as_ptr(), trace_name);
+    }
+
+    #[test]
     #[trace("FR-182-AC-1")]
     fn checker_fault_row_has_no_refuting_evidence() {
         let fixture = FixtureContext::new();
@@ -1263,6 +1423,7 @@ mod replay_refusal_tests {
             None,
             &mut output,
             &mut ctx,
+            EvidenceMode::Checked,
             |_, _, _| {
                 Err(ReplayRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new("test", "replay-faults"),
@@ -1327,6 +1488,7 @@ mod replay_refusal_tests {
             None,
             &mut output,
             &mut ctx,
+            EvidenceMode::Checked,
             |payload, loan, _| {
                 assert_eq!(std::ptr::from_mut(loan), original_owner);
                 assert_eq!(payload.traces[0].variable.as_ptr(), original_variable);
@@ -1468,6 +1630,7 @@ mod holding_source_tests {
             None,
             &mut output,
             &mut ctx,
+            EvidenceMode::Checked,
             |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("closed execution scope settles uncertified without a product certificate");
@@ -1524,6 +1687,7 @@ mod holding_source_tests {
             None,
             &mut output,
             &mut ctx,
+            EvidenceMode::Checked,
             |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("the complete closed tuple scope holds");
@@ -1584,6 +1748,7 @@ mod holding_source_tests {
             None,
             &mut output,
             &mut ctx,
+            EvidenceMode::Checked,
             |_, _, _| unreachable!("a holding source has no counterexample"),
         )
         .expect_err("the original product request is required");

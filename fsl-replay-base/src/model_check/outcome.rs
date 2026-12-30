@@ -15,7 +15,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::{StateKey, SubjectTransition, SymmetryClass};
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::{evidence::EvidenceMode, stop_record::StopRecord};
 use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
@@ -233,6 +233,12 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// Every reachable product state was examined and none is bad, with
+    /// evidence construction and independent checking disabled.
+    HoldsUnchecked {
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// Every reachable product state of the reduced product was examined
     /// and none is bad (ADR-021 RV-1). With no reduction listed, only a
     /// state constraint was applied and the run reached no boundary state,
@@ -290,6 +296,14 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// A native refutation with its concrete canonical witness. Settlement
+    /// skips independent replay.
+    ViolatedUnchecked {
+        /// The engine's concrete counterexample.
+        counterexample: Box<TemporalCounterexample<T>>,
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// A protocol liveness lasso exists only after omitting memory-origin
     /// fairness constraints. This diagnostic carries no replayable witness.
     RefutedIgnoringConstraints {
@@ -338,17 +352,30 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
 }
 
 impl<T: SubjectTransition> ModelCheckOutcome<T> {
+    /// Select replay policy after the engine has constructed its finding.
+    #[must_use]
+    pub fn with_evidence_mode(self, mode: EvidenceMode) -> Self {
+        match self {
+            Self::Violated { counterexample, stats } if !mode.is_checked() => {
+                Self::ViolatedUnchecked { counterexample, stats }
+            }
+            outcome => outcome,
+        }
+    }
+
     /// The run's counts.
     #[implements("FR-126-AC-26")]
     pub fn stats(&self) -> RunStats {
         match self {
             Self::Holds { stats, .. }
+            | Self::HoldsUnchecked { stats }
             | Self::HoldsReduced { stats, .. }
             | Self::FingerprintComplete { stats, .. }
             | Self::Reduction { stats, .. }
             | Self::Memory { stats, .. }
             | Self::RecoveryView { stats, .. }
             | Self::Violated { stats, .. }
+            | Self::ViolatedUnchecked { stats, .. }
             | Self::RefutedIgnoringConstraints { stats }
             | Self::BoundReached { stats, .. }
             | Self::Undecided { stats, .. }
@@ -365,12 +392,14 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
     pub fn with_stats(mut self, stats: RunStats) -> Self {
         match &mut self {
             Self::Holds { stats: slot, .. }
+            | Self::HoldsUnchecked { stats: slot }
             | Self::HoldsReduced { stats: slot, .. }
             | Self::FingerprintComplete { stats: slot, .. }
             | Self::Reduction { stats: slot, .. }
             | Self::Memory { stats: slot, .. }
             | Self::RecoveryView { stats: slot, .. }
             | Self::Violated { stats: slot, .. }
+            | Self::ViolatedUnchecked { stats: slot, .. }
             | Self::RefutedIgnoringConstraints { stats: slot }
             | Self::BoundReached { stats: slot, .. }
             | Self::Undecided { stats: slot, .. }
@@ -647,8 +676,10 @@ impl<T: SubjectTransition> RuntimeOutcome<T> {
             Self::FiniteInduction { .. } => IndependentWork::Induction,
             Self::Exploration(outcome) => match outcome {
                 ModelCheckOutcome::Holds { .. } => IndependentWork::Certificate,
-                ModelCheckOutcome::HoldsReduced { .. } => IndependentWork::Unavailable,
-                ModelCheckOutcome::Violated { .. } => IndependentWork::Replay,
+                ModelCheckOutcome::HoldsUnchecked { .. }
+                | ModelCheckOutcome::HoldsReduced { .. } => IndependentWork::Unavailable,
+                ModelCheckOutcome::Violated { .. }
+                | ModelCheckOutcome::ViolatedUnchecked { .. } => IndependentWork::Replay,
                 ModelCheckOutcome::FingerprintComplete { .. }
                 | ModelCheckOutcome::Reduction { .. }
                 | ModelCheckOutcome::Memory { .. }

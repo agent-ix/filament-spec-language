@@ -131,6 +131,23 @@ pub trait TerminalRecordSettlement: Sized {
         reproduced: &ReproducedProbabilityWitness,
     ) -> Option<Self>;
 
+    /// FR-203 native exact product settlement without an independent
+    /// certificate check. Only exact value, value-bounds and exhaustive
+    /// bases are admitted, and they remain explicitly uncertified.
+    fn proved_by_native_probability(
+        request_index: RequestIndex,
+        backend: BackendId,
+        basis: ProofBasis,
+    ) -> Option<Self>;
+
+    /// FR-203 native exact product refutation, retaining its original typed
+    /// producer witness without claiming a replay.
+    fn refuted_by_native_probability<C>(
+        request_index: RequestIndex,
+        backend: BackendId,
+        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
+    ) -> Option<Self>;
+
     /// FR-922-AC-6: settle an expected-elapsed refutation only from the
     /// checker's own acceptance of the refuting chain.
     fn refuted_by_timed_chain(
@@ -511,6 +528,9 @@ impl TerminalRecordSettlement for TerminalRecord {
         if let ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
         | ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
         {
+            let Some(document) = accepted.retained_document() else {
+                return Ok(None);
+            };
             return Ok(Some(settled_record(
                 request_index,
                 backend,
@@ -519,7 +539,7 @@ impl TerminalRecordSettlement for TerminalRecord {
                     certification: Certification::Certified,
                 },
                 SettledEvidence {
-                    exact_certificate_document: Some(accepted.document().into()),
+                    exact_certificate_document: Some(document.into()),
                     ..SettledEvidence::default()
                 },
             )));
@@ -627,6 +647,43 @@ impl TerminalRecordSettlement for TerminalRecord {
         reproduced: &ReproducedProbabilityWitness,
     ) -> Option<Self> {
         (item == &reproduced.evidence().item).then(|| refuted_record(request_index, backend, None))
+    }
+
+    fn proved_by_native_probability(
+        request_index: RequestIndex,
+        backend: BackendId,
+        basis: ProofBasis,
+    ) -> Option<Self> {
+        if !matches!(
+            basis,
+            ProofBasis::ExactValue { .. }
+                | ProofBasis::ValueBounds { .. }
+                | ProofBasis::Exhaustive
+        ) {
+            return None;
+        }
+        Some(settled_record(
+            request_index,
+            backend,
+            TerminalValue::Proved {
+                basis,
+                certification: Certification::Uncertified,
+            },
+            SettledEvidence::default(),
+        ))
+    }
+
+    fn refuted_by_native_probability<C>(
+        request_index: RequestIndex,
+        backend: BackendId,
+        witness: &fsl_replay_base::exact_probabilistic::ProbabilisticCounterexample<C>,
+    ) -> Option<Self> {
+        Some(crate::settling::probability_finding_record_value(
+            request_index,
+            backend,
+            witness,
+            TerminalValue::Refuted,
+        ))
     }
     fn refuted_by_timed_chain(
         request_index: RequestIndex,

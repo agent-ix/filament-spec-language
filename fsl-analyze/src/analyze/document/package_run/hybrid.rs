@@ -218,6 +218,7 @@ pub(super) fn item<'a>(
     negotiated: &'a NegotiatedItem,
     engines: &Engines,
     limits: AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> Result<AnalyzeItem<'a>, PackageRunError> {
     let item = &negotiated.item;
     let Some(ItemForm::Hybrid(form)) = &item.form else {
@@ -230,6 +231,7 @@ pub(super) fn item<'a>(
         supply,
         item.request_index,
         form,
+        evidence_mode,
         limits,
         limits.deadline,
         engines.options().provider_limits,

@@ -1098,14 +1098,19 @@ fn check_terminal_item(
         }
     }
     let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
+    let replayed = item["replay"]["reproduced"] == true;
+    let ordinary_finding = item["checking"] == "not-checked"
+        && item["axes"]["settlement"] == "engine-finding"
+        && item["counterexample"]["trace"] == "model"
+        && item.get("replay").is_none();
     let native_refutation = contextual
         && member.backend.as_deref() == Some("en-1")
         && member.kind.as_deref() == Some("temporal-satisfaction")
         && item["record"]["result"] == "refuted"
-        && item["replay"]["reproduced"] == true
+        && (replayed || ordinary_finding)
         && item["counterexample"].is_object();
     if native_refutation && item["counterexample"]["subject"]["type"] == "protocol-subject" {
-        check_native_protocol_refutation(member, item)?;
+        check_native_protocol_refutation(member, item, replayed)?;
     }
     let native_closure = if let Some(certificate) = item.get("certificate").filter(|_| contextual) {
         check_native_closure_summary(member, item, certificate, bytes)?;
@@ -1159,18 +1164,22 @@ fn check_terminal_item(
     Ok(())
 }
 
-fn check_native_protocol_refutation(member: &Member, item: &Value) -> Result<(), RecoveryRefusal> {
+fn check_native_protocol_refutation(
+    member: &Member,
+    item: &Value,
+    replayed: bool,
+) -> Result<(), RecoveryRefusal> {
     let claim = member
         .claim_name
         .as_deref()
         .ok_or(RecoveryRefusal::Association)?;
     if !item["request"]["temporal"]["subject"]["protocol"].is_object()
-        || item["replay"]["target"]["state_clause"] != claim.replace("::", ".")
+        || (replayed && item["replay"]["target"]["state_clause"] != claim.replace("::", "."))
     {
         return Err(RecoveryRefusal::Association);
     }
-    // The authenticated native writer owns replay against the checked protocol.
-    // The parent also requires the exact protocol wire shape within its lease.
+    // The authenticated writer binds the finding to the checked protocol.
+    // The parent requires the exact protocol wire shape within its lease.
     fsl_replay::read_protocol_counterexample(&item["counterexample"])
         .map_err(|_| RecoveryRefusal::Malformed)?;
     Ok(())

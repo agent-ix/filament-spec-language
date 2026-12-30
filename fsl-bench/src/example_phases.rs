@@ -103,6 +103,7 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
             AnalyzePhase::SparseRepeatedMatrix => Phase::SparseRepeatedMatrix,
             AnalyzePhase::ExactRationalSolve => Phase::ExactRationalSolve,
             AnalyzePhase::ExactEvidence => Phase::ExactEvidence,
+            AnalyzePhase::ExactValidation => Phase::ExactValidation,
             AnalyzePhase::Settlement => Phase::Settlement,
             AnalyzePhase::IndependentChecking => Phase::IndependentChecking,
         };
@@ -117,6 +118,7 @@ pub fn observe(root: &Path, system: &str, id: &str) -> Result<Diagnostic, String
                         | Phase::SparseRepeatedMatrix
                         | Phase::ExactRationalSolve
                         | Phase::ExactEvidence
+                        | Phase::ExactValidation
                         | Phase::IndependentChecking
                 ),
         });

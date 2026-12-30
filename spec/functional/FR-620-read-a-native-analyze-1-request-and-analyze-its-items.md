@@ -78,6 +78,12 @@ FR-290 kind or `simulation`, FR-634), `backend`, `required`, the FSpec FR-331
 members with `temporal.item_kind`, `trace` and `simulation`. This requirement
 states how FSL reads them.
 
+The request-wide evidence option in ADR-029 applies before item dispatch.
+Omission selects ordinary execution. An explicit opt-in enables evidence
+construction and independent checking where the selected route supports them.
+An assurance profile and `require_certified` govern acceptance of the
+resulting proof and grant no permission to construct or check evidence.
+
 The `diagnostics.load_buffering` member reuses the exact grant and closed-member
 rules of FSpec FR-331, as carried by FSpec FR-520. FSpec FR-520-AC-11 through
 FR-520-AC-13 own its native request admission, request-wide scope and independence
@@ -293,7 +299,8 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-19 | Before execution the boundary exposes selected admitted provider descriptors and canonical operation meaning bound to actual package/dependency content and logical identities; copying physical intake paths alone preserves that meaning, while content, logical identity, selection or effective option changes alter it. No second registry admission occurs. | Test |
 | FR-620-AC-20 | A validated typed hit finishes through the same source owner without engine execution; a miss executes once. Identity admission refusals occur before the boundary. Caller faults remain typed outside the operation result. | Test |
 | FR-620-AC-21 | Cancellation or deadline observed before admission, at boundary entry or before finishing a hit, with the request decoded, settles each open item `incomplete` with that cause and exit 22; intake, native preparation and output limits do not reset at the boundary. | Test |
-| FR-620-AC-23 | For an exact item, `probabilistic.certificate` is admitted only when `options.exact_probability_check` is selected and is required in that case; it is counted against `request_bytes` and passed as the supplied checker input. Without that selector it is rejected at the item with `invalid-request` and no engine call. Check-only produces no emitted certificate document; write-only accepts no check receipt. | Test
+| FR-620-AC-23 | For an exact item, `probabilistic.certificate` is admitted only when `options.exact_probability_check` is selected and is required in that case; it is counted against `request_bytes` and passed as the supplied checker input. Without that selector it is rejected at the item with `invalid-request` and no engine call. Check-only produces no emitted certificate document; write-only accepts no check receipt. | Test |
+| FR-620-AC-25 | Paired requests on the same source and checked package select identical items in canonical order. With the evidence option omitted, the items decide without constructing, independently checking or writing proof evidence. With the evidence option explicitly enabled, the same fixture exercises evidence construction, checking and writing. An invalid option refuses before item dispatch. A certification policy alone grants no evidence work. | Test |
 
 ## Dependencies
 

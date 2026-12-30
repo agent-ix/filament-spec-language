@@ -32,8 +32,8 @@ use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
-    INVALID_VALUE,
+    admission, settle_zone_item_with_claim, TimedEvidence, TimedItem, BROKEN,
+    CLAUSE_FAMILY, INVALID_VALUE,
 };
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
@@ -41,6 +41,7 @@ use super::{
 };
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
+use fsl_foundation::evidence::EvidenceMode;
 
 /// The alias of the model whose time source the package declares, which the
 /// timed subject is read under (FR-230); `None` for an untimed package.
@@ -63,6 +64,7 @@ pub(super) fn zone_clause_item<'a>(
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
@@ -97,6 +99,7 @@ pub(super) fn zone_clause_item<'a>(
                         model: &model,
                         form: &form,
                         invocation: invocation.as_ref(),
+                        evidence_mode,
                     },
                     output_owner,
                     cancel,
@@ -121,6 +124,7 @@ struct Run<'r, 'a> {
     model: &'r str,
     form: &'r TemporalItem,
     invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    evidence_mode: EvidenceMode,
 }
 
 #[implements("FR-1051-AC-4")]
@@ -142,6 +146,7 @@ fn run(
         model,
         form,
         invocation,
+        evidence_mode,
     } = *read;
     let simulation = ModelSimulationRequest {
         input: input.clone().with_session_limits(limits.evaluation),
@@ -202,13 +207,40 @@ fn run(
         source_observation: None,
     };
     let reductions = form.reductions.clone();
-    let Some(certificate_subject) = fsl_replay::checked_subject(
-        &certificate_simulation(input, binding, limits, form),
-        Vec::new(),
-    ) else {
-        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-    };
     let bounds = zone_bounds(form, limits.engines);
+    let evidence = if evidence_mode.is_checked() {
+        let Some(subject) = fsl_replay::checked_subject(
+            &certificate_simulation(input, binding, limits, form),
+            Vec::new(),
+        ) else {
+            return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+        };
+        Some(TimedEvidence {
+            certificate: ZoneCertificateRequest {
+                identity: system.identity_limits(),
+                subject,
+                package_provision: Ok(None),
+                model,
+                max_clocks,
+                item: CertifiedItem::Clause {
+                    claim: fsl_replay::node_occurrence(node),
+                },
+            },
+            certificate_limits: certificate_limits(&bounds),
+            replay: super::clause_item::source_replay_data(
+                &inputs,
+                ReplayShape {
+                    target: RequestTargetWire::state_clause(name.clone()),
+                    members: ReplayTargetMembers::state_clause(name.clone()),
+                    node: node.identity().clone(),
+                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+                    transcript: CLAUSE_TRANSCRIPT,
+                },
+            ),
+        })
+    } else {
+        None
+    };
     let item = TimedItem {
         value: limits.value,
         exploration: replay_exploration,
@@ -226,27 +258,7 @@ fn run(
             limits: zone_limits(&bounds),
             reductions: &reductions,
         },
-        certificate: ZoneCertificateRequest {
-            identity: system.identity_limits(),
-            subject: certificate_subject,
-            package_provision: Ok(None),
-            model,
-            max_clocks,
-            item: CertifiedItem::Clause {
-                claim: fsl_replay::node_occurrence(node),
-            },
-        },
-        certificate_limits: certificate_limits(&bounds),
-        replay: super::clause_item::source_replay_data(
-            &inputs,
-            ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()),
-                members: ReplayTargetMembers::state_clause(name.clone()),
-                node: node.identity().clone(),
-                occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
-                transcript: CLAUSE_TRANSCRIPT,
-            },
-        ),
+        evidence,
     };
     settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
 }
@@ -421,6 +433,7 @@ pub(super) fn zone_derived_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let input = &analysis.model;
     let model = match form.item_kind {
@@ -452,6 +465,7 @@ pub(super) fn zone_derived_item<'a>(
             model,
             invocation: analysis.invocation.clone(),
             source_observation: analysis.source_observation.clone(),
+            evidence_mode,
         },
         claim,
         index,
@@ -466,6 +480,7 @@ pub(super) fn package_zone_time_lock_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: EvidenceMode,
 ) -> AnalyzeItem<'a> {
     zone_derived(
         DerivedZoneInput {
@@ -479,6 +494,7 @@ pub(super) fn package_zone_time_lock_item<'a>(
             model: source.model().to_owned(),
             invocation: inputs.invocation,
             source_observation: inputs.source_observation,
+            evidence_mode,
         },
         claim,
         index,
@@ -505,6 +521,7 @@ struct DerivedZoneInput<'a> {
     model: String,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    evidence_mode: EvidenceMode,
 }
 
 fn zone_derived<'a>(
@@ -550,56 +567,7 @@ fn zone_derived<'a>(
                 Ok(timed) => timed,
                 Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
             };
-            let Some(certificate_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
-            else {
-                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-            };
             let exploration = fsl_eval::simulation::ExplorationLimits::default();
-            let shape = ReplayShape {
-                target: RequestTargetWire::default(),
-                members: Default::default(),
-                node: claim.node().clone(),
-                occurrence: claim.clone(),
-                transcript: CLAUSE_TRANSCRIPT,
-            };
-            let replay = match &read.replay {
-                DerivedZoneReplay::Source { package, provision } => {
-                    let inputs = ReplayInputs {
-                        cancel,
-                        reference_budget: super::clause_item::replay_budget(system.input()),
-                        backend: en6::BACKEND_ID,
-                        package,
-                        binding: &read.binding,
-                        limits: &read.limits,
-                        provision,
-                        max_candidates: form.max_candidates,
-                        timed: Some(TimedReplay {
-                            model: read.model.clone(),
-                            exploration,
-                            max_clocks,
-                            digital: false,
-                        }),
-                        stutter_closure: false,
-                        invocation: read.invocation.as_ref(),
-                        source_observation: read.source_observation.as_ref(),
-                    };
-                    super::clause_item::source_replay_data(&inputs, shape)
-                }
-                DerivedZoneReplay::Package { bytes, supply } => {
-                    super::clause_item::trace_replay_data(
-                        fsl_replay::TraceReplayRoute::Package {
-                            bytes,
-                            supply: *supply,
-                        },
-                        &read.binding,
-                        &read.limits,
-                        shape,
-                        en6::BACKEND_ID,
-                        read.invocation.as_ref(),
-                        read.source_observation.as_ref(),
-                    )
-                }
-            };
             let (zone_item, certified, obligation) = match form.item_kind {
                 ItemKind::TimeLockFreedom => (
                     ZoneCheckItem::TimeLockFreedom,
@@ -613,6 +581,73 @@ fn zone_derived<'a>(
                 ),
             };
             let bounds = zone_bounds(&form, read.limits.engines);
+            let evidence = if read.evidence_mode.is_checked() {
+                let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                };
+                let shape = ReplayShape {
+                    target: RequestTargetWire::default(),
+                    members: Default::default(),
+                    node: claim.node().clone(),
+                    occurrence: claim.clone(),
+                    transcript: CLAUSE_TRANSCRIPT,
+                };
+                let mut replay = match &read.replay {
+                    DerivedZoneReplay::Source { package, provision } => {
+                        let inputs = ReplayInputs {
+                            cancel,
+                            reference_budget: super::clause_item::replay_budget(system.input()),
+                            backend: en6::BACKEND_ID,
+                            package,
+                            binding: &read.binding,
+                            limits: &read.limits,
+                            provision,
+                            max_candidates: form.max_candidates,
+                            timed: Some(TimedReplay {
+                                model: read.model.clone(),
+                                exploration,
+                                max_clocks,
+                                digital: false,
+                            }),
+                            stutter_closure: false,
+                            invocation: read.invocation.as_ref(),
+                            source_observation: read.source_observation.as_ref(),
+                        };
+                        super::clause_item::source_replay_data(&inputs, shape)
+                    }
+                    DerivedZoneReplay::Package { bytes, supply } => {
+                        super::clause_item::trace_replay_data(
+                            fsl_replay::TraceReplayRoute::Package {
+                                bytes,
+                                supply: *supply,
+                            },
+                            &read.binding,
+                            &read.limits,
+                            shape,
+                            en6::BACKEND_ID,
+                            read.invocation.as_ref(),
+                            read.source_observation.as_ref(),
+                        )
+                    }
+                };
+                if let Ok(data) = &mut replay {
+                    data.terminals = Some(read.input.terminal_keys());
+                }
+                Some(TimedEvidence {
+                    certificate: ZoneCertificateRequest {
+                        identity,
+                        subject,
+                        package_provision: Ok(None),
+                        model: &read.model,
+                        max_clocks,
+                        item: certified,
+                    },
+                    certificate_limits: certificate_limits(&bounds),
+                    replay,
+                })
+            } else {
+                None
+            };
             let item = TimedItem {
                 value: read.limits.value,
                 exploration,
@@ -627,16 +662,7 @@ fn zone_derived<'a>(
                     limits: zone_limits(&bounds),
                     reductions: &form.reductions,
                 },
-                certificate: ZoneCertificateRequest {
-                    identity,
-                    subject: certificate_subject,
-                    package_provision: Ok(None),
-                    model: &read.model,
-                    max_clocks,
-                    item: certified,
-                },
-                certificate_limits: certificate_limits(&bounds),
-                replay: joined_replay(replay, read.input.terminal_keys()),
+                evidence,
             };
             settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
         },

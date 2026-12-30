@@ -105,7 +105,8 @@ pub(crate) fn replay_model_item(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let root = crate::route::TestRoot::with_limits(item.value, cancel);
-    item.replay?.model(
+    let replay = item.replay.expect("the replay fixture opts into checking")?;
+    replay.model(
         fsl_replay::ModelTraceReplaySelection {
             selected: item
                 .certificate
@@ -209,7 +210,6 @@ impl Case {
     /// counterexample replay of [`replay`] over this case's source.
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
-            independent_evidence: true,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ModelCheckRequest {
                 fingerprint: None,
@@ -225,9 +225,10 @@ impl Case {
                 reductions: Default::default(),
             },
             stutter_closure: false,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             certificate: Some(self.request()),
             engines: Default::default(),
-            replay: Ok(self.replay_data()),
+            replay: Some(Ok(self.replay_data())),
             value: UNLIMITED,
         }
     }

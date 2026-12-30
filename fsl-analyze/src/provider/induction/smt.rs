@@ -338,6 +338,10 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             exec,
         )?;
         let identity = scope.certificate_identity(self.target())?;
+        if !request.evidence_mode().is_checked() {
+            exec.bounds().poll()?;
+            return Ok(self.answer(Candidate::Validated)?);
+        }
         let sidecar_bytes = sidecars
             .as_ref()
             .map_or(0, |sidecars| length_amount(std::mem::size_of_val(sidecars)));

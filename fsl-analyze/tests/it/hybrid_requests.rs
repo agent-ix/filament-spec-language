@@ -141,6 +141,22 @@ pub(crate) fn first_item(
     (run, item)
 }
 
+/// Analyze a hybrid item with the request's opt-in certificate checking and
+/// export enabled, preserving any other request members in `extra`.
+fn first_checked_item(
+    name: &str,
+    unit: &str,
+    items: Value,
+    mut extra: Value,
+    providers: Vec<Engine>,
+) -> (Run, Value) {
+    extra
+        .as_object_mut()
+        .expect("extra request members are an object")
+        .insert("evidence".to_owned(), json!("checked"));
+    first_item(name, unit, items, extra, providers)
+}
+
 /// The first value under `key` anywhere in `value`, depth first.
 pub(crate) fn find<'v>(value: &'v Value, key: &str) -> Option<&'v Value> {
     match value {
@@ -412,7 +428,7 @@ fn inventory_hybrid_model_compares_the_certified_source_result() {
             &format!("package-hybrid-{name}"),
             &unit,
             named(name, "fsl-hybrid-reference"),
-            json!({}),
+            json!({"evidence": "checked"}),
             providers,
         );
         assert_eq!(source.exit, exit, "{}", source.document());
@@ -432,7 +448,7 @@ fn inventory_hybrid_model_compares_the_certified_source_result() {
 #[trace("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
 fn package_hybrid_rechecks_enclosure() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    for (upper, extra, rule, exit) in [("19", json!({}), "a", 22)] {
+    for (upper, extra, rule, exit) in [("19", json!({"evidence": "checked"}), "a", 22)] {
         let providers = || {
             let certificate = inductive_entry(upper)["certificate"].clone();
             vec![
@@ -525,6 +541,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
                 certification: Default::default(),
+                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
                 invocation: None,
                 source_observation: None,
             },
@@ -847,7 +864,7 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
         "hybrid-process-selected",
         &unit,
         named("Bounded", BACKEND),
-        json!({}),
+        json!({"evidence": "checked"}),
         providers,
     );
     assert_eq!(source.exit, 0, "{}", source.document());
@@ -1027,6 +1044,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
                 certification: Default::default(),
+                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
                 invocation: None,
                 source_observation: None,
             },
@@ -2238,7 +2256,7 @@ fn hybrid_replay_request_for(
 #[trace("FSpec-TC-1605", "FSpec-FR-652-AC-1")]
 fn an_inductive_enclosure_certificate_is_checked_in_the_core() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    let (_, accepted) = first_item(
+    let (_, accepted) = first_checked_item(
         "hybrid-751-1a",
         &unit,
         named("Bounded", "hybrid-fixture"),
@@ -2251,7 +2269,7 @@ fn an_inductive_enclosure_certificate_is_checked_in_the_core() {
         "{accepted}"
     );
     assert_eq!(accepted["certificate"]["accepted"], true, "{accepted}");
-    let (_, rejected) = first_item(
+    let (_, rejected) = first_checked_item(
         "hybrid-751-1b",
         &unit,
         named("Bounded", "hybrid-fixture"),
@@ -2276,7 +2294,7 @@ fn an_inductive_enclosure_certificate_is_checked_in_the_core() {
     );
     let mut bare = inductive_entry("20");
     bare.as_object_mut().expect("object").remove("certificate");
-    let (_, unchecked) = first_item(
+    let (_, unchecked) = first_checked_item(
         "hybrid-751-1c",
         &unit,
         named("Bounded", "hybrid-fixture"),
@@ -2287,6 +2305,92 @@ fn an_inductive_enclosure_certificate_is_checked_in_the_core() {
     assert_eq!(
         unchecked["record"]["certification"], "uncertified",
         "{unchecked}"
+    );
+}
+
+/// Ordinary hybrid settlement preserves validation that establishes the
+/// verdict but writes its portable certificate only on request.
+#[test]
+#[trace("FR-750-AC-26", "FR-751-AC-11")]
+fn hybrid_certificate_checking_is_opt_in_and_checked_mutations_still_refuse() {
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
+    let accepted_entry = inductive_entry("20");
+    let mutated_entry = inductive_entry("19");
+
+    let (_, ordinary) = first_item(
+        "hybrid-evidence-off-valid",
+        &unit,
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+        vec![hybrid_fixture("hybrid-fixture", &accepted_entry)],
+    );
+    assert_eq!(ordinary["checking"], "not-checked", "{ordinary}");
+    assert_eq!(ordinary["record"]["result"], "proved", "{ordinary}");
+    assert_eq!(
+        ordinary["record"]["certification"], "uncertified",
+        "{ordinary}"
+    );
+    assert!(ordinary.get("certificate").is_none(), "{ordinary}");
+
+    let (_, checked) = first_checked_item(
+        "hybrid-evidence-checked-valid",
+        &unit,
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+        vec![hybrid_fixture("hybrid-fixture", &accepted_entry)],
+    );
+    assert_eq!(checked["checking"], "checked", "{checked}");
+    assert_eq!(checked["record"]["result"], "proved", "{checked}");
+    assert_eq!(checked["record"]["certification"], "certified", "{checked}");
+    assert_eq!(checked["certificate"]["accepted"], true, "{checked}");
+
+    let (_, ordinary_mutation) = first_item(
+        "hybrid-evidence-off-mutated",
+        &unit,
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+        vec![hybrid_fixture("hybrid-fixture", &mutated_entry)],
+    );
+    assert_eq!(
+        ordinary_mutation["checking"], "not-checked",
+        "{ordinary_mutation}"
+    );
+    assert_eq!(
+        ordinary_mutation["record"]["result"], "inconclusive",
+        "{ordinary_mutation}"
+    );
+    assert_eq!(
+        ordinary_mutation["record"]["cause"],
+        json!({"kind": "certificate-rejected", "rule": "a", "at": "/certificate/boxes/Moving"}),
+        "{ordinary_mutation}"
+    );
+    assert!(
+        ordinary_mutation.get("certificate").is_none(),
+        "{ordinary_mutation}"
+    );
+
+    let (_, checked_mutation) = first_checked_item(
+        "hybrid-evidence-checked-mutated",
+        &unit,
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+        vec![hybrid_fixture("hybrid-fixture", &mutated_entry)],
+    );
+    assert_eq!(
+        checked_mutation["checking"], "checked",
+        "{checked_mutation}"
+    );
+    assert_eq!(
+        checked_mutation["record"]["result"], "inconclusive",
+        "{checked_mutation}"
+    );
+    assert_eq!(
+        checked_mutation["certificate"]["accepted"], false,
+        "{checked_mutation}"
+    );
+    assert_eq!(
+        checked_mutation["certificate"]["rule"], "a",
+        "{checked_mutation}"
     );
 }
 
@@ -2305,7 +2409,7 @@ fn picard_violating_entry(method: &str, jumps: u32) -> Value {
 /// The first item of `SlowEnough` answered with `entry`, whose certificate
 /// is rejected `picard`: `inconclusive`, with no certification.
 fn assert_rejected_picard(name: &str, entry: &Value) {
-    let (_, item) = first_item(
+    let (_, item) = first_checked_item(
         name,
         &braking_pair(),
         named("SlowEnough", "hybrid-fixture"),
@@ -2375,7 +2479,7 @@ fn a_mismatched_certificate_form_refuses_at_certificate() {
         answer.certificate = entry.get("certificate").cloned();
         answer
     });
-    let (_, item) = first_item(
+    let (_, item) = first_checked_item(
         "hybrid-652-4",
         &unit,
         named("Bounded", "hybrid-fixture"),
@@ -2445,7 +2549,7 @@ fn a_validated_witness_refutes_through_a_non_polynomial_flow() {
         }
         entry
     };
-    let (_, with) = first_item(
+    let (_, with) = first_checked_item(
         "hybrid-652-3a",
         GROW,
         named("Below", "hybrid-fixture"),
@@ -2454,7 +2558,7 @@ fn a_validated_witness_refutes_through_a_non_polynomial_flow() {
     );
     assert_eq!(with["record"]["result"], "refuted", "{with}");
     assert_eq!(with["certificate"]["accepted"], true, "{with}");
-    let (_, without) = first_item(
+    let (_, without) = first_checked_item(
         "hybrid-652-3b",
         GROW,
         named("Below", "hybrid-fixture"),
@@ -2472,7 +2576,7 @@ fn a_validated_witness_refutes_through_a_non_polynomial_flow() {
         ("hybrid-652-3c", &cut, "/certificate/dwells/0/7"),
         ("hybrid-652-3d", &single, "/certificate/dwells/0/0"),
     ] {
-        let (_, item) = first_item(
+        let (_, item) = first_checked_item(
             name,
             GROW,
             named("Below", "hybrid-fixture"),
@@ -2499,7 +2603,7 @@ fn an_accepted_witness_settles_a_not_exact_provider_refutation() {
         entry["certificate"] = witness;
         entry
     };
-    let (_, accepted) = first_item(
+    let (_, accepted) = first_checked_item(
         "hybrid-450-11a",
         GROW,
         named("Below", "hybrid-fixture"),
@@ -2514,7 +2618,7 @@ fn an_accepted_witness_settles_a_not_exact_provider_refutation() {
             .contains("hybrid-counterexample"),
         "{accepted}"
     );
-    let (_, rejected) = first_item(
+    let (_, rejected) = first_checked_item(
         "hybrid-450-11b",
         GROW,
         named("Below", "hybrid-fixture"),
@@ -2578,7 +2682,7 @@ fn braking_flowpipe(jump_time: (&str, &str)) -> Value {
 fn a_flowpipe_jump_step_carries_the_guarded_part_and_its_jump_times() {
     let unit = braking_pair();
     let check = |name: &str, claim: &str, jump_time: (&str, &str)| {
-        first_item(
+        first_checked_item(
             name,
             &unit,
             named(claim, "hybrid-fixture"),
@@ -3421,13 +3525,8 @@ fn dwell_scope_request(
 #[test]
 #[trace("FR-1021-AC-4")]
 fn a_hybrid_plan_past_its_request_deadline_settles_incomplete_with_that_cause() {
-    let (_workspace, request) = dwell_scope_request(
-        "request-deadline",
-        "h >= 0 and h <= 1",
-        "1",
-        "h = 1",
-        2,
-    );
+    let (_workspace, request) =
+        dwell_scope_request("request-deadline", "h >= 0 and h <= 1", "1", "h = 1", 2);
     let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
         cancel: Some(&filament_exact::Cancel::new()),
@@ -4287,7 +4386,7 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
     // its flowpipe unchecked: `form` and `identity`, no `accepted`.
     let mut entry = braking_flowpipe(("0", "10"));
     entry["basis"]["horizon"] = rational("1");
-    let (_, item) = first_item(
+    let (_, item) = first_checked_item(
         "hybrid-750-16",
         &braking_pair(),
         named("SlowEnough", "hybrid-fixture"),
@@ -4350,13 +4449,32 @@ fn an_uncertified_hybrid_proof_is_inconclusive_only_when_certification_is_requir
         "{item}"
     );
     for (name, extra) in [
-        ("require-1052-1-certified-default", json!({})),
-        ("require-1052-1-certified-required", required),
+        (
+            "require-1052-1-certified-default",
+            json!({"evidence": "checked"}),
+        ),
+        (
+            "require-1052-1-certified-required",
+            json!({"evidence": "checked", "require_certified": true}),
+        ),
     ] {
         let (_, item) = braking_run(name, &inductive_entry("20"), extra);
         assert_eq!(item["record"]["result"], "proved", "{item}");
         assert_eq!(item["record"]["certification"], "certified", "{item}");
     }
+    let (_, not_opted_in) = braking_run(
+        "require-1052-1-certified-but-off",
+        &inductive_entry("20"),
+        required,
+    );
+    assert_eq!(
+        not_opted_in["record"]["result"], "inconclusive",
+        "{not_opted_in}"
+    );
+    assert_eq!(
+        not_opted_in["record"]["cause"]["kind"], "proof-not-certified",
+        "{not_opted_in}"
+    );
 }
 
 #[test]

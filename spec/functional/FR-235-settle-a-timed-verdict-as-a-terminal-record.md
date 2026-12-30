@@ -93,11 +93,15 @@ refuted, with its trap evidence.
 | V-7 | `Stopped(cause, limit)`; for task automata this is a bounded search stopped before its proof or counterexample is checked | `failed`, execution `resource-incomplete` for generic stops; `incomplete`, execution `resource-incomplete` for task-search stops | `unavailable` | `Incomplete(LimitReached{limit, value, setting})`, or `Incomplete(Cancelled{source})`; a bounded task search additionally carries FSpec FR-331 `task_search` evidence | incomplete |
 | V-8 | `PunctualInterval` disposition; no candidate | `unsupported` | `unavailable` | `Unsupported(PunctualInterval)` | unsupported |
 
-- A `Holds(certificate)` outcome SHALL settle `proved` only after
+- When checking is requested under ADR-029, a `Holds(certificate)`
+  outcome SHALL settle `proved` only after
   `check_zone_certificate` accepts its certificate. The certificate SHALL
   travel with the outcome from S6c over ADR-018's E11, as a counterexample
   does.
-- A `Violated` outcome SHALL settle `refuted` only through its replay.
+- When checking is requested, a `Violated` outcome SHALL settle `refuted`
+  only through its replay. Ordinary execution reports the original search
+  basis or finding without constructing either form of evidence, and marks
+  a proof uncertified.
 - For a task-automaton `Stopped` outcome, the terminal-record writer SHALL
   use FSpec FR-331's `incomplete` mapping and include its `task_search`
   evidence. Generic stops continue to use FR-127's generic mapping. The

@@ -316,6 +316,7 @@ pub(super) type AuthoredInductionHandoff<'a> =
     (&'a fsl_package::BarePackage<'a>, HandoffSupply<'a>);
 
 pub(super) struct AnalyzeInputs<'a> {
+    pub(super) evidence_mode: fsl_foundation::evidence::EvidenceMode,
     pub(super) package: Package<'a>,
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
@@ -335,6 +336,7 @@ impl<'a> AnalyzeInputs<'a> {
         provider_options: &'a ProviderOptions,
     ) -> Self {
         Self {
+            evidence_mode: routed.evidence_mode,
             package: Package::Source(package),
             documents: &routed.documents,
             limits: routed.limits,
@@ -644,6 +646,7 @@ impl<'a> AnalyzeInputs<'a> {
             required,
             require_certified: self.effective_certification
                 == CertificationPolicy::RequireCertified,
+            checked_evidence: self.evidence_mode.is_checked(),
             fingerprint,
             spill,
             subject: &subject,
@@ -800,6 +803,7 @@ struct Meaning<'a> {
     settings: BTreeMap<&'static str, String>,
     required: Vec<bool>,
     require_certified: bool,
+    checked_evidence: bool,
     fingerprint: Option<Fingerprint>,
     spill: Option<String>,
     subject: &'a [u8],
@@ -938,6 +942,7 @@ impl Encode for Meaning<'_> {
             settings,
             required,
             require_certified,
+            checked_evidence,
             fingerprint,
             spill,
             subject,

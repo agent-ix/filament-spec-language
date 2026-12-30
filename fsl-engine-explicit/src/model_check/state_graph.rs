@@ -70,6 +70,7 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 
 #[implements("FR-621-AC-37")]
@@ -799,6 +800,18 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
 #[implements("FR-126-AC-26", "FR-126-AC-35", "FR-169-AC-8", "FR-621-AC-37")]
 pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
+    check_state_graph_with_evidence(request, EvidenceMode::Checked, accounting, ctx)
+}
+
+/// Decide a state graph under a request-selected evidence policy. Concrete
+/// findings are unchanged, including the first witness for each initial.
+#[implements("FR-126-AC-26", "FR-169-AC-8", "FR-621-AC-37")]
+pub fn check_state_graph_with_evidence(
+    request: StateGraphRequest<'_>,
+    evidence: EvidenceMode,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
@@ -1060,6 +1073,7 @@ pub fn check_state_graph_with_accounting(
         .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel()));
     let explored = explore::Exploration {
         system: &system,
+        evidence,
         limits: &request.limits,
         horizon: request.max_depth,
         budgets,
@@ -1107,6 +1121,7 @@ pub fn check_state_graph_with_accounting(
                         witnesses,
                         Some(&system),
                         explored.replay.as_ref(),
+                        evidence,
                         ctx,
                     )?;
                     let outcome = if explored.reduced {
@@ -1126,6 +1141,9 @@ pub fn check_state_graph_with_accounting(
                                     reductions,
                                     witnesses: Some(paths),
                                 }
+                            }
+                            StateGraphOutcome::HoldsUnchecked { witnesses, .. } => {
+                                StateGraphOutcome::HoldsUnchecked { witnesses, reductions }
                             }
                             other => other,
                         }
@@ -1259,6 +1277,16 @@ fn fingerprint_clean_outcome(
                 fingerprint_key_inputs,
             }
         }
+        StateGraphOutcome::HoldsUnchecked {
+            ref witnesses,
+            ref reductions,
+        } if witnesses.is_none() || !reductions.is_empty() => {
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+            }
+        }
         outcome => outcome,
     }
 }
@@ -1276,7 +1304,9 @@ fn fingerprint_clean_model_outcome(
     };
     let stats = outcome.stats();
     match outcome {
-        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+        ModelCheckOutcome::Holds { .. }
+        | ModelCheckOutcome::HoldsUnchecked { .. }
+        | ModelCheckOutcome::HoldsReduced { .. } => {
             ModelCheckOutcome::FingerprintComplete {
                 fingerprint_bits: options.bits.get(),
                 fingerprint_seed: options.seed.bytes(),

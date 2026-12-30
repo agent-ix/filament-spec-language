@@ -5,7 +5,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
-use fsl_replay_base::proof_result::TerminalValue;
+use fsl_replay_base::proof_result::{Certification, TerminalValue};
 use fsl_replay_certificate_check::hybrid::{CertificateRecord, HybridSettlement, HybridVerdict};
 use fsl_replay_certificate_check::hybrid_replay::{
     HybridBounds, HybridCertificate, HybridCounterexample, HybridReplayRefusal,
@@ -78,6 +78,48 @@ pub fn settle_hybrid_answer(
     ),
     HybridTerminalRefusal,
 > {
+    settle_hybrid_answer_with_evidence(
+        index,
+        backend,
+        subject,
+        occurrence,
+        verdict,
+        certificate,
+        party,
+        fsl_foundation::evidence::EvidenceMode::Checked,
+        bounds,
+        ctx,
+    )
+}
+
+/// Settle a provider answer while retaining all answer-establishing replay
+/// and certificate checks. The request evidence mode controls whether an
+/// accepted provider proof is reported as independently certified and
+/// whether the checked certificate record is returned for portable output.
+#[implements("FR-750-AC-26", "FR-751-AC-11")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the settlement binds the original hybrid occurrence, provider result, evidence mode, and independent bounds"
+)]
+pub fn settle_hybrid_answer_with_evidence(
+    index: RequestIndex,
+    backend: BackendId,
+    subject: HybridTerminalSubject<'_>,
+    occurrence: &OccurrenceKey,
+    verdict: HybridVerdict,
+    certificate: Option<&HybridCertificate>,
+    party: fsl_route::ProviderParty,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    bounds: HybridBounds<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<
+    (
+        TerminalRecord,
+        Option<HybridCounterexample>,
+        Option<CertificateRecord>,
+    ),
+    HybridTerminalRefusal,
+> {
     let input = match subject {
         HybridTerminalSubject::Source(package) => {
             let graph = package.checker_record();
@@ -100,15 +142,21 @@ pub fn settle_hybrid_answer(
         }
     };
     let settled = match verdict {
-        HybridVerdict::Solved(result) => {
-            result.settle_certified_for(input, certificate, bounds)
-        }
-        HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified_for(
+        HybridVerdict::Solved(result) => result.settle_certified_for_with_record(
             input,
-            *candidate,
             certificate,
             bounds,
+            evidence_mode.is_checked(),
         ),
+        HybridVerdict::Refuted(candidate) => {
+            HybridSettlement::from_provider_certified_for_with_record(
+                input,
+                *candidate,
+                certificate,
+                bounds,
+                evidence_mode.is_checked(),
+            )
+        }
         HybridVerdict::Unsupported(construct) => {
             return Err(HybridTerminalRefusal::Unsupported(Box::new(construct)))
         }
@@ -131,14 +179,35 @@ pub fn settle_hybrid_answer(
     let storage = if decisive && matches!(subject, HybridTerminalSubject::Source(_)) {
         let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
             .saturating_add(occurrence.origin().role().as_str().len());
-        match ctx.bounds().poll().and_then(|()| ctx.builder().reserve(filament_exact::length_amount(bytes))) {
+        match ctx
+            .bounds()
+            .poll()
+            .and_then(|()| ctx.builder().reserve(filament_exact::length_amount(bytes)))
+        {
             Ok(storage) => Some(storage),
             Err(stop) => return Err(HybridTerminalRefusal::Retention(Box::new(settled), stop)),
         }
     } else {
         None
     };
-    let (value, counterexample, certificate) = settled.into_observations();
+    let (mut value, counterexample, mut certificate) = settled.into_observations();
+    if !evidence_mode.is_checked() {
+        value = match value {
+            TerminalValue::Proved { basis, .. } => TerminalValue::Proved {
+                basis,
+                certification: if party == fsl_route::ProviderParty::ThirdParty {
+                    Certification::Trusted
+                } else {
+                    // The mandatory certificate check still guards the
+                    // verdict, but Off does not claim independent proof
+                    // certification.
+                    Certification::Uncertified
+                },
+            },
+            other => other,
+        };
+        certificate = None;
+    }
     let context = match (storage, subject) {
         (Some(storage), HybridTerminalSubject::Source(package)) => Some({
             std::sync::Arc::new(TransferContextInput {

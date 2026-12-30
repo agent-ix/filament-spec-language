@@ -48,7 +48,8 @@ relationships:
 
 When `options.exact_probability_evidence` explicitly selects writing, EN-5
 SHALL emit the requested `ProbabilityCertificate` (ADR-028 CE-1). Ordinary exact-route
-requests do not write evidence or invoke this independent checker.
+requests do not write evidence or invoke this independent checker. Checks
+needed to establish the exact result apply in every mode, as FR-203 requires.
 FSpec FR-412 defines the certificate contract and the exact conditions its
 checker verifies. The layer-6 facade entry
 `fsl_replay::check_probability_certificate` SHALL apply that contract using
@@ -1086,6 +1087,12 @@ it SHALL NOT be encoded as this profile.
 - FSL's settlement map in `fsl-replay` SHALL run the checker on the supplied request certificate when checking is selected. `Accepted` settles a mathematical proof `Certified`; with checking omitted, that proof is `Uncertified`. `Rejected` SHALL settle `inconclusive`, `CertificateRejected`; `Stopped` SHALL settle V-7;
   `NoInitialState` and `NoInstance` SHALL settle `inconclusive` with the
   cause `no-initial-state` or `no-instance`.
+- Ordinary evaluation SHALL establish the exact value or bounds, verdict and
+  finding before settlement. The establishing checks include the original
+  initial bindings, objective and direction, inequalities, progress and
+  strategy where applicable. When those checks currently use the certificate
+  validator, they SHALL still complete before settlement. Ordinary evaluation
+  SHALL settle `uncertified` and omit independent evidence.
 - The checker's arithmetic and graph algorithms SHALL be code separate from
   EN-5's iterative and linear-algebra methods.
 

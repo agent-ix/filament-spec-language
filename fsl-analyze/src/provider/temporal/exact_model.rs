@@ -309,13 +309,15 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         }
         let proof = SmtProofOutcome {
             basis: self.invocation.basis(),
-            certificate: captured_proof.map(|proof| SmtProofCertificate::BoundedComplete {
-                format: ProofFormat::Alethe,
-                unrolling: RefutedQuery {
-                    query: self.query().to_vec(),
-                    proof: proof.to_vec(),
-                },
-            }),
+            certificate: captured_proof
+                .filter(|_| request.evidence_mode().is_checked())
+                .map(|proof| SmtProofCertificate::BoundedComplete {
+                    format: ProofFormat::Alethe,
+                    unrolling: RefutedQuery {
+                        query: self.query().to_vec(),
+                        proof: proof.to_vec(),
+                    },
+                }),
         };
         let evidence = match temporal_smt_outcome_evidence(
             &self.invocation.bound,

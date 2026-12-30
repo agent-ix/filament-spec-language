@@ -419,6 +419,12 @@ impl ReproducedProbabilityWitness {
     pub fn evidence(&self) -> &ProbabilisticCounterexample {
         &self.evidence
     }
+
+    /// Retain just the concrete finding when the check establishes the
+    /// ordinary answer and independent evidence was not requested.
+    pub fn into_evidence(self) -> ProbabilisticCounterexample {
+        self.evidence
+    }
 }
 
 /// A completed replay either reproduces a refutation or disagrees with it.

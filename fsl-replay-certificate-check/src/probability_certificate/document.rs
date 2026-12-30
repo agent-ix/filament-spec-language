@@ -7,6 +7,7 @@ use base64::Engine;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use super::check::DocumentCheckScope;
 use super::*;
 
 #[cfg(test)]
@@ -2204,62 +2205,11 @@ fn target_keys(graph: &CheckerGraph) -> Vec<ProbabilityProductKey> {
 /// from the checked claim. The opaque acceptance token is minted only after
 /// coverage, required rank progress, Bellman equality and threshold checks.
 ///
-/// The document is checked as the claim side
-/// ([`check_probability_certificate_document_as`] with
-/// [`CertificateRole::Claim`]).
-#[implements("FR-201-AC-1")]
-pub(crate) fn check_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    bytes: &[u8],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_probability_certificate_document_as(
-        system,
-        claims,
-        item,
-        bytes,
-        CertificateRole::Claim,
-        limits,
-        cancel,
-    )
-}
-
-/// [`check_probability_certificate_document`] for a document offered in
-/// `role` (FR-1042): a claim-side document meets its conditions and the
-/// claim's threshold, and one of the wrong kind is rejected `Malformed` at
-/// `kind`; a counterpart is a `lower` or `upper` document that meets its
-/// conditions and no threshold.
-#[implements("FR-1042-AC-1")]
-pub(crate) fn check_probability_certificate_document_as(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    bytes: &[u8],
-    role: CertificateRole,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_document_with_control(
-        system,
-        claims,
-        item,
-        bytes,
-        role,
-        limits,
-        cancel,
-        &super::reward::RewardControl::new(cancel),
-        &fairness::Control::new(cancel),
-        None,
-    )
-}
-
-/// Check a document while debiting the item's shared work allowance.
-#[implements("FR-203-AC-30")]
+/// Check a document as the requested claim or counterpart, using the caller's
+/// optional work allowance and evidence policy.
+#[implements("FR-201-AC-1", "FR-1042-AC-1", "FR-203-AC-30")]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn check_probability_certificate_document_as_with_work_scope(
+pub(super) fn check_probability_certificate_document_as(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2267,7 +2217,7 @@ pub(crate) fn check_probability_certificate_document_as_with_work_scope(
     role: CertificateRole,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: &ProbabilityCheck<'_>,
+    scope: DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_document_with_control(
         system,
@@ -2279,7 +2229,7 @@ pub(crate) fn check_probability_certificate_document_as_with_work_scope(
         cancel,
         &super::reward::RewardControl::new(cancel),
         &fairness::Control::new(cancel),
-        Some(work),
+        scope,
     )
 }
 
@@ -2346,7 +2296,7 @@ pub(crate) fn check_cyclic_reward_probability_certificate_observing(
         cancel,
         &control,
         &fairness::Control::new(cancel),
-        None,
+        None.into(),
     )
 }
 
@@ -2373,7 +2323,7 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
         cancel,
         &super::reward::RewardControl::new(cancel),
         &control,
-        None,
+        None.into(),
     )
 }
 
@@ -2390,7 +2340,7 @@ fn check_document_with_control(
     cancel: &Cancel,
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
@@ -2418,19 +2368,21 @@ fn check_document_with_control(
             cancel,
             control,
             fair_control,
-            work,
+            scope,
         )?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
             if offer.side.is_some() {
-                accepted.document = Some(bytes.into());
+                accepted.document = scope.mode.is_checked().then(|| bytes.into());
                 accepted.bound = offer.side.map(Into::into);
             }
         }
-        check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
+        check =
+            super::initial_roots::retain(check, system, claims, item, limits, cancel, scope.work)?;
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
             if let Some(bound) = &mut accepted.bound {
-                let roots =
-                    super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+                let roots = super::initial_roots::model_roots(
+                    system, claims, item, limits, cancel, scope.work,
+                )?;
                 bound.settlement = Some(super::CheckedBoundSettlement {
                     role,
                     identity: item.clone(),
@@ -2440,7 +2392,7 @@ fn check_document_with_control(
         }
         Ok(check)
     })();
-    match work {
+    match scope.work {
         Some(meter) => mdp::checker_admission_error(meter, limits, false, result),
         None => mdp::checker_admission_error(&own_check, limits, true, result),
     }
@@ -2501,7 +2453,7 @@ fn check_document_bytes(
     cancel: &Cancel,
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
-    work: Option<&ProbabilityCheck<'_>>,
+    scope: DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
     let dispatch = profile_dispatch(bytes, limits, cancel)?;
@@ -2509,7 +2461,7 @@ fn check_document_bytes(
         if offer.policy.is_some() || offer.side.is_some() {
             return document_admission_error(ProbabilityDocumentError::MalformedMember("policy"));
         }
-        return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        return general_long_run::check(system, claims, item, bytes, limits, cancel, scope);
     }
     // Only a cyclic MDP base resolves hints against its existential choices.
     if offer.policy.is_some()
@@ -2532,7 +2484,7 @@ fn check_document_bytes(
     }
     let claim = bind_claim(claims, item, cancel)?;
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    let outcome = ProbabilityCheck::within(work, &own_bounds, |meter| {
+    let outcome = ProbabilityCheck::within(scope.work, &own_bounds, |meter| {
         instancing_outcome(system, claim, &mut meter.ctx_mut())
     })?;
     if let Some(outcome) = outcome {
@@ -2551,7 +2503,7 @@ fn check_document_bytes(
                     role: offer.role,
                     limits,
                     cancel,
-                    work,
+                    scope,
                 },
             );
         }
@@ -2564,31 +2516,31 @@ fn check_document_bytes(
                 offer.relation(),
                 limits,
                 cancel,
-                work,
+                scope,
             );
         }
         ProfileDispatch::ResetLongRun => {
-            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return reset_long_run::check(system, claims, item, bytes, limits, cancel, scope);
         }
         ProfileDispatch::GeneralLongRun => {
-            return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return general_long_run::check(system, claims, item, bytes, limits, cancel, scope);
         }
         ProfileDispatch::OnEach => {
-            return instances::check(system, claims, item, bytes, limits, cancel, work)
+            return instances::check(system, claims, item, bytes, limits, cancel, scope)
                 .or_else(document_admission_error);
         }
         ProfileDispatch::OnEachWindow => {
             return instances::check_timed_windows(
-                system, claims, item, bytes, limits, cancel, work,
+                system, claims, item, bytes, limits, cancel, scope,
             )
             .or_else(document_admission_error);
         }
         ProfileDispatch::LongRun => {
-            return long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return long_run::check(system, claims, item, bytes, limits, cancel, scope);
         }
         ProfileDispatch::CyclicMdp | ProfileDispatch::CyclicMdpReward => {
             return mdp::check_with_reward_control(
-                system, claims, item, bytes, offer, limits, cancel, control, work,
+                system, claims, item, bytes, offer, limits, cancel, control, scope,
             );
         }
         ProfileDispatch::FairMdp => {
@@ -2603,18 +2555,18 @@ fn check_document_bytes(
                         limits,
                         cancel,
                         reward: control,
-                        work,
+                        scope,
                     },
                 );
             }
             return mdp::check_with_reward_control(
-                system, claims, item, bytes, offer, limits, cancel, control, work,
+                system, claims, item, bytes, offer, limits, cancel, control, scope,
             );
         }
         ProfileDispatch::Exact | ProfileDispatch::BoundedFair => {}
     }
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         fair_control.phase(fairness::BoundedFairProbabilityPhase::Intake)?;
         let mut fairness_records = Vec::new();
         let mut positive_infinity_values = Vec::new();
@@ -2950,7 +2902,7 @@ fn check_document_bytes(
                 super::cyclic_state::claim_acceptance(check, claim_bound, limits, cancel, meter)?;
         }
         if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-            accepted.document = Some(bytes.into());
+            accepted.document = meter.copy_document(bytes);
         }
         poll(cancel)?;
         Ok(check)
@@ -3331,7 +3283,7 @@ fn check_dtmc_expected_reward_exact(
     if is_infinite {
         return Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(
             ProbabilityValueFreeAcceptance {
-                document: bytes.into(),
+                document: meter.copy_document(bytes),
                 side: match bound {
                     Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                     Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
@@ -3341,7 +3293,7 @@ fn check_dtmc_expected_reward_exact(
     }
     let mut check = check_threshold_at(&root, &values, bound, true, limits, cancel, meter)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-        accepted.document = Some(bytes.into());
+        accepted.document = meter.copy_document(bytes);
     }
     Ok(check)
 }
@@ -3578,7 +3530,10 @@ mod tests {
         let control = Cancel::new();
         let document = document();
         let bytes = write_probability_certificate(&document, limits(), &control).unwrap();
-        assert_eq!(read_probability_certificate(&bytes, limits(), &control).unwrap(), document);
+        assert_eq!(
+            read_probability_certificate(&bytes, limits(), &control).unwrap(),
+            document
+        );
 
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
@@ -3589,7 +3544,9 @@ mod tests {
                 cancel.cancel(cause);
             });
             assert!(charged > 0, "a real reader allocation was admitted");
-            assert!(matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause));
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause)
+            );
         }
     }
 

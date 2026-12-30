@@ -266,6 +266,7 @@ fn event(
     let (disposition, basis, _) = report_value(status, output, context)?;
     let mut event = json!({
         "format": EVENT_FORMAT,
+        "checking": "not-checked",
         "record": record,
         "position": position,
         "clause": clause,
@@ -325,6 +326,7 @@ fn session_refusal_event(
         crate::outcome_format::outcome_document_value(&document).map_err(RunCause::Output)?;
     Ok(json!({
         "format": EVENT_FORMAT,
+        "checking": "not-checked",
         "record": record,
         "position": position,
         "clause": Value::Null,
@@ -338,6 +340,7 @@ fn session_refusal_event(
 fn refusal_event(record: usize, position: Option<u64>, member: &str, reason: &str) -> Value {
     json!({
         "format": EVENT_FORMAT,
+        "checking": "not-checked",
         "record": record,
         "position": position,
         "clause": Value::Null,
@@ -718,6 +721,7 @@ fn read_routed(
     caller: &CommandLimits,
     has_target: bool,
     authenticates: bool,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> Result<Option<super::analyze::RoutedItems>> {
     let Some(items) = request.items.take() else {
         // FR-255: a monitor run without routed items takes no engine setting,
@@ -754,6 +758,7 @@ fn read_routed(
     let certification =
         super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
+        evidence_mode,
         bounds: intake.bounds().clone(),
         storage: intake.storage().clone(),
         certification,
@@ -827,6 +832,7 @@ fn read_inputs(
     intake: &mut super::Intake<'_>,
     mut request: wire::MonitorRequest,
     caller: &CommandLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
     exec: &fsl_foundation::exec::Exec<'_>,
@@ -884,7 +890,14 @@ fn read_inputs(
     let has_target = target.is_some();
     // FR-522: a clock-bearing trace is authenticated against an emission.
     let authenticates = !matches!(trace.kind, wire::MonitorKindWire::Finite);
-    let routed = read_routed(intake, &mut request, caller, has_target, authenticates)?;
+    let routed = read_routed(
+        intake,
+        &mut request,
+        caller,
+        has_target,
+        authenticates,
+        evidence_mode,
+    )?;
     let target = target
         .map(
             |(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
@@ -1005,6 +1018,7 @@ fn drive(
         deadline,
     } = request_input;
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
+    let evidence_mode = super::analyze::read_evidence_mode(request.evidence.take())?;
     let integer_division = request_integer_division(request.integer_division.take())?;
     let records_file = request.records.clone();
     let protocol = request.protocol.take();
@@ -1099,6 +1113,7 @@ fn drive(
                         catalog,
                         documents,
                         subject,
+                        evidence_mode,
                         caller,
                         settle,
                     },
@@ -1124,6 +1139,7 @@ fn drive(
                 intake,
                 request,
                 caller,
+                evidence_mode,
                 checked.package(),
                 &mut target_preparer,
                 &exec,
@@ -1455,6 +1471,7 @@ fn stream(
         codes.push(record.category.exit_code());
         clauses.push(json!({
             "clause": name,
+            "checking": "not-checked",
             "settled": !matches!(
                 settlement.trigger,
                 SettleTrigger::Finish | SettleTrigger::Cancelled(_)
@@ -1482,6 +1499,7 @@ fn stream(
     });
     let mut value = json!({
         "format": SUMMARY_FORMAT,
+        "checking": "not-checked",
         "clauses": clauses,
         "records": read,
         "refused": refused,
@@ -1954,8 +1972,15 @@ mod tests {
         assert_eq!(cancel.cause(), None);
         assert_eq!(summary.as_value()["records"], 4, "{summary:?}");
         assert_eq!(summary.as_value()["refused"], 2);
+        assert_eq!(summary.as_value()["checking"], "not-checked");
         assert!(
             events.iter().any(|event| event["settled"] == true),
+            "{events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event["checking"] == "not-checked"),
             "{events:?}"
         );
     }
@@ -1989,10 +2014,10 @@ mod tests {
     #[test]
     #[trace("FR-286-AC-20", "FR-644-AC-8")]
     fn source_emitter_cancellation_maps_to_emit_without_remapping_analysis_stops() {
+        use super::{monitor_settlement_cause, RunCause};
         use filament_exact::{CancelCause, Stop};
         use fsl_analyze::analyze::GraphUnavailable;
         use fsl_package::EmitRefusal;
-        use super::{monitor_settlement_cause, RunCause};
 
         let emitter = RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(
             EmitRefusal::Cancelled {

@@ -33,7 +33,7 @@ pub(crate) fn hyper(
 ) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     use super::items::BROKEN;
     use fsl_replay::{HyperCounterexampleKind, ReferenceOutputKind};
-    let Some(found) = record.counterexample() else {
+    let Some(found) = record.counterexample_or_finding() else {
         return Ok(None);
     };
     if systems
@@ -172,7 +172,7 @@ pub(super) fn clause(
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     exec: &EvalContext<'_>,
 ) -> super::EngineReport {
-    let output = match record.counterexample() {
+    let output = match record.counterexample().or_else(|| record.finding()) {
         Some(found) => {
             let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                 Ok(wire) => wire,

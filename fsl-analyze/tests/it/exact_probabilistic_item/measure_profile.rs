@@ -1020,6 +1020,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
         },
         &mut crate::analyze_cli_support::Fr290,

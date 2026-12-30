@@ -27,7 +27,7 @@ pub use fsl_engine_explicit::model_check::{
 pub(crate) use fsl_engine_explicit::model_check::{
     check_model_relation_input_with_accounting, check_model_retaining_system_with_accounting,
     check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting,
-    check_refinement_with_accounting, check_single_existential_capturing,
+    check_single_existential_capturing,
     check_state_graph_with_accounting, digitisable,
 };
 #[cfg(feature = "test-support")]
@@ -60,6 +60,7 @@ pub mod smt;
 
 mod graph_settlement;
 pub use graph_settlement::settle_state_graph_run;
+pub(crate) use graph_settlement::settle_state_graph_run_unchecked;
 #[cfg(feature = "test-support")]
 pub use graph_settlement::{
     GraphRunSettlementRequest, SettledStateGraphRun, StateGraphPipelineRefusal,

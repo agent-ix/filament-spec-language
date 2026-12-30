@@ -122,7 +122,7 @@ pub(super) fn check_expected_elapsed(
     )?;
     match checked {
         ExactProbabilityCertificateCheck::Accepted(mut accepted) => {
-            accepted.document = Some(bytes.into());
+            accepted.document = meter.copy_document(bytes);
             Ok(ExactProbabilityCertificateCheck::Accepted(accepted))
         }
         rejected => Ok(rejected),

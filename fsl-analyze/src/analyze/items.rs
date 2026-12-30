@@ -23,7 +23,7 @@ use fsl_replay::{
     ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
-    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
+    ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest,
     SubjectIdentity, SubjectPackage,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -37,7 +37,8 @@ use serde_json::Value;
 use filament_exact::{Cancel, ObjectReference, Stop, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_replay::settle::zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest,
+    settle_timed_refinement, settle_zone_check, settle_zone_check_unchecked, ZoneItem,
+    ZoneSettlementRequest,
 };
 
 use super::settlement::zone_settle_refusal;
@@ -46,7 +47,7 @@ use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest,
+    manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
 };
 use crate::statistical::{
@@ -54,7 +55,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_refinement_retaining_systems, manifest as en6,
     TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
     ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
@@ -122,12 +123,12 @@ pub struct ModelItem<'a> {
     /// Whether this temporal liveness item is checked over the abstract
     /// subject's stutter closure (FR-380).
     pub stutter_closure: bool,
-    /// Whether independent checking and counterexample replay were requested.
-    pub independent_evidence: bool,
+    /// The request's evidence policy for this native EN-1 execution.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The closure checker's request over the same subject and item.
     pub certificate: Option<CertificateRequest<'a>>,
     /// Replays the run's counterexample.
-    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    pub replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     /// The caller's engine settings: the run stores its states within their
     /// `analysis.retained_bytes` (FR-255).
     pub engines: EngineBounds,
@@ -319,7 +320,7 @@ fn settle_model_item_inner(
         clocks,
         mut request,
         stutter_closure,
-        independent_evidence,
+        evidence_mode,
         certificate,
         replay,
         engines,
@@ -349,10 +350,12 @@ fn settle_model_item_inner(
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
+    let fingerprinted = request.fingerprint.is_some();
     let checked = if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
             stutter_closure,
+            evidence_mode,
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
@@ -363,6 +366,7 @@ fn settle_model_item_inner(
         check_model_with_stutter_closure_with_accounting(
             request,
             stutter_closure,
+            evidence_mode,
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
@@ -374,30 +378,49 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let record = if stutter_closure {
+                let (outcome, confirm_finding) = match outcome {
+                    ModelCheckOutcome::ViolatedUnchecked { counterexample, stats }
+                        if fingerprinted => (
+                            ModelCheckOutcome::Violated { counterexample, stats },
+                            true,
+                        ),
+                    outcome => (outcome, false),
+                };
+                let record = if !evidence_mode.is_checked() && !confirm_finding {
+                    fsl_replay::settle_model_check_unchecked(
+                        outcome,
+                        &limits,
+                        owner,
+                        &mut exec,
+                    )
+                } else if stutter_closure {
+                    let Some(certificate) = certificate.as_ref() else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let Some(replay) = replay else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
                     let settlement = fsl_replay::ModelSettlementRequest {
                         clocks,
                         reading: None,
-                        certificate: certificate
-                            .as_ref()
-                            .expect("closure checks require a certificate"),
+                        certificate: &certificate,
                         limits: &limits,
                         replay,
                     };
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome, settlement, owner, &mut exec,
                     )
-                } else if !independent_evidence {
-                    fsl_replay::settle_model_check_without_independent_evidence(
-                        outcome, &limits, &clocks, owner, &mut exec,
-                    )
                 } else {
+                    let Some(certificate) = certificate.as_ref() else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let Some(replay) = replay else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
                     let settlement = fsl_replay::ModelSettlementRequest {
                         clocks,
                         reading: None,
-                        certificate: certificate
-                            .as_ref()
-                            .expect("independent checks require a certificate"),
+                        certificate: &certificate,
                         limits: &limits,
                         replay,
                     };
@@ -414,7 +437,9 @@ fn settle_model_item_inner(
                         settlement,
                         owner,
                         &mut exec,
-                        phases.map(|_| &observe as &dyn Fn(std::time::Duration)),
+                        phases
+                            .filter(|_| evidence_mode.is_checked())
+                            .map(|_| &observe as &dyn Fn(std::time::Duration)),
                     )
                 };
                 let record = match record {
@@ -457,6 +482,7 @@ pub(super) fn clause_report(
     let bound = system.zip(
         record
             .counterexample()
+            .or_else(|| record.finding())
             .and_then(|found| found.over_binding.as_ref())
             .zip(clause),
     );
@@ -467,7 +493,7 @@ pub(super) fn clause_report(
         },
         None => None,
     };
-    let output = match (system, record.counterexample()) {
+    let output = match (system, record.counterexample().or_else(|| record.finding())) {
         (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
             let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                 Ok(wire) => wire,
@@ -502,11 +528,13 @@ pub struct ProtocolItem<'a> {
     pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run over the protocol subject.
     pub request: ProtocolCheckRequest<'a>,
+    /// The request's evidence policy for this native EN-1 execution.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The protocol closure checker's request over the same subject and
     /// item.
-    pub certificate: ProtocolCertificateRequest<'a>,
+    pub certificate: Option<ProtocolCertificateRequest<'a>>,
     /// Replays the run's counterexample.
-    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    pub replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     /// The caller's engine settings, as [`ModelItem::engines`].
     pub engines: EngineBounds,
     /// The value limits the run's execution context is built under.
@@ -588,6 +616,7 @@ pub(super) fn settle_protocol_item(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let evidence_mode = item.evidence_mode;
     let spill = item.request.spill_memory_ceiling_bytes;
     let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
         item.request
@@ -617,8 +646,9 @@ pub(super) fn settle_protocol_item(
         finish: Some(finish),
         owner,
     };
-    let report = check_protocol_finalizing_with_accounting(
+    let report = fsl_engine_explicit::model_check::check_protocol_finalizing_with_evidence(
         request,
+        evidence_mode,
         constraint,
         reductions,
         &retained,
@@ -749,6 +779,7 @@ where
         replay,
         engines,
         value: _,
+        evidence_mode,
     } = item;
     let retained = engines.item_budget(cancel);
     let limits = request.limits;
@@ -759,6 +790,11 @@ where
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     let max_live_instances =
         fsl_eval::simulation::protocol::live_instance_bound(request.max_live_instances);
+    let memory_bound = fsl_replay::native_protocol_memory_bound(
+        &request.subject,
+        request.max_store_buffer,
+        request.max_messages,
+    );
     let roles: Vec<_> = request
         .subject
         .roles
@@ -780,18 +816,32 @@ where
                        ctx: &mut EvalContext<'_>| {
         Ok(match result {
             Ok(outcome) => {
-                let settlement = fsl_replay::ProtocolSettlementRequest {
-                    clocks,
-                    certificate: &certificate,
-                    limits: &limits,
-                    replay,
-                };
-                let record = if legacy_diagnostics {
-                    fsl_replay::settle_protocol_check(outcome, settlement, owner, ctx)
-                } else {
-                    fsl_replay::settle_protocol_verdict_before_diagnostics(
-                        outcome, settlement, owner, ctx,
+                let record = if !evidence_mode.is_checked() {
+                    fsl_replay::settle_protocol_check_unchecked(
+                        outcome,
+                        &limits,
+                        memory_bound,
+                        on_each.then_some(max_live_instances),
+                        owner,
+                        ctx,
                     )
+                } else {
+                    let (Some(certificate), Some(replay)) = (certificate.as_ref(), replay) else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let settlement = fsl_replay::ProtocolSettlementRequest {
+                        clocks,
+                        certificate,
+                        limits: &limits,
+                        replay,
+                    };
+                    if legacy_diagnostics {
+                        fsl_replay::settle_protocol_check(outcome, settlement, owner, ctx)
+                    } else {
+                        fsl_replay::settle_protocol_verdict_before_diagnostics(
+                            outcome, settlement, owner, ctx,
+                        )
+                    }
                 };
                 let record = match record {
                     Ok(record) => record,
@@ -801,15 +851,19 @@ where
                     Ok(record) => record,
                     Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
                 };
-                let subject = record.counterexample().and(native_over).map(|over| {
-                    Box::new(fsl_replay::outcome::ProtocolWire {
-                        protocol,
-                        over,
-                        roles,
-                        capacities,
-                        max_live_instances: on_each.then_some(max_live_instances),
-                    })
-                });
+                let subject = record
+                    .counterexample()
+                    .or_else(|| record.finding())
+                    .and(native_over)
+                    .map(|over| {
+                        Box::new(fsl_replay::outcome::ProtocolWire {
+                            protocol,
+                            over,
+                            roles,
+                            capacities,
+                            max_live_instances: on_each.then_some(max_live_instances),
+                        })
+                    });
                 EngineReport::Protocol(Box::new(record), subject)
             }
             Err(refusal) => EngineReport::Refused(protocol_refusal(refusal, ctx)),
@@ -937,6 +991,7 @@ pub(crate) fn settle_protocol_item_retaining_native_with<T>(
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let evidence_mode = item.evidence_mode;
     let ProtocolSettlementInputs {
         constraint,
         reductions,
@@ -988,8 +1043,9 @@ where
         accounting_handed_off: false,
         transform,
     };
-    let mut record = check_protocol_finalizing_with_accounting(
+    let mut record = fsl_engine_explicit::model_check::check_protocol_finalizing_with_evidence(
         request,
+        evidence_mode,
         constraint,
         reductions,
         &retained,
@@ -1398,14 +1454,20 @@ pub struct TimedItem<'a, S> {
     pub(crate) exploration: fsl_eval::simulation::ExplorationLimits,
     /// The EN-6 run.
     pub request: ZoneCheckRequest<'a, 'a, 'a, S>,
+    /// The independent checker and replay inputs, prepared only on request.
+    pub evidence: Option<TimedEvidence<'a>>,
+    /// The value limits the item's execution context is built under.
+    pub value: filament_exact::ValueLimits,
+}
+
+/// The original inputs for a checked timed result.
+pub struct TimedEvidence<'a> {
     /// The checker's request over the same subject and item.
     pub certificate: ZoneCertificateRequest<'a>,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
     /// Original replay transport data; settlement executes the checker.
     pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
-    /// The value limits the item's execution context is built under.
-    pub value: filament_exact::ValueLimits,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-6 and settles it
@@ -1485,14 +1547,25 @@ pub(super) fn settle_zone_item_with_claim(
     let TimedItem {
         exploration,
         request,
-        certificate,
-        certificate_limits,
-        replay,
+        evidence,
         value,
     } = item;
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
-    let obligation = request.obligation.clone();
+    let certificate_limits = evidence.as_ref().map(|evidence| evidence.certificate_limits);
+    let settlement = evidence.map(|evidence| ZoneSettlementRequest {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        exploration,
+        certificate: evidence.certificate,
+        obligation: request.obligation.clone(),
+        limits: evidence.certificate_limits,
+        replay: evidence.replay,
+    });
+    let evidence_mode = if settlement.is_some() {
+        fsl_foundation::evidence::EvidenceMode::Checked
+    } else {
+        fsl_foundation::evidence::EvidenceMode::Off
+    };
     let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -1507,21 +1580,18 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model(request, &mut exec) {
+        Ok(match fsl_engine_zone::zone_check::check_timed_model_with_evidence(
+            request,
+            evidence_mode,
+            &mut exec,
+        ) {
             Ok(outcome) => {
-                let record = match settle_zone_check(
-                    ZoneItem::Outcome(&outcome),
-                    ZoneSettlementRequest {
-                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                        exploration,
-                        certificate,
-                        obligation,
-                        limits: certificate_limits,
-                        replay,
-                    },
-                    owner,
-                    &mut exec,
-                ) {
+                let item = ZoneItem::Outcome(&outcome);
+                let settled = match settlement {
+                    Some(settlement) => settle_zone_check(item, settlement, owner, &mut exec),
+                    None => settle_zone_check_unchecked(item, &mut exec),
+                };
+                let record = match settled {
                     Ok(record) => record,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
@@ -1627,7 +1697,7 @@ pub(super) fn settle_zone_item_with_claim(
             Err(refusal) => EngineReport::Refused(zone_refusal(refusal)?),
         })
     })()?;
-    if checked.get() {
+    if let Some(certificate_limits) = certificate_limits.filter(|_| checked.get()) {
         super::accounting::update(&mut accounting, |record| {
             super::accounting::zone_checker(record, certificate_limits)
         });
@@ -1846,13 +1916,13 @@ fn join_terminals<'p>(
 /// found under one declaration never settles the item under another.
 #[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
-    replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     expected: TerminalKeys,
-) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-    replay.map(|mut data| {
+) -> Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>> {
+    replay.map(|replay| replay.map(|mut data| {
         data.terminals = Some(expected);
         data
-    })
+    }))
 }
 
 /// The run's limits under a derived item's caller settings (FSpec FR-368
@@ -1920,30 +1990,32 @@ pub fn derived_model_item<'a>(
                 },
             })
     };
-    let checked = if let Some(certificate) = &item.certificate {
-        Some(
-            match crate::model_check::smt::certificate_model_subject(&certificate.subject, exec) {
-                Ok(checked) => checked,
-                Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-                    return Err(DerivedItemMismatch::Stopped {
-                        index,
-                        stop: Box::new(stop),
-                    })
-                }
-                Err(_) => {
-                    return Err(DerivedItemMismatch::OtherItem {
-                        index,
-                        kind: ItemKind::DeadlockFreedom,
-                    })
-                }
-            },
-        )
-    } else {
-        None
-    };
-    let checked_matches = match &checked {
-        Some(checked) => over(checked)?,
-        None => true,
+    let checked = match item.certificate.as_ref() {
+        Some(certificate) => match crate::model_check::smt::certificate_model_subject(
+            &certificate.subject,
+            exec,
+        ) {
+            Ok(checked) => Some(checked),
+            Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
+                return Err(DerivedItemMismatch::Stopped {
+                    index,
+                    stop: Box::new(stop),
+                })
+            }
+            Err(_) => {
+                return Err(DerivedItemMismatch::OtherItem {
+                    index,
+                    kind: ItemKind::DeadlockFreedom,
+                })
+            }
+        },
+        None if !item.evidence_mode.is_checked() => None,
+        None => {
+            return Err(DerivedItemMismatch::OtherItem {
+                index,
+                kind: ItemKind::DeadlockFreedom,
+            })
+        }
     };
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
         || item.certificate.as_ref().is_some_and(|certificate| {
@@ -1951,18 +2023,25 @@ pub fn derived_model_item<'a>(
         })
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)?
-        || !checked_matches
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
             kind: ItemKind::DeadlockFreedom,
         });
     }
+    if let Some(checked) = checked.as_ref() {
+        if !over(checked)? {
+            return Err(DerivedItemMismatch::OtherItem {
+                index,
+                kind: ItemKind::DeadlockFreedom,
+            });
+        }
+    }
     let mut packages = vec![joined(&item.request.subject.simulation.input, derived)?];
     if let Some(checked) = &checked {
         packages.push(joined(&checked.simulation.input, derived)?);
     }
-    join_anchor(derived, packages.clone())?;
+    join_anchor(derived, packages.iter().cloned())?;
     let expected = join_terminals(derived, packages)?;
     item.replay = joined_replay(item.replay, expected);
     item.request.limits.limits = derived_graph_limits(limits);
@@ -2014,9 +2093,7 @@ pub fn derived_protocol_item<'a, S>(
         (ObligationKind::ProtocolDeadlockFreedom { models, .. }, ItemKind::DeadlockFreedom)
         | (ObligationKind::RaceFreedom { models, .. }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat, .. }, ItemKind::LoopInvariant) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2025,9 +2102,7 @@ pub fn derived_protocol_item<'a, S>(
             ObligationKind::ProtocolLoopTermination { models, repeat, .. },
             ItemKind::LoopTermination,
         ) => {
-            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopTermination { repeat: found } if found == *repeat)
-            {
+            if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat) {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
             models
@@ -2044,8 +2119,8 @@ pub fn derived_protocol_item<'a, S>(
                     resolved.parallel == *parallel && resolved.model == *model
                 })
     };
-    let certificate_decides = matches!(
-        (&item.certificate.item, kind),
+    let certificate_decides = item.certificate.as_ref().is_some_and(|certificate| matches!(
+        (&certificate.item, kind),
         (
             fsl_replay::CheckItemData::DeadlockFreedom,
             ItemKind::DeadlockFreedom
@@ -2059,11 +2134,15 @@ pub fn derived_protocol_item<'a, S>(
             fsl_replay::CheckItemData::LoopTermination { .. },
             ItemKind::LoopTermination
         )
-    );
+    ));
+    let certificate_over = item
+        .certificate
+        .as_ref()
+        .is_some_and(|certificate| over(&certificate.subject.memory));
     if !decides(&item.request.item)
-        || !certificate_decides
+        || (item.evidence_mode.is_checked() && !certificate_decides)
         || !over(&item.request.subject.memory)
-        || !over(&item.certificate.subject.memory)
+        || (item.certificate.is_some() && !certificate_over)
     {
         return Err(DerivedItemMismatch::OtherItem { index, kind });
     }
@@ -2075,9 +2154,11 @@ pub fn derived_protocol_item<'a, S>(
     item.request.max_store_buffer = max_store_buffer;
     item.request.max_messages = max_messages;
     item.request.max_live_instances = max_live_instances;
-    item.certificate.max_store_buffer = max_store_buffer;
-    item.certificate.max_messages = max_messages;
-    item.certificate.max_live_instances = max_live_instances;
+    if let Some(certificate) = &mut item.certificate {
+        certificate.max_store_buffer = max_store_buffer;
+        certificate.max_messages = max_messages;
+        certificate.max_live_instances = max_live_instances;
+    }
     let family = claim_family(
         source(
             item.request.subject.model.simulation.source_package(),
@@ -2137,31 +2218,34 @@ pub fn derived_zone_item<'a>(
     // The run's own package as well as the check's: a symmetry-reduced
     // deadlock-freedom run settles `Proved{Reduced, Uncertified}` with no
     // certificate check (FR-160), so the run alone can decide the verdict.
-    let packages = [
-        JoinPackage::Source(source(
-            item.request.subject.system().source_package(),
-            derived,
-        )?),
-        JoinPackage::Source(source(
-            match item.certificate.subject.package {
+    let mut packages = vec![JoinPackage::Source(source(
+        item.request.subject.system().source_package(),
+        derived,
+    )?)];
+    if let Some(evidence) = &item.evidence {
+        packages.push(JoinPackage::Source(source(
+            match evidence.certificate.subject.package {
                 fsl_replay::SubjectPackage::Source { package, .. } => Some(package),
                 fsl_replay::SubjectPackage::Package(_) => None,
             },
             derived,
-        )?),
-    ];
-    join_anchor(derived, packages.clone())?;
+        )?));
+    }
+    join_anchor(derived, packages.iter().cloned())?;
     if kind == ItemKind::DeadlockFreedom {
         let expected = join_terminals(derived, packages)?;
-        item.replay = joined_replay(item.replay, expected);
+        if let Some(evidence) = &mut item.evidence {
+            if let Ok(replay) = &mut evidence.replay {
+                replay.terminals = Some(expected);
+            }
+        }
     }
     // The clock bound is fixed when the timed subject is built, so the
     // adapter checks it rather than setting it.
     let expected = derived_limit(limits, DerivedLimit::MaxClocks, DEFAULT_MAX_CLOCKS.get());
-    for run in [
-        item.request.subject.max_clocks().get(),
-        item.certificate.max_clocks.get(),
-    ] {
+    for run in std::iter::once(item.request.subject.max_clocks().get()).chain(
+        item.evidence.iter().map(|evidence| evidence.certificate.max_clocks.get()),
+    ) {
         if run != expected {
             return Err(DerivedItemMismatch::ClockBound {
                 index,

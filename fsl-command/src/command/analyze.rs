@@ -427,6 +427,8 @@ pub struct PreparedAnalyze {
 
 /// The owned inputs of one analyze run (FR-620 "Library surface").
 pub struct AnalyzeInput {
+    /// Whether this request enables independently checked evidence.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The public request's starting-registry selection; absent preserves
     /// the entry caller's provider options.
     pub engine_set: Option<EngineSet>,
@@ -542,6 +544,7 @@ enum Readout<'d> {
 /// A `package` request (FR-850): the package the strict reader admitted
 /// from the request's bytes, with the request's other members.
 struct PackageSelection {
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     bounds: filament_exact::Bounds,
     storage: filament_exact::StorageBudget,
     engine_set: Option<EngineSet>,
@@ -656,6 +659,7 @@ fn run_package_with<R>(
         items,
         deadline_ms,
         certification_override,
+        evidence_mode,
         boundary: _,
         diagnostics: _,
         request,
@@ -720,6 +724,7 @@ fn run_package_with<R>(
         definition_catalog: &definition_catalog,
     };
     let run = PackageRun {
+        evidence_mode,
         package: &package,
         package_bytes: &package_bytes,
         supply: run_supply,
@@ -760,6 +765,7 @@ fn run_package_with<R>(
             request_bytes: &request,
             recovery_request_digest: OnceCell::new(),
             inputs: execution::AnalyzeInputs {
+                evidence_mode,
                 package: execution::Package::Admitted(
                     &admitted,
                     &package_bytes,
@@ -1396,6 +1402,10 @@ fn read_with_capture<'d>(
         ));
     }
     let engine_set = read_engine_set(request.engine_set.take())?;
+    let evidence_mode = read_evidence_mode(request.evidence.take())?;
+    if family == super::request_shape::Family::Generate && evidence_mode.is_checked() {
+        return Err(invalid("evidence", "evidence is an execution-only request member"));
+    }
     let certification = read_certification_override(request.require_certified.take())?;
     if capture.is_some() {
         require_protocol_capture(&request, engine_set)?;
@@ -1406,6 +1416,7 @@ fn read_with_capture<'d>(
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
+            evidence_mode,
             bounds: intake.bounds().clone(),
             storage: intake.storage().clone(),
             engine_set,
@@ -1468,6 +1479,7 @@ fn read_with_capture<'d>(
     };
     Ok(Readout::Source(
         Box::new(AnalyzeInput {
+            evidence_mode,
             engine_set,
             source,
             compile,
@@ -1805,6 +1817,19 @@ fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
 #[implements("FR-1052-AC-7")]
 pub(super) fn read_certification(member: Option<serde_json::Value>) -> Result<CertificationPolicy> {
     Ok(read_certification_override(member)?.unwrap_or(CertificationPolicy::AdmitAny))
+}
+
+/// Read the ADR-029 evidence option before admitting any execution work.
+pub(super) fn read_evidence_mode(
+    member: Option<serde_json::Value>,
+) -> Result<fsl_foundation::evidence::EvidenceMode> {
+    use fsl_foundation::evidence::EvidenceMode;
+
+    match member {
+        None => Ok(EvidenceMode::Off),
+        Some(serde_json::Value::String(choice)) if choice == "checked" => Ok(EvidenceMode::Checked),
+        Some(_) => Err(invalid("evidence", "evidence must be `checked` when supplied")),
+    }
 }
 
 /// FR-1052: retain whether the request explicitly selected a certification
@@ -2836,6 +2861,7 @@ fn run_admitted_input_with<R>(
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
     let AnalyzeInput {
+        evidence_mode,
         engine_set: _,
         source,
         compile,
@@ -2855,6 +2881,7 @@ fn run_admitted_input_with<R>(
         request,
     } = input;
     let routed = RoutedItems {
+        evidence_mode,
         bounds: context.bounds.clone(),
         storage: context.storage.clone(),
         request,
@@ -2925,6 +2952,8 @@ fn run_admitted_input_with<R>(
 /// program: an analyze request's, or a monitor request's provider-routed
 /// `items` (FR-644).
 pub(super) struct RoutedItems {
+    /// Whether this request enables independently checked evidence.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The request's value bounds shared by all package projections.
     pub bounds: filament_exact::Bounds,
     /// The request's storage owner shared by all package projections.
@@ -3494,6 +3523,7 @@ pub(super) fn over_admitted_package<R>(
     let binding = subject.binding(packages, &routed.documents);
     run(
         PackageRun {
+            evidence_mode: routed.evidence_mode,
             package: &bare,
             package_bytes: read.canonical_bytes(),
             supply: fsl_replay::HandoffSupply {
@@ -3787,6 +3817,7 @@ fn with_settled_items<'u, R>(
         package.checker_record().assurance_profile_selected(),
     );
     let run = AnalyzeRun {
+        evidence_mode: routed.evidence_mode,
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
         binding,

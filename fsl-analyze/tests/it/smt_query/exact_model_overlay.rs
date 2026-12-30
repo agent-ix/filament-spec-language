@@ -119,6 +119,7 @@ fn exact_model_overlay_requires_legacy_preparation_even_when_en1_is_selected() {
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
         };
         let cancel = Cancel::new();

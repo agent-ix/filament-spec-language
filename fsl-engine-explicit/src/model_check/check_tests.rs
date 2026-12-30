@@ -62,6 +62,56 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("FR-127-AC-1")]
+    fn unchecked_counter_preserves_the_native_deadlock() {
+        use fsl_foundation::evidence::EvidenceMode;
+
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let run = |evidence| with_ctx(|ctx| {
+            let retained = published_budget(ctx);
+            check_model_with_probe(
+                ModelCheckRequest {
+                    subject: counter::subject(&package, &documents, initial.clone(), &["a"]),
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::DeadlockFreedom,
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Reductions::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                false,
+                evidence,
+                &retained,
+                None,
+                super::NativePreparationLimits::default(),
+                #[cfg(feature = "engine-probe")]
+                None,
+                None,
+                ctx,
+            )
+            .unwrap()
+            .outcome
+        });
+        let checked = run(EvidenceMode::Checked);
+        let unchecked = run(EvidenceMode::Off);
+        let ModelCheckOutcome::Violated { counterexample, .. } = checked else {
+            panic!("the checked run finds a deadlock");
+        };
+        let ModelCheckOutcome::ViolatedUnchecked { counterexample: finding, .. } = unchecked else {
+            panic!("the unchecked run returns its concrete native counterexample");
+        };
+        assert_eq!(finding.kind, CounterexampleKind::Deadlock);
+        assert_eq!(finding, counterexample);
+    }
+
+    #[test]
     #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
     fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
         let document = counter::document(false);
