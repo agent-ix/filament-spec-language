@@ -57,6 +57,7 @@ mod litmus;
 mod model_intake_support;
 mod model_settle_support;
 mod model_world;
+mod model_ordered_witness;
 mod native_join_replay_limits;
 mod native_model_oracle;
 mod observation_mapping;
