@@ -1373,6 +1373,7 @@ fn cross_evaluate(
 ) -> std::result::Result<CrossEvaluation, TlLoweringError> {
     let mut faults = Vec::new();
     let mut compared = 0_usize;
+    let mut graph = None;
     for (index, positions) in traces.iter().enumerate() {
         #[cfg(feature = "test-support")]
         let staging_started = std::time::Instant::now();
@@ -1462,12 +1463,15 @@ fn cross_evaluate(
                     .saturating_add(1),
             );
         }
+        let graph = &mut graph;
         let verdicts = shared_verdicts(
-            formula,
+            move || match graph {
+                Some(graph) => Ok(&*graph),
+                slot @ None => Ok(&*slot.insert(ComparisonGraph::new(formula, atom_count)?)),
+            },
             trace,
             positions.trace,
             target,
-            lowered.atoms.len(),
             &anchors,
             context,
         )?;
@@ -1727,14 +1731,149 @@ fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
     }
 }
 
+// The formula arena and atom slots are common to every valuation in a request.
+struct ComparisonGraph {
+    nodes: Vec<DiscreteNode>,
+    slots: Vec<DiscreteAtomSlot>,
+    root: u64,
+}
+
+impl ComparisonGraph {
+    fn new(formula: &LoweredFormula<'_>, atoms: usize) -> Result<Self, TlLoweringError> {
+        let nodes = match formula {
+            LoweredFormula::Bounded(formula) => formula
+                .nodes()
+                .iter()
+                .enumerate()
+                .map(|(index, node)| comparison_node(index, discrete_kind(node.kind)))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+            LoweredFormula::Unbounded(formula) => formula
+                .nodes()
+                .iter()
+                .enumerate()
+                .map(|(index, node)| {
+                    use InfiniteNodeKind as I;
+                    let kind = match node.kind {
+                        I::False => DiscreteNodeKind::False,
+                        I::True => DiscreteNodeKind::True,
+                        I::Proposition { proposition } => DiscreteNodeKind::Atom {
+                            slot: u64::from(proposition.0),
+                        },
+                        I::Not { operand } => DiscreteNodeKind::Not {
+                            operand: u64::from(operand.0),
+                        },
+                        I::And { left, right } => DiscreteNodeKind::And {
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Or { left, right } => DiscreteNodeKind::Or {
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Implies { left, right } => DiscreteNodeKind::Implies {
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Equivalent { left, right } => DiscreteNodeKind::Equivalent {
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Future { interval, operand } => DiscreteNodeKind::Future {
+                            interval: infinite_interval(interval)?,
+                            operand: u64::from(operand.0),
+                        },
+                        I::Globally { interval, operand } => DiscreteNodeKind::Globally {
+                            interval: infinite_interval(interval)?,
+                            operand: u64::from(operand.0),
+                        },
+                        I::Until {
+                            interval,
+                            left,
+                            right,
+                        } => DiscreteNodeKind::Until {
+                            interval: infinite_interval(interval)?,
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Release {
+                            interval,
+                            left,
+                            right,
+                        } => DiscreteNodeKind::Release {
+                            interval: infinite_interval(interval)?,
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Once { interval, operand } => DiscreteNodeKind::Once {
+                            interval: infinite_interval(interval)?,
+                            operand: u64::from(operand.0),
+                        },
+                        I::Historically { interval, operand } => DiscreteNodeKind::Historically {
+                            interval: infinite_interval(interval)?,
+                            operand: u64::from(operand.0),
+                        },
+                        I::StrongPrevious { operand } => DiscreteNodeKind::StrongPrevious {
+                            operand: u64::from(operand.0),
+                        },
+                        I::Since {
+                            interval,
+                            left,
+                            right,
+                        } => DiscreteNodeKind::Since {
+                            interval: infinite_interval(interval)?,
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                        I::Triggered {
+                            interval,
+                            left,
+                            right,
+                        } => DiscreteNodeKind::Triggered {
+                            interval: infinite_interval(interval)?,
+                            left: u64::from(left.0),
+                            right: u64::from(right.0),
+                        },
+                    };
+                    comparison_node(index, kind)
+                })
+                .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?,
+        };
+        let slots = (0..atoms)
+            .map(|index| {
+                u32::try_from(index)
+                    .map(|index| {
+                        DiscreteAtomSlot::from_proposition(
+                            AtomSlotIdentity::new(index.into()),
+                            PropositionId(index),
+                        )
+                    })
+                    .map_err(|_| TlLoweringError::TooManyAtoms)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let root = match formula {
+            LoweredFormula::Bounded(formula) => u64::from(formula.root().0),
+            LoweredFormula::Unbounded(formula) => u64::from(formula.root().0),
+        };
+        Ok(Self { nodes, slots, root })
+    }
+}
+
+fn comparison_node(index: usize, kind: DiscreteNodeKind) -> Result<DiscreteNode, TlLoweringError> {
+    let occurrence = u64::try_from(index).map_err(|_| TlLoweringError::FormulaTooLarge)?;
+    Ok(DiscreteNode {
+        occurrence_index: occurrence,
+        subformula: PreparedSubformulaIdentity::new(occurrence),
+        kind,
+    })
+}
+
 /// Evaluates all activated positions through one prepared plan and binding.
 #[implements("FR-757-AC-2")]
-fn shared_verdicts(
-    formula: &LoweredFormula<'_>,
+fn shared_verdicts<'graph>(
+    stage_graph: impl FnOnce() -> Result<&'graph ComparisonGraph, TlLoweringError>,
     values: Vec<Vec<bool>>,
     shape: fsl_eval::temporal::TemporalTrace,
     target: TlTarget,
-    atoms: usize,
     anchors: &[u64],
     context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> std::result::Result<Vec<bool>, TlLoweringError> {
@@ -1743,13 +1882,7 @@ fn shared_verdicts(
         ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
         PreparationLimits, PreparedPlan,
     };
-    let formula_nodes = match formula {
-        LoweredFormula::Bounded(formula) => formula.nodes().len(),
-        LoweredFormula::Unbounded(formula) => formula.nodes().len(),
-    };
-    let formula_nodes_u64 = u64::try_from(formula_nodes).unwrap_or(u64::MAX);
-    let max_nodes = formula_nodes_u64;
-    let max_atom_slots = u64::try_from(atoms).unwrap_or(u64::MAX);
+
     let max_work = u64::MAX;
     #[cfg(feature = "test-support")]
     let lasso_copy_started = std::time::Instant::now();
@@ -1813,136 +1946,17 @@ fn shared_verdicts(
     };
     #[cfg(feature = "test-support")]
     let mut phase_started = std::time::Instant::now();
-    // The values live through preparation and all execution below.
-    let graph_nodes = match formula {
-        LoweredFormula::Bounded(formula) => formula
-            .nodes()
-            .iter()
-            .map(|node| discrete_kind(node.kind))
-            .collect::<Vec<_>>(),
-        LoweredFormula::Unbounded(formula) => formula
-            .nodes()
-            .iter()
-            .map(|node| {
-                use InfiniteNodeKind as I;
-                Ok(match node.kind {
-                    I::False => DiscreteNodeKind::False,
-                    I::True => DiscreteNodeKind::True,
-                    I::Proposition { proposition } => DiscreteNodeKind::Atom {
-                        slot: u64::from(proposition.0),
-                    },
-                    I::Not { operand } => DiscreteNodeKind::Not {
-                        operand: u64::from(operand.0),
-                    },
-                    I::And { left, right } => DiscreteNodeKind::And {
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Or { left, right } => DiscreteNodeKind::Or {
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Implies { left, right } => DiscreteNodeKind::Implies {
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Equivalent { left, right } => DiscreteNodeKind::Equivalent {
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Future { interval, operand } => DiscreteNodeKind::Future {
-                        interval: infinite_interval(interval)?,
-                        operand: u64::from(operand.0),
-                    },
-                    I::Globally { interval, operand } => DiscreteNodeKind::Globally {
-                        interval: infinite_interval(interval)?,
-                        operand: u64::from(operand.0),
-                    },
-                    I::Until {
-                        interval,
-                        left,
-                        right,
-                    } => DiscreteNodeKind::Until {
-                        interval: infinite_interval(interval)?,
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Release {
-                        interval,
-                        left,
-                        right,
-                    } => DiscreteNodeKind::Release {
-                        interval: infinite_interval(interval)?,
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Once { interval, operand } => DiscreteNodeKind::Once {
-                        interval: infinite_interval(interval)?,
-                        operand: u64::from(operand.0),
-                    },
-                    I::Historically { interval, operand } => DiscreteNodeKind::Historically {
-                        interval: infinite_interval(interval)?,
-                        operand: u64::from(operand.0),
-                    },
-                    I::StrongPrevious { operand } => DiscreteNodeKind::StrongPrevious {
-                        operand: u64::from(operand.0),
-                    },
-                    I::Since {
-                        interval,
-                        left,
-                        right,
-                    } => DiscreteNodeKind::Since {
-                        interval: infinite_interval(interval)?,
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                    I::Triggered {
-                        interval,
-                        left,
-                        right,
-                    } => DiscreteNodeKind::Triggered {
-                        interval: infinite_interval(interval)?,
-                        left: u64::from(left.0),
-                        right: u64::from(right.0),
-                    },
-                })
-            })
-            .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?,
-    };
+    // Validate the word before staging the common graph on its first use.
+    let ComparisonGraph { nodes, slots, root } = stage_graph()?;
+    let max_nodes = u64::try_from(nodes.len()).unwrap_or(u64::MAX);
+    let max_atom_slots = u64::try_from(slots.len()).unwrap_or(u64::MAX);
     let profile = match target {
         TlTarget::ClosedTrace => SemanticProfile::ClosedTraceV1,
         TlTarget::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
         TlTarget::OriginCompleteHistory => SemanticProfile::OriginCompleteHistoryV1,
         TlTarget::InfiniteTrace => SemanticProfile::InfiniteTraceV1,
     };
-    let slots = (0..atoms)
-        .map(|index| {
-            u32::try_from(index)
-                .map(|index| {
-                    DiscreteAtomSlot::from_proposition(
-                        AtomSlotIdentity::new(index.into()),
-                        PropositionId(index),
-                    )
-                })
-                .map_err(|_| TlLoweringError::TooManyAtoms)
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let nodes = graph_nodes
-        .into_iter()
-        .enumerate()
-        .map(|(index, kind)| {
-            let occurrence = u64::try_from(index).map_err(|_| TlLoweringError::FormulaTooLarge)?;
-            Ok(DiscreteNode {
-                occurrence_index: occurrence,
-                subformula: PreparedSubformulaIdentity::new(occurrence),
-                kind,
-            })
-        })
-        .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?;
-    let root = match formula {
-        LoweredFormula::Bounded(formula) => u64::from(formula.root().0),
-        LoweredFormula::Unbounded(formula) => u64::from(formula.root().0),
-    };
+
     let last = u64::try_from(owned_values.len().saturating_sub(1))
         .map_err(|_| TlLoweringError::TraceTooLong)?;
     let extent = match target {
@@ -1953,10 +1967,10 @@ fn shared_verdicts(
         edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
         profile: profile.as_str(),
         extent,
-        root,
+        root: *root,
         prepared_formula: PreparedFormulaIdentity::new(1),
-        nodes: &nodes,
-        atom_slots: &slots,
+        nodes,
+        atom_slots: slots,
     };
     let plan = PreparedPlan::prepare(
         graph,

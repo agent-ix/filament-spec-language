@@ -3169,7 +3169,9 @@ fn tl_cross_evaluation_reads_each_behaviour_as_a_closed_trace() {
     // FR-931-AC-6's snapshot `S` (objects `a` and `b`, the model stepping
     // `bump`), not the spine snapshot: that one is anchored at the handler
     // `validate`, which FR-120 refuses as an initial state.
-    let unit = bump_low();
+    // The truth at origin depends on whether position 2 exists. The one-step
+    // words close before it. The two-step words supply a real observation.
+    let unit = bump_low().replace(LOW_BODY, "eventually[2,2] holds(c.versionNumber <= 2)");
     let traces = |max_steps: u64| {
         let (code, value) = cross_from(&unit, &["a", "b"], true, max_steps);
         assert_eq!(code, 0, "{value}");
