@@ -24,6 +24,10 @@ fn counter_value(key: &fsl_eval::simulation::StateKey) -> String {
         .iter()
         .find(|field| field["name"] == "value")
         .expect("the fixture Counter.value field");
+    assert_eq!(
+        field["value"]["type"], "integer",
+        "canonical scalar type"
+    );
     field["value"]["value"]
         .as_str()
         .expect("canonical integer")
