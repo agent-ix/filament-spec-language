@@ -1086,7 +1086,6 @@ fn settle_model_check_product(
         limits,
         output_owner,
         ctx,
-        independent_evidence,
         |proof, output_owner, ctx| {
             if !independent_evidence {
                 return Ok(row_proof(
@@ -1876,7 +1875,6 @@ fn settle_protocol_check_product(
         limits,
         output_owner,
         ctx,
-        true,
         |proof, output_owner, ctx| {
             let prepared = prepare_protocol_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
@@ -2091,7 +2089,7 @@ fn settle<T: SubjectTransition>(
         &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
-    settle_with_source(outcome, limits, output_owner, ctx, true, check, replay)
+    settle_with_source(outcome, limits, output_owner, ctx, check, replay)
         .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
@@ -2103,7 +2101,6 @@ fn settle_with_source<T: SubjectTransition>(
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
-    independent_evidence: bool,
     check: impl FnOnce(
         &ProofCertificate,
         &mut OutputAdmission,
@@ -3335,6 +3332,7 @@ mod retained_terminal_tests {
     #[test]
     #[trace("FR-127-AC-1")]
     fn unchecked_outcomes_settle_without_a_checker_or_replay() {
+        use fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection;
         use fsl_replay_base::model_check::counterexample::CounterexampleKind;
 
         let bounds = fixture_bounds();
@@ -3401,7 +3399,7 @@ mod retained_terminal_tests {
                 stats: RunStats::default(),
             },
             &ModelCheckLimits::default(),
-            &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative,
+            &SettlementClockSelection::RetainedNative,
             &mut unlimited_test_output_owner(),
             &mut context,
         )
