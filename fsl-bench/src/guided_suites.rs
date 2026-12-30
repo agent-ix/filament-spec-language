@@ -558,11 +558,8 @@ pub fn run_native(
         "reachable_edges": report.feasible_edges.len(),
         "executed_edges": report.observed_edges.len(),
         "observed_pairs": report.observed_pairs.len(),
-        "selected": selected_traces.iter().zip(selected).map(|(trace, ordinal)| json!({
-            "ordinal": ordinal,
-            "initial": hex(trace.trace.initial.as_bytes()),
-            "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
-            "steps": {
+        "selected": selected_traces.iter().zip(selected).map(|(trace, ordinal)| {
+            let steps = {
                 let mut source = trace.trace.initial.clone();
                 trace.trace.steps.iter().map(|step| {
                     let target = step.key.clone();
@@ -575,8 +572,14 @@ pub fn run_native(
                     source = target;
                     edge
                 }).collect::<Vec<_>>()
-            },
-        })).collect::<Vec<_>>(),
+            };
+            json!({
+                "ordinal": ordinal,
+                "initial": hex(trace.trace.initial.as_bytes()),
+                "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
+                "steps": steps,
+            })
+        }).collect::<Vec<_>>(),
     });
     let output_started = Instant::now();
     fs::create_dir_all(artifact_dir).map_err(|error| {
