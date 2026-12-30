@@ -275,7 +275,7 @@ fn indexed_samples(
                             .collect();
                         cite(index, &observation.document, &absent).map(|document| {
                             TimestampedObservation {
-                                document: std::sync::Arc::new(document),
+                                document,
                                 ..observation.clone()
                             }
                         })

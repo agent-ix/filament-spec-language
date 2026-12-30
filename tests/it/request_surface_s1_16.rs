@@ -5017,7 +5017,7 @@ fn package_window_adapter_controls(
                 .cloned()
                 .zip([0, 2, 5])
                 .map(|(document, stamp)| replay::TimestampedObservation {
-                    document: std::sync::Arc::new(document),
+                    document,
                     stamp,
                     order_key: None,
                 })

@@ -384,9 +384,9 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
         })
         .to_string();
         observations.push(TimestampedObservation {
-            document: std::sync::Arc::new(spine::sample_position(&sample)),
+            document: spine::sample_position(&sample),
             stamp: reading.stamp,
-            order_key: reading.key.clone().map(std::sync::Arc::new),
+            order_key: reading.key.clone(),
         });
     }
     let trace = TraceInput::Timestamped {

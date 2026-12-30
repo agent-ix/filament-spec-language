@@ -78,7 +78,7 @@ pub(crate) fn timestamped_named(
                     .zip(stamps)
                     .map(
                         |(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
-                            document: std::sync::Arc::new(document.clone()),
+                            document: document.clone(),
                             stamp: *stamp,
                             order_key: None,
                         },

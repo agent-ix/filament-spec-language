@@ -314,9 +314,9 @@ struct Seen {
     slot: u64,
     /// Cached content fingerprint for timestamped sample identities.
     fingerprint: Option<String>,
-    reference: Arc<DocumentRef>,
+    reference: DocumentRef,
     stamp: u64,
-    order_key: Option<Arc<TimestampedOrderKey>>,
+    order_key: Option<TimestampedOrderKey>,
     /// The atom nodes the observation holds no valuation of (FR-641
     /// `missing`), sorted and without repeats.
     absent: Vec<u64>,
@@ -328,14 +328,6 @@ struct Seen {
 struct ProvisionalTraceCache {
     trace: TraceInput,
     dirty_from: usize,
-}
-
-fn provisional_observation(position: &Seen) -> TimestampedObservation {
-    TimestampedObservation {
-        document: position.reference.clone(),
-        stamp: position.stamp,
-        order_key: position.order_key.clone(),
-    }
 }
 
 /// A read-only logical order over the stable tape. Provisional timestamped
@@ -488,7 +480,7 @@ fn document_reference_payload_capacity_bytes(reference: &DocumentRef) -> usize {
 
 /// Undo storage for a canonicalized sample's only changed field.
 struct SeenReferenceUndoJournal {
-    entries: Vec<(usize, Arc<DocumentRef>)>,
+    entries: Vec<(usize, DocumentRef)>,
     #[cfg(feature = "test-support")]
     profiled_capacity_bytes: usize,
     #[cfg(feature = "test-support")]
@@ -516,7 +508,7 @@ impl SeenReferenceUndoJournal {
             let outer_bytes = self
                 .entries
                 .capacity()
-                .saturating_mul(std::mem::size_of::<(usize, Arc<DocumentRef>)>());
+                .saturating_mul(std::mem::size_of::<(usize, DocumentRef)>());
             let total_bytes = outer_bytes.saturating_add(self.profiled_payload_capacity_bytes);
             fsl_replay_base::transactions::adjust_live_residual_mark_capacity(
                 self.profiled_capacity_bytes,
@@ -531,7 +523,7 @@ impl SeenReferenceUndoJournal {
         Ok(())
     }
 
-    fn push(&mut self, at: usize, reference: Arc<DocumentRef>) {
+    fn push(&mut self, at: usize, reference: DocumentRef) {
         #[cfg(feature = "test-support")]
         let payload_bytes = document_reference_payload_capacity_bytes(&reference);
         self.entries.push((at, reference));
@@ -1720,7 +1712,7 @@ impl<'a> ClauseState<'a> {
         } else {
             None
         };
-        let reference = match self.cite(index, Arc::new(position.reference), &absent, mark) {
+        let reference = match self.cite(index, position.reference, &absent, mark) {
             Ok(reference) => reference,
             Err(refusal) => return Err(refusal),
         };
@@ -1732,7 +1724,7 @@ impl<'a> ClauseState<'a> {
                     fingerprint,
                     reference,
                     stamp: position.stamp,
-                    order_key: position.order_key.map(Arc::new),
+                    order_key: position.order_key,
                     absent,
                 },
             )
@@ -2162,10 +2154,10 @@ impl<'a> ClauseState<'a> {
     fn cite(
         &mut self,
         index: u64,
-        reference: Arc<DocumentRef>,
+        reference: DocumentRef,
         absent: &[u64],
         mark: &mut ClauseMark,
-    ) -> Result<Arc<DocumentRef>, ClauseRefusal> {
+    ) -> Result<DocumentRef, ClauseRefusal> {
         if !self.indexed() || reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
             return Ok(reference);
         }
@@ -2184,9 +2176,9 @@ impl<'a> ClauseState<'a> {
         if self.reading != Reading::Refused {
             let slot = self.position_slot(index);
             self.texts
-                .insert_journaled(&mut mark.text_journal, slot, reference.identity.clone())?;
+                .insert_journaled(&mut mark.text_journal, slot, reference.identity)?;
         }
-        Ok(Arc::new(cited))
+        Ok(cited)
     }
 
     /// FR-820: advance a streamed reading by `position`. The sample is read
@@ -2244,9 +2236,9 @@ impl<'a> ClauseState<'a> {
         let fresh_stop = stops_here.then_some((index, sample));
         // A streamed reading reads a `Finite` trace, which carries no ledger.
         let reference = if self.indexed() {
-            Arc::new(sample_index(index, None))
+            sample_index(index, None)
         } else {
-            Arc::new(position.reference)
+            position.reference
         };
         let open_window = self.open_window.borrow().clone();
         let tape = self.tape.len();
@@ -2258,7 +2250,7 @@ impl<'a> ClauseState<'a> {
             fingerprint: None,
             reference,
             stamp: position.stamp,
-            order_key: position.order_key.map(Arc::new),
+            order_key: position.order_key,
             absent: Vec::new(),
         });
         let unwind = |state: &mut Self, refusal: ClauseRefusal| {
@@ -2800,13 +2792,13 @@ impl<'a> ClauseState<'a> {
                         _ => false,
                     });
                     observations.truncate(keep);
-                    observations.extend(
-                        positions
-                            .get(keep..)
-                            .unwrap_or(&[])
-                            .iter()
-                            .map(provisional_observation),
-                    );
+                    observations.extend(positions.get(keep..).unwrap_or(&[]).iter().map(
+                        |position| TimestampedObservation {
+                            document: position.reference.clone(),
+                            stamp: position.stamp,
+                            order_key: position.order_key.clone(),
+                        },
+                    ));
                 }
                 TraceInput::Timed { prefix, .. } => {
                     // The listed positions stay while the last of them is
@@ -2932,7 +2924,37 @@ impl<'a> ClauseState<'a> {
                 .seen
                 .get(source)
                 .ok_or_else(|| refusal::fault("provisional-order-index-in-seen"))?;
-            observations.push(provisional_observation(position));
+            let document =
+                if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                    let fingerprint = position.fingerprint.as_deref().ok_or_else(|| {
+                        refusal::fault("timestamped-sample-fingerprint-is-cached")
+                    })?;
+                    fallible_sample_reference(
+                        self.identity_base
+                            .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                        fingerprint,
+                    )?
+                } else {
+                    DocumentRef {
+                        authority: fallible_clone_text(&position.reference.authority)?,
+                        identity: fallible_clone_text(&position.reference.identity)?,
+                    }
+                };
+            let order_key = position
+                .order_key
+                .as_ref()
+                .map(|key| {
+                    Ok(TimestampedOrderKey {
+                        authority: fallible_clone_text(&key.authority)?,
+                        key: key.key,
+                    })
+                })
+                .transpose()?;
+            observations.push(TimestampedObservation {
+                document,
+                stamp: position.stamp,
+                order_key,
+            });
             let logical = self
                 .identity_base
                 .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
@@ -4500,7 +4522,7 @@ impl<'a> ClauseState<'a> {
                     .seen
                     .get_mut(from + at)
                     .ok_or_else(|| refusal::fault("canonical-sample-position-in-seen"))?;
-                let previous = std::mem::replace(&mut position.reference, Arc::new(cited));
+                let previous = std::mem::replace(&mut position.reference, cited);
                 mark.seen_reference_journal.push(from + at, previous);
             }
         }
@@ -5797,9 +5819,9 @@ impl<'a> ClauseState<'a> {
             state.push_streamed_identity(Seen {
                 slot: seen,
                 fingerprint,
-                reference: Arc::new(reference),
+                reference,
                 stamp,
-                order_key: order_key.map(Arc::new),
+                order_key,
                 // Written ascending without repeats.
                 absent: if absent.windows(2).all(|pair| pair[0] < pair[1]) {
                     absent
@@ -6542,10 +6564,10 @@ mod tests {
                 .map(|slot| Seen {
                     slot,
                     fingerprint: None,
-                    reference: Arc::new(fsl_semantics::model::observation::DocumentRef {
+                    reference: fsl_semantics::model::observation::DocumentRef {
                         authority: "sample".to_owned(),
                         identity: slot.to_string(),
-                    }),
+                    },
                     stamp: slot,
                     order_key: None,
                     absent: Vec::new(),
@@ -6585,53 +6607,6 @@ mod tests {
 
         journal.rollback(&mut positions);
         assert_eq!(checkpoint(&positions), original);
-    }
-
-    #[test]
-    fn provisional_trace_shares_document_and_order_key_with_seen() {
-        let reference = Arc::new(fsl_semantics::model::observation::DocumentRef {
-            authority: "fixture".to_owned(),
-            identity: "position-7".to_owned(),
-        });
-        let order_key = Arc::new(TimestampedOrderKey {
-            authority: "fixture-order".to_owned(),
-            key: 7,
-        });
-        let position = Seen {
-            slot: 7,
-            fingerprint: None,
-            reference: reference.clone(),
-            stamp: 12,
-            order_key: Some(order_key.clone()),
-            absent: Vec::new(),
-        };
-
-        let listed = provisional_observation(&position);
-
-        assert!(Arc::ptr_eq(&reference, &listed.document));
-        assert!(Arc::ptr_eq(
-            &order_key,
-            listed.order_key.as_ref().expect("the order key is retained"),
-        ));
-        let seen_wire = serde_json::to_vec(&serde_json::json!({
-            "document": &*position.reference,
-            "stamp": position.stamp,
-            "order_key": {
-                "authority": &position.order_key.as_ref().expect("the order key is retained").authority,
-                "key": position.order_key.as_ref().expect("the order key is retained").key,
-            },
-        }))
-        .expect("Seen identity serializes");
-        let listed_wire = serde_json::to_vec(&serde_json::json!({
-            "document": &*listed.document,
-            "stamp": listed.stamp,
-            "order_key": {
-                "authority": &listed.order_key.as_ref().expect("the order key is retained").authority,
-                "key": listed.order_key.as_ref().expect("the order key is retained").key,
-            },
-        }))
-        .expect("the provisional wire identity serializes");
-        assert_eq!(listed_wire, seen_wire);
     }
 
     /// FR-501's provisional canonical view reads late timestamped positions
@@ -6677,10 +6652,10 @@ mod tests {
     /// timestamp order moves that sample ahead of a different observation.
     #[test]
     fn late_held_text_stays_with_its_source_slot() {
-        let reference = |identity: &str| Arc::new(fsl_semantics::model::observation::DocumentRef {
+        let reference = |identity: &str| fsl_semantics::model::observation::DocumentRef {
             authority: "sample".to_owned(),
             identity: identity.to_owned(),
-        });
+        };
         let mut positions = vec![
             Seen {
                 slot: 0,

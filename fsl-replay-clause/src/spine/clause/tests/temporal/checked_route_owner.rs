@@ -211,7 +211,7 @@ fn a_trace_of_the_wrong_shape_for_the_profile_is_refused_at_admit() {
                     .iter()
                     .zip(STAMPS)
                     .map(|(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
-                        document: std::sync::Arc::new(document.clone()),
+                        document: document.clone(),
                         stamp,
                         order_key: None,
                     })
