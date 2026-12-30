@@ -964,7 +964,7 @@ pub fn settle_model_check_without_independent_evidence(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_product(
-        outcome,
+        outcome.with_evidence_mode(fsl_foundation::evidence::EvidenceMode::Off),
         limits,
         None,
         clocks,
@@ -2274,10 +2274,6 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
                 unreachable!("stopped outcomes are moved above")
             }
-            ModelCheckOutcome::Violated { .. } if !independent_evidence => {
-                counterexample_retained = true;
-                row_refuted(SettlementBasis::DecisiveCounterexample)
-            }
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
@@ -3373,8 +3369,8 @@ mod retained_terminal_tests {
         ));
         assert!(!proved.evidence_checked());
 
-        let refuted = settle_unchecked(ModelCheckOutcome::ViolatedUnchecked {
-            counterexample: Box::new(TemporalCounterexample {
+        let deadlock = || {
+            Box::new(TemporalCounterexample {
                 initial_state: 0,
                 prefix: Vec::new(),
                 fairness: Vec::new(),
@@ -3385,7 +3381,10 @@ mod retained_terminal_tests {
                 refinement: None,
                 final_delay: None,
                 closure_stutters: Vec::new(),
-            }),
+            })
+        };
+        let refuted = settle_unchecked(ModelCheckOutcome::ViolatedUnchecked {
+            counterexample: deadlock(),
             stats: RunStats::default(),
         });
         assert_eq!(refuted.basis(), SettlementBasis::EngineFinding);
@@ -3395,6 +3394,22 @@ mod retained_terminal_tests {
         let terminal = model_terminal(refuted, RequestIndex::new(0), BackendId::new("en-1"))
             .expect("the native finding may settle its refutation");
         assert!(matches!(terminal.value().native_value(), TerminalValue::Refuted));
+
+        let explicit_no_evidence = settle_model_check_without_independent_evidence(
+            ModelCheckOutcome::Violated {
+                counterexample: deadlock(),
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative,
+            &mut unlimited_test_output_owner(),
+            &mut context,
+        )
+        .expect("explicit no-evidence settlement retains the native finding");
+        assert_eq!(explicit_no_evidence.basis(), SettlementBasis::EngineFinding);
+        assert!(explicit_no_evidence.finding().is_some());
+        assert!(explicit_no_evidence.counterexample().is_none());
+        assert!(!explicit_no_evidence.evidence_checked());
     }
 
     #[test]
