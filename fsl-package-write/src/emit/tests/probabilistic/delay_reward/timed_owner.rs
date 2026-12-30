@@ -11,12 +11,11 @@ use fsl_package_read::{ProbabilityReadFailure, TimedModelNodes};
 
 fn number(value: u64) -> Rational {
     {
-        let (b, s) = crate::emit::tests::execution();
+        let (b, _) = crate::emit::tests::execution();
         filament_exact::Rational::from_parts(
             &Integer::from(value),
             &filament_exact::Integer::from(1_i64),
             &b,
-            &s,
         )
         .expect("a rational")
     }
@@ -592,12 +591,11 @@ fn timed_probability_horizons_select_the_admitted_model_owner() {
                     },
                 ) => {
                     assert_eq!(q, &{
-                        let (b, s) = crate::emit::tests::execution();
+                        let (b, _) = crate::emit::tests::execution();
                         filament_exact::Rational::from_parts(
                             &Integer::from(1_u64),
                             &Integer::from(2_u64),
                             &b,
-                            &s,
                         )
                         .expect("a rational")
                     });

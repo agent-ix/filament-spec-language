@@ -949,10 +949,13 @@ mod prob_key_hash_tests {
     fn custom_identity_hash_ignores_certificate_state_and_distinguishes_model() {
         let item = item::fixture::item();
         let rational = item.small(1, 2).expect("small rational");
+        let retained = item
+            .box_retained_rational(&rational)
+            .expect("small rational retention");
         let accumulator = || {
             Some(Accumulator::WeightedFraction {
-                true_sum: rational.clone(),
-                total_sum: rational.clone(),
+                true_sum: retained.clone(),
+                total_sum: retained.clone(),
             })
         };
         let pending = || {

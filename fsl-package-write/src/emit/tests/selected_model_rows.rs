@@ -323,30 +323,27 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         positions[0],
         ValueType::Rational(
             {
-                let (b, s) = crate::emit::tests::execution();
+                let (b, _) = crate::emit::tests::execution();
                 filament_exact::RationalDomain::construct(
                     {
-                        let (b, s) = crate::emit::tests::execution();
+                        let (b, _) = crate::emit::tests::execution();
                         filament_exact::IntegerInterval::construct(
                             Integer::from(-3_i64),
                             Integer::from(7_i64),
                             &b,
-                            &s,
                         )
                     }
                     .expect("ordered numerator bounds"),
                     {
-                        let (b, s) = crate::emit::tests::execution();
+                        let (b, _) = crate::emit::tests::execution();
                         filament_exact::IntegerInterval::construct(
                             Integer::from(1_i64),
                             Integer::from(12_i64),
                             &b,
-                            &s,
                         )
                     }
                     .expect("positive denominator bounds"),
                     &b,
-                    &s,
                 )
             }
             .expect("valid Rational bounds"),
@@ -391,30 +388,27 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         original_type.as_ref(),
         &ValueType::Rational(
             {
-                let (b, s) = crate::emit::tests::execution();
+                let (b, _) = crate::emit::tests::execution();
                 filament_exact::RationalDomain::construct(
                     {
-                        let (b, s) = crate::emit::tests::execution();
+                        let (b, _) = crate::emit::tests::execution();
                         filament_exact::IntegerInterval::construct(
                             Integer::from(-3_i64),
                             Integer::from(7_i64),
                             &b,
-                            &s,
                         )
                     }
                     .expect("ordered numerator bounds"),
                     {
-                        let (b, s) = crate::emit::tests::execution();
+                        let (b, _) = crate::emit::tests::execution();
                         filament_exact::IntegerInterval::construct(
                             Integer::from(1_i64),
                             Integer::from(12_i64),
                             &b,
-                            &s,
                         )
                     }
                     .expect("positive denominator bounds"),
                     &b,
-                    &s,
                 )
             }
             .expect("valid Rational bounds"),
@@ -705,30 +699,27 @@ fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged
         serde_json::from_value(range.clone()).expect("the emitted node reads back");
     let expected = ValueType::Rational(
         {
-            let (b, s) = crate::emit::tests::execution();
+            let (b, _) = crate::emit::tests::execution();
             filament_exact::RationalDomain::construct(
                 {
-                    let (b, s) = crate::emit::tests::execution();
+                    let (b, _) = crate::emit::tests::execution();
                     filament_exact::IntegerInterval::construct(
                         Integer::from(-3_i64),
                         Integer::from(7_i64),
                         &b,
-                        &s,
                     )
                 }
                 .unwrap(),
                 {
-                    let (b, s) = crate::emit::tests::execution();
+                    let (b, _) = crate::emit::tests::execution();
                     filament_exact::IntegerInterval::construct(
                         Integer::from(1_i64),
                         Integer::from(12_i64),
                         &b,
-                        &s,
                     )
                 }
                 .unwrap(),
                 &b,
-                &s,
             )
         }
         .unwrap(),
