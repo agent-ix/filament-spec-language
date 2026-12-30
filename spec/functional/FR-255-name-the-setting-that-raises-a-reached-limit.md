@@ -440,10 +440,6 @@ its row (FR-315 "Size limits").
 | `plan_search.max_certificate_entries` | `max_certificate_entries` | plan search | `PlanSearchLimits` max_certificate_entries | 16777216 entries | FR-1011 |
 | `plan_search.max_state_key_bytes` | `max_state_key_bytes` | plan search | `PlanSearchLimits` max_state_key_bytes | 1048576 bytes | FR-1011 |
 
-FR-1070 native-kernel preparation is bounded by
-`model_check.native_prepare_code_bytes`, which measures generated executable
-and immutable-table bytes. It defines no discrete visit or work-unit setting.
-
 ## Resolving a lifecycle limit
 
 A configurable limit has one registered setting, a default or explicit

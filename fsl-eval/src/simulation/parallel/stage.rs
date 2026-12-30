@@ -166,6 +166,7 @@ mod tests {
     use std::time::Duration;
 
     use filament_exact::{Cancel, NodeKey, ValueType};
+    use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 

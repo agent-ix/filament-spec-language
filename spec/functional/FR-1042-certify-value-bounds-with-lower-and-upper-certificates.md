@@ -243,8 +243,8 @@ that leads back to a positive state is ranked through its exit.
   backward induction rounded down, satisfies its inequalities, and its rank
   is the first iteration or position at which a state's value becomes
   positive; an `Upper` vector rounded up satisfies its own. EN-5 SHALL check
-  both documents before emitting them, and on a rejection raise the
-  precision as FR-201 states for any rejected certificate.
+  construct evidence that satisfies these conditions when evidence writing is
+  requested. Evidence writing does not invoke the independent checker.
 
 ### Pairing, side and results
 
@@ -274,18 +274,13 @@ that leads back to a positive state is ranked through its exit.
   meets its conditions and the threshold, and a claim-side document of the
   wrong kind is rejected `Malformed` at `kind`; the counterpart meets its
   conditions and no threshold.
-- When evidence is requested, EN-5's settlement (FR-203), not the checker,
-  SHALL check the pairing: a `ValueBounds` proof settles `proved` only with an
-  accepted claim-side document and an accepted counterpart of the other kind
-  carrying the same identity, except for a `lower` proof found on a partial
-  product, which has no counterpart. Missing required requested evidence is a
-  runtime invariant failure; a rejected counterpart settles `inconclusive`,
-  `CertificateRejected{rule, at}` with that document's rule and locus.
-- With requested evidence, both accepted documents settle `proved`,
-  `ValueBounds{lower, upper, method, reductions}`, certified, with `lower`
-  and `upper` the two documents' claim values. Without requested evidence,
-  EN-5 settles from the mathematically established interval with
-  `certification: Uncertified` and no certificate members. A `lower` proof found on a
+- A `ValueBounds` result settles `proved` from the mathematically established
+  interval. Evidence writing emits available `lower` and `upper` documents;
+  independent checking, when explicitly requested, validates supplied
+  documents and reports its own accepted or rejected result. Writing alone
+  does not check, and checking does not require evidence writing. A proved
+  result is `certified` only after an explicitly requested check accepts its
+  evidence; otherwise it is `uncertified`. A `lower` proof found on a
   partial product (FSpec FR-411) SHALL settle `ValueBounds` with
   `exploration: Partial`, which FSpec FR-331 writes as
   `"exploration": "partial"`, and with `upper` the base's least upper

@@ -642,7 +642,8 @@ it never reports `Exhaustive`. A run whose frontier empties before depth
 **Stopped outcomes.** A run that stops before its frontier empties never
 reports `Exhaustive`. `Bounded` carries the resource limit that stopped it.
 `Cancelled` carries `cause: CatalogCode` (`fsl_foundation::diagnostic`),
-always `CatalogCode::new("cancelled", "caller-cancelled")`. Both carry the
+`caller-cancelled` for caller cancellation or `deadline` for a scoped expired
+deadline. Both carry the
 unexplored frontier in the order the run would have expanded it next.
 `Outcome::category()` is FR-097-AC-5's map.
 
