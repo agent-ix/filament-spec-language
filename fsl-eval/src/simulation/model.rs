@@ -82,6 +82,8 @@ pub use native_expansion::{
 pub use native_stored_range::{
     ModelRowArena, ModelRowError, ModelRowId, NativeAdoptionError, NativeCandidateId,
     NativeCandidateOriginDeltaPage, NativeCandidateOriginDeltaPageError,
+    NativeCompletedStoredParent, NativeCompletedSuccessorError, NativeStoredParentCollect,
+    NativeStoredParentCollectError,
     NativeStoredParentOriginCustody, NativeStoredParentOriginError, NativeStoredParentRange,
     NativeStoredParentRangeBuildError, NativeStoredParentRow, NativeStoredParentSession,
     NativeStoredParentSessionPage, NativeStoredParentSessionStart, NativeStoredParentStartError,

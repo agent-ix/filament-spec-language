@@ -81,8 +81,7 @@ fn new_stored_parent_range<'rows, 'model>(
 #[trace("FR-1097-AC-9")]
 fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
     use fsl_eval::simulation::{
-        NativeExpansionCandidateDisposition, NativeExpansionPageEvent,
-        NativeExpansionPageState, NativeParentOrdinal, NativePostKeyOutcome,
+        NativeExpansionCandidateDisposition, NativeParentOrdinal, NativeStoredParentCollect,
         NativeStoredParentSessionStart,
     };
     use fsl_replay_base::model_check::spill::{Scratch, SeenSet};
@@ -142,6 +141,37 @@ fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
     )
     .expect("the parent row retains its owner");
     let parents = [parent];
+    let mut limited_range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &arena,
+        &parents,
+        &ctx,
+        &mut meter,
+        NativeRowOrdinal(0),
+    )
+    .expect("the bounded failure fixture binds the same layout");
+    let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut limited_session) =
+        limited_range
+            .start_next_parent(&mut ctx, 1 << 20, 1 << 20)
+            .expect("the bounded failure fixture opens")
+    else {
+        panic!("the bounded failure fixture has a parent");
+    };
+    let first_limit = limited_session
+        .collect_complete_parent(1, 1 << 20, 1 << 20, 0, 4 << 20, 4 << 20)
+        .expect_err("the zero row cap rejects without publishing the partial parent");
+    assert!(matches!(
+        &first_limit,
+        fsl_eval::simulation::NativeStoredParentCollectError::RowLimit { limit: 0, .. }
+    ));
+    assert_eq!(
+        first_limit,
+        limited_session
+            .collect_complete_parent(512, 4 << 20, 4 << 20, 512, 4 << 20, 4 << 20)
+            .expect_err("a discarded parent cannot resume into a partial commit")
+    );
+    drop(limited_session);
+
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &arena,
@@ -157,57 +187,111 @@ fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
     else {
         panic!("the provider-backed parent session opens");
     };
-    let page = session.next_page(512, 1 << 20, 1 << 20);
-    drop(session);
-    assert!(matches!(&page.state, NativeExpansionPageState::Complete));
-    let candidate = page
-        .events
-        .iter()
-        .find_map(|event| match event {
-            NativeExpansionPageEvent::Candidate(candidate)
-                if candidate.disposition == NativeExpansionCandidateDisposition::Successor =>
-            {
-                Some(candidate)
-            }
-            _ => None,
-        })
-        .expect("the no-postcondition operation has an accepted successor");
-    let key = match page
-        .post_key(&system, candidate, &ctx)
-        .expect("the page validates and projects the packed successor")
+    assert!(matches!(
+        session.collect_complete_parent(0, 1 << 20, 1 << 20, 512, 4 << 20, 4 << 20),
+        Ok(NativeStoredParentCollect::Paused { .. })
+    ));
+    let completed = match session
+        .collect_complete_parent(1, 1 << 20, 1 << 20, 512, 4 << 20, 4 << 20)
+        .expect("the completed parent fits its independent retention caps")
     {
-        NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
-        other => panic!("the fixture key is exact and bounded: {other:?}"),
+        NativeStoredParentCollect::Complete(parent) => parent,
+        NativeStoredParentCollect::Paused { .. } => {
+            panic!("the page allowances admit each individual event")
+        }
     };
-    assert!(key.chunks().count() > 1, "the key crosses a projection fragment");
-    let bytes: Vec<u8> = key.bytes().collect();
-    let mut unequal_tail = bytes.clone();
-    *unequal_tail.last_mut().expect("canonical key is nonempty") ^= 1;
+    assert_eq!(
+        session
+            .collect_complete_parent(1, 1 << 20, 1 << 20, 512, 4 << 20, 4 << 20)
+            .expect_err("a completed session cannot publish the parent twice"),
+        fsl_eval::simulation::NativeStoredParentCollectError::AlreadyCompleted
+    );
+    drop(session);
+    assert!(
+        completed.pages().len() > 1,
+        "one-row pages resume the retained cursor"
+    );
 
     let mut resident = SeenSet::new();
     let mut no_scratch = None;
-    resident
-        .insert(&bytes, 41, None, &mut no_scratch)
-        .expect("the resident key is retained");
-    assert_eq!(resident.get_projection(&key).unwrap(), Some(41));
+    let mut projections = Vec::new();
+    let mut first_bytes = None;
+    let mut child_rows = Vec::new();
+    let mut invariant_count = 0;
+    let mut next_parent = 1_u128;
+    let settled = completed.settle_successor_keys(
+        &system,
+        &ctx,
+        |_, _| {
+            invariant_count += 1;
+            Ok::<(), std::convert::Infallible>(())
+        },
+        |page, candidate, transition, key| {
+            assert!(!transition.is_empty());
+            assert!(candidate.disposition == NativeExpansionCandidateDisposition::Successor);
+            assert!(key.chunks().count() > 1, "the key crosses a projection fragment");
+            if resident.get_projection(&key).unwrap().is_none() {
+                let bytes: Vec<u8> = key.bytes().collect();
+                if first_bytes.is_none() {
+                    first_bytes = Some(bytes.clone());
+                }
+                resident
+                    .insert(
+                        &bytes,
+                        usize::try_from(next_parent).expect("fixture count fits usize"),
+                        None,
+                        &mut no_scratch,
+                    )
+                    .unwrap();
+                let origins = page
+                    .candidate_origin_delta_for(&system, candidate, &ctx)
+                    .unwrap();
+                child_rows.push(
+                    page.adopt_successor(
+                        candidate,
+                        &key,
+                        origins.as_ref(),
+                        NativeParentOrdinal(next_parent),
+                        &arena,
+                    )
+                    .unwrap(),
+                );
+                next_parent += 1;
+            }
+            projections.push(key);
+            Ok::<(), std::convert::Infallible>(())
+        },
+    );
+    assert!(
+        settled.is_ok(),
+        "completed-parent settlement succeeds: {settled:?}"
+    );
+    assert_eq!(invariant_count, 0);
+    assert!(!projections.is_empty());
+    assert!(!child_rows.is_empty(), "new discoveries are adopted from live pages");
+    let first_projection = projections.first().expect("one successor was projected");
+    assert!(resident.get_projection(first_projection).unwrap().is_some());
+    let bytes = first_bytes.expect("a miss retained the key only after borrowed probing");
+    let mut unequal_tail = bytes.clone();
+    *unequal_tail.last_mut().expect("canonical key is nonempty") ^= 1;
     let mut resident_miss = SeenSet::new();
     resident_miss
         .insert(&unequal_tail, 42, None, &mut no_scratch)
         .expect("the unequal-tail key is retained");
-    assert_eq!(resident_miss.get_projection(&key).unwrap(), None);
+    assert_eq!(resident_miss.get_projection(first_projection).unwrap(), None);
 
     let mut spilled = SeenSet::new();
     let mut spilled_scratch = Some(Scratch::create("seen-set-hit").unwrap());
     spilled
         .insert(&bytes, 73, Some(1), &mut spilled_scratch)
         .expect("the key is retained in spill storage");
-    assert_eq!(spilled.get_projection(&key).unwrap(), Some(73));
+    assert_eq!(spilled.get_projection(first_projection).unwrap(), Some(73));
     let mut spilled_miss = SeenSet::new();
     let mut spilled_miss_scratch = Some(Scratch::create("seen-set-miss").unwrap());
     spilled_miss
         .insert(&unequal_tail, 74, Some(1), &mut spilled_miss_scratch)
         .expect("the unequal-tail key is retained in spill storage");
-    assert_eq!(spilled_miss.get_projection(&key).unwrap(), None);
+    assert_eq!(spilled_miss.get_projection(first_projection).unwrap(), None);
     spilled.close().unwrap();
     spilled_miss.close().unwrap();
 }

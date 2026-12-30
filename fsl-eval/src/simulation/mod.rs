@@ -71,6 +71,8 @@ pub use model::{
     NativeKernelPreparationStopped, NativeKernelProviderFailure, NativeKeyProjection,
     NativeModelPreparationError, NativeParentFindings, NativeParentPreflight,
     NativeParentPreflightResult, NativePostKeyOutcome, NativeScalarAction, NativeScalarPlan,
+    NativeCompletedStoredParent, NativeCompletedSuccessorError, NativeStoredParentCollect,
+    NativeStoredParentCollectError,
     NativeStoredParentRange, NativeStoredParentRangeBuildError, NativeStoredParentRow,
     NativeStoredParentSession, NativeStoredParentSessionPage, NativeStoredParentSessionStart,
     NativeStoredParentStartError, NativeSuccessorKernel, NativeTransitionDescriptor,
