@@ -58,7 +58,7 @@ fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
 fn record(code: Code, cause: &'static str) -> AdmissionRecord {
     AdmissionRecord {
         catalog: CatalogCode::new(code.as_str(), cause),
-        fields: BTreeMap::new(),
+        fields: BTreeMap::new().into(),
         path: Vec::new(),
         kernel: None,
     }

@@ -37,7 +37,7 @@ pub(crate) fn allocation_refusal(requested: usize) -> ReplayRefusal {
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     ReplayRefusal::Admission(AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
         catalog: fsl_foundation::diagnostic::ALLOCATION_FAILED,
-        fields: std::collections::BTreeMap::from([("requested", requested.to_string())]),
+        fields: std::collections::BTreeMap::from([("requested", requested.to_string())]).into(),
         path: Vec::new(),
         kernel: None,
     })))
