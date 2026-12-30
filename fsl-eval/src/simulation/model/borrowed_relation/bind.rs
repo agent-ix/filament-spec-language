@@ -3,6 +3,7 @@
 
 use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
+    NativeValueDomain,
 };
 use super::super::PackedLayout;
 use super::super::{
@@ -11,9 +12,10 @@ use super::super::{
 };
 use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
 use super::membership::Membership;
+use super::results::{ResultDomain, SelectedResult};
 use crate::context::EvalContext;
 use filament_exact::ObjectReference;
-use fsl_eval_kernel::row_view::{FieldId, RowRef, ValueRef};
+use fsl_eval_kernel::row_view::{FieldId, RowRef};
 use ix_trace_rs::implements;
 
 pub(super) struct Assignment {
@@ -38,6 +40,17 @@ impl filament_canonical::Encode for Family<'_> {
     }
 }
 
+// Both arguments and selected results identify the enum by its owner alone.
+// The checked member ordinal travels separately.
+pub(super) fn family(domain: &NativeValueDomain) -> Option<Option<Vec<u8>>> {
+    let NativeValueDomain::Enumeration { declaration, .. } = domain else {
+        return Some(None);
+    };
+    filament_canonical::to_vec(&Family(declaration), super::super::frames::text_limits())
+        .ok()
+        .map(Some)
+}
+
 pub(super) struct Action {
     pub(super) membership: Option<Membership>,
     pub(super) families: Vec<Option<Vec<u8>>>,
@@ -45,7 +58,7 @@ pub(super) struct Action {
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
-    result: Option<Domain>,
+    result: Option<ResultDomain>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
@@ -67,9 +80,9 @@ pub(super) struct Plan {
     pub(super) actions: Vec<Action>,
 }
 
-pub(super) enum Evaluation {
+pub(super) enum Evaluation<'a> {
     Disabled,
-    Enabled(Option<ValueRef<'static>>),
+    Enabled(Option<SelectedResult<'a>>),
 }
 
 impl Action {
@@ -89,7 +102,7 @@ impl Action {
         results: &mut Vec<i128>,
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &EvalContext<'_>,
-    ) -> Result<Evaluation, ExpansionFailure> {
+    ) -> Result<Evaluation<'_>, ExpansionFailure> {
         results.clear();
         let slots = self
             .writes
@@ -117,7 +130,7 @@ impl Action {
             results.push(value);
         }
         let binding = self.binding(index);
-        let Some(domain) = self.result else {
+        let Some(result) = &self.result else {
             return Ok(
                 if self.residual.holds(plan, row, stack, results, binding)? {
                     Evaluation::Enabled(None)
@@ -127,9 +140,10 @@ impl Action {
             );
         };
 
-        // The scalar domains are injective and their rank order is precisely
-        // Exact's Boolean/integer order. A result selects one value per frame,
-        // never an extra successor or an argument in the transition label.
+        // Exact orders integers numerically and enum members by checked
+        // declaration rank, even for unordered enums. Each domain here is
+        // injective, so the reference key tie-breaker cannot change that order.
+        let domain = result.domain;
         let count = domain.count().ok_or_else(|| stop(EXHAUSTED))?;
         if count as u128 > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
@@ -141,14 +155,7 @@ impl Action {
             let holds = self.residual.holds(plan, row, stack, results, binding)?;
             results.pop();
             if holds {
-                let typed = match domain {
-                    Domain::Boolean => ValueRef::Bool(value != 0),
-                    Domain::Enumeration(_) => return Err(stop(BROKEN)),
-                    Domain::Integer { .. } => {
-                        ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
-                    }
-                };
-                return Ok(Evaluation::Enabled(Some(typed)));
+                return Ok(Evaluation::Enabled(Some(result.select(value)?)));
             }
         }
         Ok(Evaluation::Disabled)
@@ -188,18 +195,7 @@ impl Fields<'_> {
         for slot in 0..operation.parameters.len() {
             let argument = Argument::bind(&operation.parameters, slot)?;
             bindings = bindings.checked_mul(argument.domain.count()?)?;
-            families.push(match &operation.parameters[slot].domain {
-                super::super::native_ir::NativeValueDomain::Enumeration { declaration, .. } => {
-                    Some(
-                        filament_canonical::to_vec(
-                            &Family(declaration),
-                            super::super::frames::text_limits(),
-                        )
-                        .ok()?,
-                    )
-                }
-                _ => None,
-            });
+            families.push(family(&operation.parameters[slot].domain)?);
             arguments.push(argument);
         }
         let membership = if operation.frame.iter().any(|action| {
@@ -247,19 +243,9 @@ impl Fields<'_> {
             )?;
         }
         let declared = domains.get(&operation.declaration);
-        let result = if let Some(domain) = declared {
-            let domain = Domain::bind(domain)?;
-            // Enum result selection needs the exact result ordering.
-            if matches!(domain, Domain::Enumeration(_)) {
-                return None;
-            }
-            // Signed ValueRef encodings remain with the general layout owner.
-            if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
-                return None;
-            }
-            Some(domain)
-        } else {
-            None
+        let result = match declared {
+            Some(domain) => Some(ResultDomain::bind(domain)?),
+            None => None,
         };
         let mut residual = Conditions::default();
         let mut width = membership.as_ref().map_or(1, Membership::width);

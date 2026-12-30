@@ -17,6 +17,17 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 fn world(ty: &str, guard: &str, post: &str) -> World {
+    typed_world(ty, ty, (0, 2), guard, post, |_| {})
+}
+
+fn typed_world(
+    hint_ty: &str,
+    result_ty: &str,
+    range: (i64, i64),
+    guard: &str,
+    post: &str,
+    customize: impl FnOnce(&mut serde_json::Value),
+) -> World {
     let model = Model {
         package: "test/borrowed-results",
         alias: "M",
@@ -25,7 +36,7 @@ fn world(ty: &str, guard: &str, post: &str) -> World {
         symmetric: false,
         fields: vec![Field {
             name: "v",
-            range: Some((0, 2)),
+            range: Some(range),
         }],
         operations: vec![Operation {
             name: "pick",
@@ -37,11 +48,12 @@ fn world(ty: &str, guard: &str, post: &str) -> World {
     let identity = "ix://test/borrowed-results/Cell/pick/hint";
     let one = json!({"lower":1, "upper":1, "ordered":false, "unique":true});
     operation["params"] = json!([{
-        "identity": identity, "name":"hint", "typeRef":ty,
+        "identity": identity, "name":"hint", "typeRef":hint_ty,
         "presence":"required", "nullable":false, "defaultKind":"none", "multiplicity":one,
         "origin":{"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}}
     }]);
-    operation["returns"] = json!({"typeRef":ty, "nullable":false, "multiplicity":one});
+    operation["returns"] = json!({"typeRef":result_ty, "nullable":false, "multiplicity":one});
+    customize(&mut doc);
     World::from_model_document(
         model,
         serde_json::to_vec(&doc).unwrap(),
@@ -95,6 +107,17 @@ fn check(
     first_value: serde_json::Value,
     second_value: serde_json::Value,
 ) {
+    check_selected(world, hint, "value", first_value, second_value, true);
+}
+
+fn check_selected(
+    world: &World,
+    hint: u128,
+    key: &str,
+    first_value: serde_json::Value,
+    second_value: serde_json::Value,
+    first_matches_hint: bool,
+) {
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let keys = root.exec();
@@ -119,14 +142,14 @@ fn check(
             serde_json::from_str(child.reached_by().unwrap().result.as_deref().unwrap()).unwrap();
         let v = world.value(&child, "x", "v");
         assert_eq!(
-            result["value"],
+            result[key],
             if v == 0 { &first_value } else { &second_value }.clone()
         );
         let post = system.pack_state(&child, &ctx).unwrap().unwrap();
         expected.push(Edge {
             label: system.shared_transition_key(&label).unwrap().to_vec(),
             row: post.with_row_bytes(|bytes| bytes.to_vec()).unwrap(),
-            matches_hint: v == 0,
+            matches_hint: v == 0 && first_matches_hint,
         });
     }
     relation
@@ -286,4 +309,51 @@ fn failed_guards_count_once_per_binding_without_entering_the_frame() {
             })
             .unwrap();
     }
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-226-AC-9", "FSpec-FR-804-AC-7")]
+fn signed_result_chooses_the_numeric_minimum_before_zero() {
+    let source = typed_world(
+        "ix://filament/native/Boolean",
+        "ix://test/borrowed-results/vRange",
+        (-2, 1),
+        "not hint",
+        "self.v = 0 or (self.v = 1 and result = 0)",
+        |_| {},
+    );
+    check_selected(&source, 0, "value", json!("-2"), json!("0"), false);
+}
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-226-AC-9", "FSpec-FR-804-AC-7")]
+fn enum_result_chooses_declaration_rank_before_case_spelling() {
+    use fsl_semantics::model::intake::meaning;
+    let ty = "ix://test/borrowed-results/Mode";
+    let source = typed_world(
+        ty,
+        ty,
+        (0, 2),
+        "hint = M::Mode::Zulu",
+        "self.v = 0 or (self.v = 1 and result != hint)",
+        |doc| {
+            let kind = json!({"module":"test/borrowed-results", "name":"variant_type"});
+            doc["constructs"].as_array_mut().unwrap().push(json!({
+                "kind":kind, "moduleVersion":"1.0.0",
+                "construct":{"identity":"none","shape":"enumeration","members":{"variants":"required"},
+                    "meaning":meaning::VARIANT_TYPE}
+            }));
+            let cases = ["Zulu","Alpha"].map(|name| json!({
+                "identity":format!("ix://test/borrowed-results/variant/Mode-{name}"), "name":name,
+                "origin":{"source":{"sourceIdentity":"ix://test/borrowed-results/spec",
+                    "path":"spec.fspec","startLine":1,"startColumn":1}}
+            }));
+            doc["types"].as_array_mut().unwrap().push(json!({
+                "identity":ty,"displayName":"Mode","kind":kind,"roles":[],"constraints":[],
+                "extensions":[],"unknownPolicy":"reject","variants":cases,
+                "origin":{"generated":{"generatorIdentity":ty,"generatorVersion":"1.0.0","inputIdentities":[ty]}}
+            }));
+        },
+    );
+    check_selected(&source, 0, "member", json!("Zulu"), json!("Alpha"), true);
 }

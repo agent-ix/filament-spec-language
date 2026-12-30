@@ -5,6 +5,7 @@
 mod bind;
 mod conditions;
 mod membership;
+mod results;
 
 use super::{
     native_ir::{
@@ -622,7 +623,7 @@ impl BorrowedRelation<'_, '_> {
                             ((index - action.positions.start) % action.width) as u128,
                         )
                     },
-                    result,
+                    result: result.as_ref().map(results::SelectedResult::view),
                     effects: &effects,
                     label: &label,
                 };
