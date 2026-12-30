@@ -545,6 +545,18 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     pub fn states(&self) -> &[RetainedState<S, F, R>] {
         &self.states
     }
+
+    /// Finalize retained spill storage after callers finish reading the graph.
+    ///
+    /// A spilled graph keeps its exact-key backend open for post-search identity
+    /// and witness reads. Call this when the graph is no longer queried so close
+    /// and scratch-removal failures remain visible to the owner.
+    pub fn close_storage(&mut self) -> Result<(), StoreError> {
+        if let Some(store) = &mut self.identity_store {
+            store.close()?;
+        }
+        Ok(())
+    }
     /// The bytes used for coalescing: a full key in exact mode or a
     /// fixed-width fingerprint in fingerprint mode.
     pub fn identity(&self, id: ProductStateId) -> Result<Option<Vec<u8>>, StoreError> {
@@ -1031,6 +1043,15 @@ impl RetainError {
 }
 
 fn identity_store_failure(error: StoreError) -> SpillStorageError {
+    if let Some(storage) = error.storage {
+        return SpillStorageError {
+            store: storage.store,
+            operation: storage.operation,
+            category: storage.category,
+            segment: storage.segment,
+            requested_bytes: storage.requested_bytes,
+        };
+    }
     let (operation, category) = match error.code {
         StoreErrorCode::Allocation => ("reserve", "allocation"),
         StoreErrorCode::Read => ("read", "io"),
@@ -1678,6 +1699,7 @@ where
             graph.states[source_index].findings = expansion.findings;
             graph.states[source_index].expanded = true;
         };
+        known.finish_queue().map_err(identity_store_failure)?;
         Ok(GraphExploration {
             graph,
             outcome,
@@ -2556,6 +2578,69 @@ mod frontier_payload_tests {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn successful_spill_search_surfaces_queue_close_and_remove_failures() {
+        let bounds = crate::test_route::bounds();
+        for operation in ["close", "remove"] {
+            let mut ctx = crate::test_route::root(&bounds);
+            let system = Chain(Arc::new(AtomicUsize::new(0)));
+            fsl_replay_base::model_check::spill::inject_failure_once("frontier", operation);
+            let error = retain_with_fingerprint(
+                &system,
+                RetainConfig {
+                    limits: ExplorationLimits::default(),
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1024),
+                },
+                || false,
+                None,
+                &mut ctx,
+            )
+            .expect_err("successful exploration must report queue finalization failures");
+            let RetainError::SpillStorage(error) = error else {
+                panic!("expected structured spill failure");
+            };
+            assert_eq!(error.store, "frontier");
+            assert_eq!(error.operation, operation);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn retained_graph_storage_close_preserves_backend_close_and_remove_causes() {
+        let bounds = crate::test_route::bounds();
+        for operation in ["close", "remove"] {
+            let mut ctx = crate::test_route::root(&bounds);
+            let system = Chain(Arc::new(AtomicUsize::new(0)));
+            let mut exploration = retain_with_fingerprint(
+                &system,
+                RetainConfig {
+                    limits: ExplorationLimits::default(),
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: Some(1024),
+                },
+                || false,
+                None,
+                &mut ctx,
+            )
+            .unwrap();
+            fsl_replay_base::model_check::spill::inject_failure_once("seen-set", operation);
+            let error = exploration.graph.close_storage().unwrap_err();
+            assert_eq!(
+                error.storage.map(|storage| storage.operation),
+                Some(operation)
+            );
+            exploration.graph.close_storage().unwrap();
+        }
+    }
+
     #[test]
     #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
     fn retained_graph_order_matches_sparse_dense_collision_and_spill_backends() {
@@ -2639,10 +2724,12 @@ mod frontier_payload_tests {
         let sparse = run(SeenSet::new(), None, &mut ctx);
         let dense = run(SeenSet::with_dense_index(64).unwrap(), None, &mut ctx);
         let collision = run(SeenSet::with_dense_index(1).unwrap(), None, &mut ctx);
+        let equal_fingerprint = run(SeenSet::with_test_fingerprint(7), None, &mut ctx);
         let spilled = run(SeenSet::new(), Some(1024), &mut ctx);
         let expected = signature(&sparse);
         assert_eq!(signature(&dense), expected);
         assert_eq!(signature(&collision), expected);
+        assert_eq!(signature(&equal_fingerprint), expected);
         assert_eq!(signature(&spilled), expected);
     }
 
@@ -2729,10 +2816,12 @@ mod frontier_payload_tests {
         let sparse = run(SeenSet::new(), None, &mut ctx);
         let dense = run(SeenSet::with_dense_index(64).unwrap(), None, &mut ctx);
         let collision = run(SeenSet::with_dense_index(1).unwrap(), None, &mut ctx);
+        let equal_fingerprint = run(SeenSet::with_test_fingerprint(7), None, &mut ctx);
         let spilled = run(SeenSet::new(), Some(1024), &mut ctx);
         let expected = signature(&sparse);
         assert_eq!(signature(&dense), expected);
         assert_eq!(signature(&collision), expected);
+        assert_eq!(signature(&equal_fingerprint), expected);
         assert_eq!(signature(&spilled), expected);
         assert_eq!(sparse.graph.states().len(), 3);
         assert_eq!(sparse.graph.edges().len(), 7);

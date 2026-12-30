@@ -34,15 +34,24 @@ impl SeenSet {
     /// the retained graph without holding another directory or open index.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
     pub fn reset_root_index(&mut self) -> Result<()> {
-        if let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) {
+        if let (Some(keys), Some(handles), Some(index)) = (
+            &mut self.key_segment,
+            &mut self.handle_segment,
+            &mut self.index_segment,
+        ) {
             let segment = self.next_index_segment - 1;
-            for (file, number) in [(keys, 0), (&mut *index, segment)] {
+            for (file, number) in [(keys, 0), (handles, 1), (&mut *index, segment)] {
                 inject("seen-set", "write", Some(number))?;
                 file.set_len(0)
                     .map_err(|error| failure("seen-set", "write", error, Some(number)))?;
             }
             super::prepare_seen_index(index, self.slots, segment)?;
             self.entries = 0;
+        } else if self.key_segment.is_some()
+            || self.handle_segment.is_some()
+            || self.index_segment.is_some()
+        {
+            return Err(invalid_segment("seen-set", "verify"));
         } else {
             self.memory.clear();
         }

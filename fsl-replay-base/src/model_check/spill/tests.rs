@@ -142,11 +142,66 @@ fn c2_seen_backend_write_failure_leaves_the_handle_unpublished() {
     inject_failure_once("seen-set", "write");
     assert_eq!(
         backend.insert(b"candidate".to_vec(), 0),
-        Err(ExactKeyAccessError::Write)
+        Err(ExactKeyAccessError::Storage(error))
+            if error.store == "seen-set" && error.operation == "write"
     );
     assert_eq!(backend.len(), 0);
     assert_eq!(backend.lookup(&b"candidate"[..]).unwrap(), None);
     backend.close().unwrap();
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
+fn failed_spill_flush_rolls_back_key_handle_and_index_for_retry() {
+    let mut backend = SeenSetBackend::<Vec<u8>>::new(Some(0));
+    backend.insert(b"prefix".to_vec(), 0).unwrap();
+    inject_failure_once("seen-set", "flush");
+    assert!(matches!(
+        backend.insert(b"rejected".to_vec(), 1),
+        Err(ExactKeyAccessError::Storage(error))
+            if error.store == "seen-set" && error.operation == "flush"
+    ));
+    assert_eq!(backend.len(), 1);
+    assert_eq!(backend.lookup(&b"prefix"[..]).unwrap(), Some(0));
+    assert_eq!(backend.lookup(&b"rejected"[..]).unwrap(), None);
+    backend.insert(b"accepted".to_vec(), 1).unwrap();
+    assert_eq!(backend.lookup(&b"prefix"[..]).unwrap(), Some(0));
+    assert_eq!(backend.lookup(&b"rejected"[..]).unwrap(), None);
+    assert_eq!(backend.lookup(&b"accepted"[..]).unwrap(), Some(1));
+    assert!(backend
+        .with_key(0, |stored| exact_key_views_equal(stored, &b"prefix"[..])
+            .unwrap())
+        .unwrap());
+    assert!(backend
+        .with_key(1, |stored| exact_key_views_equal(stored, &b"accepted"[..])
+            .unwrap())
+        .unwrap());
+    backend.close().unwrap();
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-126-AC-34", "FR-126-AC-35")]
+fn late_disk_handle_reads_directly_after_index_replacement() {
+    let mut scratch = None;
+    let mut seen = SeenSet::new();
+    for handle in 0..100_usize {
+        let key = handle.to_le_bytes();
+        seen.insert(&key, handle, Some(1024), &mut scratch).unwrap();
+    }
+    assert!(seen.next_index_segment > 3, "the disk index was replaced");
+    let key = 99_usize.to_le_bytes();
+    assert_eq!(
+        seen.with_key(99, |view| view.visit_chunks(&mut |chunk| {
+            assert_eq!(chunk, key);
+            Ok(())
+        }))
+        .unwrap(),
+        Ok(())
+    );
+    seen.close().unwrap();
+    scratch.as_mut().unwrap().remove().unwrap();
 }
 
 #[test]
@@ -317,10 +372,15 @@ fn colliding_index_records_do_not_coalesce_distinct_keys() {
         0,
     )
     .unwrap();
+    seen.handle_segment
+        .as_mut()
+        .unwrap()
+        .write_all(&offset.to_le_bytes())
+        .unwrap();
     place_seen_index(
         seen.index_segment.as_mut().unwrap(),
         seen.slots,
-        1,
+        2,
         hash,
         offset,
         0,
@@ -358,11 +418,11 @@ fn failed_index_replacement_does_not_publish_the_new_index() {
         .unwrap_err();
     assert_eq!(
         (error.store, error.operation, error.segment),
-        ("seen-set", "write", Some(2))
+        ("seen-set", "write", Some(3))
     );
     assert_eq!(seen.entries, before_resize as u64);
     assert_eq!(seen.slots, INITIAL_SEEN_SLOTS);
-    assert_eq!(seen.next_index_segment, 2);
+    assert_eq!(seen.next_index_segment, 3);
     assert_eq!(seen.get(&before_resize.to_le_bytes()).unwrap(), None);
     for handle in 0..before_resize {
         assert_eq!(seen.get(&handle.to_le_bytes()).unwrap(), Some(handle));

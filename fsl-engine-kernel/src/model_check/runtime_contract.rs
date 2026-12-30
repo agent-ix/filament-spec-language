@@ -10,6 +10,7 @@ use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, StepRef};
 use fsl_eval::simulation::Permutation;
+use fsl_eval_kernel::exact_key_index::ExactKeyStorageFailure;
 use ix_trace_rs::implements;
 use thiserror::Error;
 
@@ -228,6 +229,8 @@ pub struct StoreError {
     pub code: StoreErrorCode,
     /// Minimum additional bytes requested when allocation failed, if known.
     pub requested_bytes: Option<usize>,
+    /// Original spill store and operation when the backend returned a structured failure.
+    pub storage: Option<ExactKeyStorageFailure>,
 }
 
 impl StoreError {
@@ -237,6 +240,7 @@ impl StoreError {
         Self {
             code,
             requested_bytes: None,
+            storage: None,
         }
     }
 
@@ -246,6 +250,30 @@ impl StoreError {
         Self {
             code: StoreErrorCode::Allocation,
             requested_bytes: Some(requested_bytes),
+            storage: None,
+        }
+    }
+
+    /// Preserve one exact backend storage cause through the C2 boundary.
+    #[must_use]
+    pub fn storage(failure: ExactKeyStorageFailure) -> Self {
+        let code = if matches!(failure.operation, "write" | "flush" | "close") {
+            StoreErrorCode::Write
+        } else if failure.category == "allocation" {
+            StoreErrorCode::Allocation
+        } else {
+            StoreErrorCode::Read
+        };
+        Self {
+            code,
+            requested_bytes: if failure.category == "allocation" {
+                failure
+                    .requested_bytes
+                    .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX))
+            } else {
+                None
+            },
+            storage: Some(failure),
         }
     }
 }

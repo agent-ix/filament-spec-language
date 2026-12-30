@@ -190,6 +190,9 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.keys.assert_disk_offsets(roots.len());
         }
+        // The discovery store begins with the admitted prefix, not the
+        // temporary all-root index used to coalesce fingerprint collisions.
+        self.known.reset_root_index()?;
         Ok(())
     }
 
@@ -273,7 +276,9 @@ impl Seeds {
                     .insert(&bytes, graph.initial.len(), self.ceiling, &mut self.scratch)?;
             } else {
                 let mut buffer = [0; 16];
-                let _ = self.keys.digest(handle, &mut buffer[..width])?;
+                let digest = self.keys.digest(handle, &mut buffer[..width])?;
+                self.known
+                    .insert(digest, graph.initial.len(), self.ceiling, &mut self.scratch)?;
             }
             let id = graph.insert(state, reconstruction, 0);
             graph.initial.push(id);

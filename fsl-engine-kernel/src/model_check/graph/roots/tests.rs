@@ -239,7 +239,7 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
         assert_eq!(roots, [2, 1, 4]);
         for (position, key) in [1, 2, 4].into_iter().enumerate() {
             let handle = seeds.keys.handle(position).unwrap();
-            assert_eq!(seeds.keys.take_key(handle, 8).unwrap(), [key]);
+            assert_eq!(seeds.keys.read_key(handle, 8).unwrap(), [key]);
         }
         assert_eq!(seeds.known.get(&[1; 8]).unwrap(), Some(0));
         assert_eq!(seeds.known.get(&[0; 8]).unwrap(), Some(1));

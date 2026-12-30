@@ -18,6 +18,21 @@ pub trait ExactKeyFingerprint {
     fn exact_key_fingerprint(&self) -> u64;
 }
 
+/// Structured failure returned by a spill-backed key owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExactKeyStorageFailure {
+    /// The storage owner that failed.
+    pub store: &'static str,
+    /// The operation that failed.
+    pub operation: &'static str,
+    /// Stable, path-free failure category.
+    pub category: &'static str,
+    /// Segment affected by the operation, if any.
+    pub segment: Option<u64>,
+    /// Requested bytes for an allocation refusal, if known.
+    pub requested_bytes: Option<u64>,
+}
+
 /// Stable failure while reading or retaining the exact bytes of a key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ExactKeyAccessError {
@@ -39,6 +54,9 @@ pub enum ExactKeyAccessError {
     /// A backend received a different byte identity at an occupied handle.
     #[error("exact key backend handle identity mismatch")]
     KeyMismatch,
+    /// A spill-backed key owner failed with a structured storage cause.
+    #[error("exact key backing storage failed")]
+    Storage(ExactKeyStorageFailure),
 }
 
 /// Borrowed exact-key bytes that may be visited in arbitrary chunk boundaries.

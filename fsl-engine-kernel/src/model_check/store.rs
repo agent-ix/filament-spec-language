@@ -6,8 +6,8 @@ use std::convert::Infallible;
 
 pub use fsl_eval_kernel::exact_key_index::{
     exact_key_view_fingerprint, exact_key_views_equal, ExactKeyAccessError, ExactKeyBackend,
-    ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError, ExactKeyView,
-    MemoryBackend,
+    ExactKeyFingerprint, ExactKeyIndex, ExactKeyIndexError, ExactKeyIndexInsertError,
+    ExactKeyStorageFailure, ExactKeyView, MemoryBackend,
 };
 use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
@@ -54,10 +54,11 @@ impl StoreQueue {
     }
 
     fn close(&mut self) -> Result<(), StoreError> {
-        self.frontier.close().map_err(spill_store_error)?;
-        self.scratch.as_mut().map_or(Ok(()), |scratch| {
+        let frontier = self.frontier.close().map_err(spill_store_error);
+        let scratch = self.scratch.as_mut().map_or(Ok(()), |scratch| {
             scratch.remove().map_err(spill_store_error)
-        })
+        });
+        frontier.and(scratch)
     }
 }
 
@@ -290,10 +291,18 @@ impl<K, B: ExactKeyBackend<K>> ExactStateStore<K, B> {
 
     /// Close backend-owned files or other transient resources.
     pub fn close(&mut self) -> Result<(), StoreError> {
-        self.backend.close().map_err(exact_key_error_to_store)?;
+        let backend = self.backend.close().map_err(exact_key_error_to_store);
+        let queue = self.finish_queue();
+        backend.and(queue)
+    }
+
+    /// Finalize the exploration queue while retaining the exact-key backend
+    /// for graph inspection after a successful search.
+    pub(in crate::model_check) fn finish_queue(&mut self) -> Result<(), StoreError> {
         if let Some(queue) = &mut self.queue {
             queue.close()?;
         }
+        self.queue = None;
         Ok(())
     }
 
@@ -597,25 +606,18 @@ fn exact_key_error_to_store(error: ExactKeyAccessError) -> StoreError {
         ExactKeyAccessError::Write => StoreError::new(StoreErrorCode::Write),
         ExactKeyAccessError::UnknownHandle => StoreError::new(StoreErrorCode::UnknownId),
         ExactKeyAccessError::KeyMismatch => StoreError::new(StoreErrorCode::KeyMismatch),
+        ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
     }
 }
 
 fn spill_store_error(error: SpillStorageError) -> StoreError {
-    if error.category == "allocation" {
-        return StoreError::allocation(
-            error
-                .requested_bytes
-                .and_then(|bytes| usize::try_from(bytes).ok())
-                .unwrap_or(usize::MAX),
-        );
-    }
-    if matches!(error.operation, "read" | "verify") {
-        StoreError::new(StoreErrorCode::Read)
-    } else if matches!(error.operation, "write" | "flush" | "close") {
-        StoreError::new(StoreErrorCode::Write)
-    } else {
-        StoreError::new(StoreErrorCode::KeyMismatch)
-    }
+    StoreError::storage(ExactKeyStorageFailure {
+        store: error.store,
+        operation: error.operation,
+        category: error.category,
+        segment: error.segment,
+        requested_bytes: error.requested_bytes,
+    })
 }
 
 impl<K> ExactStateStore<K, MemoryBackend<K>> {
@@ -658,6 +660,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
             | ExactKeyAccessError::Write
             | ExactKeyAccessError::UnknownHandle
             | ExactKeyAccessError::KeyMismatch => StoreError::new(StoreErrorCode::KeyMismatch),
+            ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
         })?;
         Ok(store)
     }
@@ -930,8 +933,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
         }
         let key = build_key()?;
         if key.borrow() != candidate
-            || ExactKeyFingerprint::exact_key_fingerprint(&key)
-                != candidate.exact_key_fingerprint()
+            || ExactKeyFingerprint::exact_key_fingerprint(&key) != candidate.exact_key_fingerprint()
         {
             return Err(StoreError::new(StoreErrorCode::KeyMismatch));
         }
@@ -1050,6 +1052,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
                 ExactKeyAccessError::Allocation { requested_bytes } => {
                     StoreError::allocation(requested_bytes)
                 }
+                ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
                 _ => StoreError::new(StoreErrorCode::KeyMismatch),
             })?;
         self.predecessors
@@ -1066,6 +1069,7 @@ impl<K> ExactStateStore<K, MemoryBackend<K>> {
                 ExactKeyAccessError::Allocation { requested_bytes } => {
                     StoreError::allocation(requested_bytes)
                 }
+                ExactKeyAccessError::Storage(failure) => StoreError::storage(failure),
                 _ => StoreError::new(StoreErrorCode::KeyMismatch),
             })?;
         self.predecessors.push(predecessor.record);
@@ -1602,7 +1606,7 @@ mod tests {
 
     impl ExactKeyFingerprint for BorrowedKey<'_> {
         fn exact_key_fingerprint(&self) -> u64 {
-            self.0.exact_key_fingerprint()
+            fsl_eval_kernel::exact_key_index::ExactKeyView::exact_key_fingerprint(&self.0)
         }
     }
 
@@ -1711,7 +1715,7 @@ mod tests {
 
     impl ExactKeyFingerprint for MismatchedFingerprintKey {
         fn exact_key_fingerprint(&self) -> u64 {
-            self.0.exact_key_fingerprint() ^ 1
+            fsl_eval_kernel::exact_key_index::ExactKeyView::exact_key_fingerprint(&self.0) ^ 1
         }
     }
 
@@ -1743,6 +1747,33 @@ mod tests {
         );
         assert!(store.is_empty());
         assert_eq!(store.lookup(&b"root"[..]).unwrap(), None);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-35")]
+    fn c2_store_preserves_structured_spill_read_provenance() {
+        let mut store = ExactStateStore::with_backend(
+            4,
+            fsl_replay_base::model_check::spill::SeenSetBackend::<Vec<u8>>::new(Some(0)),
+        );
+        let Insertion::New(root) = store
+            .discover_root(&b"root"[..], || Ok(b"root".to_vec()))
+            .unwrap()
+        else {
+            panic!()
+        };
+        fsl_replay_base::model_check::spill::inject_failure_once("seen-set", "read");
+        let error = store
+            .lookup_by(&b"root"[..], |stored, query| {
+                Ok::<_, Infallible>(stored.as_slice() == query)
+            })
+            .unwrap_err();
+        assert_eq!(error.code, StoreErrorCode::Read);
+        let storage = error.storage.expect("structured backend failure");
+        assert_eq!(storage.store, "seen-set");
+        assert_eq!(storage.operation, "read");
+        assert_eq!(store.len(), 1);
+        assert!(store.with_key(root, |_| ()).is_err());
     }
 
     #[test]
