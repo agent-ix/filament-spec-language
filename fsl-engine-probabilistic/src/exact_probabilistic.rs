@@ -814,12 +814,21 @@ fn hash_monitor<H: std::hash::Hasher>(monitor: Option<MonitorState>, state: &mut
         }
         Some(MonitorState::Formula(FormulaState::Decided(verdict))) => {
             2_u8.hash(state);
-            verdict.hash(state);
+            match verdict {
+                MonitorVerdict::Accept => 0_u8.hash(state),
+                MonitorVerdict::Reject => 1_u8.hash(state),
+            }
         }
         Some(MonitorState::Measure { remaining, phase }) => {
             3_u8.hash(state);
             remaining.hash(state);
-            phase.hash(state);
+            match phase {
+                MeasurePhase::Inactive => 0_u8.hash(state),
+                MeasurePhase::Active => 1_u8.hash(state),
+                MeasurePhase::Complete => 2_u8.hash(state),
+                MeasurePhase::Censored => 3_u8.hash(state),
+                MeasurePhase::Unactivated => 4_u8.hash(state),
+            }
         }
         Some(MonitorState::Fraction { remaining }) => {
             4_u8.hash(state);
@@ -827,8 +836,16 @@ fn hash_monitor<H: std::hash::Hasher>(monitor: Option<MonitorState>, state: &mut
         }
         Some(MonitorState::Deadline { kind, phase }) => {
             5_u8.hash(state);
-            kind.hash(state);
-            phase.hash(state);
+            match kind {
+                DeadlineKind::Eventually => 0_u8.hash(state),
+                DeadlineKind::Always => 1_u8.hash(state),
+                DeadlineKind::Until => 2_u8.hash(state),
+            }
+            match phase {
+                DeadlinePhase::Pending => 0_u8.hash(state),
+                DeadlinePhase::Accept => 1_u8.hash(state),
+                DeadlinePhase::Reject => 2_u8.hash(state),
+            }
         }
     }
 }
