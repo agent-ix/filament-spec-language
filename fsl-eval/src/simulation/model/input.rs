@@ -503,6 +503,13 @@ impl<'a> ModelCheckInput<'a> {
             .map(|_| self.native_kernel_selected.clone())
     }
 
+    /// Whether this checked model has any task-set declarations. Native
+    /// state enumeration currently rejects task semantics as a whole.
+    #[must_use]
+    pub fn has_task_semantics(&self) -> bool {
+        !self.task_sets.is_empty()
+    }
+
     pub(crate) fn mark_native_kernel_selected(&self) {
         self.native_kernel_selected
             .store(true, std::sync::atomic::Ordering::Release);

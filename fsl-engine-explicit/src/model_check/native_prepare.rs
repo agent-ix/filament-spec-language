@@ -101,6 +101,7 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && request.max_depth.is_none()
         && input.time_sources.is_empty()
         && input.timed_models.is_empty()
+        && !input.has_task_semantics()
         && input.terminals.as_ref().is_ok_and(Vec::is_empty)
         && probability.random_parameters().is_empty()
         && probability.rewards().is_empty()
@@ -422,10 +423,10 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
                     && if current_only {
                         *observation == NativeObservation::Current
                     } else {
-                        *observation != NativeObservation::Current
+                        *observation == NativeObservation::Pre
                     }
             }
-            NativeExpression::Pre(_) => !current_only,
+            NativeExpression::Pre(_) => false,
             NativeExpression::IntegerIdentity(_)
             | NativeExpression::Not(_)
             | NativeExpression::And(_, _)
@@ -466,7 +467,7 @@ fn valid_postconditions(
             }
             if let Some(field) = post_assignment_field(clause, index, fields) {
                 assignments.push(field);
-            } else if subtree_reads_post(clause, index) {
+            } else if !total_post_guard(clause, index) {
                 return false;
             }
         }
@@ -559,9 +560,11 @@ fn pre_field_domain<'a>(
         NativeExpression::Pre(child) => {
             let node = clause.nodes.get(*child)?;
             match &node.expression {
-                NativeExpression::Field { object, .. } if receiver_object(*object) => {
-                    Some(&node.domain)
-                }
+                NativeExpression::Field {
+                    object,
+                    observation: NativeObservation::Post,
+                    ..
+                } if receiver_object(*object) => Some(&node.domain),
                 _ => None,
             }
         }
@@ -569,47 +572,108 @@ fn pre_field_domain<'a>(
     }
 }
 
-fn subtree_reads_post(clause: &NativeClause, root: usize) -> bool {
+fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
+    let receiver = match clause.parameters.as_slice() {
+        [] => None,
+        [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
+        _ => return false,
+    };
+    let Some(visited_len) = clause.nodes.len().checked_mul(2) else {
+        return false;
+    };
+    let mut visited = Vec::new();
+    if visited.try_reserve_exact(visited_len).is_err() {
+        return false;
+    }
+    visited.resize(visited_len, false);
     let mut pending = vec![(root, false)];
     while let Some((index, under_pre)) = pending.pop() {
         let Some(node) = clause.nodes.get(index) else {
-            return true;
+            return false;
         };
+        let visit_index = index * 2 + usize::from(under_pre);
+        if visited[visit_index] {
+            continue;
+        }
+        visited[visit_index] = true;
+        let object_is_self = |object: Option<usize>| {
+            object.is_none_or(|object| {
+                clause.nodes.get(object).is_some_and(|node| {
+                    matches!(
+                        (&node.expression, receiver),
+                        (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+                    )
+                })
+            })
+        };
+        if !matches!(
+            node.domain,
+            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+        ) && !matches!(
+            (&node.expression, receiver),
+            (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+        ) {
+            return false;
+        }
         match &node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {}
             NativeExpression::Field {
-                observation: NativeObservation::Post,
+                object,
+                observation,
                 ..
-            } if !under_pre => return true,
-            NativeExpression::Field {
-                object: Some(object),
-                ..
-            } => pending.push((*object, under_pre)),
-            NativeExpression::Present(value)
-            | NativeExpression::Unwrap(value)
-            | NativeExpression::Some(value)
-            | NativeExpression::IntegerIdentity(value)
-            | NativeExpression::Not(value) => pending.push((*value, under_pre)),
-            NativeExpression::Pre(value) => pending.push((*value, true)),
-            NativeExpression::Coerce { value, .. } => pending.push((*value, under_pre)),
+            } if object_is_self(*object)
+                && if under_pre {
+                    *observation == NativeObservation::Post
+                } else {
+                    *observation == NativeObservation::Pre
+                } => {}
+            NativeExpression::Pre(child)
+                if !under_pre
+                    && clause.nodes.get(*child).is_some_and(|child| {
+                        matches!(
+                            &child.expression,
+                            NativeExpression::Field {
+                                object,
+                                observation: NativeObservation::Post,
+                                ..
+                            } if object_is_self(*object)
+                        )
+                    }) =>
+            {
+                pending.push((*child, true));
+            }
+            NativeExpression::IntegerIdentity(child) | NativeExpression::Not(child) => {
+                pending.push((*child, under_pre));
+            }
             NativeExpression::And(left, right)
             | NativeExpression::Or(left, right)
             | NativeExpression::Implies(left, right)
             | NativeExpression::Equal(left, right)
             | NativeExpression::NotEqual(left, right)
-            | NativeExpression::IeeeEqual(left, right)
             | NativeExpression::Less(left, right)
             | NativeExpression::LessEqual(left, right)
             | NativeExpression::Greater(left, right)
             | NativeExpression::GreaterEqual(left, right) => {
-                pending.push((*left, under_pre));
                 pending.push((*right, under_pre));
+                pending.push((*left, under_pre));
             }
-            NativeExpression::Literal(_)
-            | NativeExpression::Local(_)
-            | NativeExpression::Field { .. } => {}
+            _ => return false,
         }
     }
-    false
+    clause.nodes.iter().enumerate().all(|(index, node)| {
+        !matches!(
+            &node.expression,
+            NativeExpression::Local(slot)
+                if receiver != Some(*slot)
+                    || !clause.nodes.iter().any(|candidate| {
+                        matches!(
+                            &candidate.expression,
+                            NativeExpression::Field { object: Some(object), .. }
+                                if *object == index
+                        )
+                    })
+        )
+    })
 }
 
 pub(super) struct PreparationMeter<'a> {
