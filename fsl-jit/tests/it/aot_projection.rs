@@ -33,8 +33,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    bounds, int, interpreted_over, name, package_of, package_with_mode, rendered, supplied_run,
-    with_ctx, ROOMY,
+    bounds, int, interpreted_over, name, package_of, package_with_mode, supplied_run, with_ctx,
+    ROOMY,
 };
 
 #[path = "aot_projection/generated_fixture.rs"]
@@ -228,8 +228,12 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
     .expect("bind option executor calls");
     for value in [true, false] {
         let argument = [Value::Boolean(value)];
-        let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
-        assert!(actual.result.contains(&format!("Boolean({value})")));
+        let actual = run_projected_result(&projection, &runtime, "has", &argument, &value_bounds)
+            .expect("AOT option call completes");
+        assert!(matches!(
+            actual.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == value
+        ));
     }
 
     let missing = package_with_mode(
@@ -267,18 +271,6 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
             Undefined::NoneValue
         ))))
     ));
-}
-
-fn run_projected_entry(
-    projection: &Projection,
-    runtime: &RuntimePlan<'_>,
-    entry: &str,
-    arguments: &[Value],
-    bounds: &filament_exact::Bounds,
-) -> crate::common::Run {
-    rendered(run_projected_result(
-        projection, runtime, entry, arguments, bounds,
-    ))
 }
 
 fn run_projected_result(
@@ -842,9 +834,12 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
     let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
         panic!("the interpreter completes exact division");
     };
-    assert!(rendered(actual)
-        .result
-        .contains(&crate::common::value_text(&expected_value)));
+    let FamilyOutcome::Evaluated(Outcome::Completed(actual_value)) =
+        actual.expect("AOT exact division completes").outcome
+    else {
+        panic!("AOT exact division completes");
+    };
+    assert!(crate::common::same_value(&expected_value, &actual_value));
 
     let projection = freeze("forward");
     let entry = projection
@@ -918,9 +913,12 @@ fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activat
     let FamilyOutcome::Evaluated(Outcome::Completed(expected_value)) = expected.outcome else {
         panic!("the interpreter completes the direct call");
     };
-    assert!(rendered(actual)
-        .result
-        .contains(&crate::common::value_text(&expected_value)));
+    let FamilyOutcome::Evaluated(Outcome::Completed(actual_value)) =
+        actual.expect("AOT direct call completes").outcome
+    else {
+        panic!("AOT direct call completes");
+    };
+    assert!(crate::common::same_value(&expected_value, &actual_value));
 }
 
 #[test]
@@ -976,9 +974,11 @@ fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
                 |_, runtime, state, words| runtime.invoke(*op, state, (words[0], words[1])),
             )
         });
-        assert!(rendered(actual)
-            .result
-            .contains(&format!("Boolean({expected})")));
+        let actual = actual.expect("AOT equality call completes");
+        assert!(matches!(
+            actual.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) if result == expected
+        ));
     }
 }
 
