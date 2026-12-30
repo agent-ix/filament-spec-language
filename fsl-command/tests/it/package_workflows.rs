@@ -581,6 +581,11 @@ fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
 fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
     let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note: Boolean?;");
     let directory = fixture_with_model_and_program(&model, PROGRAM);
+    let initial_path = directory.path().join("initial.json");
+    let mut initial: Value =
+        serde_json::from_slice(&std::fs::read(&initial_path).unwrap()).unwrap();
+    initial["populations"][0]["objects"][0]["fields"]["note"] = json!({"absent": {}});
+    std::fs::write(&initial_path, serde_json::to_vec(&initial).unwrap()).unwrap();
     let mut request = model_test("Ready");
     request["model_based_test"]["max_value_bits"] = json!(8);
     let actual = run(directory.path(), false, request, &BTreeMap::new());
