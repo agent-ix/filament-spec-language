@@ -1616,7 +1616,14 @@ fn native_scalar_invariant(
     let mut roots = system.initial_for_search(limits.max_states, None, None, None);
     let first_root = match roots.next_with(ctx) {
         Some(Ok(root)) => root,
-        Some(Err(refusal)) => return native_scalar_initial_refusal(refusal),
+        Some(Err(refusal)) => {
+            return native_scalar_initial_refusal(
+                refusal,
+                ctx,
+                system.max_candidates(),
+                initial_admission_stats(system),
+            )
+        }
         None => {
             return Ok(Some(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInitialState,
@@ -1673,7 +1680,17 @@ fn native_scalar_invariant(
             Some(root) => root,
             None => match roots.next_with(ctx) {
                 Some(Ok(root)) => root,
-                Some(Err(refusal)) => return native_scalar_initial_refusal(refusal),
+                Some(Err(refusal)) => {
+                    return native_scalar_initial_refusal(
+                        refusal,
+                        ctx,
+                        system.max_candidates(),
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )
+                }
                 None => break,
             },
         };
@@ -1682,7 +1699,18 @@ fn native_scalar_invariant(
         } else {
             match system.native_scalar_plan(&root, invariant, ctx) {
                 Ok(Some(plan)) => Some(plan),
-                Ok(None) => return Ok(None),
+                Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
+                Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
+                    return native_scalar_expansion_outcome(
+                        failure,
+                        ctx,
+                        system.max_candidates(),
+                        RunStats {
+                            product_states: widen(rows.len()),
+                            ..RunStats::default()
+                        },
+                    )
+                }
                 Err(error) => return Err(native_scalar_plan_refusal(error)),
             }
         };
@@ -1728,7 +1756,7 @@ fn native_scalar_invariant(
             .ok_or_else(|| fault("native-scalar-root-index-overflow"))?;
     }
     if rows.is_empty() {
-        return Ok(None);
+        return Err(fault("admitted-native-scalar-search-has-a-root"));
     }
 
     let mut edges = 0_u64;
@@ -1756,6 +1784,7 @@ fn native_scalar_invariant(
                 &root_indices,
                 at,
                 edges,
+                deepest,
                 &mut witness_path,
                 &mut witness_prefix,
                 &mut scratch,
@@ -1798,14 +1827,22 @@ fn native_scalar_invariant(
                 cancelled = Some(source);
                 return false;
             }
-            let (key, fresh) =
-                match scalar_validate_candidate(&*plan, &seen, key_bits, action, successor) {
-                    Ok(candidate) => candidate,
-                    Err(_) => {
-                        provider_fault = true;
-                        return false;
-                    }
-                };
+            let candidate = match scalar_validate_pending_candidate(
+                &*plan,
+                &seen,
+                key_bits,
+                action,
+                successor,
+                first_bad.is_some(),
+            ) {
+                Ok(candidate) => candidate,
+                Err(_) => {
+                    provider_fault = true;
+                    return false;
+                }
+            };
+            let key = candidate.key;
+            let fresh = candidate.fresh;
             // Continue checking the complete producer row sequence after a
             // bad state is pending, but do not admit any later discoveries.
             if !fresh {
@@ -1821,7 +1858,7 @@ fn native_scalar_invariant(
                 }
                 return true;
             }
-            if first_bad.is_some() {
+            if !candidate.admit {
                 return true;
             }
             if edges >= limits.max_transitions as u64 {
@@ -1960,18 +1997,33 @@ fn native_scalar_plan_refusal(
 
 fn native_scalar_initial_refusal(
     refusal: InitialStateRefusal,
+    ctx: &EvalContext<'_>,
+    max_candidates: u64,
+    stats: RunStats,
 ) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
     match refusal {
         InitialStateRefusal::OverBudget(limit) => Ok(Some(scalar_limit_outcome(
             ModelCheckLimit::MaxStates,
             widen(limit),
-            RunStats::default(),
+            stats,
         ))),
         InitialStateRefusal::Encoding(refusal) => Err(refusal.into()),
         InitialStateRefusal::Construction(refusal) => Err(ModelCheckRefusal::Protocol(refusal)),
         InitialStateRefusal::Expansion(failure) => {
-            Err(ModelCheckRefusal::StateUnobservable(failure))
+            native_scalar_expansion_outcome(failure, ctx, max_candidates, stats)
         }
+    }
+}
+
+fn native_scalar_expansion_outcome(
+    failure: ExpansionFailure,
+    ctx: &EvalContext<'_>,
+    max_candidates: u64,
+    stats: RunStats,
+) -> Result<Option<ModelCheckOutcome>, ModelCheckRefusal> {
+    match expansion_stopped(failure.clone(), ctx, max_candidates)? {
+        Some(stop) => Ok(Some(ModelCheckOutcome::Stopped { stop, stats })),
+        None => Err(ModelCheckRefusal::StateUnobservable(failure)),
     }
 }
 
@@ -2082,6 +2134,29 @@ fn scalar_validate_candidate(
     Ok((key, scalar_key_fresh(seen, key, key_bits)?))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ValidatedScalarCandidate {
+    key: u32,
+    fresh: bool,
+    admit: bool,
+}
+
+fn scalar_validate_pending_candidate(
+    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
+    seen: &[u64],
+    key_bits: u32,
+    action: u32,
+    successor: u64,
+    pending_bad: bool,
+) -> Result<ValidatedScalarCandidate, ModelCheckRefusal> {
+    let (key, fresh) = scalar_validate_candidate(plan, seen, key_bits, action, successor)?;
+    Ok(ValidatedScalarCandidate {
+        key,
+        fresh,
+        admit: fresh && !pending_bad,
+    })
+}
+
 fn scalar_key_mark(seen: &mut [u64], key: u32, key_bits: u32) -> Result<(), ModelCheckRefusal> {
     if key_bits > u32::BITS || u64::from(key) >= (1_u64 << key_bits) {
         return Err(fault("native-scalar-dense-key-out-of-range"));
@@ -2129,6 +2204,7 @@ fn scalar_invariant_violation(
     root_indices: &[usize],
     at: usize,
     edges: u64,
+    deepest: u64,
     path: &mut Vec<usize>,
     prefix: &mut Vec<ModelStep>,
     scratch: &mut ScalarScratch,
@@ -2140,12 +2216,13 @@ fn scalar_invariant_violation(
         RunStats {
             product_states: widen(rows.len()),
             product_edges: edges,
-            depth: scalar_depth(at, parents),
+            depth: deepest,
             ..RunStats::default()
         },
     ) {
         return Ok(Some(outcome));
     }
+    let witness_depth = scalar_depth(at, parents);
     path.clear();
     let mut index = at;
     while parents
@@ -2172,7 +2249,7 @@ fn scalar_invariant_violation(
             RunStats {
                 product_states: widen(rows.len()),
                 product_edges: edges,
-                depth: scalar_depth(at, parents),
+                depth: witness_depth,
                 ..RunStats::default()
             },
         ) {
@@ -2187,10 +2264,27 @@ fn scalar_invariant_violation(
         let row = *rows
             .get(index)
             .ok_or_else(|| fault("native-scalar-witness-row-missing"))?;
-        let post_state = system
-            .native_scalar_state_key(row, ctx)
-            .map_err(native_scalar_plan_refusal)?
-            .ok_or_else(|| fault("native-scalar-witness-key-missing"))?;
+        let post_state = match system.native_scalar_state_key(row, ctx) {
+            Ok(Some(key)) => key,
+            Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
+            Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
+                match native_scalar_expansion_outcome(
+                    failure,
+                    ctx,
+                    system.max_candidates(),
+                    RunStats {
+                        product_states: widen(rows.len()),
+                        product_edges: edges,
+                        depth: witness_depth,
+                        ..RunStats::default()
+                    },
+                )? {
+                    Some(outcome) => return Ok(Some(outcome)),
+                    None => return Err(fault("native-scalar-witness-key-not-a-stop")),
+                }
+            }
+            Err(error) => return Err(native_scalar_plan_refusal(error)),
+        };
         scratch.grow_one(prefix, max_states.saturating_sub(1))?;
         prefix.push(ModelStep {
             transition: action.transition.clone(),
@@ -2203,7 +2297,7 @@ fn scalar_invariant_violation(
         RunStats {
             product_states: widen(rows.len()),
             product_edges: edges,
-            depth: scalar_depth(at, parents),
+            depth: witness_depth,
             ..RunStats::default()
         },
     ) {
@@ -2225,7 +2319,7 @@ fn scalar_invariant_violation(
         stats: RunStats {
             product_states: widen(rows.len()),
             product_edges: edges,
-            depth: scalar_depth(at, parents),
+            depth: witness_depth,
             ..RunStats::default()
         },
     }))
@@ -2302,25 +2396,64 @@ mod native_scalar_contract_tests {
     #[test]
     fn native_scalar_dense_keys_reject_machine_word_padding() {
         assert!(scalar_key_fresh(&[0], 4, 2).is_err());
-        assert!(scalar_key_fresh(&[0], 63, 6).is_err());
+        assert!(scalar_key_fresh(&[0, 0], 63, 6).is_ok());
+        assert!(scalar_key_fresh(&[0, 0], 64, 6).is_err());
         assert!(scalar_key_fresh(&[0], 63, 7).is_ok());
     }
 
     #[test]
     fn native_scalar_pending_finding_still_validates_action_and_key() {
-        let pending_bad = Some(4_usize);
+        let valid = Plan {
+            key: 0,
+            action: Some(action()),
+        };
+        let candidate = scalar_validate_pending_candidate(&valid, &[0], 3, 0, 1, true)
+            .expect("pending bad still validates a well-formed candidate");
+        assert!(candidate.fresh);
+        assert!(
+            !candidate.admit,
+            "a pending FIFO finding suppresses admission"
+        );
+
         let missing_action = Plan {
             key: 0,
             action: None,
         };
-        assert!(pending_bad.is_some());
-        assert!(scalar_validate_candidate(&missing_action, &[0], 3, 0, 1).is_err());
+        assert!(scalar_validate_pending_candidate(&missing_action, &[0], 3, 0, 1, true).is_err());
 
         let padded_key = Plan {
             key: 7,
             action: Some(action()),
         };
-        assert!(scalar_validate_candidate(&padded_key, &[0], 2, 0, 1).is_err());
+        assert!(scalar_validate_pending_candidate(&padded_key, &[0], 2, 0, 1, true).is_err());
+    }
+
+    #[test]
+    fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel);
+        let mut ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+        );
+        let mut scratch = ScalarScratch::new(&ctx).expect("zero-sized lease is admitted");
+        let mut retained = Vec::<u64>::new();
+        let refusal = scratch
+            .grow_one(&mut retained, 1)
+            .expect_err("the first capacity growth exceeds the builder budget");
+        assert!(matches!(
+            refusal,
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+        ));
+        assert_eq!(
+            retained.capacity(),
+            0,
+            "storage is refused before allocation"
+        );
     }
 }
 
