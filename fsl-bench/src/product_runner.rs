@@ -369,7 +369,8 @@ fn run_product(
     };
     let wall_ns = start.elapsed().as_nanos();
     let load_after = load_average();
-    let stdout = fs::read_to_string(&stdout_path)?;
+    let stdout_bytes = fs::read(&stdout_path)?;
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
     let stderr = fs::read_to_string(&stderr_path)?;
     let exit_code = status.code();
     let expected_exit = exit_code == Some(product.expected_exit_code);
@@ -384,7 +385,9 @@ fn run_product(
     } else {
         None
     };
-    let parsed = serde_json::from_str::<Value>(&stdout).ok();
+    let parsed = fsl_replay::read_outcome_document(&stdout_bytes)
+        .ok()
+        .and_then(|document| serde_json::to_value(document).ok());
     let outcome_present = parsed.as_ref().is_some_and(|value| {
         value["format"] == "filament-outcome/1" && value["operation"] == "analyze"
     });
