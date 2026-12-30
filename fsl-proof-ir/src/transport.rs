@@ -133,7 +133,7 @@ pub fn admit<'program, 'source, 'value>(
     program
         .shape(shape)
         .ok_or(TransportError::ForeignShape(shape))?;
-    value.checked_retained_bytes(bounds, storage)?;
+    value.checked_retained_bytes(bounds)?;
     let value = AdmittedValue {
         program,
         shape,
@@ -218,7 +218,7 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         storage: &StorageBudget,
     ) -> Result<Value, TransportError> {
         require_scope(self.program, bounds, storage)?;
-        Ok(self.value.checked_copy(bounds, storage)?)
+        Ok(self.value.checked_copy(bounds)?)
     }
 
     /// Apply the original identity-preserving law and readmit the destination.
@@ -289,12 +289,7 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         if !same_domain {
             return Err(TransportError::Domain(self.shape));
         }
-        exact_result(filament_exact::planned_equality(
-            self.value,
-            other.value,
-            bounds,
-            storage,
-        ))
+        exact_result(filament_exact::planned_equality(self.value, other.value, bounds))
     }
 
     /// Compare ordinary Exact keys independently of expression equality.
@@ -447,7 +442,7 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                     visit(Occurrence::Field(field.name(), state))?;
                     if let FieldValue::Present(value) = slot {
                         if checking {
-                            value.checked_retained_bytes(bounds, storage)?;
+                            value.checked_retained_bytes(bounds)?;
                         }
                         walk.enter(
                             field.shape(),
@@ -806,7 +801,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 if self.checking
                     && !domain
                         .ok_or_else(wrong)?
-                        .admits(value, self.bounds, self.storage)?
+                        .admits(value, self.bounds)?
                 {
                     return Err(wrong());
                 }
@@ -1023,7 +1018,7 @@ fn check_grouping(
     let elements = supplied.elements();
     let (mut elements_copy, _held) = funded_vector(elements.len(), storage)?;
     for element in elements {
-        elements_copy.push(element.checked_copy(bounds, storage)?);
+        elements_copy.push(element.checked_copy(bounds)?);
     }
     let formed = match exact_result(filament_exact::form(
         supplied.collection_type(),
@@ -1044,7 +1039,7 @@ fn check_grouping(
     }
     for (left, right) in elements.iter().zip(formed.elements()) {
         bounds.poll()?;
-        if !exact_result(filament_exact::member_equal(left, right, bounds, storage))? {
+        if !exact_result(filament_exact::member_equal(left, right, bounds))? {
             return Err(TransportError::TraversalOrder(shape));
         }
     }

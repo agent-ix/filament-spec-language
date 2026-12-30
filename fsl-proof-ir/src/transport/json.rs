@@ -28,7 +28,7 @@ pub(super) fn walk<'value>(
         string: None,
     };
     let mut failure = None;
-    let result = json.walk_canonical(bounds, storage, |event| {
+    let result = json.walk_canonical(bounds, |event| {
         match tree.event(event, visit) {
             Ok(()) => Ok(()),
             Err(TransportError::Stopped(stop)) => Err(stop),

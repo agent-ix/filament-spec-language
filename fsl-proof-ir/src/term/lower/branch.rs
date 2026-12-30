@@ -165,7 +165,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         if !output
             .domain
-            .try_eq_bounded(arm.result.2, self.bounds, self.storage)?
+            .try_eq_bounded(arm.result.2, self.bounds)?
         {
             return Err(self.invalid());
         }

@@ -87,7 +87,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             (OperationId::CollectionFold, [seed])
                 if seed
                     .domain
-                    .try_eq_bounded(target.2, self.bounds, self.storage)? => {}
+                    .try_eq_bounded(target.2, self.bounds)? => {}
             (OperationId::CollectionFold, _) | (_, [_, ..]) => return Err(self.invalid()),
             (_, []) => {}
         }
@@ -118,11 +118,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let formals = &formals[first_formal..];
         for (binder, domain) in formals.iter().copied() {
             if let Some(binder) = binder {
-                if self.project_type(binder)?.value_type().try_eq_bounded(
-                    domain,
-                    self.bounds,
-                    self.storage,
-                )? {
+                if self
+                    .project_type(binder)?
+                    .value_type()
+                    .try_eq_bounded(domain, self.bounds)?
+                {
                     continue;
                 }
                 return Err(self.invalid());
@@ -136,7 +136,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Some(CollectionVisit::Filter) => {
                 if let ValueType::Collection(result) = target.2 {
                     source_domain.kind() == result.kind()
-                        && domain.try_eq_bounded(result.element(), self.bounds, self.storage)?
+                        && domain.try_eq_bounded(result.element(), self.bounds)?
                 } else {
                     false
                 }
@@ -148,7 +148,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Some(CollectionVisit::Sum) => fsl_eval_kernel::collections::is_scalar_sum(target.2),
             None if law.operation() == OperationId::CollectionFold => true,
             None if law.operation() == OperationId::CollectionReduce => {
-                domain.try_eq_bounded(target.2, self.bounds, self.storage)?
+                domain.try_eq_bounded(target.2, self.bounds)?
             }
             _ => false,
         };
@@ -170,11 +170,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     CheckedTerm::Literal { type_id, .. } => type_id,
                     _ => return Err(self.missing()),
                 };
-                let result = if self.project_type(subject)?.value_type().try_eq_bounded(
-                    domain,
-                    self.bounds,
-                    self.storage,
-                )? {
+                let result = if self
+                    .project_type(subject)?
+                    .value_type()
+                    .try_eq_bounded(domain, self.bounds)?
+                {
                     self.query_body_site(body, domain)?
                 } else {
                     self.result_site(body, subject, Placement::Inferred)?

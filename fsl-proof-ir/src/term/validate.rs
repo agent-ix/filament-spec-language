@@ -273,8 +273,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                                 self.shape_domains[output.index as usize],
                             ) {
                                 (Some(seed), Some(body), Some(result)) => {
-                                    seed.try_eq_bounded(result, bounds, owner)?
-                                        && body.try_eq_bounded(result, bounds, owner)?
+                                    seed.try_eq_bounded(result, bounds)?
+                                        && body.try_eq_bounded(result, bounds)?
                                 }
                                 _ => false,
                             }
@@ -298,7 +298,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                                 self.shape_domains[result_shape.index as usize],
                             ) {
                                 (Some(expected), Some(actual)) => {
-                                    expected.try_eq_bounded(actual, bounds, owner)?
+                                    expected.try_eq_bounded(actual, bounds)?
                                 }
                                 _ => false,
                             }
