@@ -8623,8 +8623,11 @@ mod tests {
             let retained_map = map_layout
                 .payload_for_value(&map_value, 0, bounds)
                 .expect("map payload encodes");
+            let Value::Map(retained_map_value) = &map_value else {
+                panic!("map constructor returns a Map value");
+            };
             let retained_map_type = ValueType::Map(admitted(
-                map_value
+                retained_map_value
                     .map_type()
                     .checked_copy(bounds, storage)
                     .expect("retained map type copies"),
