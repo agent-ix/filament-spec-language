@@ -403,7 +403,7 @@ pub(crate) fn drawn_step(
             weights.push(numbers.copy(item.weight)?);
         }
         let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
-        random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+        random.push(item.value.checked_copy(ctx.bounds())?);
     }
     if let Some(excess) = draws.excess() {
         return Err(Departs::Parity(excess));

@@ -122,10 +122,8 @@ impl ReferenceOriginStorageSink for Storage<'_> {
     fn node(&mut self, value: &NodeKey) -> Result<(), Declined> {
         // Only the native structural Arc is shallow-cloned. The public native
         // Value storage owner sees the SAME backing and private capacities.
-        let measured = PopulationId::construct(value.clone(), self.bounds, self.storage)
-            .and_then(|population| {
-                Value::Population(population).checked_retained_bytes(self.bounds, self.storage)
-            })
+        let measured = Value::Population(PopulationId::construct(value.clone()))
+            .checked_retained_bytes(self.bounds)
             .map_err(Declined::Stopped)?;
         self.add(measured)
     }

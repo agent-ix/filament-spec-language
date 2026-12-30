@@ -233,7 +233,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             ChannelKey::Source(body) => {
                 let observation = self.model.observation_of(observed, ctx)?;
                 let payload = payload
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(ModelKeyError::from)?;
                 self.evaluator
                     .evaluate_protocol_slot(
@@ -248,7 +248,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
                 let observation = self.package_observation(observed, ctx)?;
                 let payload = payload
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(ModelKeyError::from)?;
                 let binders = self.package_supplied_binders(
                     [(binder, Some(payload))],

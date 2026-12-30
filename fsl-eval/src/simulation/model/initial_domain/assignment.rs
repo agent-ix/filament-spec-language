@@ -48,7 +48,7 @@ pub(super) fn assign(
             return Ok(Some(()));
         };
         payload
-            .checked_copy(ctx.bounds(), ctx.builder())
+            .checked_copy(ctx.bounds())
             .map_err(ExpansionFailure::from_stop)?
     } else {
         value

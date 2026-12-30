@@ -231,7 +231,7 @@ pub(crate) fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<V
         .try_reserve_exact(values.len())
         .map_err(|_| allocation_stop::<Value>(values.len()))?;
     for value in values {
-        copies.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+        copies.push(value.checked_copy(ctx.bounds())?);
     }
     Ok(copies)
 }
@@ -817,7 +817,7 @@ fn take_step(
             weights.push(numbers.copy(item.weight)?);
         }
         let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
-        random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
+        random.push(item.value.checked_copy(ctx.bounds())?);
     }
     let draw = action
         .draws

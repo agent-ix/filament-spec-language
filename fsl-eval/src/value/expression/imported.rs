@@ -172,7 +172,7 @@ pub(super) fn bind<O: Borrow<Observation>>(
             .into_iter()
             .chain(observations.parameters.iter().map(|(_, value)| value));
         for value in values {
-            bindings.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+            bindings.push(value.checked_copy(ctx.bounds())?);
         }
         Ok(bindings)
     })();

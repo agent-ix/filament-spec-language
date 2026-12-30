@@ -507,7 +507,7 @@ fn check(case: &Case) -> Result<Option<Checked>, Stop> {
 
 /// A copy of `value` under the roomy fixture limits.
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 /// A copy of the case's parameters.
@@ -520,7 +520,7 @@ fn parameters(case: &Case) -> Vec<(String, ValueType)> {
 
 /// Whether `ty` admits `value`.
 fn admits(ty: &ValueType, value: &Value) -> bool {
-    built(ty.admits(value, &bounds(), &storage()))
+    built(ty.admits(value, &bounds()))
 }
 
 /// What one evaluation did.

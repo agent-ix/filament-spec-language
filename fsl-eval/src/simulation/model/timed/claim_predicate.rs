@@ -469,7 +469,7 @@ fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, 
     for value in values {
         copies.push(
             value
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(ExpansionFailure::from_stop)?,
         );
     }

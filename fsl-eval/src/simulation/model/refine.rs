@@ -972,7 +972,7 @@ impl<'a> ModelSystem<'a> {
                 .is_some_and(|objects| objects.contains_key(factor.object.as_str()))
             {
                 let value = value
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(|stop| InitialStateRefusal::Expansion(ExpansionFailure::from(stop)))?;
                 overrides
                     .entry(factor.population.clone())
@@ -1241,7 +1241,7 @@ impl<'a> ModelSystem<'a> {
                 bindings
                     .get(slot)
                     .ok_or_else(|| stop(BROKEN))?
-                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .checked_copy(ctx.bounds())
                     .map_err(ExpansionFailure::from)
             })
             .collect::<Result<Vec<_>, _>>()?;

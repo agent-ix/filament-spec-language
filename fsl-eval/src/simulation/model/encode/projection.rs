@@ -828,9 +828,7 @@ impl InitialProjectionSink<'_, '_, '_> {
             reference.universe().clone(),
             reference.object_type().clone(),
             object,
-            bounds,
-            storage,
-        )?))
+        )))
     }
 
     /// Read the projected root while the funded tree stays owned by its
@@ -988,7 +986,7 @@ impl ValueSink for InitialProjectionSink<'_, '_, '_> {
     ) -> Result<Option<Field<'v>>, Self::Error> {
         if let Some(value) = self.selected.and_then(|fields| fields.get(key)) {
             let (bounds, storage) = self.retained.kernel();
-            let copied = value.checked_copy(bounds, storage)?;
+            let copied = value.checked_copy(bounds)?;
             return Ok(Some(Field::Copied(filament_exact::StorageBox::admitted(
                 copied, bounds, storage,
             )?)));

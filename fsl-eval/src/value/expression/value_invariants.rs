@@ -133,7 +133,7 @@ impl<'a> Pending<'a> {
     fn checked_copy(&self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
         Ok(Self {
             path: copy_path(&self.path, ctx)?,
-            value: self.value.checked_copy(ctx.bounds(), ctx.builder())?,
+            value: self.value.checked_copy(ctx.bounds())?,
             slot: self.slot.clone(),
             environment: self.environment,
         })
@@ -203,13 +203,13 @@ fn collect<'a>(
         for (name, value) in &observations.parameters {
             walks.push(Walk {
                 path: binding(pre, InvocationBinding::Parameter(name.clone())),
-                value: value.checked_copy(ctx.bounds(), ctx.builder())?,
+                value: value.checked_copy(ctx.bounds())?,
             });
         }
         if let Some(result) = &observations.result {
             walks.push(Walk {
                 path: binding(post, InvocationBinding::Result),
-                value: result.checked_copy(ctx.bounds(), ctx.builder())?,
+                value: result.checked_copy(ctx.bounds())?,
             });
         }
         walk(types, &mut pending, walks, ctx)?;
@@ -293,13 +293,13 @@ fn collect_selection<'a>(
     for (name, value) in &observations.parameters {
         walks.push(Walk {
             path: binding(pre, InvocationBinding::Parameter(name.clone())),
-            value: value.checked_copy(ctx.bounds(), ctx.builder())?,
+            value: value.checked_copy(ctx.bounds())?,
         });
     }
     if let Some(result) = &observations.result {
         walks.push(Walk {
             path: binding(post, InvocationBinding::Result),
-            value: result.checked_copy(ctx.bounds(), ctx.builder())?,
+            value: result.checked_copy(ctx.bounds())?,
         });
     }
     walk(types, &mut pending, walks, ctx)?;
@@ -363,7 +363,7 @@ fn push_object<'a>(
         present_payload(&mut path, attribute.field().presence());
         walks.push(Walk {
             path,
-            value: value.checked_copy(ctx.bounds(), ctx.builder())?,
+            value: value.checked_copy(ctx.bounds())?,
         });
     }
     walk(types, pending, walks, ctx)?;
@@ -395,7 +395,7 @@ fn walk(
             Value::Composite(composite) => {
                 pending.push(Pending {
                     path: copy_path(&path, ctx)?,
-                    value: value.checked_copy(bounds, storage)?,
+                    value: value.checked_copy(bounds)?,
                     slot: TypeSlot::Composite(composite.declaration().clone()),
                     environment: None,
                 });
@@ -413,7 +413,7 @@ fn walk(
                         present_payload(&mut path, field.presence());
                         stack.push(Walk {
                             path,
-                            value: inner.checked_copy(bounds, storage)?,
+                            value: inner.checked_copy(bounds)?,
                         });
                     }
                 }
@@ -424,7 +424,7 @@ fn walk(
                     path.steps.push(ValuePathStep::OptionValue);
                     stack.push(Walk {
                         path,
-                        value: inner.checked_copy(bounds, storage)?,
+                        value: inner.checked_copy(bounds)?,
                     });
                 }
             }
@@ -440,7 +440,7 @@ fn walk(
                     path.steps.push(ValuePathStep::Index(index));
                     stack.push(Walk {
                         path,
-                        value: element.checked_copy(bounds, storage)?,
+                        value: element.checked_copy(bounds)?,
                     });
                 }
             }
@@ -578,7 +578,7 @@ fn over_package<'o>(
     let values = collect(world.types(), ctx)?;
     evaluate_values(invariants, values, ctx, owner, |invariant, task, ctx| {
         let bindings = if invariant.reads_self() {
-            vec![task.value.checked_copy(ctx.bounds(), ctx.builder())?]
+            vec![task.value.checked_copy(ctx.bounds())?]
         } else {
             Vec::new()
         };
@@ -608,7 +608,7 @@ fn evaluate_checked(
         ctx,
         owner,
         |invariant, task, ctx| {
-            let argument = task.value.checked_copy(ctx.bounds(), ctx.builder())?;
+            let argument = task.value.checked_copy(ctx.bounds())?;
             let empty = ObjectEnvironment::default();
             Machine::with_pre(
                 graph.scope(),

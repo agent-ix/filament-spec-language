@@ -141,7 +141,7 @@ impl Recipe {
                 return Ok(None);
             }
             let value = value
-                .checked_copy(ctx.bounds(), ctx.builder())
+                .checked_copy(ctx.bounds())
                 .map_err(ExpansionFailure::from_stop)?;
             overrides
                 .entry(field.population.clone())

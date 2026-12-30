@@ -378,7 +378,7 @@ where
         }
         .ok_or_else(inconsistent_actions)?;
         let copied = original
-            .checked_copy(ctx.bounds(), ctx.builder())
+            .checked_copy(ctx.bounds())
             .map_err(PolicyStateError::from)?;
         arguments.push(copied);
     }

@@ -83,7 +83,7 @@ pub fn encode_exact_relation_tuple(
                 .scope()
                 .types()
                 .conforms(reference.object_type(), declared, bounds, storage)?,
-            _ => value_type.admits(value, bounds, storage)?,
+            _ => value_type.admits(value, bounds)?,
         };
         if !admits {
             return Err(refused("argument outside its checked tuple type").into());

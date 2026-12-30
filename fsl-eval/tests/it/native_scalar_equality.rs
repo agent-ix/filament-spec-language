@@ -108,7 +108,7 @@ fn string(text: &str) -> Value {
 }
 
 fn copy(value: &Value) -> Value {
-    built(value.checked_copy(&bounds(), &storage()))
+    built(value.checked_copy(&bounds()))
 }
 
 fn uuid(text: &str) -> Value {

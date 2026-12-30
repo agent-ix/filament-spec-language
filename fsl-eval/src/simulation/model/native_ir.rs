@@ -3811,9 +3811,7 @@ mod packed_view_tests {
             ordered: false,
         };
         let export = |id, rank| {
-            let value = Value::Enum(
-                filament_exact::EnumMember::construct(id, rank, &bounds, &storage).unwrap(),
-            );
+            let value = Value::Enum(filament_exact::EnumMember::construct(id, rank));
             native_literal::<()>(
                 &value,
                 &domain,

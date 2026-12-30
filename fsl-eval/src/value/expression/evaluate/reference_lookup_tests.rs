@@ -32,10 +32,7 @@ fn reference(
         UniverseId::construct(root, bounds, storage).unwrap(),
         crate::test_ids::effective_id([object_type]),
         ObjectId::construct(object.to_owned(), bounds, storage).unwrap(),
-        bounds,
-        storage,
     )
-    .unwrap()
 }
 
 #[test]

@@ -446,8 +446,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         match guard {
             super::program::ActivationGuard::Source(body) => {
                 let observation = self.model.observation_of(&state.model, ctx)?;
-                let record = record.checked_copy(ctx.bounds(), ctx.builder())?;
-                let over = state.over.checked_copy(ctx.bounds(), ctx.builder())?;
+                let record = record.checked_copy(ctx.bounds())?;
+                let over = state.over.checked_copy(ctx.bounds())?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
@@ -464,13 +464,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .take(self.program.slots.len())
                     .collect();
                 let over = frame.get_mut(0).ok_or_else(super::broken)?;
-                *over = Some(state.over.checked_copy(ctx.bounds(), ctx.builder())?);
+                *over = Some(state.over.checked_copy(ctx.bounds())?);
                 let trigger = self
                     .program
                     .activation_slot
                     .and_then(|index| frame.get_mut(index))
                     .ok_or_else(super::broken)?;
-                *trigger = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+                *trigger = Some(record.checked_copy(ctx.bounds())?);
                 let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                 let supply = package
                     .supply_for_slot(slot, binders, Some(&observation), ctx)

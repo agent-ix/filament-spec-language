@@ -78,8 +78,7 @@ pub(crate) fn builder() -> filament_exact::StorageBudget {
 pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let role = filament_exact::Role::construct(role.to_owned(), shared_bounds(), &builder())
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
-    filament_exact::Origin::construct(role, ordinal, shared_bounds(), &builder())
-        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+    filament_exact::Origin::construct(role, ordinal)
 }
 
 /// Exact rational arithmetic, copy and order under the route's bounds, for
@@ -192,7 +191,7 @@ pub(crate) fn edge_view(edge: &fsl_eval::automaton::ClockedEdge) -> EdgeView {
 /// An admitted copy of a kernel value.
 pub(crate) fn value_copy(value: &filament_exact::Value) -> filament_exact::Value {
     value
-        .checked_copy(shared_bounds(), &builder())
+        .checked_copy(shared_bounds())
         .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 

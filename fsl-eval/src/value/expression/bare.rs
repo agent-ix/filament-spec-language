@@ -1793,7 +1793,7 @@ fn clause_arguments(
 ///
 /// The cancellation, value limit or storage stop of the copy.
 fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, Stop> {
-    value.checked_copy(ctx.bounds(), ctx.builder())
+    value.checked_copy(ctx.bounds())
 }
 
 /// A bounded copy of a local frame, slot by slot.

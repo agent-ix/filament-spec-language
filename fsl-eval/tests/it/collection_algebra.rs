@@ -45,7 +45,7 @@ fn int(value: i64) -> Value {
 
 /// A copy of `value` under the roomy fixture bounds.
 fn copy(value: &Value) -> Value {
-    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+    kernel::built(value.checked_copy(&kernel::bounds()))
 }
 
 fn copy_type(value_type: &ValueType) -> ValueType {

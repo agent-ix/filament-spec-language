@@ -77,7 +77,7 @@ impl Domain {
         self,
         value: i128,
         domain: &NativeValueDomain,
-        ctx: &crate::context::EvalContext<'_>,
+        _ctx: &crate::context::EvalContext<'_>,
     ) -> Result<FieldValue, ExpansionFailure> {
         Ok(FieldValue::Present(match self {
             Self::Enumeration(_) => {
@@ -86,15 +86,7 @@ impl Domain {
                 };
                 let rank = u32::try_from(value).map_err(|_| stop(BROKEN))?;
                 let variant = variants.get(rank as usize).ok_or_else(|| stop(BROKEN))?;
-                Value::Enum(
-                    filament_exact::EnumMember::construct(
-                        variant.clone(),
-                        rank,
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .map_err(ExpansionFailure::from_stop)?,
-                )
+                Value::Enum(filament_exact::EnumMember::construct(variant.clone(), rank))
             }
             Self::Boolean => Value::Boolean(value != 0),
             Self::Integer { .. } => Value::Integer(Integer::from(value)),

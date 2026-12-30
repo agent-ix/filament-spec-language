@@ -2123,7 +2123,7 @@ mod tests {
         let location = |field: &str| {
             let (bounds, storage) = crate::test_support::context();
             Location::Field {
-                object: crate::test_support::built(filament_exact::ObjectReference::construct(
+                object: filament_exact::ObjectReference::construct(
                     crate::test_ids::universe_id(b"cells"),
                     crate::test_ids::effective_id(b"Cell"),
                     crate::test_support::built(filament_exact::ObjectId::construct(
@@ -2131,9 +2131,7 @@ mod tests {
                         &bounds,
                         &storage,
                     )),
-                    &bounds,
-                    &storage,
-                )),
+                ),
                 field: DeclarationKey {
                     package: "cells".to_owned(),
                     node: field.to_owned(),

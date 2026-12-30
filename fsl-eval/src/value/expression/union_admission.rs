@@ -152,11 +152,11 @@ fn a_ten_thousand_level_supplied_tree_is_admitted() {
     // The tree and its copy are held at once, past the shared fixture owner.
     let storage = StorageBudget::new(StorageClass::Builder, 1 << 26);
     assert_eq!(
-        crate::test_support::built(tree.occ(&bounds, &storage)).to_u64(),
+        crate::test_support::built(tree.occ(&bounds)).to_u64(),
         Some(29_999)
     );
     assert!(admit(fixture::union_type("Tree"), &tree, &objects).is_ok());
-    let copy = crate::test_support::built(tree.checked_copy(&bounds, &storage));
+    let copy = crate::test_support::built(tree.checked_copy(&bounds));
     assert_eq!(
         crate::test_support::built(compare_keys_bounded(&tree, &copy, &bounds)),
         Some(Ordering::Equal)

@@ -428,7 +428,7 @@ impl<'owner> NativeValues<'owner> {
         work(self.owner)?;
         self.retained.retain_copy(value)?;
         self.reserve_root()?;
-        let copy = value.checked_copy(self.owner.bounds(), self.owner.workspace())?;
+        let copy = value.checked_copy(self.owner.bounds())?;
         Ok(self.store_root(copy))
     }
 
@@ -539,10 +539,7 @@ impl<'owner> NativeValues<'owner> {
             return Ok(None);
         };
         self.retained.retain_copy(value.as_ref())?;
-        Ok(Some(value.as_ref().checked_copy(
-            self.owner.bounds(),
-            self.owner.workspace(),
-        )?))
+        Ok(Some(value.as_ref().checked_copy(self.owner.bounds())?))
     }
 }
 
@@ -938,7 +935,7 @@ mod tests {
              admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 calls += 1;
                 source
-                    .checked_copy(admission.bounds(), admission.storage())
+                    .checked_copy(admission.bounds())
                     .map(Some)
                     .map_err(|stop| {
                         crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::from(
@@ -978,7 +975,7 @@ mod tests {
              _: filament_eval::SessionLimits,
              admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 source
-                    .checked_copy(admission.bounds(), admission.storage())
+                    .checked_copy(admission.bounds())
                     .map(Some)
                     .map_err(|stop| {
                         crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::from(

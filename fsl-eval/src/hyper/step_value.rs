@@ -256,7 +256,7 @@ fn decode_scalar(
         },
         _ => return Ok(None),
     };
-    Ok(value_type.admits(&value, bounds, storage)?.then_some(value))
+    Ok(value_type.admits(&value, bounds)?.then_some(value))
 }
 
 /// The string that the RFC 8785 string literal `literal` writes.
@@ -482,10 +482,7 @@ mod tests {
                 crate::test_ids::universe_id([1]),
                 crate::test_ids::effective_id([2]),
                 ObjectId::construct("object".to_owned(), bounds, storage).expect("object key"),
-                bounds,
-                storage,
-            )
-            .expect("a reference");
+            );
             let reference_text =
                 crate::simulation::model::encode::reference_canonical_text(&reference)
                     .expect("canonical reference");

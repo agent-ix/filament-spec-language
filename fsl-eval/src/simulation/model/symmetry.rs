@@ -148,14 +148,11 @@ impl Renaming<'_, '_> {
             return Ok(None);
         };
         let object = ObjectId::construct(image.clone(), self.bounds, self.storage)?;
-        ObjectReference::construct(
+        Ok(Some(ObjectReference::construct(
             reference.universe().clone(),
             reference.object_type().clone(),
             object,
-            self.bounds,
-            self.storage,
-        )
-        .map(Some)
+        )))
     }
 
     /// `value` with every reference renamed; a set or bag is re-sorted into
@@ -241,7 +238,7 @@ impl Renamed<'_, '_, '_, '_> {
     /// `value` copied under the renaming's bounds and storage owner.
     fn copy(&self, value: &Value) -> Result<Value, ExpansionFailure> {
         value
-            .checked_copy(self.renaming.bounds, self.renaming.storage)
+            .checked_copy(self.renaming.bounds)
             .map_err(ExpansionFailure::from_stop)
     }
 }
