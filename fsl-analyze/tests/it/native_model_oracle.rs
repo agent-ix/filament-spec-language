@@ -1061,6 +1061,137 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
 
 #[trace("FR-1070-AC-1")]
 #[test]
+fn prepared_range_reports_both_violations_only_on_their_own_parent() {
+    use fsl_eval::simulation::{
+        model::{ModelFinding, ModelSystem},
+        ModelRowArena, NativeExpansionCandidateDisposition, NativeExpansionPageState,
+        NativeStoredParentSessionStart, TransitionSystem,
+    };
+    let model = Model {
+        package: "test/native-parent-findings",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "choice",
+            range: Some((0, 2)),
+        }],
+        operations: vec![Operation {
+            name: "choose",
+            modifies: &["choice"],
+        }],
+    };
+    let cells: [Object<'_>; 1] = [("x", &[("choice", 0)])];
+    let world = World::new(
+        model,
+        concat!(
+            "post Filter using v on M::Cell::choose { not (self.choice = 1) }\n",
+            "invariant OnlyZero using v on M::Cell at current { self.choice = 0 }\n",
+            "invariant UnderTwo using v on M::Cell at current { self.choice < 2 }\n",
+        ),
+        &[&cells],
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut input = world.subject(&["x"]).simulation;
+    input.input = input
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(input, &mut ctx).unwrap();
+    let initial = &system.initial_states(&ctx).unwrap()[0];
+    let reference = system.successors(initial, &mut ctx).unwrap();
+    assert!(reference.findings.is_empty());
+    assert_eq!(reference.successors.len(), 2);
+    let (_, bad) = reference
+        .successors
+        .iter()
+        .find(|(_, state)| world.value(state, "x", "choice") == 2)
+        .unwrap();
+    let reached = system.successors(bad, &mut ctx).unwrap();
+    let names = reached
+        .findings
+        .iter()
+        .map(|finding| match finding {
+            ModelFinding::InvariantViolated {
+                clause,
+                self_object,
+                ..
+            } => {
+                assert_eq!(self_object.object().as_str(), "x");
+                clause.as_str()
+            }
+            other => panic!("unexpected reference finding: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["OnlyZero", "UnderTwo"]);
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .unwrap());
+    let arena = ModelRowArena::try_new().unwrap();
+    let rows = [(5, initial), (6, bad)].map(|(ordinal, state)| {
+        NativeStoredParentRow::from_model_state(
+            NativeParentOrdinal(ordinal),
+            &arena,
+            &system,
+            state,
+            &ctx,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+        )
+        .unwrap()
+    });
+    for limit in [1, 16] {
+        let mut range = new_stored_parent_range(&system, &arena, &rows, &ctx, NativeRowOrdinal(41));
+        for (ordinal, expected) in [(5, &reference), (6, &reached)] {
+            let mut run = root.exec();
+            let NativeStoredParentSessionStart::Ready(mut session) = range
+                .start_next_parent(&mut run, u64::MAX, u64::MAX)
+                .unwrap()
+            else {
+                panic!("expected retained parent {ordinal}");
+            };
+            let mut observed = Vec::new();
+            let mut successors = 0;
+            loop {
+                let (page, _) = session.next_page(limit, u64::MAX, u64::MAX).into_parts();
+                assert_eq!(page.parent, NativeParentOrdinal(ordinal));
+                for event in page.events {
+                    match event {
+                        NativeExpansionPageEvent::Invariant(outcome) => {
+                            assert_eq!(outcome.object, Some(0));
+                            observed.push((outcome.invariant, outcome.violated));
+                        }
+                        NativeExpansionPageEvent::Candidate(candidate) => {
+                            assert_eq!(observed.len(), 2);
+                            assert!(candidate.invariants.is_empty());
+                            if candidate.disposition
+                                == NativeExpansionCandidateDisposition::Successor
+                            {
+                                successors += 1;
+                            }
+                        }
+                    }
+                }
+                match page.state {
+                    NativeExpansionPageState::More => continue,
+                    NativeExpansionPageState::Complete => break,
+                    state => panic!("unexpected page state: {state:?}"),
+                }
+            }
+            assert_eq!(successors, expected.successors.len());
+            assert_eq!(observed, [(0, ordinal == 6), (1, ordinal == 6)]);
+            assert_eq!(
+                observed.iter().filter(|(_, violated)| *violated).count(),
+                expected.findings.len()
+            );
+        }
+        assert!(range.is_complete());
+    }
+}
+
+#[trace("FR-1070-AC-1")]
+#[test]
 fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_events() {
     let model = Model {
         package: "test/native-stored-event-contract",
