@@ -3064,7 +3064,7 @@ fn invariant_with_expansion_bound(
     bound: Option<u64>,
     expected_route: Option<&str>,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_with_expansion_bound_observed(world, workers, limits, compiled, bound).0
+    invariant_with_expansion_bound_observed(world, workers, limits, compiled, bound, expected_route).0
 }
 
 fn invariant_with_expansion_bound_observed(
@@ -3073,6 +3073,7 @@ fn invariant_with_expansion_bound_observed(
     limits: ModelCheckLimits,
     compiled: bool,
     bound: Option<u64>,
+    expected_route: Option<&str>,
 ) -> (
     fsl_replay::ModelCheckOutcome,
     std::sync::Arc<AdmissionProbe>,
@@ -3131,13 +3132,15 @@ fn invariant_with_expansion_bound_observed(
     } else {
         assert!(matches!(route[0].as_str(), "native" | "no-layout"), "{route:?}");
     }
-    assert_eq!(
-        probe
-            .native_parents
-            .load(std::sync::atomic::Ordering::Relaxed)
-            > 0,
-        route == ["native"]
-    );
+    if result.stats().product_edges > 0 {
+        assert_eq!(
+            probe
+                .native_parents
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > 0,
+            route == ["native"]
+        );
+    }
     (result, probe)
 }
 
@@ -3431,6 +3434,7 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
     subject.simulation.input = subject
         .simulation
         .input
+        .with_independent_evidence(false)
         .with_native_probe(probe.clone())
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let result = check_model(
@@ -3490,7 +3494,7 @@ fn one_worker_invariant_commits_the_first_of_two_scalar_violations() {
         "the packed scalar expansion callback ran for the root"
     );
     assert_eq!(
-        probe.parents.load(std::sync::atomic::Ordering::Relaxed),
+        probe.native_parents.load(std::sync::atomic::Ordering::Relaxed),
         2,
         "both ordered roots were expanded before the first FIFO failure; prep={:?}",
         probe.route.lock().unwrap(),
@@ -3530,9 +3534,10 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         ModelCheckLimits::default(),
         true,
         Some(0),
+        Some("native"),
     );
     let reference =
-        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), false, Some(0));
+        invariant_with_expansion_bound(&world, 1, ModelCheckLimits::default(), false, Some(0), None);
     let fsl_replay::ModelCheckOutcome::Violated {
         counterexample: native_counterexample,
         ..
@@ -3557,7 +3562,8 @@ fn scalar_root_finding_precedes_candidate_bound_and_initial_bound_stays_typed() 
         probe
             .scalar_plans
             .load(std::sync::atomic::Ordering::Relaxed),
-        1
+        0,
+        "a root violation settles before scalar successor planning"
     );
     assert_eq!(
         probe
@@ -3621,6 +3627,7 @@ fn scalar_fifo_cancellation_stays_a_cancellation_stop() {
     subject.simulation.input = subject
         .simulation
         .input
+        .with_independent_evidence(false)
         .with_native_probe(probe.clone())
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let invariant = world

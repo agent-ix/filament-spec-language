@@ -3443,7 +3443,7 @@ impl<'a> ModelSystem<'a> {
         &self.populations
     }
 
-    /// Whether the admitted universe contains one fixed root object.
+    /// Whether every admitted root has one fixed object in one population.
     ///
     /// This reads only the universes and original admitted state already
     /// retained by this system; it performs no model export or metered work.
@@ -3453,21 +3453,23 @@ impl<'a> ModelSystem<'a> {
         let Some((population, keys)) = universe.next() else {
             return false;
         };
-        if universe.next().is_some() || keys.len() != 1 || self.initial_base.len() != 1 {
+        if universe.next().is_some() || keys.len() != 1 || self.initial_base.is_empty() {
             return false;
         }
-        let state = self.initial_base[0].state();
-        if !state.extents.is_empty() || state.populations.len() != 1 {
-            return false;
-        }
-        let Some(objects) = state.populations.get(population) else {
-            return false;
-        };
-        objects.len() == 1
-            && objects
-                .keys()
-                .next()
-                .is_some_and(|key| key.as_ref() == keys[0])
+        self.initial_base.iter().all(|initial| {
+            let state = initial.state();
+            if !state.extents.is_empty() || state.populations.len() != 1 {
+                return false;
+            }
+            let Some(objects) = state.populations.get(population) else {
+                return false;
+            };
+            objects.len() == 1
+                && objects
+                    .keys()
+                    .next()
+                    .is_some_and(|key| key.as_ref() == keys[0])
+        })
     }
 
     /// The first population overlapping `over` that the initial snapshot did
