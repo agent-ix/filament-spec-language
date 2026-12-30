@@ -229,6 +229,22 @@ pub fn check_initial(
     concrete_initial: &ModelState,
     ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
+    check_initial_with_failure_image(
+        refinement, concrete_system, abstract_system, index, concrete_initial, &mut None, ctx,
+    )
+}
+
+/// The initial judgement with the visible image it already computed when
+/// no abstract initial candidate matches.
+pub fn check_initial_with_failure_image(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    index: usize,
+    concrete_initial: &ModelState,
+    failed_image: &mut Option<ModelState>,
+    ctx: &mut EvalContext<'_>,
+) -> StepVerdict {
     let history = match initial_history(refinement, concrete_system, concrete_initial, ctx) {
         Ok(history) => history,
         Err(stop) => return stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)),
@@ -280,6 +296,7 @@ pub fn check_initial(
         Err(verdict) => return verdict,
     };
     if candidates.is_empty() {
+        *failed_image = Some(mapped.visible);
         return fails(RefinementFailure::InitialNotAbstract { initial: index });
     }
     passes(
@@ -342,6 +359,24 @@ pub fn check_step_inner(
     product: StepProduct,
     ctx: &mut EvalContext<'_>,
 ) -> StepResult {
+    check_step_with_failure_image(
+        refinement, concrete_system, abstract_system, pre, step, product, &mut None, ctx,
+    )
+}
+
+/// The step judgement with the visible image from its own mapping on a
+/// semantic failure. Undefined mapping keeps the failed image absent.
+#[allow(clippy::too_many_arguments, reason = "Preserve the original step judgement inputs")]
+pub fn check_step_with_failure_image(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    pre: &RefinementPosition,
+    step: &ConcreteStep<'_>,
+    product: StepProduct,
+    failed_image: &mut Option<ModelState>,
+    ctx: &mut EvalContext<'_>,
+) -> StepResult {
     let mut abstract_successors = 0;
     let verdict = decide_step(
         refinement,
@@ -350,6 +385,7 @@ pub fn check_step_inner(
         step,
         &mut abstract_successors,
         product,
+        failed_image,
         ctx,
     );
     StepResult {
@@ -523,6 +559,7 @@ fn step_bindings(
 
 #[implements("FR-142-AC-9")]
 #[implements("FR-214-AC-8")]
+#[allow(clippy::too_many_arguments, reason = "Keep the failure image with the same step judgement")]
 fn decide_step(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
@@ -530,6 +567,7 @@ fn decide_step(
     step: &ConcreteStep<'_>,
     abstract_successors: &mut u64,
     product: StepProduct,
+    failed_image: &mut Option<ModelState>,
     ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
     let StepProduct {
@@ -696,20 +734,8 @@ fn decide_step(
             taken,
         )
     };
-    let Some(row) = row else {
-        let taken = if hidden {
-            match candidate_stutters(abstract_system, &pre.abstract_states, ctx) {
-                Ok(steps) => Taken::CandidateSteps(steps),
-                Err(verdict) => return verdict,
-            }
-        } else {
-            Taken::Stutter
-        };
-        return stutter(step, stuttered, || {
-            pass_with_states(taken, pre.abstract_states.clone())
-        });
-    };
-    match super::read::step_target(row) {
+    let target = row.map(super::read::step_target).unwrap_or(StepTarget::Stutter);
+    let verdict = match target {
         StepTarget::Stutter => {
             let taken = if hidden {
                 match candidate_stutters(abstract_system, &pre.abstract_states, ctx) {
@@ -768,7 +794,11 @@ fn decide_step(
                 ctx,
             )
         }
+    };
+    if matches!(&verdict, StepVerdict::Fails(_)) {
+        *failed_image = Some(mapped.visible);
     }
+    verdict
 }
 
 #[allow(

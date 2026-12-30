@@ -445,6 +445,14 @@ pub enum StateGraphOutcome {
         /// The run's certificate of the claim (FR-169, ADR-022 GC-1).
         certificate: StateGraphCertificate,
     },
+    /// The complete native graph decided the item without generating an
+    /// independent-check certificate.
+    HoldsUnchecked {
+        /// Findings of a `Possible` item, one per initial in request order.
+        witnesses: Option<Vec<GraphWitness>>,
+        /// The applied reductions, if the graph used any.
+        reductions: Vec<AppliedReduction>,
+    },
     /// The state-graph claim held over a reduced graph. No core certificate
     /// covers that quotient, so settlement retains the reductions and marks
     /// the proof uncertified (FR-169, ADR-021 RV-1). A reduced `Possible`

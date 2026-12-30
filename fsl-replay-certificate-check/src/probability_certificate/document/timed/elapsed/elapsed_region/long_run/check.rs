@@ -239,10 +239,10 @@ pub(in crate::probability_certificate) fn check(
     bytes: &[u8],
     limits: document::ProbabilityDocumentLimits,
     cancel: &crate::Cancel,
-    work: Option<&ProbabilityCheck<'_>>,
+    document_scope: document::DocumentCheckScope<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |scope| {
+    document_scope.within(&own_bounds, |scope| {
         let mut storage = 0;
         let mut budget = Budget {
             limits,
@@ -262,7 +262,7 @@ pub(in crate::probability_certificate) fn check(
         ) {
             return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                 crate::probability_certificate::ProbabilityValueFreeAcceptance {
-                    document: bytes.into(),
+                    document: scope.copy_document(bytes),
                     side: match bound {
                         Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
                         Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
@@ -338,7 +338,7 @@ pub(in crate::probability_certificate) fn check(
                 certificate: ExactProbabilityCertificate {
                     values: offered.certificate.values,
                 },
-                document: Some(bytes.into()),
+                document: scope.copy_document(bytes),
                 bound: None,
                 policy: Vec::new(),
             },

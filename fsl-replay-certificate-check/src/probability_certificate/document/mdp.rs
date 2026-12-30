@@ -243,7 +243,7 @@ pub(super) struct ValueBoundControl<'a, 'control, 'c> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
     pub(super) reward: &'a super::super::reward::RewardControl<'control>,
-    pub(super) work: Option<&'a ProbabilityCheck<'c>>,
+    pub(super) scope: super::DocumentCheckScope<'a, 'c>,
 }
 
 /// The states a fair *minimum* values at zero: `U`, the non-target states in a
@@ -1196,7 +1196,7 @@ fn check_expected_reward_exact(
     if matches!(selected, ExtendedRewardValue::PositiveInfinity) {
         return Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(
             ProbabilityValueFreeAcceptance {
-                document: bytes.into(),
+                document: cx.meter.copy_document(bytes),
                 side: match bound {
                     Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                     Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
@@ -1210,7 +1210,7 @@ fn check_expected_reward_exact(
     let mut check =
         super::check_threshold_at(&root, &values, bound, true, cx.limits, cx.cancel, cx.meter)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-        accepted.document = Some(bytes.into());
+        accepted.document = cx.meter.copy_document(bytes);
     }
     Ok(check)
 }
@@ -1660,10 +1660,12 @@ pub(super) fn checker_admission_error<T>(
     match result {
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached)) => {
             let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                kind: "state",
-                index: bound,
-            });
+            meter
+                .exec()
+                .set_position(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: bound,
+                });
             Err(checker_limit_record(
                 meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -1675,10 +1677,12 @@ pub(super) fn checker_admission_error<T>(
         }
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached)) => {
             let bound = u64::try_from(limits.edges).unwrap_or(u64::MAX);
-            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                kind: "edge",
-                index: bound,
-            });
+            meter
+                .exec()
+                .set_position(fsl_foundation::stop_record::RoutePosition {
+                    kind: "edge",
+                    index: bound,
+                });
             Err(checker_limit_record(
                 meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -1705,14 +1709,16 @@ pub(super) fn checker_admission_error<T>(
                 meter.storage_limit_error(limit.setting(), bound, actual)
             }
             ProbabilityDocumentLimit::States | ProbabilityDocumentLimit::Edges => {
-                meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                    kind: if limit == ProbabilityDocumentLimit::States {
-                        "state"
-                    } else {
-                        "edge"
-                    },
-                    index: bound,
-                });
+                meter
+                    .exec()
+                    .set_position(fsl_foundation::stop_record::RoutePosition {
+                        kind: if limit == ProbabilityDocumentLimit::States {
+                            "state"
+                        } else {
+                            "edge"
+                        },
+                        index: bound,
+                    });
                 checker_limit_record(
                     meter,
                     fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -1797,16 +1803,16 @@ pub(super) fn check_with_reward_control<'a, 'control>(
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     control: &'a super::super::reward::RewardControl<'control>,
-    work: Option<&'a ProbabilityCheck<'_>>,
+    scope: super::DocumentCheckScope<'a, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
-    ProbabilityCheck::within(work, &own_bounds, |meter| {
+    scope.within(&own_bounds, |meter| {
         let mut cx = Context::new(limits, cancel, meter, None);
         cx.reward_control = Some(control);
         checker_admission_error(
             meter,
             limits,
-            work.is_none(),
+            scope.work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -1822,14 +1828,14 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
     control: ValueBoundControl<'a, 'control, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&control.limits, control.cancel);
-    ProbabilityCheck::within(control.work, &own_bounds, |meter| {
+    control.scope.within(&own_bounds, |meter| {
         let mut cx = Context::new(control.limits, control.cancel, meter, None);
         cx.reward_control = Some(control.reward);
         cx.bound_side = offer.side;
         checker_admission_error(
             meter,
             control.limits,
-            control.work.is_none(),
+            control.scope.work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -2195,7 +2201,7 @@ fn check_with_context(
             super::super::cyclic_state::claim_acceptance(result, bound, limits, cancel, cx.meter)?;
     }
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut result {
-        accepted.document = Some(bytes.into());
+        accepted.document = cx.meter.copy_document(bytes);
     }
     Ok(result)
 }

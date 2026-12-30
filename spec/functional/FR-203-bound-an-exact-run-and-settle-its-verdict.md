@@ -231,6 +231,10 @@ the exact result still follows the mathematical acceptance rules below. A
 checking selection checks supplied evidence without requiring this run to
 write it. A checked rejection retains its existing `inconclusive` outcome
 and typed `CertificateRejected` or replay refusal.
+Ordinary evaluation settles exact values, bounds and findings. The checks
+that establish the mathematical answer still apply in every mode. A
+value-free vacuous proof requires complete exploration with no reachable
+activation.
 
 - This conditional-vacuity settlement SHALL apply to every conditional
   reading admitted by FR-201, including bounded quantiles under a workload
@@ -279,7 +283,8 @@ and typed `CertificateRejected` or replay refusal.
 | Sound interval on the claim's side | `proved` | `closed-scope` | `Proved{basis: ValueBounds{…}, certification: Certified}` only when a selected check accepts the supplied `lower` and `upper` documents, or the partial-product `lower` proof's one document (FR-1042); otherwise `Uncertified` | success |
 | `ValueBounds` whose claim-side document is accepted and whose counterpart is rejected (FR-1042) | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` with the counterpart's rule and locus | inconclusive |
 | `ValueBounds` that reaches settlement with no counterpart and without `exploration: Partial` (FR-1042) | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
-| Bound fails; with requested evidence, witness replay accepts | `refuted` | `decisive-counterexample` | `Refuted` with requested evidence, otherwise no replay evidence | violation |
+| The ordinary exact route establishes a strict violation with its concrete finding, including its initial binding, objective and required rejecting mass or undefined evaluation. | `refuted`, with the native finding and any original typed cause | `engine-finding` | `Refuted`, with no independent replay receipt | violation |
+| Bound fails, witness replays | `refuted` | `decisive-counterexample` | `Refuted` | violation |
 | Undefined evaluation at a state of positive probability, `Undefined` path replays | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
 | Interval straddles at the budget | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(PrecisionBudget{…})` | incomplete |
 | Another limit reached | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` (ADR-018 V-7) | incomplete |
@@ -411,7 +416,7 @@ work.
 | FR-203-AC-39 | Each such pass reserves measured bytes against `certificate_check.max_working_bytes` for each key copy and document row it retains and releases them when dropped. Over a hand-written graph whose retained byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `cause: storage-limit`, that setting, bound `S - 1` and needed size `S` under `S - 1`. | Test |
 | FR-203-AC-40 | The origin-activated bounded path-set cases preserve completed proof and refutation results. Production and replay may reach their own configured limits independently; an unfinished phase returns its typed incomplete outcome without a required shared counter, stop position or route-equivalent prefix. | Test |
 | FR-203-AC-41 | Component analysis obeys its actual finite state and edge search limits and returns an incomplete result with no truth value when a limit prevents completion. Cancellation returns its typed cause when observed; no exact polling cadence or position is required. | Test |
-| FR-203-AC-42 | With the opt-in phase observer enabled on an admitted finite-horizon exact probability item, the run reports product construction, sparse transition-row weighted sums, rational solve excluding those sums, evidence production and independent checking as separate elapsed-time observations. The phase observations do not change the settled result or command exit code compared with the same unobserved request. Without the observer, no phase callback is invoked. | Test (TC-638) |
+| FR-203-AC-42 | With the opt-in phase observer enabled on an admitted finite-horizon exact probability item, the run reports product construction, sparse transition-row weighted sums, and rational solve excluding those sums. Ordinary candidate construction and mandatory checks are reported under exact validation. Checked requests report evidence production and independent checking as separate elapsed-time observations. Observing phases preserves the settled result and command exit code. Only requests that supply the observer invoke its callback. | Test (TC-638) |
 
 ## Dependencies
 

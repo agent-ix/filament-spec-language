@@ -633,16 +633,42 @@ pub struct NegotiatedItem {
     pub diagnostic: Option<DispositionDiagnostic>,
 }
 
-/// Analyze negotiated items using only the admitted package, subject and supplied bytes.
+/// Analyze negotiated items without independent checking or evidence.
 ///
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
-#[implements("FR-255-AC-71", "FR-276-AC-1", "FR-276-AC-7")]
 pub fn analyze(
     package: &fsl_package::CheckedPackage,
     request: &super::AnalyzeRequest<'_>,
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+> {
+    analyze_with_evidence(
+        package,
+        request,
+        engines,
+        limits,
+        fsl_foundation::evidence::EvidenceMode::Off,
+        cancel,
+    )
+}
+
+/// Analyze negotiated items with the caller's evidence policy, using only the
+/// admitted package, subject and supplied bytes.
+///
+/// # Errors
+/// Returns the shared binding or missing-provision refusal before any item runs.
+#[implements("FR-255-AC-71", "FR-276-AC-1", "FR-276-AC-7")]
+pub fn analyze_with_evidence(
+    package: &fsl_package::CheckedPackage,
+    request: &super::AnalyzeRequest<'_>,
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     cancel: &filament_exact::Cancel,
 ) -> Result<
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
@@ -685,6 +711,7 @@ pub fn analyze(
             limits,
             cancel,
             certification: request.certification,
+            evidence_mode,
             source_read: None,
             source_catalog: None,
             checkpoint: &|_| None,
@@ -800,6 +827,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         limits,
         cancel,
         certification,
+        evidence_mode,
         source_read,
         source_catalog,
         checkpoint,
@@ -1040,6 +1068,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 binding,
                 provision,
                 negotiated: item,
+                evidence_mode,
             };
             work(evidence, engines, limits, shared, cancel)
         })
@@ -1090,6 +1119,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             cancel,
             &exec,
             certification,
+            evidence_mode,
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
@@ -1098,7 +1128,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
-        let details = settled.iter_mut().map(super::ItemDetail::of).collect();
+        let details = settled
+            .iter_mut()
+            .map(|record| super::ItemDetail::for_evidence_mode(record, evidence_mode))
+            .collect();
         let shared_recording_outputs = settled
             .iter()
             .filter_map(|record| {
@@ -1219,6 +1252,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    pub(crate) evidence_mode: fsl_foundation::evidence::EvidenceMode,
     pub(crate) checkpoint: super::ItemCheckpoint<'a>,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
@@ -1690,6 +1724,7 @@ struct WorkEvidence<'a> {
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,
     negotiated: &'a NegotiatedItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 }
 
 #[implements("FSpec-FR-348-AC-3")]
@@ -1715,6 +1750,7 @@ fn work<'a>(
         binding,
         provision,
         negotiated,
+        evidence_mode,
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
     let root = limits.route_root(cancel);
@@ -1805,6 +1841,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     _form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else {
@@ -1915,6 +1952,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
             }
             .unwrap_or_else(absent)
@@ -1936,6 +1974,7 @@ fn work<'a>(
                 form,
                 shared,
                 cancel,
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
@@ -1943,7 +1982,7 @@ fn work<'a>(
             if item.kind == Capability::TemporalSatisfaction
                 && super::document::is_state_graph(package, &item.claim) =>
         {
-            super::state_graph_item::state_graph_item(
+            super::state_graph_item::state_graph_item_with_evidence(
                 analysis,
                 binding,
                 *limits,
@@ -1952,6 +1991,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 digital.then_some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS),
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
@@ -1976,6 +2016,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
             }
             .unwrap_or_else(absent)
@@ -1991,6 +2032,7 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
@@ -2010,6 +2052,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else if form.item_kind == ItemKind::DeadlockFreedom {
@@ -2021,6 +2064,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                     &exec,
                 ) {
                     Ok(Some(item)) => item,
@@ -2045,6 +2089,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else {
@@ -2056,6 +2101,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             }
@@ -2111,7 +2157,9 @@ fn work<'a>(
                         .unwrap_or_else(absent)
                     } else {
                         match form.checked_copy(exec.bounds(), exec.builder()) {
-                            Ok(form) => subject.configured(form).item(item.request_index),
+                            Ok(form) => subject
+                                .configured(form)
+                                .item_with_evidence_mode(item.request_index, evidence_mode),
                             Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
                         }
                     }
@@ -2125,6 +2173,7 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 form,
+                evidence_mode,
                 *limits,
                 limits.deadline,
                 engines.options().provider_limits,
@@ -2147,7 +2196,12 @@ fn work<'a>(
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
                 Some(ProbabilityWork::Exact(request)) => {
-                    super::exact_probabilistic_item(item.request_index, request, limits.value)
+                    super::exact_probabilistic_item_with_evidence(
+                        item.request_index,
+                        request,
+                        limits.value,
+                        evidence_mode,
+                    )
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
                     super::statistical_item(item.request_index, request, limits.value)
@@ -2305,6 +2359,7 @@ fn work<'a>(
                 &item.claim,
                 item.request_index,
                 form,
+                evidence_mode,
                 &exec,
             ) {
                 Ok(Some(item)) => item,
@@ -3160,6 +3215,7 @@ mod tests {
                         binding: &binding,
                         provision: &sources,
                         negotiated: &negotiated,
+                        evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
                     },
                     &engines,
                     &limits,

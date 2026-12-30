@@ -104,6 +104,7 @@ pub(crate) fn settle_plan_step(
         explicit_items: true,
         invocation: None,
         source_observation: None,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
     };
     let (mut resolved, route, family) = match reads.selected_claim(
         index,
@@ -202,6 +203,7 @@ pub(crate) fn settle_plan_step(
         invocation: None,
         source_observation: None,
         streamed: None,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
     };
     let analyzed_item = work.item(route, &negotiated, cancel);
     drop(work);

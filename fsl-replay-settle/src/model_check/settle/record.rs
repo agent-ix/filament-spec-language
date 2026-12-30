@@ -12,15 +12,16 @@ use fsl_replay_base::proof_result::verdict_label::{
     CertificateChecker, Execution, ResultLabel, Truth,
 };
 use fsl_replay_base::proof_result::{
-    RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
+    InconclusiveCause, RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound,
+    TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
-/// of this crate construct one, so a `refuted` record always came from a
-/// reproduced replay.
+/// of this crate construct one. `refuted` retains either the independently
+/// reproduced counterexample or the native unchecked finding.
 ///
 /// ```compile_fail,E0616
 /// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
@@ -73,6 +74,8 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
     pub(crate) limits: [(ModelCheckLimit, u64); 3],
     /// The counterexample a `refuted` record carries.
     pub(crate) counterexample: Option<Box<TemporalCounterexample<T>>>,
+    /// The engine's concrete finding when independent replay was disabled.
+    pub(crate) finding: Option<Box<TemporalCounterexample<T>>>,
     /// The strong constraints that would exclude a `refuted` liveness
     /// lasso (FR-133), each a warning diagnostic beside the counterexample.
     /// They are outside it, its replay identity and the obligation
@@ -175,6 +178,32 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample<T>> {
         self.counterexample.as_deref()
     }
+    /// The original typed finding from a run without independent replay.
+    pub fn finding(&self) -> Option<&TemporalCounterexample<T>> {
+        self.finding.as_deref()
+    }
+    /// Consume the original concrete result, whether the verifier replayed
+    /// it or the producer supplied it as a native finding.
+    pub fn into_counterexample_or_finding(self) -> Option<Box<TemporalCounterexample<T>>> {
+        self.counterexample.or(self.finding)
+    }
+    /// Whether the independent checker or replay returned a decision.
+    pub fn evidence_checked(&self) -> bool {
+        self.checker.is_some()
+            || self.counterexample.is_some()
+            || matches!(
+                self.value.native_value(),
+                TerminalValue::Inconclusive(
+                    InconclusiveCause::CertificateRejected { .. }
+                        | InconclusiveCause::ReplayParity(_)
+                )
+            )
+    }
+
+    pub(crate) fn with_finding(mut self, finding: Option<Box<TemporalCounterexample<T>>>) -> Self {
+        self.finding = finding;
+        self
+    }
     /// Original strong fairness hints.
     pub fn hints(&self) -> &[StrongFairnessHint] {
         &self.hints
@@ -266,6 +295,7 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
         depth,
         limits,
         counterexample,
+        finding: None,
         hints,
         warnings,
         load_buffering_diagnostics,

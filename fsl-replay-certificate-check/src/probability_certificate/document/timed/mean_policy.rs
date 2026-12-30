@@ -528,7 +528,7 @@ fn verify(
             certificate: ExactProbabilityCertificate {
                 values: document.values,
             },
-            document: Some(bytes.into()),
+            document: meter.copy_document(bytes),
             bound: Some(super::super::super::SubsystemBoundKind::Lower.into()),
             policy: Vec::new(),
         })),

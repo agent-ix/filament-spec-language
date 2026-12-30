@@ -73,6 +73,7 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::FingerprintOptions;
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
@@ -248,6 +249,7 @@ pub(super) struct StateReplay {
 /// Phase 1 of one run.
 pub(super) struct Exploration<'r, 'a, 'v> {
     pub(super) system: &'r ModelSystem<'a>,
+    pub(super) evidence: EvidenceMode,
     pub(super) limits: &'r ModelCheckLimits,
     pub(super) horizon: Option<usize>,
     pub(super) budgets: Budgets,
@@ -1149,7 +1151,7 @@ impl Exploration<'_, '_, '_> {
             instance_limited: 0,
             ..RunStats::default()
         };
-        Ok(match event {
+        Ok((match event {
             Some(DeadlockEvent::Violated(kind, at)) => ModelCheckOutcome::Violated {
                 counterexample: Box::new(TemporalCounterexample {
                     initial_state: graph.root[at],
@@ -1215,6 +1217,9 @@ impl Exploration<'_, '_, '_> {
                     ),
                     stats,
                 },
+                RunEnd::Completed if !self.evidence.is_checked() => {
+                    ModelCheckOutcome::HoldsUnchecked { stats }
+                }
                 RunEnd::Completed => ModelCheckOutcome::Holds {
                     certificate:
                         fsl_replay_base::proof_result::proof_certificate::ProofCertificate::Closure(
@@ -1223,7 +1228,7 @@ impl Exploration<'_, '_, '_> {
                     stats,
                 },
             },
-        })
+        }).with_evidence_mode(self.evidence))
     }
 }
 

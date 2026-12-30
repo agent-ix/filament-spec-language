@@ -28,6 +28,15 @@ pub enum ZoneCheckOutcome<S> {
         /// The run's counts.
         stats: ZoneStats,
     },
+    /// The complete symbolic search held, but evidence construction was
+    /// disabled for this request, so no independently checkable certificate
+    /// was retained.
+    HoldsUnchecked {
+        /// The semantic non-Zeno finding of a liveness-product item.
+        non_zeno: Option<NonZeno>,
+        /// The run's counts.
+        stats: ZoneStats,
+    },
     /// A proof in a symmetry-reduced graph, which the core does not check.
     HoldsReduced {
         /// The applied symmetry, one entry per instance checked.

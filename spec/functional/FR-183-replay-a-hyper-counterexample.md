@@ -36,7 +36,8 @@ relationships:
 
 ## Description
 
-FSL SHALL replay a hyper counterexample through the layer-6 replay facade
+When the caller requests replay or selects independent checking under
+ADR-029, FSL SHALL replay a hyper counterexample through the layer-6 replay facade
 (FR-098) at ADR-011 E9: `fsl_replay::replay_model_trace_tuple` takes
 FR-098's request with one subject's inputs per alias and a
 `WitnessEnvelope<HyperCounterexample>` whose source is
@@ -47,10 +48,11 @@ PA-7). For a `WitnessExhausted` counterexample it recomputes the witness
 sets along the universal traces, so the absence of a matching existential
 run is checked with no engine present. Replay needs no model checker and no
 solver. The same crate, `fsl-replay` (ADR-029 CB-2), holds the
-product-closure certificate checker of FR-163, which an EN-1 `proved` must
-pass before it settles (ADR-023 HX-7). The crate also holds the
+product-closure certificate checker of FR-163, which qualifies checked EN-1
+proofs (ADR-023 HX-7). The crate also holds the
 match-witness check that an HP-2 `k`-induction proof with a non-empty `μ_U`
-must pass before FR-182 settles it `proved`.
+must pass for checked settlement under FR-182. An ordinary result reports
+the native finding without independent replay.
 
 ## Use case
 

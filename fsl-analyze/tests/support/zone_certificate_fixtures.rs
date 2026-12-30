@@ -68,6 +68,7 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
 pub(crate) fn summary(outcome: &Outcome) -> &'static str {
     match outcome {
         ZoneCheckOutcome::Holds { .. } => "Holds",
+        ZoneCheckOutcome::HoldsUnchecked { .. } => "HoldsUnchecked",
         ZoneCheckOutcome::HoldsReduced { .. } => "HoldsReduced",
         ZoneCheckOutcome::Reduction { .. } => "Reduction",
         ZoneCheckOutcome::Violated { .. } => "Violated",

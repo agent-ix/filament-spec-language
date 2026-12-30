@@ -378,6 +378,9 @@ fn present_raw_value<'de, D: serde::Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
+    /// ADR-029: request-wide opt-in to independently checked evidence.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub evidence: Option<serde_json::Value>,
     /// A request may shorten the finite operation deadline inherited at intake.
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
@@ -845,7 +848,7 @@ impl RequestKind for AnalyzeRequest {
 }
 
 /// The shared analyze request members that generate also reads (FR-834).
-/// Analyze's `engine_set` selects only its own registry and is not shared.
+/// The registry selector and independent evidence option belong to execution.
 /// A test compares this list with both readers' closed field sets.
 pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "invocation",
@@ -874,6 +877,9 @@ pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequest {
+    /// ADR-029: request-wide opt-in to independently checked evidence.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub evidence: Option<serde_json::Value>,
     /// FR-964: a present selector is validated before stage execution.
     #[serde(default, deserialize_with = "present_json_value")]
     pub engine_set: Option<serde_json::Value>,
@@ -1927,6 +1933,9 @@ impl RequestKind for MonitorRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MonitorRequest {
+    /// ADR-029: request-wide opt-in to independently checked evidence.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub evidence: Option<serde_json::Value>,
     #[serde(deserialize_with = "deserialize_objects")]
     pub models: Vec<Model>,
     #[serde(deserialize_with = "from_object")]

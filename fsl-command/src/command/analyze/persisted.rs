@@ -839,6 +839,8 @@ struct ReadItem {
     category: String,
     record: Value,
     #[serde(default)]
+    checking: Option<Checking>,
+    #[serde(default)]
     counterexample: Option<Value>,
     #[serde(default)]
     replay: Option<Value>,
@@ -852,6 +854,13 @@ struct ReadItem {
     diagnostics: Option<Value>,
     #[serde(default)]
     notes: Option<Value>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Checking {
+    Checked,
+    NotChecked,
 }
 
 /// Retain the comparison only after the persisted primary result has passed
@@ -1678,6 +1687,11 @@ impl<'a> AnalyzeReadContext<'a> {
                     ..
                 }
             );
+            if read.checking == Some(Checking::NotChecked)
+                && (certified || read.certificate.is_some() || read.replay.is_some())
+            {
+                return Err(AnalyzeReadError::Context("/items/checking"));
+            }
             if let Some(certificate) = read.certificate.as_ref() {
                 if !provider.supports_induction()
                     || origin != fsl_route::ProviderOrigin::Linked
@@ -1719,6 +1733,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 None => record,
             };
             if let TerminalValue::Refuted = record.value() {
+                if read.checking == Some(Checking::NotChecked) {
+                    return Err(AnalyzeReadError::Unsupported("/items/counterexample"));
+                }
                 if kind != "value-validity"
                     || read
                         .record

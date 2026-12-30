@@ -659,13 +659,18 @@ impl ExactProbabilityAcceptance {
 /// proved infinite. Only the checker builds one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProbabilityValueFreeAcceptance {
-    document: Box<[u8]>,
+    document: Option<Box<[u8]>>,
     side: ProbabilityBoundSide,
 }
 impl ProbabilityValueFreeAcceptance {
-    /// The accepted document's canonical bytes.
+    /// The accepted document's canonical bytes. Validation explicitly
+    /// configured to omit portable evidence returns an empty slice.
     pub fn document(&self) -> &[u8] {
-        &self.document
+        self.retained_document().unwrap_or_default()
+    }
+    /// The accepted document's canonical bytes if portable evidence was retained.
+    pub fn retained_document(&self) -> Option<&[u8]> {
+        self.document.as_deref()
     }
     /// The authored claim direction, without an invented conditional value.
     pub fn side(&self) -> ProbabilityBoundSide {

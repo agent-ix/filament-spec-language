@@ -328,6 +328,12 @@ impl RunResult {
     pub fn sources(&self) -> &crate::Sources {
         &self.sources
     }
+
+    /// Consume the run for presentation, moving its document if it is owned
+    /// exclusively and preserving the admitted sources for diagnostics.
+    pub fn into_document_and_sources(self) -> (serde_json::Value, crate::Sources) {
+        (self.value.into_value(), self.sources)
+    }
 }
 
 /// The settled requirement items of a run call (FR-963), one record per
@@ -7758,6 +7764,12 @@ fn read_run_selection(
         });
     }
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
+    if request.evidence.is_some() && request.model_based_test.is_none() {
+        return Err(RunCause::ClauseRequest {
+            member: "evidence".to_owned(),
+            reason: "requires a model-based test".to_owned(),
+        });
+    }
     // FR-255 Behavior 16: the run member and the source or package form decide
     // which overrides apply; a request with no run member refuses below.
     if let Some(route) = selected_route(&request) {

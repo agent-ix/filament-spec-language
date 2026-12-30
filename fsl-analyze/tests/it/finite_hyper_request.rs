@@ -427,6 +427,7 @@ fn bytes_only(path: &std::path::Path) -> Value {
             engines: &engines,
             limits: input.limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             source_observation: None,
             selections: &selections,

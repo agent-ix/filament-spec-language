@@ -541,6 +541,8 @@ pub enum SettlementBasis {
     /// `decisive-counterexample`: a retained counterexample preserves a
     /// `violated` truth.
     DecisiveCounterexample,
+    /// `engine-finding`: a native engine found a violation without replay.
+    EngineFinding,
     /// `unsettled`: execution completed but the truth is still pending.
     Unsettled,
     /// `unavailable`: no truth was settled (a refusal, an undefined or
@@ -555,6 +557,7 @@ impl SettlementBasis {
             Self::ClosedScope => "closed-scope",
             Self::DecisiveWitness => "decisive-witness",
             Self::DecisiveCounterexample => "decisive-counterexample",
+            Self::EngineFinding => "engine-finding",
             Self::Unsettled => "unsettled",
             Self::Unavailable => "unavailable",
         }
@@ -565,7 +568,7 @@ impl SettlementBasis {
     pub fn is_decisive(self) -> bool {
         match self {
             Self::DecisiveWitness | Self::DecisiveCounterexample => true,
-            Self::ClosedScope | Self::Unsettled | Self::Unavailable => false,
+            Self::ClosedScope | Self::EngineFinding | Self::Unsettled | Self::Unavailable => false,
         }
     }
 

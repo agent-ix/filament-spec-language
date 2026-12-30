@@ -166,6 +166,7 @@ pub(super) struct Evidence {
 #[derive(Debug)]
 pub(super) enum Candidate {
     Proof,
+    Validated,
     Certified(Box<RetainedAuthoredInduction>),
     Unsupported {
         reason: &'static str,

@@ -7,6 +7,7 @@
   "$comment": "Ledger presence requires validate_summary_context with the actual request MonitorTraceKind; this document does not encode that kind.",
   "properties": {
     "format": {"const": "filament.monitor-summary/1"},
+    "checking": {"const": "not-checked"},
     "clauses": {"type": "array", "items": {"$ref": "#/$defs/clauseSummary"}},
     "protocol": {"$ref": "#/$defs/protocolSummary"},
     "records": {"type": "integer", "minimum": 0},

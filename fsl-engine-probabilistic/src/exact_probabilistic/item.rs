@@ -26,6 +26,7 @@ use filament_exact::{
     StorageBudget,
 };
 use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::exec::Exec as RouteExec;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
@@ -69,12 +70,23 @@ pub struct ItemExec<'a> {
     bounds: &'a Bounds,
     storage: StorageBudget,
     max_state_edge_visits: u64,
+    evidence_mode: EvidenceMode,
 }
 
 impl<'a> ItemExec<'a> {
     /// Wrap the route root of one item with its state and edge visit bound.
     #[must_use]
     pub fn new(ctx: EvalContext<'a>, max_state_edge_visits: u64) -> Self {
+        Self::with_evidence_mode(ctx, max_state_edge_visits, EvidenceMode::Checked)
+    }
+
+    /// Wrap the item route root with its requested evidence policy.
+    #[must_use]
+    pub fn with_evidence_mode(
+        ctx: EvalContext<'a>,
+        max_state_edge_visits: u64,
+        evidence_mode: EvidenceMode,
+    ) -> Self {
         let route = RouteExec::route_root(ctx.bounds(), ctx.route().storage().clone());
         Self {
             bounds: ctx.bounds(),
@@ -82,7 +94,14 @@ impl<'a> ItemExec<'a> {
             ctx: RefCell::new(ctx),
             route,
             max_state_edge_visits,
+            evidence_mode,
         }
+    }
+
+    /// Whether the caller opted into portable evidence for the item.
+    #[must_use]
+    pub const fn evidence_mode(&self) -> EvidenceMode {
+        self.evidence_mode
     }
 
     /// The evaluation context, borrowed shared for a single evaluator call.

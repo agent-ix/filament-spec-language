@@ -762,6 +762,7 @@ pub(super) fn result_record(
             identity: result.profile.identity().to_owned(),
         },
         result: result.evidence,
+        checking: Some(wire::model_based_test_result::CheckingStatus::NotChecked),
         cause: result
             .undefined
             .as_ref()
@@ -1202,9 +1203,8 @@ mod tests {
     use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role, Undefined, Value, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
-        run_model_based_test, ExpansionLimits, ModelBasedTestRequest, ModelBasedTestResult,
-        ModelBasedTestSubject, ModelBasedUndefined, NativeAdmission, PopulationUniverse,
-        RootAdmission,
+        ExpansionLimits, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
+        ModelBasedUndefined, NativeAdmission, PopulationUniverse, RootAdmission,
     };
     use fsl_eval::temporal::UndefinedCause;
     use fsl_foundation::source::SourceIdentity;
@@ -1274,6 +1274,22 @@ mod tests {
         subject: Option<ModelBasedTestSubject<'_>>,
         admission: &dyn RootAdmission,
     ) -> ModelBasedTestResult {
+        run_with_evidence_mode(
+            package,
+            clause,
+            subject,
+            admission,
+            fsl_foundation::evidence::EvidenceMode::Checked,
+        )
+    }
+
+    fn run_with_evidence_mode(
+        package: &fsl_package::CheckedPackage,
+        clause: NodeKey,
+        subject: Option<ModelBasedTestSubject<'_>>,
+        admission: &dyn RootAdmission,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
+    ) -> ModelBasedTestResult {
         let max_trace_length = subject.is_some().then_some(8);
         let cancel = Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
@@ -1282,7 +1298,7 @@ mod tests {
         );
         let mut context =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        run_model_based_test(
+        fsl_eval::simulation::model::run_model_based_test_with_evidence_mode(
             fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
                 fsl_eval::simulation::model::ModelCheckInput::source(package),
             )),
@@ -1308,6 +1324,7 @@ mod tests {
                 exploration: Default::default(),
                 position_limit: 10_000,
             },
+            evidence_mode,
             admission,
             &mut context,
         )
@@ -1404,6 +1421,8 @@ mod tests {
     fn spine_run(
         select: impl FnOnce(&fsl_package::CheckedPackage) -> NodeKey,
         admission: &dyn RootAdmission,
+        claim: &str,
+        evidence_mode: fsl_foundation::evidence::EvidenceMode,
     ) -> serde_json::Value {
         let model: &[u8] =
             include_bytes!("../../../examples/config-version/model.semantic-ir.json");
@@ -1412,7 +1431,7 @@ mod tests {
             &format!(
                 "{HEADER}profile v = \"filament.model.complete/v1\";\n\
                  model Config = \"example/config-version\";\n\
-                 post Step using v on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+                 post Step using v on Config::ConfigVersion::attemptUpdate {{{claim}}}\n"
             ),
             &packages,
             &DependencyInput::default(),
@@ -1451,7 +1470,14 @@ mod tests {
                 keys: vec!["c1".to_owned()],
             }],
         };
-        written(&run(package, select(package), Some(subject), admission))
+        let result = run_with_evidence_mode(
+            package,
+            select(package),
+            Some(subject),
+            admission,
+            evidence_mode,
+        );
+        written(&result)
     }
 
     /// FSpec FR-190 "Refusals" and FR-190-AC-35: an admission that accepts an
@@ -1503,6 +1529,8 @@ mod tests {
                     .clone()
             },
             &AcceptAll,
+            "true",
+            fsl_foundation::evidence::EvidenceMode::Checked,
         );
         assert_eq!(record["result"], "failed", "{record}");
         assert_eq!(
@@ -1510,6 +1538,54 @@ mod tests {
             json!({"type": "tool-failure", "defect": "oracle-disagreement"}),
             "{record}"
         );
+    }
+
+    #[trace("FR-752-AC-27")]
+    #[test]
+    fn off_keeps_the_concrete_refuted_trace_without_contract_detail() {
+        let record = spine_run(
+            |package| {
+                package
+                    .checked()
+                    .state_clause("Step")
+                    .expect("the Step clause")
+                    .identity()
+                    .clone()
+            },
+            &NativeAdmission,
+            "false",
+            fsl_foundation::evidence::EvidenceMode::Off,
+        );
+        assert_eq!(record["result"], "refuted", "{record}");
+        assert_eq!(record["checking"], "not-checked", "{record}");
+        assert!(record.get("counterexample").is_some(), "{record}");
+        assert_ne!(
+            record["counterexample"]["type"], "contract-counterexample",
+            "{record}"
+        );
+        assert!(record.get("retained").is_some(), "{record}");
+        assert_eq!(record["cases"]["failed"], 1, "{record}");
+
+        let decode = |record: &serde_json::Value| {
+            let document = json!({
+                "format": "native-model-based-test-result/1",
+                "model_based_test": record
+            });
+            let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
+            wire::read_model_based_test_result(
+                &bytes,
+                fsl_replay::spine::NativeRunLimits::UNBOUNDED,
+            )
+        };
+        let mut legacy = record.clone();
+        legacy.as_object_mut().unwrap().remove("checking");
+        decode(&legacy).expect("legacy records remain readable");
+        let mut malformed = record;
+        malformed["checking"] = serde_json::Value::Null;
+        assert!(decode(&malformed).is_err());
+        malformed["checking"] = json!("not-checked");
+        malformed.as_object_mut().unwrap().remove("counterexample");
+        assert!(decode(&malformed).is_err());
     }
 
     /// FSpec FR-190-AC-37: the `frame` clause of an operation with no
@@ -1537,6 +1613,8 @@ mod tests {
                     .frame()
             },
             &NativeAdmission,
+            "true",
+            fsl_foundation::evidence::EvidenceMode::Checked,
         );
         assert_eq!(record["result"], "unsupported", "{record}");
         assert!(record.get("cause").is_none(), "{record}");

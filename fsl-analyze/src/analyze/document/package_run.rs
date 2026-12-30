@@ -335,6 +335,9 @@ pub struct PackageRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Whether this request authorizes independent evidence construction and
+    /// checking.
+    pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The caller-selected function invocation identity.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The caller-selected source observation identity for function replay.
@@ -829,6 +832,7 @@ fn with_package_settlement<R>(
         engines,
         limits,
         certification,
+        evidence_mode,
         invocation,
         source_observation,
     } = run;
@@ -1034,6 +1038,7 @@ fn with_package_settlement<R>(
                         },
                         binding: &binding,
                         limits,
+                        evidence_mode,
                         subject: &subject,
                         registry: &registry,
                         explicit_items,
@@ -1057,6 +1062,7 @@ fn with_package_settlement<R>(
         supply,
         binding: &binding,
         limits,
+        evidence_mode,
         subject: &subject,
         registry: &registry,
         explicit_items,
@@ -1493,6 +1499,7 @@ fn with_package_settlement<R>(
                 supply,
                 binding: &binding,
                 limits,
+                evidence_mode,
                 family: &family,
                 inputs: &premise_inputs,
                 operation_contract_type_aliases: &operation_contract_type_aliases,
@@ -1515,6 +1522,7 @@ fn with_package_settlement<R>(
                     item,
                     engines,
                     limits,
+                    evidence_mode,
                 )?);
             } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
@@ -1533,6 +1541,7 @@ fn with_package_settlement<R>(
             cancel,
             &exec,
             certification,
+            evidence_mode,
             limits.diagnostics,
             &mut output_admission,
             checkpoint,
@@ -1542,7 +1551,7 @@ fn with_package_settlement<R>(
         .map_err(AnalyzeDocumentError::from)?;
         let details = records
             .iter_mut()
-            .map(super::super::ItemDetail::of)
+            .map(|record| super::super::ItemDetail::for_evidence_mode(record, evidence_mode))
             .collect();
         let item_diagnostics = records
             .iter()
@@ -2419,6 +2428,7 @@ struct ClaimReads<'e, 'r, 'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     binding: &'r SubjectBinding<'a>,
     limits: AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     subject: &'r SubjectSelection,
     registry: &'r Registry,
     explicit_items: bool,
@@ -4402,6 +4412,7 @@ struct WorkInputs<'w, 'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     binding: &'w SubjectBinding<'a>,
     limits: AnalyzeLimits,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
     family: &'w dyn Fn(ItemKind, &OccurrenceKey) -> Option<DeclarationFamily>,
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).
@@ -4629,6 +4640,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     item,
                     form,
                     self.exec,
+                    self.evidence_mode,
                 )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Refinement(subject)))
@@ -4639,7 +4651,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject.configured(form).item(item.request_index, self.evidence_mode)
             }
             (_, Some(Route::ProtocolAnalysis)) => super::super::request::protocol_analysis_item(
                 Box::new(self.input.package().package().clone()),
@@ -4778,7 +4790,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 };
                 subject
                     .configured(form)
-                    .protocol_item(item.request_index, protocol)
+                    .protocol_item(item.request_index, protocol, self.evidence_mode)
             }
             (
                 Some(ItemForm::Temporal(form)),
@@ -4794,7 +4806,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
-                    subject.configured(form).zone_item(item.request_index)
+                    subject
+                        .configured(form)
+                        .zone_item(item.request_index, self.evidence_mode)
                 } else {
                     let form = match self.checked_temporal(form) {
                         Ok(form) => form,
@@ -4802,7 +4816,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
-                    subject.configured(form).item(item.request_index)
+                    subject
+                        .configured(form)
+                        .item_with_evidence_mode(item.request_index, self.evidence_mode)
                 }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
@@ -4812,7 +4828,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject
+                    .configured(form)
+                    .item_with_evidence(item.request_index, self.evidence_mode)
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Relation(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
@@ -4821,7 +4839,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject.configured(form).item(item.request_index, self.evidence_mode)
             }
             (
                 Some(ItemForm::Temporal(form)),
@@ -4844,6 +4862,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         index: item.request_index,
                         invocation: self.invocation.cloned(),
                         source_observation: self.source_observation.cloned(),
+                        evidence_mode: self.evidence_mode,
                     },
                     self.exec,
                 )
@@ -4858,16 +4877,18 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     &item.claim,
                     item.request_index,
                     form,
+                    self.evidence_mode,
                 )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Deadlock))
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
-                match PackageDeadlockSubject::new_with_invocation(
+                match PackageDeadlockSubject::new_with_invocation_and_evidence(
                     self.model_item_inputs(),
                     &item.claim,
                     form,
+                    self.evidence_mode,
                     self.exec,
                 ) {
                     Ok(subject) => subject.item(item.request_index),
@@ -4881,7 +4902,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject
+                    .configured(form)
+                    .item_with_evidence(item.request_index, self.evidence_mode)
             }
             (_, Some(Route::OperationContract(input)))
                 if item.kind == Capability::OperationContract
@@ -4942,7 +4965,11 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 };
                 match PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form) {
                     None => AnalyzeItem::unadapted(item.request_index, item.kind, family),
-                    Some(subject) => match subject.item(item.request_index, self.exec) {
+                    Some(subject) => match subject.item_with_evidence_mode(
+                        item.request_index,
+                        self.exec,
+                        self.evidence_mode,
+                    ) {
                         Ok(Some(item)) => item,
                         Ok(None) => AnalyzeItem::unadapted(item.request_index, item.kind, family),
                         Err(stop) => AnalyzeItem::new(

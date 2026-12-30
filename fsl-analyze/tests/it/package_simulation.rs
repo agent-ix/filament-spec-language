@@ -518,6 +518,7 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
             engines: &engines,
             limits,
             certification: Default::default(),
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
             source_observation: None,
             selections: &selections,

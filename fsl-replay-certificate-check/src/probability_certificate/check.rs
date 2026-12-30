@@ -9,7 +9,7 @@
 //! is a stop, never a verdict. Exact arithmetic polls the cancellation inside
 //! each operation and enforces the document's scalar-bit ceiling.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 
 use filament_eval::StorageLimits;
@@ -18,6 +18,7 @@ use filament_exact::{
     Rational, RationalArithmetic, StorageBudget, ValueLimits,
 };
 use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::exec::{Exec, StorageOwner};
 
 use super::ProbabilityDocumentError;
@@ -69,6 +70,43 @@ pub struct ProbabilityCheck<'a> {
     ctx: RefCell<EvalContext<'a>>,
     storage: StorageBudget,
     bounds: &'a ProbabilityBounds,
+    document_mode: Cell<EvidenceMode>,
+}
+
+/// The document's output policy and its optional pre-existing work allowance.
+#[derive(Clone, Copy)]
+pub(super) struct DocumentCheckScope<'a, 'b> {
+    pub(super) work: Option<&'a ProbabilityCheck<'b>>,
+    pub(super) mode: EvidenceMode,
+}
+
+impl DocumentCheckScope<'_, '_> {
+    pub(super) fn within<R>(
+        self,
+        own: &ProbabilityBounds,
+        body: impl FnOnce(&ProbabilityCheck<'_>) -> R,
+    ) -> R {
+        ProbabilityCheck::within(self.work, own, |meter| {
+            struct RestoreMode<'a>(&'a Cell<EvidenceMode>, EvidenceMode);
+
+            impl Drop for RestoreMode<'_> {
+                fn drop(&mut self) {
+                    self.0.set(self.1);
+                }
+            }
+
+            let _restore =
+                RestoreMode(&meter.document_mode, meter.document_mode.replace(self.mode));
+            body(meter)
+        })
+    }
+}
+
+impl<'a, 'b> From<Option<&'a ProbabilityCheck<'b>>> for DocumentCheckScope<'a, 'b> {
+    fn from(work: Option<&'a ProbabilityCheck<'b>>) -> Self {
+        let mode = work.map_or(EvidenceMode::Checked, |meter| meter.document_mode.get());
+        Self { work, mode }
+    }
 }
 
 /// Exact operations of the check run against its bounds and the builder
@@ -105,7 +143,12 @@ impl<'a> ProbabilityCheck<'a> {
             ctx: RefCell::new(ctx),
             storage,
             bounds,
+            document_mode: Cell::new(EvidenceMode::Checked),
         }
+    }
+
+    pub(super) fn copy_document(&self, bytes: &[u8]) -> Option<Box<[u8]>> {
+        self.document_mode.get().is_checked().then(|| bytes.into())
     }
 
     /// Run `body` under the caller's check `work`, or, outside an item, under
@@ -503,6 +546,38 @@ mod tests {
             Err(ProbabilityDocumentError::Stopped(record)) => record,
             other => panic!("expected a stop, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn portable_document_policy_preserves_shared_work_and_restores_the_default() {
+        let bounds = ProbabilityBounds::new(&limits(2), &Cancel::new());
+        let check = ProbabilityCheck::start(&bounds);
+        let document = b"canonical";
+        assert_eq!(
+            check.copy_document(document).as_deref(),
+            Some(document.as_slice())
+        );
+
+        for work in [None, Some(&check)] {
+            let scope = DocumentCheckScope {
+                work,
+                mode: EvidenceMode::Off,
+            };
+            scope.within(&bounds, |meter| {
+                meter.visit().unwrap();
+                assert!(meter.copy_document(document).is_none());
+                DocumentCheckScope::from(Some(meter)).within(&bounds, |nested| {
+                    assert!(nested.copy_document(document).is_none());
+                });
+            });
+        }
+
+        check.visit().unwrap();
+        assert_eq!(stopped(check.visit()).cause, StopCause::SearchLimit);
+        assert_eq!(
+            check.copy_document(document).as_deref(),
+            Some(document.as_slice())
+        );
     }
 
     #[trace("FR-203-AC-29")]

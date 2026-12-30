@@ -1205,6 +1205,7 @@ pub(crate) fn analyze_transfer_items(
             engines,
             limits,
             certification,
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
             invocation: None,
         },
         negotiate,

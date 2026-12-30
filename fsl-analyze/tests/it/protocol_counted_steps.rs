@@ -508,7 +508,8 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: fsl_analyze::model_check::protocol_certificate_request(
+            evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+            certificate: Some(fsl_analyze::model_check::protocol_certificate_request(
                 self.subject(protocol),
                 &exec,
                 &self.temporal_clock_selections,
@@ -519,15 +520,15 @@ impl Case {
                 None,
             )
             .expect("the protocol certificate route remains bounded")
-            .expect("the protocol item names its package"),
+            .expect("the protocol item names its package")),
             engines: Default::default(),
             value: crate::route::value_limits(),
-            replay: Err(ReplayRefusal::Fault(
+            replay: Some(Err(ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
                     "proof-replay-not-demanded",
                 ),
-            )),
+            ))),
         }
     }
 }

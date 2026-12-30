@@ -190,6 +190,7 @@ pub(super) fn item<'a: 'e, 'e>(
     item: &super::ClaimItem,
     form: &super::super::super::ProbabilisticItem,
     exec: &'e fsl_eval::context::EvalContext<'e>,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> super::AnalyzeItem<'e> {
     let (EvidenceKind::Exact, super::super::super::ProbabilisticLimits::Exact(exact)) =
         (form.evidence, form.limits.under(&limits.engines))
@@ -231,7 +232,7 @@ pub(super) fn item<'a: 'e, 'e>(
             };
             let simulation =
                 super::super::super::request::probability_simulation(&model, &binding, &limits);
-            super::super::super::exact::run_package_exact(
+            super::super::super::exact::run_package_exact_with_evidence(
                 index,
                 crate::exact_probabilistic::ProductRequest {
                     subject: fsl_eval::model_subject::ModelSubject {
@@ -243,6 +244,7 @@ pub(super) fn item<'a: 'e, 'e>(
                 },
                 cancel,
                 limits.value,
+                evidence_mode,
             )
         },
     )

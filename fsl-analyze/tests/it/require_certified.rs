@@ -20,6 +20,7 @@ fn counter_run(name: &str, body: &str, items: Value, required: bool) -> Run {
     let ws = Workspace::new(name);
     let mut members = request_members(Some(items));
     members["require_certified"] = json!(required);
+    members["evidence"] = json!("checked");
     analyze_with_providers(
         &counter_request_with(&ws, body, members),
         vec![process_provider(PROCESS_PROVIDER, ProviderVerdict::Proved)],

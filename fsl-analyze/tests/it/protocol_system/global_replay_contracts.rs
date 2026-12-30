@@ -1003,8 +1003,9 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
             limits,
             ignore_memory_constraints: false,
         },
-        certificate,
-        replay: Ok(case.replay_data("Fill")),
+        evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
+        certificate: Some(certificate),
+        replay: Some(Ok(case.replay_data("Fill"))),
         engines: Default::default(),
         value: fsl_foundation::default_value_limits(),
     };

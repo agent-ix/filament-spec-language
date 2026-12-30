@@ -4,6 +4,102 @@
 use super::*;
 use serde_json::Value;
 
+#[test]
+fn timed_probability_mode_keeps_native_witness_and_only_checked_mode_replays() {
+    let mut document: Value = serde_json::from_slice(&crate::timed_world::document(
+        &[],
+        &[("drop", &[])],
+    ))
+    .expect("the timed fixture emits JSON");
+    let operation = &mut document["types"][1]["operations"][0];
+    operation["params"] = serde_json::json!([{
+        "identity": crate::timed_world::ident("Call/drop/b"),
+        "name": "b",
+        "typeRef": crate::timed_world::ident("Phase"),
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {
+            "generatorIdentity": crate::timed_world::ident("Call/drop/b"),
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [crate::timed_world::ident("Call/drop/b")]
+        }}
+    }]);
+    operation["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
+    let body = format!(
+        "{}\
+         post Drop using v on M::Call::drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
+         random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
+         delay M::Call::drop ~ discrete {{ 1 ms: 1 }};\n\
+         probabilistic UndefinedHalf using timed on M over (c: M::Call) under every scheduler on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.005\n\
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
+        crate::timed_world::DENSE,
+    );
+    let world = crate::timed_world::world(
+        &document.to_string().into_bytes(),
+        "profile timed = \"filament.temporal.timed/v1\";\n",
+        &body,
+    );
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+
+    let settle = |mode| {
+        let request = fsl_analyze::exact_probabilistic::ProductRequest {
+            subject: fsl_eval::model_subject::ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim: crate::claims::claim_ref(world.package.checker_record(), "UndefinedHalf"),
+            limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        };
+        let item = fsl_analyze::analyze::exact_probabilistic_item_with_evidence(
+            RequestIndex::new(0),
+            request,
+            crate::route::value_limits(),
+            mode,
+        );
+        let root = crate::route::TestRoot::new();
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let mut records = analyze_items(
+            &engines,
+            vec![item],
+            root.bounds().cancel(),
+            &root.exec(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the exact item is admitted");
+        let record = records.remove(0);
+        assert!(matches!(
+            record.terminal().expect("terminal").value().native_value(),
+            TerminalValue::Refuted
+        ));
+        assert_eq!(
+            record.native_probabilistic_witness().is_some(),
+            !mode.is_checked()
+        );
+        assert_eq!(
+            record.probabilistic_counterexample.is_some(),
+            mode.is_checked()
+        );
+        assert_eq!(record.probabilistic_replay_completed(), mode.is_checked());
+        let item = record
+            .outcome_item(world.package.checked(), &root.exec(), &mut output_admission)
+            .expect("an outcome item")
+            .expect("the native witness is spelled");
+        serde_json::to_value(item).expect("the item writes")
+    };
+
+    let unchecked = settle(fsl_foundation::evidence::EvidenceMode::Off);
+    let checked = settle(fsl_foundation::evidence::EvidenceMode::Checked);
+    assert_eq!(unchecked["counterexample"], checked["counterexample"]);
+}
+
 const DROP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/drop","package":"test/timed"}"#;
 const AA_DROP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/aa_drop","package":"test/timed"}"#;
 const AA_KEEP_OPERATION: &str = r#"{"node":"ix://test/timed/Call/aa_keep","package":"test/timed"}"#;

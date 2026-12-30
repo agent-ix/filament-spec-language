@@ -145,7 +145,8 @@ in this model-checking lane, independent of item kind and request adapter. Each
 adapter carries both options into every underlying state or product search; it
 does not silently fall back to exact in-memory search for a route or an alias.
 
-`proof_evidence` defaults to false. When true, the engine and settlement path
+FR-620 selects independent checking through `evidence: "checked"`. With the
+option omitted, ordinary execution applies. In checked mode the engine and settlement path
 may construct and independently check proof certificates and replay
 counterexamples, then include accepted evidence in the terminal result. When
 false, the exact engine's verdict is settled without independent checking or
@@ -252,16 +253,15 @@ refused before exploration.
 
 `ModelCheckOutcome` is one of:
 
-- `Holds { basis: ProofBasis::Exhaustive, certificate: Option<ProofCertificate> }`:
+- `Holds` with exhaustive basis:
   every reachable product state was examined and no violation or fair
-  accepting cycle exists (V-1). A certificate is present only when
-  `proof_evidence` was requested; otherwise it is `None`. When present,
-  `ProofCertificate` is
+  accepting cycle exists (V-1). Checked execution also produces a
+  `ProofCertificate`, which is
   `Closure(ClosureCertificate)` for a safety item and
   `Component(ComponentCertificate)` for a TP-4 item (ADR-018 PC-3, PC-4);
 - `Violated(TemporalCounterexample)`: the canonical counterexample (§
-  "Counterexamples"), which is replayed only when `proof_evidence` is
-  requested (FR-128) (V-4),
+  "Counterexamples"), returned as the engine's concrete finding. Checked
+  execution independently replays it (FR-128) (V-4),
   including one whose `kind` is `UndefinedEvaluation{where, cause}`;
 - `BoundReached { depth }`: the run completed its search horizon
   `max_depth`, `depth` being that horizon, with no counterexample (V-5);
@@ -711,7 +711,8 @@ outcomes, which precede every product, are the item's.
   its witness is the `UnfairStrong`, and the failing pairs that still load
   an edge among the remaining states are stated as one `UnfairVisibility`
   over those states, the only member of the `UnfairStrong`'s `sub`.
-- The certificate SHALL be a function of the subject, the item and the
+- When checking is requested, the certificate SHALL be a function of
+  the subject, the item and the
   limits, and SHALL list every sequence in the following order, so two runs
   over the same inputs produce equal certificates:
   - **Closure states.** The closure's `states` SHALL be ascending by
