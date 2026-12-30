@@ -3964,7 +3964,10 @@ mod packed_view_tests {
             .expect("present integer rank carries an integer")],
             bound_locals: Vec::new(),
             postcondition: None,
-            precondition: None,
+            precondition: Some(NativePreconditionIdentity {
+                operation: 3,
+                index: 0,
+            }),
             frame_values: vec![NativeCandidateValue::new(
                 NativeRank::Absent,
                 NativeFiniteValue::Optional(NativeOptionalValue::Absent),
@@ -3974,6 +3977,18 @@ mod packed_view_tests {
             predecessor_state: vec![0x12],
             candidate_state: None,
         };
+        let mut missing = row(0);
+        missing.precondition = None;
+        assert_eq!(
+            NativePreparedCandidateBatch::new(
+                NativeCandidatePhase::Precondition,
+                std::num::NonZeroUsize::MIN,
+                vec![missing],
+                None,
+            )
+            .err(),
+            Some(NativeCandidateBatchError::MissingPreconditionIdentity)
+        );
         let batch = NativePreparedCandidateBatch::new(
             NativeCandidatePhase::Precondition,
             std::num::NonZeroUsize::new(2).expect("non-zero batch limit"),
