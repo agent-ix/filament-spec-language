@@ -2294,7 +2294,7 @@ mod native_scalar_contract_tests {
                 "\"Step\"".to_owned(),
                 None,
                 Vec::new(),
-                filament_canonical::Limits::default(),
+                filament_canonical::Limits::new(1 << 20),
             )
             .expect("canonical test transition"),
         }
@@ -2343,7 +2343,19 @@ mod native_scalar_contract_tests {
     #[test]
     fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
         let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel);
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            cancel,
+        );
         let mut ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits {
