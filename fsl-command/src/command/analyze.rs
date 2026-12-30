@@ -1282,6 +1282,9 @@ impl OpenRequest {
 
                 let stop = match cause {
                     RunCause::SpineRun(refusal) => match *refusal {
+                        fsl_replay::spine::RunRefusal::Cancelled(cause) => {
+                            StopRecord::interruption(cause)
+                        }
                         fsl_replay::spine::RunRefusal::Stopped(record)
                             if record.location.is_none() && record.call_stack.is_empty() =>
                         {
@@ -1943,6 +1946,31 @@ pub fn analyze_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
+    analyze_with_providers_and_limits_observing_routes(
+        path, limits, caller, negotiate, providers, options, cancel, None,
+    )
+}
+
+/// [`analyze_with_providers_and_limits`] with passive observation of route
+/// dispatch. The callback runs only for routes that reach the shared producer;
+/// requests interrupted before admission retain the same settled result as the
+/// unobserved entry point and produce no route callback.
+///
+/// # Errors
+///
+/// As [`analyze_with_providers_and_limits`].
+#[implements("FR-620-AC-18", "FR-127-AC-23")]
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_with_providers_and_limits_observing_routes(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    observer: Option<super::AnalyzeRouteObserver<'_>>,
+) -> std::result::Result<RunResult, Box<RunError>> {
     let registered = providers.clone();
     with_analyze_execution_or(
         path,
@@ -1953,7 +1981,7 @@ pub fn analyze_with_providers_and_limits(
         options,
         cancel,
         None,
-        |execution| execution.execute(),
+        |execution| execution.execute_with_route_observer(observer, None),
         |bytes, cause, ledger| {
             settle_unadmitted_analyze(bytes, cause, ledger, registered, options, caller, cancel)
                 .map(Ok)
