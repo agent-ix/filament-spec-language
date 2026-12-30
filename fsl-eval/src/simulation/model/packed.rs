@@ -57,6 +57,7 @@ struct PackedSchema {
         filament_exact::NodeKey,
         filament_semantic_value::declaration::CompositeShape,
     )>,
+    composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
     row: RowSchema,
     bit_len: usize,
@@ -140,6 +141,7 @@ impl PartialEq for PackedSchema {
             && self.field_descriptors == other.field_descriptors
             && self.field_lookup == other.field_lookup
             && self.composites == other.composites
+            && self.composite_node_bytes == other.composite_node_bytes
             && self.composite_record_fields == other.composite_record_fields
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
@@ -615,6 +617,189 @@ impl PackedValueType {
             _ => false,
         }
     }
+
+    fn pack_no_storage(
+        &self,
+        value: &Value,
+        writer: &mut BitWriter,
+        bounds: &Bounds,
+    ) -> Result<Option<()>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let invalid = || RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain);
+        bounds
+            .poll()
+            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+        match (self, value) {
+            (Self::Dynamic(_), _) => return Ok(None),
+            (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
+            (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
+                writer.write(value.bits(), 64);
+            }
+            (Self::Integer { lower, upper, bits }, Value::Integer(value)) => {
+                if value < &**lower || value > &**upper {
+                    return Ok(None);
+                }
+                let Some(offset) = value.difference_u64(lower) else {
+                    return Ok(None);
+                };
+                writer.write(offset, *bits);
+            }
+            (Self::Enum { variants, bits, .. }, Value::Enum(value)) => {
+                let Some(rank) = variants
+                    .iter()
+                    .position(|variant| *variant == *value.variant())
+                    .filter(|rank| u32::try_from(*rank).ok() == Some(value.rank()))
+                else {
+                    return Ok(None);
+                };
+                writer.write(rank as u64, *bits);
+            }
+            (
+                Self::Reference {
+                    references, bits, ..
+                },
+                Value::Reference(value),
+            ) => {
+                let Some(rank) = references.iter().position(|reference| reference == value) else {
+                    return Ok(None);
+                };
+                writer.write(rank as u64, *bits);
+            }
+            (
+                Self::Option {
+                    payload,
+                    payload_type,
+                },
+                Value::Option(value),
+            ) if value.payload_type() == &**payload_type => match value.payload() {
+                Some(value) => {
+                    writer.write_bit(true);
+                    return payload.pack_no_storage(value, writer, bounds);
+                }
+                None => {
+                    writer.write_bit(false);
+                    let Some(width) = payload.bit_len() else {
+                        return Ok(None);
+                    };
+                    writer.write_zeroes(width);
+                }
+            },
+            (
+                Self::Collection {
+                    kind,
+                    minimum,
+                    maximum,
+                    length_bits,
+                    element,
+                    collection_type,
+                },
+                Value::Collection(value),
+            ) if value.collection_type() == &**collection_type
+                && value.collection_type().kind() == *kind =>
+            {
+                let count = u64::try_from(value.elements().len()).unwrap_or(u64::MAX);
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                writer.write(count, *length_bits);
+                for item in value.elements() {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    if element.pack_no_storage(item, writer, bounds)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(value.elements().len()))
+                    .and_then(|unused| unused.checked_mul(element.bit_len()?))
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
+            }
+            (
+                Self::Map {
+                    minimum,
+                    maximum,
+                    length_bits,
+                    key,
+                    value: item_type,
+                    map_type,
+                },
+                Value::Map(value),
+            ) if value.map_type() == &**map_type => {
+                let entries = value.entries();
+                let count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
+                if count < *minimum || count > *maximum {
+                    return Ok(None);
+                }
+                let mut order = Vec::new();
+                order
+                    .try_reserve_exact(entries.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for index in 0..entries.len() {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    let mut insert_at = order.len();
+                    for (candidate_position, candidate) in order.iter().copied().enumerate() {
+                        let ordering = filament_exact::compare_keys_bounded(
+                            &entries[index].0,
+                            &entries[candidate].0,
+                            bounds,
+                        )
+                        .map_err(|stop| match stop {
+                            Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                                RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                            }
+                            _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                        })?
+                        .ok_or_else(invalid)?;
+                        if ordering == Ordering::Equal {
+                            return Ok(None);
+                        }
+                        if ordering == Ordering::Less {
+                            insert_at = candidate_position;
+                            break;
+                        }
+                    }
+                    order.insert(insert_at, index);
+                }
+                writer.write(count, *length_bits);
+                for index in order {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    if key
+                        .pack_no_storage(&entries[index].0, writer, bounds)?
+                        .is_none()
+                        || item_type
+                            .pack_no_storage(&entries[index].1, writer, bounds)?
+                            .is_none()
+                    {
+                        return Ok(None);
+                    }
+                }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(entries.len()))
+                    .and_then(|unused| {
+                        key.bit_len()?
+                            .checked_add(item_type.bit_len()?)?
+                            .checked_mul(unused)
+                    })
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
+            }
+            _ => return Ok(None),
+        }
+        Ok((!writer.failed).then_some(()))
+    }
 }
 
 fn checked_type_has_references(
@@ -912,6 +1097,16 @@ impl PackedLayout {
                 }
             }
         }
+        let mut composite_node_bytes = Vec::new();
+        composite_node_bytes
+            .try_reserve_exact(composites.len())
+            .map_err(|_| allocation())?;
+        for (declaration, _) in &composites {
+            composite_node_bytes.push((
+                declaration.clone(),
+                Self::node_identity_bytes(declaration, bounds)?,
+            ));
+        }
         let schema = SharedArc::try_new(PackedSchema {
             populations,
             population_references: BTreeMap::new(),
@@ -919,6 +1114,7 @@ impl PackedLayout {
             field_descriptors,
             field_lookup,
             composites,
+            composite_node_bytes,
             composite_record_fields,
             row,
             bit_len,
@@ -949,6 +1145,79 @@ impl PackedLayout {
             RowReadError::WrongSchema => RowLayoutErrorCode::WrongSchema,
         };
         RowLayoutError::new(code)
+    }
+
+    fn node_identity_bytes(
+        key: &filament_exact::NodeKey,
+        bounds: &Bounds,
+    ) -> Result<Vec<u8>, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        fn append(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            bytes
+                .try_reserve(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+            bytes.extend_from_slice(value);
+            Ok(())
+        }
+
+        fn sized(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), RowLayoutError> {
+            let length = u64::try_from(value.len())
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+            append(bytes, &length.to_le_bytes())?;
+            append(bytes, value)
+        }
+
+        fn view(
+            bytes: &mut Vec<u8>,
+            key: filament_exact::NodeKeyView<'_>,
+            bounds: &Bounds,
+        ) -> Result<(), RowLayoutError> {
+            sized(bytes, key.package().as_bytes())?;
+            append(bytes, &key.ordinal().to_le_bytes())?;
+            for segment in key.path() {
+                bounds
+                    .poll()
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                match segment {
+                    filament_exact::PathSegmentView::Text(text) => {
+                        append(bytes, &[0])?;
+                        sized(bytes, text.as_bytes())?;
+                    }
+                    filament_exact::PathSegmentView::Node(child) => {
+                        append(bytes, &[1])?;
+                        view(bytes, child, bounds)?;
+                    }
+                }
+            }
+            append(bytes, &[255])
+        }
+
+        let mut bytes = Vec::new();
+        view(&mut bytes, key.view(), bounds)?;
+        Ok(bytes)
+    }
+
+    fn composite_node_bytes(&self, key: &filament_exact::NodeKey) -> Option<&[u8]> {
+        self.schema
+            .composite_node_bytes
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, bytes)| bytes.as_slice())
+    }
+
+    fn checked_composite_prefix<'a>(
+        &self,
+        body: &'a [u8],
+        key: &filament_exact::NodeKey,
+    ) -> Result<usize, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let end = Self::node_end(body, 0)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        if self.composite_node_bytes(key) != body.get(..end) {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
+        }
+        Ok(end)
     }
 
     fn payload_for_value(
@@ -1570,7 +1839,7 @@ impl PackedLayout {
                 else {
                     return Err(fail());
                 };
-                let end = Self::node_end(body, 0).ok_or_else(fail)?;
+                let end = self.checked_composite_prefix(body, key)?;
                 Ok(ValueRef::Record(body.get(end..).ok_or_else(fail)?))
             }
             (15, ValueType::Composite(key)) => {
@@ -1579,7 +1848,7 @@ impl PackedLayout {
                 else {
                     return Err(fail());
                 };
-                let declaration_end = Self::node_end(body, 0).ok_or_else(fail)?;
+                let declaration_end = self.checked_composite_prefix(body, key)?;
                 let declaration = body.get(..declaration_end).ok_or_else(fail)?;
                 let mut cursor = declaration_end;
                 let member = u128::from(Self::read_u64(body, &mut cursor).ok_or_else(fail)?);
@@ -1596,7 +1865,7 @@ impl PackedLayout {
                 else {
                     return Err(fail());
                 };
-                let end = Self::node_end(body, 0).ok_or_else(fail)?;
+                let end = self.checked_composite_prefix(body, key)?;
                 Ok(ValueRef::Tuple(body.get(end..).ok_or_else(fail)?))
             }
             (16, ValueType::Collection(collection)) => {
@@ -2048,7 +2317,6 @@ impl PackedLayout {
         updates: &[super::super::runtime_contract::RowUpdate<'_>],
         out: &mut RowBuffer,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode, RowUpdate};
 
@@ -2079,13 +2347,6 @@ impl PackedLayout {
                 out.try_push_payload(payload)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
             }
-            let target_bytes = updates
-                .len()
-                .checked_mul(std::mem::size_of::<Target>())
-                .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
-            let _target_lease = storage
-                .reserve(u64::try_from(target_bytes).unwrap_or(u64::MAX))
-                .map_err(RowLayoutError::stopped)?;
             let mut targets = Vec::new();
             targets
                 .try_reserve_exact(updates.len())
@@ -2200,8 +2461,8 @@ impl PackedLayout {
                             }
                             _ => field
                                 .value
-                                .validate_bits(&mut parent_reader, bounds, storage)
-                                .map_err(RowLayoutError::stopped)?
+                                .validate_bits(&mut parent_reader, bounds)
+                                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
                                 .is_some(),
                         };
                         if !valid {
@@ -2220,9 +2481,6 @@ impl PackedLayout {
                         .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
                 }
             }
-            let _row_lease = storage
-                .reserve(u64::try_from(parent_bytes.len()).unwrap_or(u64::MAX))
-                .map_err(RowLayoutError::stopped)?;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(parent_bytes.len())
@@ -2485,12 +2743,6 @@ impl PackedLayout {
                     .value
                     .bit_len()
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let encoded_bytes = packed_word_count(field_bits)
-                    .and_then(|words| words.checked_mul(8))
-                    .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                let _encoded_lease = storage
-                    .reserve(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
-                    .map_err(RowLayoutError::stopped)?;
                 let mut encoded = BitWriter::with_capacity(field_bits)
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
                 let payload_offset = field_offset + usize::from(field.optional);
@@ -2523,8 +2775,7 @@ impl PackedLayout {
                             _ => {
                                 if field
                                     .value
-                                    .pack(value, &mut encoded, bounds, storage)
-                                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?
+                                    .pack_no_storage(value, &mut encoded, bounds)?
                                     .is_none()
                                     || encoded.failed
                                 {
@@ -3168,6 +3419,7 @@ impl PackedLayout {
             field_descriptors,
             field_lookup,
             composites: Vec::new(),
+            composite_node_bytes: Vec::new(),
             composite_record_fields: Vec::new(),
             row,
             bit_len,
@@ -4433,7 +4685,6 @@ impl PackedValueType {
         &self,
         reader: &mut BitReader<'_>,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Option<()>, Stop> {
         Ok(match self {
             Self::Dynamic(_) => return Ok(None),
@@ -4443,13 +4694,8 @@ impl PackedValueType {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                let distance = completed(evaluate_integer_arithmetic(
-                    IntegerArithmetic::Subtract(upper, lower),
-                    None,
-                    bounds,
-                ))?;
-                distance
-                    .to_u64()
+                upper
+                    .difference_u64(lower)
                     .filter(|maximum| offset <= *maximum)
                     .map(|_| ())
             }
@@ -4468,7 +4714,7 @@ impl PackedValueType {
             Self::Option { payload, .. } => {
                 if let Some(present) = reader.read_bit() {
                     if present {
-                        payload.validate_bits(reader, bounds, storage)?
+                        payload.validate_bits(reader, bounds)?
                     } else {
                         let Some(payload_bits) = payload.bit_len() else {
                             return Ok(None);
@@ -4558,7 +4804,7 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if element.validate_bits(reader, bounds, storage)?.is_none() {
+                    if element.validate_bits(reader, bounds)?.is_none() {
                         return Ok(None);
                     }
                 }
@@ -4628,8 +4874,8 @@ impl PackedValueType {
                             return Ok(None);
                         }
                     }
-                    if key.validate_bits(reader, bounds, storage)?.is_none()
-                        || value.validate_bits(reader, bounds, storage)?.is_none()
+                    if key.validate_bits(reader, bounds)?.is_none()
+                        || value.validate_bits(reader, bounds)?.is_none()
                     {
                         return Ok(None);
                     }
@@ -5768,7 +6014,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let updated = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -5779,7 +6025,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -5821,7 +6066,7 @@ mod tests {
             .expect("initial output grows");
         let error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -5840,7 +6085,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -5997,7 +6241,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let remove_error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Remove {
@@ -6006,7 +6250,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6016,7 +6259,7 @@ mod tests {
 
         let field_error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -6027,7 +6270,6 @@ mod tests {
                         }],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6060,7 +6302,7 @@ mod tests {
         let mut output = RowBuffer::new();
         let updated = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -6077,7 +6319,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6093,7 +6334,7 @@ mod tests {
         let mut reverse_output = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -6110,7 +6351,6 @@ mod tests {
                         ],
                         &mut reverse_output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6121,7 +6361,7 @@ mod tests {
         let created_row = RowRef::try_from_bytes(reverse_output.as_slice(), layout.row_schema())
             .expect("created row validates");
         let mut removed_output = RowBuffer::new();
-        roomy(|bounds, storage| {
+        roomy(|bounds, _storage| {
             layout.apply_updates(
                 created_row,
                 &[RowUpdate::Remove {
@@ -6130,7 +6370,6 @@ mod tests {
                 }],
                 &mut removed_output,
                 bounds,
-                storage,
             )
         })
         .expect("existing object removes");
@@ -6149,7 +6388,7 @@ mod tests {
         let mut refused = RowBuffer::new();
         let error = parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[RowUpdate::Create {
@@ -6158,7 +6397,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6202,7 +6440,7 @@ mod tests {
         let mut updated_bytes = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -6213,7 +6451,6 @@ mod tests {
                         }],
                         &mut updated_bytes,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6273,7 +6510,7 @@ mod tests {
         let mut created_null = RowBuffer::new();
         empty_option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     wrong_option_layout.apply_updates(
                         row,
                         &[
@@ -6290,7 +6527,6 @@ mod tests {
                         ],
                         &mut created_null,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6306,7 +6542,7 @@ mod tests {
         let mut refused = RowBuffer::new();
         let error = option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     wrong_option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -6317,7 +6553,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6330,7 +6565,7 @@ mod tests {
             .expect("boolean parent packs");
         let error = non_option_parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     non_option_layout.apply_updates(
                         row,
                         &[RowUpdate::Field {
@@ -6341,7 +6576,6 @@ mod tests {
                         }],
                         &mut refused,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6359,10 +6593,9 @@ mod tests {
         let parent = RowRef::try_from_bytes(&invalid_bytes, layout.row_schema())
             .expect("outer padding remains canonical");
         let mut output = RowBuffer::new();
-        let error = roomy(|bounds, storage| {
-            layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("invalid untouched payload is rejected");
+        let error =
+            roomy(|bounds, _storage| layout.apply_updates(parent, &[], &mut output, bounds))
+                .expect_err("invalid untouched payload is rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
         assert!(output.as_slice().is_empty(), "refusal clears output");
 
@@ -6381,10 +6614,9 @@ mod tests {
         invalid_nested[0] |= 1 << 2;
         let parent = RowRef::try_from_bytes(&invalid_nested, option_layout.row_schema())
             .expect("outer padding remains canonical");
-        let error = roomy(|bounds, storage| {
-            option_layout.apply_updates(parent, &[], &mut output, bounds, storage)
-        })
-        .expect_err("unused nested Option payload bits are rejected");
+        let error =
+            roomy(|bounds, _storage| option_layout.apply_updates(parent, &[], &mut output, bounds))
+                .expect_err("unused nested Option payload bits are rejected");
         assert_eq!(error.code, RowLayoutErrorCode::InvalidSchema);
     }
 
@@ -6403,7 +6635,7 @@ mod tests {
         let mut output = RowBuffer::new();
         parent
             .with_row_view(|row| {
-                roomy(|bounds, storage| {
+                roomy(|bounds, _storage| {
                     layout.apply_updates(
                         row,
                         &[
@@ -6420,7 +6652,6 @@ mod tests {
                         ],
                         &mut output,
                         bounds,
-                        storage,
                     )
                 })
             })
@@ -6737,7 +6968,7 @@ mod tests {
             let mut output = RowBuffer::new();
             assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("reordered set entries are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -6750,7 +6981,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 set_layout
-                    .apply_updates(invalid_set, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_set, &[], &mut output, bounds)
                     .expect_err("duplicate set members are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -6789,7 +7020,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("reordered map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -6802,7 +7033,7 @@ mod tests {
                 .expect("outer row shape is valid");
             assert_eq!(
                 map_layout
-                    .apply_updates(invalid_map, &[], &mut output, bounds, storage)
+                    .apply_updates(invalid_map, &[], &mut output, bounds)
                     .expect_err("duplicate map keys are noncanonical")
                     .code,
                 RowLayoutErrorCode::InvalidSchema
@@ -6967,7 +7198,7 @@ mod tests {
             let mut output = RowBuffer::new();
             row.with_row_view(|parent| {
                 layout
-                    .apply_updates(parent, &[], &mut output, bounds, storage)
+                    .apply_updates(parent, &[], &mut output, bounds)
                     .expect("nested map keys validate under Exact ordering")
             })
             .expect("row remains retained");
@@ -6977,6 +7208,85 @@ mod tests {
 
     fn layout(value_type: ValueType) -> PackedLayout {
         layout_with_references(value_type, &BTreeMap::new())
+    }
+
+    fn semantic_dynamic_layout(bounds: &Bounds) -> PackedLayout {
+        semantic_dynamic_layout_with_composites(Vec::new(), bounds)
+    }
+
+    fn semantic_dynamic_layout_with_composites(
+        composites: Vec<(
+            filament_exact::NodeKey,
+            filament_semantic_value::declaration::CompositeShape,
+        )>,
+        bounds: &Bounds,
+    ) -> PackedLayout {
+        let row = RowSchema::try_new(16, 65).expect("dynamic test schema");
+        let field = PackedField {
+            key: declaration("field"),
+            optional: false,
+            value: PackedValueType::Dynamic(ValueType::Boolean),
+        };
+        let object = PackedObject {
+            key: "member".to_owned(),
+            variants: vec![PackedObjectType {
+                identity: declaration("object-type"),
+                fields: vec![field],
+                bit_len: 64,
+            }],
+            type_bits: 0,
+            payload_bits: 64,
+        };
+        let composite_record_fields = composites
+            .iter()
+            .flat_map(|(key, shape)| match shape {
+                filament_semantic_value::declaration::CompositeShape::Record(fields) => (0..fields
+                    .len())
+                    .map(|index| (key.clone(), index))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let composite_node_bytes = composites
+            .iter()
+            .map(|(key, _)| {
+                (
+                    key.clone(),
+                    PackedLayout::node_identity_bytes(key, bounds)
+                        .expect("test composite identity encodes"),
+                )
+            })
+            .collect();
+        let schema = PackedSchema {
+            populations: vec![PackedPopulation {
+                key: declaration("population"),
+                objects: vec![object],
+            }],
+            population_references: BTreeMap::new(),
+            object_slots: HashMap::new(),
+            field_descriptors: vec![PackedFieldDescriptor {
+                population: 0,
+                object: 0,
+                variant: 0,
+                field: 0,
+                bit_offset: 1,
+                bit_len: 64,
+            }],
+            field_lookup: HashMap::new(),
+            composites,
+            composite_node_bytes,
+            composite_record_fields,
+            row,
+            bit_len: 65,
+            has_reference_fields: false,
+            semantic_row: true,
+            model_owner: Arc::new(()),
+        };
+        PackedLayout {
+            schema: Arc::new(schema),
+            rows: ModelRowArena::new(),
+            probe: None,
+        }
     }
 
     fn layout_with_references(
@@ -7377,6 +7687,450 @@ mod tests {
                     .expect("binary32 payload decodes"),
                 ValueRef::Binary32Bits(0x7fc0_0001)
             ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_codec_round_trips_native_text_bytes_json_uuid_and_timestamp() {
+        use fsl_eval_kernel::row_view::ValueRef;
+
+        let layout = layout(ValueType::Boolean);
+        let values = [
+            (Value::String("a string".to_owned()), ValueType::String, 8u8),
+            (Value::Bytes(vec![0, 1, 255]), ValueType::Bytes, 18),
+            (
+                Value::JsonObject(
+                    filament_exact::JsonObject::from_json_text("{\"a\":1}")
+                        .expect("canonical JSON value"),
+                ),
+                ValueType::JsonObject,
+                19,
+            ),
+            (
+                Value::Uuid(
+                    filament_exact::Uuid::from_canonical_text(
+                        "123e4567-e89b-12d3-a456-426614174000",
+                    )
+                    .expect("canonical UUID"),
+                ),
+                ValueType::Uuid,
+                9,
+            ),
+            (
+                Value::Timestamp(
+                    filament_exact::Timestamp::from_canonical_text("-17")
+                        .expect("canonical timestamp"),
+                ),
+                ValueType::Timestamp,
+                10,
+            ),
+        ];
+        roomy(|bounds, _storage| {
+            for (value, expected, tag) in values {
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("native value payload encodes");
+                assert_eq!(encoded.get(4), Some(&tag));
+                let decoded = layout
+                    .payload_value(&encoded, &expected)
+                    .expect("native value payload decodes");
+                match decoded {
+                    ValueRef::String(text) => assert_eq!(text, "a string"),
+                    ValueRef::Bytes(bytes) => assert_eq!(bytes, [0, 1, 255]),
+                    ValueRef::JsonObject(json) => assert_eq!(json, b"{\"a\":1}"),
+                    ValueRef::Uuid(uuid) => assert_eq!(
+                        uuid,
+                        &[
+                            0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66,
+                            0x14, 0x17, 0x40, 0x00
+                        ]
+                    ),
+                    ValueRef::Timestamp(value) => assert_eq!(value, -17),
+                    _ => panic!("the encoded Exact value retains its typed view"),
+                }
+            }
+
+            let reference = object_reference();
+            let reference_value = Value::Reference(reference.clone());
+            let reference_bytes = layout
+                .payload_for_value(&reference_value, 0, bounds)
+                .expect("reference payload encodes its checked identity");
+            let ValueRef::Reference(reference_bytes_view) = layout
+                .payload_value(
+                    &reference_bytes,
+                    &ValueType::Reference(reference.object_type().clone()),
+                )
+                .expect("reference payload decodes")
+            else {
+                panic!("reference retains its typed view");
+            };
+            assert!(!reference_bytes_view.is_empty());
+
+            let clock = crate::test_clock_reference::clock_reference();
+            let Value::ClockReference(clock_value) = &clock else {
+                panic!("clock fixture is a clock reference");
+            };
+            let clock_bytes = layout
+                .payload_for_value(&clock, 0, bounds)
+                .expect("clock reference payload encodes");
+            assert!(matches!(
+                layout
+                    .payload_value(&clock_bytes, &ValueType::ClockReference)
+                    .expect("clock reference payload decodes"),
+                ValueRef::ClockReference { text, .. } if text == clock_value.text()
+            ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn semantic_row_read_rejects_foreign_schema_bad_tag_and_bad_payload_index_before_visit() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let sibling = semantic_dynamic_layout(bounds);
+            let field = layout.schema().field_id(0);
+            let mut valid = RowBuffer::new();
+            let mut header = [0; 16];
+            header[0] = 1; // object present; payload locator is row-local index zero
+            valid
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            valid
+                .try_push_payload(&[0, 0, 0, 0, 1, 1])
+                .expect("Boolean payload reserve");
+            let valid_row = valid.try_row(layout.schema()).expect("valid test row");
+            assert!(matches!(
+                layout.read(valid_row, field).expect("valid payload reads"),
+                fsl_eval_kernel::row_view::ValueRef::Bool(true)
+            ));
+            assert_eq!(
+                sibling.read(valid_row, sibling.schema().field_id(0)),
+                Err(super::super::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::WrongSchema
+                ))
+            );
+            let mut malformed_tag = RowBuffer::new();
+            malformed_tag
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            malformed_tag
+                .try_push_payload(&[0, 0, 0, 0, 0xff])
+                .expect("malformed payload reserve");
+            let malformed_tag = malformed_tag
+                .try_row(layout.schema())
+                .expect("tag is a typed-layout concern");
+            let mut visits = 0;
+            assert!(layout
+                .visit_children(malformed_tag, field, &[], |_| {
+                    visits += 1;
+                    Ok(())
+                })
+                .is_err());
+            assert_eq!(visits, 0, "malformed values stop before callbacks");
+
+            let mut bad_index = RowBuffer::new();
+            let mut header = [0; 16];
+            header[0] = 3; // present plus the dynamic locator value one
+            bad_index
+                .try_extend_from_slice(&header)
+                .expect("fixed header reserve");
+            bad_index
+                .try_push_payload(&[0, 0, 0, 0, 1, 0])
+                .expect("one retained payload");
+            let bad_index = bad_index
+                .try_row(layout.schema())
+                .expect("valid owner locator table");
+            let mut visits = 0;
+            assert!(layout
+                .visit_children(bad_index, field, &[], |_| {
+                    visits += 1;
+                    Ok(())
+                })
+                .is_err());
+            assert_eq!(visits, 0, "foreign row-local indices stop before callbacks");
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn semantic_row_arena_retains_payloads_and_compares_contents_across_owners() {
+        use fsl_eval_kernel::row_view::RowBuffer;
+
+        roomy(|bounds, _storage| {
+            let layout = semantic_dynamic_layout(bounds);
+            let schema = layout.schema();
+            let mut left = ModelRowArena::new();
+            let left_id = {
+                let mut pending = RowBuffer::new();
+                let mut header = [0; 16];
+                header[0] = 1;
+                pending
+                    .try_extend_from_slice(&header)
+                    .expect("left fixed bytes reserve");
+                pending
+                    .try_push_payload(&[0, 0, 0, 0, 1, 1])
+                    .expect("left payload reserve");
+                left.intern(pending.try_row(schema).expect("left row validates"))
+                    .expect("left row publishes")
+            };
+            let mut right = ModelRowArena::new();
+            let right_id = {
+                let mut pending = RowBuffer::new();
+                let mut header = [0; 16];
+                header[0] = 1;
+                pending
+                    .try_extend_from_slice(&header)
+                    .expect("right fixed bytes reserve");
+                pending
+                    .try_push_payload(&[0, 0, 0, 0, 1, 1])
+                    .expect("right payload reserve");
+                right
+                    .intern(pending.try_row(schema).expect("right row validates"))
+                    .expect("right row publishes")
+            };
+            assert_ne!(left_id, right_id, "row IDs are owner scoped");
+            assert!(left
+                .structurally_eq(&left_id, &right, &right_id)
+                .expect("cross-owner comparison resolves both segments"));
+            let row = left
+                .row(left_id)
+                .expect("payload survives pending buffer drop");
+            assert_eq!(
+                row.payload_at(0).expect("retained payload resolves"),
+                [0, 0, 0, 0, 1, 1]
+            );
+            assert!(matches!(
+                layout
+                    .read(row, schema.field_id(0))
+                    .expect("retained payload reads"),
+                fsl_eval_kernel::row_view::ValueRef::Bool(true)
+            ));
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_collection_cardinality_refuses_before_child_callbacks() {
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, storage| {
+            let collection_type = CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Boolean,
+                Some(filament_exact::CardinalityBound::new(0, 1).expect("sequence bound")),
+            );
+            let value = completed(form_collection(
+                &collection_type,
+                vec![Value::Boolean(true)],
+                bounds,
+                storage,
+            ))
+            .expect("bounded sequence is admitted");
+            let expected = ValueType::Collection(admitted(
+                collection_type
+                    .checked_copy(bounds, storage)
+                    .expect("sequence type copy"),
+            ));
+            let mut malformed = layout
+                .payload_for_value(&value, 0, bounds)
+                .expect("sequence payload encodes");
+            // The count starts after its four-byte field binding, tag, and
+            // collection-kind tag. Keep the retained child bytes unchanged.
+            malformed[6..14].copy_from_slice(&2u64.to_le_bytes());
+            let mut visits = 0;
+            let decoded = layout
+                .payload_value(&malformed, &expected)
+                .expect("typed view");
+            let mut visitor = |_| {
+                visits += 1;
+                Ok(())
+            };
+            assert!(layout
+                .visit_payload_children(decoded, &expected, &[], &mut visitor)
+                .is_err());
+            assert_eq!(
+                visits, 0,
+                "invalid count is rejected before a child is lent"
+            );
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_round_trips_sequence_set_and_bag_children() {
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        let layout = layout(ValueType::Boolean);
+        roomy(|bounds, storage| {
+            for (kind, input) in [
+                (
+                    CollectionKind::Sequence,
+                    vec![Value::Boolean(true), Value::Boolean(false)],
+                ),
+                (
+                    CollectionKind::Set,
+                    vec![Value::Boolean(true), Value::Boolean(false)],
+                ),
+                (
+                    CollectionKind::Bag,
+                    vec![Value::Boolean(true), Value::Boolean(true)],
+                ),
+            ] {
+                let collection_type = CollectionType::new(
+                    kind,
+                    ValueType::Boolean,
+                    Some(filament_exact::CardinalityBound::new(0, 3).expect("collection bound")),
+                );
+                let value = completed(form_collection(&collection_type, input, bounds, storage))
+                    .expect("collection is admitted");
+                let expected = ValueType::Collection(admitted(
+                    collection_type
+                        .checked_copy(bounds, storage)
+                        .expect("collection type copy"),
+                ));
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("collection payload encodes");
+                let decoded = layout
+                    .payload_value(&encoded, &expected)
+                    .expect("collection payload has the declared kind");
+                assert!(matches!(
+                    (kind, decoded),
+                    (CollectionKind::Sequence, ValueRef::Sequence(_))
+                        | (CollectionKind::OrderedSet, ValueRef::Sequence(_))
+                        | (CollectionKind::Set, ValueRef::Set(_))
+                        | (CollectionKind::Bag, ValueRef::Bag(_))
+                ));
+                let mut children = Vec::new();
+                layout
+                    .visit_payload_children(decoded, &expected, &[], &mut |child| {
+                        children.push((child.selector, child.value, child.multiplicity));
+                        Ok(())
+                    })
+                    .expect("all checked collection children visit");
+                if kind == CollectionKind::Bag {
+                    assert_eq!(children.len(), 1);
+                    assert_eq!(children[0].0, ValueSelector::Element(0));
+                    assert_eq!(children[0].2.map(std::num::NonZeroU64::get), Some(2));
+                } else {
+                    assert_eq!(children.len(), 2);
+                    assert!(children.iter().all(|(_, value, multiplicity)| {
+                        matches!(value, ValueRef::Bool(_)) && multiplicity.is_none()
+                    }));
+                }
+            }
+        });
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_payload_round_trips_record_tuple_and_union_identity_and_children() {
+        use filament_semantic_value::declaration::{
+            CompositeShape, FieldDeclaration, Presence, UnionMemberDeclaration,
+        };
+        use fsl_eval_kernel::row_view::{ValueRef, ValueSelector};
+
+        roomy(|bounds, _storage| {
+            let record_key = crate::test_ids::node_key("row-record");
+            let record_shape = CompositeShape::Record(vec![FieldDeclaration::new(
+                "enabled",
+                ValueType::Boolean,
+                Presence::Required,
+            )]);
+            let record_value = filament_exact::from_admitted_slots(
+                record_key.clone(),
+                vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
+            );
+            let tuple_key = crate::test_ids::node_key("row-tuple");
+            let tuple_shape = CompositeShape::Tuple(vec![ValueType::Boolean]);
+            let tuple_value = filament_exact::from_admitted_slots(
+                tuple_key.clone(),
+                vec![FieldValue::Present(Value::Boolean(false))].into_boxed_slice(),
+            );
+            let union_key = crate::test_ids::node_key("row-union");
+            let union_member =
+                filament_exact::UnionMember::from_admitted(union_key.clone(), "enabled")
+                    .expect("union member identity");
+            let union_shape = CompositeShape::Union(vec![UnionMemberDeclaration::from_verified(
+                union_member.clone(),
+                vec![ValueType::Boolean],
+            )]);
+            let union_value = Value::Union(filament_exact::UnionValue::from_admitted(
+                union_member,
+                vec![Value::Boolean(true)],
+            ));
+
+            for (key, shape, value, shape_kind, expected_bool) in [
+                (record_key, record_shape, record_value, 0, true),
+                (tuple_key, tuple_shape, tuple_value, 1, false),
+                (union_key, union_shape, union_value, 2, true),
+            ] {
+                let expected = ValueType::Composite(key.clone());
+                let layout =
+                    semantic_dynamic_layout_with_composites(vec![(key.clone(), shape)], bounds);
+                let selector = match shape_kind {
+                    0 => ValueSelector::Field(layout.schema().field_id(1)),
+                    _ => ValueSelector::Element(0),
+                };
+                let encoded = layout
+                    .payload_for_value(&value, 0, bounds)
+                    .expect("composite payload encodes");
+                let decoded = layout
+                    .payload_value(&encoded, &expected)
+                    .expect("composite payload keeps declaration identity");
+                match shape_kind {
+                    0 => assert!(matches!(decoded, ValueRef::Record(_))),
+                    1 => assert!(matches!(decoded, ValueRef::Tuple(_))),
+                    _ => assert!(matches!(
+                        decoded,
+                        ValueRef::Union { declaration, .. }
+                            if declaration == layout.composite_node_bytes(&key).expect("union identity")
+                    )),
+                }
+                let mut children = Vec::new();
+                layout
+                    .visit_payload_children(decoded, &expected, &[], &mut |child| {
+                        children.push((child.selector, child.value));
+                        Ok(())
+                    })
+                    .expect("composite children visit");
+                assert_eq!(children.len(), 1);
+                assert_eq!(children[0].0, selector);
+                assert!(matches!(children[0].1, ValueRef::Bool(value) if value == expected_bool));
+            }
+
+            let encoded_key = crate::test_ids::node_key("record-first");
+            let expected_key = crate::test_ids::node_key("record-other");
+            let shape = || {
+                CompositeShape::Record(vec![FieldDeclaration::new(
+                    "enabled",
+                    ValueType::Boolean,
+                    Presence::Required,
+                )])
+            };
+            let layout = semantic_dynamic_layout_with_composites(
+                vec![
+                    (encoded_key.clone(), shape()),
+                    (expected_key.clone(), shape()),
+                ],
+                bounds,
+            );
+            let value = filament_exact::from_admitted_slots(
+                encoded_key,
+                vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
+            );
+            let encoded = layout
+                .payload_for_value(&value, 0, bounds)
+                .expect("source record payload encodes");
+            assert_eq!(
+                layout.payload_value(&encoded, &ValueType::Composite(expected_key)),
+                Err(super::super::runtime_contract::RowLayoutError::new(
+                    RowLayoutErrorCode::InvalidSchema
+                )),
+                "a structurally similar but different checked declaration cannot read the row"
+            );
         });
     }
 
