@@ -945,7 +945,7 @@ mod prob_key_hash_tests {
     }
 
     #[test]
-    #[trace("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-11")]
+    #[trace("FR-196-AC-6")]
     fn custom_identity_hash_ignores_certificate_state_and_distinguishes_model() {
         let item = item::fixture::item();
         let rational = item.small(1, 2).expect("small rational");
