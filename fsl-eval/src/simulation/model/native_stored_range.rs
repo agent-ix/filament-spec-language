@@ -121,6 +121,7 @@ impl NativeStoredParentRow {
             .intern(
                 packed
                     .row_view()
+                    .map_err(ModelRowError::from)
                     .map_err(NativeStoredParentOriginError::RowStorage)?,
             )
             .map_err(NativeStoredParentOriginError::RowStorage)?;
