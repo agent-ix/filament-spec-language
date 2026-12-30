@@ -766,7 +766,7 @@ fn each_repeat_dimension_admits_exactly_its_domain() {
                     .iter()
                     .map(|value| {
                         value
-                            .checked_copy(&bounds, &storage)
+                            .checked_copy(&bounds)
                             .expect("the ordinal copies")
                     })
                     .collect::<Vec<_>>()

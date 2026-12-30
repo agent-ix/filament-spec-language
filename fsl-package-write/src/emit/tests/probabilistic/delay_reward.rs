@@ -182,8 +182,8 @@ pub(super) fn changing_a_delay_parameter_changes_the_node_identity() {
 pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
     use fsl_semantics::check::{DelayFault, PackageDelayFamily, PackageProbabilisticRefusal};
     let rational = |numerator: i64, denominator: i64| {
-        let (b, s) = crate::emit::tests::execution();
-        filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &b, &s)
+        let (b, _) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &b)
             .expect("a rational")
     };
     let (document, package) =

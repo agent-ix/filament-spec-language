@@ -589,7 +589,6 @@ fn read_constraints(
                         &integer(numerator),
                         &integer(denominator),
                         &plain.0,
-                        &plain.1,
                     )
                     .unwrap(),
                     bare.node_key(&constraint.metadata.node_id, &plain.0, &plain.1)
