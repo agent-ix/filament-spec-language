@@ -124,7 +124,7 @@ impl NativeStoredParentRow {
                     .map_err(NativeStoredParentOriginError::RowStorage)?,
             )
             .map_err(NativeStoredParentOriginError::RowStorage)?;
-        let origin_custody = if !layout.has_reference_fields() {
+        let origin_custody = if !packed.has_reference_fields() {
             None
         } else if let Some((indices, writes)) = state.origin_custody() {
             let indices = indices.clone();
