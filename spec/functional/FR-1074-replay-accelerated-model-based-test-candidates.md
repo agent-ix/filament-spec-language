@@ -125,6 +125,6 @@ validation/replay from its timed campaign.
 | FR-1074-AC-3 | The selected walk's resulting trace and outcome match ordinary native execution, including required effects and its first finding or failure. | Test |
 | FR-1074-AC-4 | A selected failing case shrinks with the existing CPU shrinker and satisfies its existing admissibility and causality conditions; shrinking is measured outside the timed campaign. | Test |
 | FR-1074-AC-5 | A closure or selected walk stopped by its declared semantic search bound reports the actual bounded or incomplete disposition and makes no global unreachability claim. | Test |
-| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer, and an unknown or ill-typed guided request is refused before model execution. | Test |
+| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer for a finite state model-based request with derived defaults or explicit guided limits, and an unknown, ill-typed, or unsupported explicit guided request is refused before model execution. | Test |
 | FR-1074-AC-7 | Ordinary simulation, Possible/state-graph witness search and guided selection use the same prepared transition facts for a shared request-local relation. | Test |
 | FR-1074-AC-8 | A prepared transition fact is not reused when its request source or semantic context changes. | Test |
