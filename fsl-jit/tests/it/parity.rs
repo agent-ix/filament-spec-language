@@ -26,14 +26,13 @@ fn malformed_text_conversion_keeps_catalog_identity_in_jit_stop() {
     };
     let arguments = [Value::Text(text)];
     let bounds = bounds(ROOMY);
-    let expected = interpreted_over(&package, "parse", &arguments, &bounds, None).unwrap();
+    let expected = interpreted_over(&package, "parse", &arguments, &bounds).unwrap();
     let actual = jitted_over(
         &prepared,
         "parse",
         &arguments,
         &bounds,
         SessionLimits::default(),
-        None,
     )
     .unwrap();
     assert_eq!(actual.location, expected.location);
@@ -99,14 +98,13 @@ fn only_completed_evaluations_keep_losses() {
     for (denominator, completes) in [(1, true), (2, false)] {
         let arguments = [Value::Rational(rational(1, denominator))];
         let bounds = bounds(ROOMY);
-        let expected = interpreted_over(&package, function, &arguments, &bounds, None).unwrap();
+        let expected = interpreted_over(&package, function, &arguments, &bounds).unwrap();
         let actual = jitted_over(
             &prepared,
             function,
             &arguments,
             &bounds,
             SessionLimits::default(),
-            None,
         )
         .unwrap();
         assert_eq!(actual.location, expected.location);

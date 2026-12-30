@@ -30,9 +30,12 @@ relationships:
 
 ## Description
 
-Every `Holds` outcome of EN-6's zone search SHALL carry a zone certificate
-built from the retained symbolic graph, which a small checker verifies
-without trusting the search (ADR-026 CF-1, CF-2, CF-5). A safety form
+When an EN-6 request explicitly asks for proof evidence, every `Holds`
+outcome of its zone search SHALL carry a zone certificate built from the
+retained symbolic graph, which a small checker verifies without trusting the
+search (ADR-026 CF-1, CF-2, CF-5). Without that request, the exact completed
+search settles its semantic result without writing a certificate or invoking
+the checker. A safety form
 carries a reachability certificate; a liveness form and the
 time-lock-freedom item add a component numbering with each component's
 reason. Every certificate carries the obligation identity of the item it
@@ -197,6 +200,9 @@ signature. Distinct packages declaring the same URI make it ambiguous,
 so the codec SHALL refuse it before binding arguments.
 
 ## Acceptance Criteria
+
+Certificate assertions below apply only when the request explicitly selects
+evidence writing and/or checking as applicable.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|

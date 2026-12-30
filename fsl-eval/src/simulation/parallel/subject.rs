@@ -26,13 +26,11 @@ pub struct ParallelRule {
     pub id: u32,
     /// The source states that enable the rule.
     pub from: RangeInclusive<u32>,
-    /// Effects to admit before applying the action.
-    pub effects: Vec<ParallelEffect>,
-    /// The enabled rule's successor or stop.
+    /// The enabled rule's successor or semantic stop.
     pub action: ParallelAction,
 }
 
-/// One checked action after the rule's effects.
+/// One checked action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ParallelAction {
     /// Emit a fixed destination.
@@ -49,7 +47,7 @@ pub enum ParallelAction {
         /// Optional finding on the expanded source.
         finding: Option<u32>,
     },
-    /// Stop the expansion after admitting this rule's effects.
+    /// Stop the expansion with a semantic refusal.
     Stop(ParallelDeclaredStop),
 }
 
@@ -73,54 +71,6 @@ impl ParallelDeclaredStop {
             }
         }
     }
-}
-
-/// One rule-local temporary reservation slot, named by its caller owner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ParallelStorage {
-    /// The caller's construction storage.
-    Builder,
-    /// The caller's pending evaluation storage.
-    Pending,
-}
-
-impl ParallelStorage {
-    pub(super) const fn index(self) -> usize {
-        match self {
-            Self::Builder => 0,
-            Self::Pending => 1,
-        }
-    }
-}
-
-/// One write-only effect. Its success is decided by the coordinator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ParallelEffect {
-    /// Advance the caller's evaluator dispatch.
-    Dispatch,
-    /// Enter a source-free diagnostic frame.
-    EnterFrame,
-    /// Leave the most recent frame entered by this rule.
-    LeaveFrame,
-    /// Acquire a temporary reservation.
-    Acquire {
-        /// Reservation slot and caller owner.
-        slot: ParallelStorage,
-        /// Number of bytes to acquire.
-        bytes: u64,
-    },
-    /// Change the size of the rule's temporary reservation.
-    Resize {
-        /// The existing reservation slot.
-        slot: ParallelStorage,
-        /// New total bytes in the reservation.
-        bytes: u64,
-    },
-    /// Release a temporary reservation.
-    Release {
-        /// The existing reservation slot.
-        slot: ParallelStorage,
-    },
 }
 
 /// Why closed data cannot be admitted as a parallel subject.
@@ -150,14 +100,6 @@ pub enum ParallelSubjectRefusal {
         /// The invalid rule identity.
         rule: u32,
     },
-    /// A rule has an invalid effect or leaves a frame or lease open.
-    #[error("parallel rule {rule} has an invalid effect at {effect}")]
-    InvalidEffect {
-        /// The invalid rule identity.
-        rule: u32,
-        /// Invalid effect index, or the list length for an unclosed effect.
-        effect: usize,
-    },
     /// The maximum number or size of staged records cannot be represented.
     #[error("parallel expansion size is not representable")]
     ExpansionSizeOverflow,
@@ -165,8 +107,8 @@ pub enum ParallelSubjectRefusal {
 
 /// A finite subject admitted for isolated parallel expansion.
 ///
-/// The closed description takes only the engine's scalar rule and effect types.
-/// A caller's state system, closure or owner cannot substitute for those types.
+/// Parallel inputs remain closed scalar descriptions; caller-owned evaluator
+/// state cannot enter a worker rule or replace the checked subject.
 ///
 /// ```compile_fail,E0308
 /// use filament_exact::{StorageBudget, StorageClass};
@@ -191,7 +133,7 @@ pub enum ParallelSubjectRefusal {
 ///     last_state: 1,
 ///     initial: vec![0],
 ///     rules: vec![ParallelRule {
-///         id: 0, from: 0..=0, effects: vec![],
+///         id: 0, from: 0..=0,
 ///         action: ParallelAction::Assign {
 ///             state: 1, finding: Some(owner),
 ///         },
@@ -227,7 +169,6 @@ impl CheckedParallelSubject {
             }
         }
         let mut ids = std::collections::BTreeSet::new();
-        let mut effects = 0usize;
         for rule in &data.rules {
             let id = rule.id;
             if !ids.insert(id) {
@@ -243,18 +184,7 @@ impl CheckedParallelSubject {
             {
                 return Err(SuccessorOutsideDomain { rule: id });
             }
-            check_effects(rule)?;
-            effects = effects
-                .checked_add(rule.effects.len())
-                .ok_or(ExpansionSizeOverflow)?;
         }
-        // Each rule contributes at most one matched-rule record and expands
-        // at most its admitted effect count. The log references immutable
-        // contiguous rules instead of copying each effect into each job.
-        data.rules
-            .len()
-            .checked_add(effects)
-            .ok_or(ExpansionSizeOverflow)?;
         let slot_bytes = slot_bytes(data.rules.len()).ok_or(ExpansionSizeOverflow)?;
         Ok(Self {
             initial: data.initial,
@@ -278,50 +208,4 @@ impl ParallelAction {
             Self::Stop(_) => None,
         }
     }
-}
-
-fn check_effects(rule: &ParallelRule) -> Result<(), ParallelSubjectRefusal> {
-    let mut slots = [false; 2];
-    let mut frames = 0usize;
-    for (effect, operation) in rule.effects.iter().enumerate() {
-        let invalid = || ParallelSubjectRefusal::InvalidEffect {
-            rule: rule.id,
-            effect,
-        };
-        match *operation {
-            ParallelEffect::Dispatch => {}
-            ParallelEffect::EnterFrame => {
-                frames = frames.checked_add(1).ok_or(invalid())?;
-            }
-            ParallelEffect::LeaveFrame => {
-                frames = frames.checked_sub(1).ok_or(invalid())?;
-            }
-            ParallelEffect::Acquire { slot, .. } => {
-                let live = &mut slots[slot.index()];
-                if *live {
-                    return Err(invalid());
-                }
-                *live = true;
-            }
-            ParallelEffect::Resize { slot, .. } => {
-                if !slots[slot.index()] {
-                    return Err(invalid());
-                }
-            }
-            ParallelEffect::Release { slot } => {
-                let live = &mut slots[slot.index()];
-                if !*live {
-                    return Err(invalid());
-                }
-                *live = false;
-            }
-        }
-    }
-    if frames != 0 || slots.into_iter().any(|live| live) {
-        return Err(ParallelSubjectRefusal::InvalidEffect {
-            rule: rule.id,
-            effect: rule.effects.len(),
-        });
-    }
-    Ok(())
 }

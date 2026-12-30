@@ -88,7 +88,7 @@ fn measure(
     };
     let evaluation = Instant::now();
     let bounds = bounds(ROOMY);
-    let (evaluated, hits) = with_ctx(&bounds, None, |ctx| match prepared {
+    let (evaluated, hits) = with_ctx(&bounds, |ctx| match prepared {
         Some(prepared) => {
             let (result, hits) = evaluate_clause_with_prepared_named_population(
                 &assessment.package,

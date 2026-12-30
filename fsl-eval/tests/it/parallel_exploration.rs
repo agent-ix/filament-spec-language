@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1417 worker checks through the checked parallel and ordinary serial entries.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::convert::Infallible;
-use std::num::NonZeroU64;
 
-use filament_eval::{FrameRecord, StopAtStep, StorageLimits};
-use filament_exact::{CancelCause, NodeKey, Stop, StorageLease, ValueType};
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::context::{EvalContext, ROUTE_STORAGE_SETTINGS};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     explore_request, explore_request_parallel, CheckedParallelSubject, Expansion, ExpansionFailure,
     Exploration, ExplorationLimits, InitialStream, Limit, NotSimulated, Outcome, ParallelAction,
-    ParallelDeclaredStop, ParallelDescription, ParallelEffect, ParallelExploration, ParallelRule,
-    ParallelStorage, ParallelSubjectRefusal, ParallelWorkspace, Plain, StateKey, TransitionSystem,
+    ParallelDeclaredStop, ParallelDescription, ParallelRule, ParallelSubjectRefusal,
+    ParallelWorkspace, Plain, StateKey, TransitionSystem,
 };
-use fsl_foundation::stop_record::{RoutePosition, StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::trace;
 
 use crate::support::route;
@@ -32,7 +29,6 @@ fn assign(id: u32, from: u32, target: u32) -> ParallelRule {
     ParallelRule {
         id,
         from: from..=from,
-        effects: Vec::new(),
         action: ParallelAction::Assign {
             state: target,
             finding: Some(id),
@@ -48,7 +44,6 @@ fn chain() -> ParallelDescription {
             ParallelRule {
                 id: 1,
                 from: 0..=199,
-                effects: Vec::new(),
                 action: ParallelAction::Add {
                     delta: 1,
                     finding: Some(42),
@@ -74,27 +69,6 @@ fn wide() -> ParallelDescription {
     }
 }
 
-fn stopped(storage: ParallelStorage) -> ParallelDescription {
-    let mut data = wide();
-    data.rules[4].effects = vec![
-        ParallelEffect::EnterFrame,
-        ParallelEffect::Dispatch,
-        ParallelEffect::Acquire {
-            slot: storage,
-            bytes: 4,
-        },
-        ParallelEffect::Dispatch,
-        ParallelEffect::Resize {
-            slot: storage,
-            bytes: 7,
-        },
-        ParallelEffect::Release { slot: storage },
-        ParallelEffect::LeaveFrame,
-    ];
-    data.rules[5].action = ParallelAction::Stop(ParallelDeclaredStop::UnavailableObservation);
-    data
-}
-
 fn parallel(
     subject: &CheckedParallelSubject,
     limits: ExplorationLimits,
@@ -102,7 +76,7 @@ fn parallel(
     buffer: &mut [u8],
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<ParallelExploration, NotSimulated> {
+) -> Result<Exploration<u32>, NotSimulated> {
     explore_request_parallel(
         subject,
         DOMAINS,
@@ -121,49 +95,6 @@ fn parallel(
 /// directly and applies each operation in place. There is no staged record.
 struct Eager<'a> {
     description: &'a ParallelDescription,
-    refusal: RefCell<Option<StopRecord>>,
-}
-
-impl Eager<'_> {
-    fn effect(
-        operation: ParallelEffect,
-        builder: &mut Option<StorageLease>,
-        pending: &mut Option<StorageLease>,
-        context: &mut EvalContext<'_>,
-    ) -> Result<(), Stop> {
-        if !matches!(operation, ParallelEffect::Dispatch) {
-            context.bounds().poll()?;
-        }
-        match operation {
-            ParallelEffect::Dispatch => {
-                context.begin_dispatch()?;
-            }
-            ParallelEffect::EnterFrame => context.push_frame(FrameRecord {
-                callee: None,
-                site: None,
-            }),
-            ParallelEffect::LeaveFrame => context.pop_frame(),
-            ParallelEffect::Acquire { slot, bytes } => match slot {
-                ParallelStorage::Builder => *builder = Some(context.builder().reserve(bytes)?),
-                ParallelStorage::Pending => *pending = Some(context.pending().reserve(bytes)?),
-            },
-            ParallelEffect::Resize { slot, bytes } => {
-                let lease = match slot {
-                    ParallelStorage::Builder => builder,
-                    ParallelStorage::Pending => pending,
-                };
-                lease
-                    .as_mut()
-                    .expect("reference owns the lease")
-                    .resize(bytes)?;
-            }
-            ParallelEffect::Release { slot } => match slot {
-                ParallelStorage::Builder => *builder = None,
-                ParallelStorage::Pending => *pending = None,
-            },
-        }
-        Ok(())
-    }
 }
 
 impl TransitionSystem for Eager<'_> {
@@ -191,32 +122,6 @@ impl TransitionSystem for Eager<'_> {
         for rule in &self.description.rules {
             if !rule.from.contains(state) {
                 continue;
-            }
-            let mut builder = None;
-            let mut pending = None;
-            let previous_height = context.frame_height();
-            if !rule.effects.is_empty() {
-                // The diagnostic fixture's only effectful node is state 1,
-                // which is also discovery index 1.
-                context.set_position(RoutePosition {
-                    kind: "state",
-                    index: u64::from(*state),
-                });
-            }
-            for effect in &rule.effects {
-                if let Err(stop) = Self::effect(*effect, &mut builder, &mut pending, context) {
-                    let at = context.stop_record(Some(&stop), None);
-                    self.refusal.replace(
-                        context
-                            .portable_stop(stop.clone(), Some(&at))
-                            .ok()
-                            .map(|r| *r),
-                    );
-                    while context.frame_height() > previous_height {
-                        context.pop_frame();
-                    }
-                    return Err(ExpansionFailure::from_stop(stop));
-                }
             }
             let (target, finding) = match rule.action {
                 ParallelAction::Assign { state, finding } => (state, finding),
@@ -253,11 +158,8 @@ fn eager(
     limits: ExplorationLimits,
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
-) -> (Exploration<u32>, Option<StopRecord>) {
-    let system = Eager {
-        description: data,
-        refusal: RefCell::new(None),
-    };
+) -> Exploration<u32> {
+    let system = Eager { description: data };
     let run = explore_request(
         &system,
         DOMAINS,
@@ -270,7 +172,7 @@ fn eager(
         ctx,
     )
     .expect("eager reference");
-    (run, system.refusal.into_inner())
+    run
 }
 
 fn assert_same(left: &Exploration<u32>, serial: &Exploration<u32>) {
@@ -294,7 +196,7 @@ fn parallel_rules_match_the_eager_route_over_201_reachable_states() {
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
     let bounds = route::bounds();
     let limits = ExplorationLimits::default();
-    let (serial, _) = eager(&data, limits, || false, &mut route::root(&bounds));
+    let serial = eager(&data, limits, || false, &mut route::root(&bounds));
     assert!(matches!(&serial.outcome, Outcome::Exhaustive(stats) if stats.states == 201));
     assert_eq!(serial.findings.len(), 200);
     for workers in [1, 2, 4, 8, 64] {
@@ -308,7 +210,7 @@ fn parallel_rules_match_the_eager_route_over_201_reachable_states() {
             &mut route::root(&bounds),
         )
         .expect("parallel exploration");
-        assert_same(&output.exploration, &serial);
+        assert_same(&output, &serial);
     }
 }
 
@@ -332,7 +234,6 @@ fn parallel_hash_probe_preserves_collisions_and_full_key_coalescence() {
             ParallelRule {
                 id: 1,
                 from: 0..=98,
-                effects: Vec::new(),
                 action: ParallelAction::Add {
                     delta: 1,
                     finding: Some(1),
@@ -354,7 +255,6 @@ fn parallel_hash_probe_preserves_collisions_and_full_key_coalescence() {
             &mut route::root(&bounds),
         )
         .expect("the checked scalar route")
-        .exploration
     };
     let reference = run();
     assert!(
@@ -402,7 +302,7 @@ fn parallel_and_opaque_explorers_retain_native_states_in_both_modes() {
             },
             || {
                 let (native, serial_counts) = observe_explorer_retention(|| {
-                    eager(&data, limits, || false, &mut route::root(&bounds)).0
+                    eager(&data, limits, || false, &mut route::root(&bounds))
                 });
                 let (checked, scalar_counts) = observe_explorer_retention(|| {
                     parallel(
@@ -414,7 +314,6 @@ fn parallel_and_opaque_explorers_retain_native_states_in_both_modes() {
                         &mut route::root(&bounds),
                     )
                     .expect("the checked scalar route")
-                    .exploration
                 });
                 assert_eq!(
                     serial_counts,
@@ -462,22 +361,18 @@ fn parallel_zero_worker_refusal_and_stopped_frontiers() {
     );
 
     for limit in [limits.with_max_states(5), limits.with_max_transitions(4)] {
-        let (serial, _) = eager(&data, limit, || false, &mut route::root(&bounds));
+        let serial = eager(&data, limit, || false, &mut route::root(&bounds));
         for workers in [1, 2, 4, 64] {
             let mut buffer = vec![0; subject.workspace_bytes_per_slot() * workers];
             let actual = parallel(&subject, limit, workers, &mut buffer, || false, &mut ctx)
                 .expect("parallel exploration");
-            assert_same(&actual.exploration, &serial);
-            assert_eq!(
-                actual.exploration.findings.len(),
-                1,
-                "head finding is absent"
-            );
+            assert_same(&actual, &serial);
+            assert_eq!(actual.findings.len(), 1, "head finding is absent");
             let Outcome::Bounded {
                 stats,
                 frontier,
                 limit,
-            } = actual.exploration.outcome
+            } = actual.outcome
             else {
                 panic!("the search stops at the limit");
             };
@@ -493,65 +388,6 @@ fn parallel_zero_worker_refusal_and_stopped_frontiers() {
 
 #[test]
 #[trace("TC-1417", "FR-101-AC-18")]
-fn parallel_first_denial_has_eager_diagnostic_and_releases_caller_storage() {
-    let bounds = route::bounds();
-    let limits = ExplorationLimits::default();
-    for slot in [ParallelStorage::Builder, ParallelStorage::Pending] {
-        let data = stopped(slot);
-        let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
-        let checked_storage = StorageLimits {
-            builder_bytes: 6,
-            pending_bytes: 6,
-        };
-        let new_ctx = || EvalContext::route_root(&bounds, checked_storage, ROUTE_STORAGE_SETTINGS);
-        let (serial, expected) = eager(&data, limits, || false, &mut new_ctx());
-        let expected = expected.expect("eager resize denial");
-        for workers in [1, 2, 4, 64] {
-            let mut buffer = vec![0; subject.workspace_bytes_per_slot() * workers];
-            let mut context = new_ctx();
-            let actual = parallel(
-                &subject,
-                limits,
-                workers,
-                &mut buffer,
-                || false,
-                &mut context,
-            )
-            .expect("parallel exploration");
-            assert_same(&actual.exploration, &serial);
-            let detail = actual.stop.expect("canonical effect detail");
-            assert_eq!(detail.state, key("1"));
-            assert_eq!(detail.rule, Some(5));
-            assert_eq!(detail.effect, Some(4));
-            let record = detail.record.expect("canonical diagnostic");
-            assert_eq!(record, expected);
-            assert_eq!(record.steps, Some(2));
-            assert_eq!(record.bound, Some(6));
-            assert_eq!(
-                record.needed,
-                Some(StopNeeded {
-                    amount: filament_exact::Needed::Exact(7),
-                    unit: StopUnit::Bytes,
-                })
-            );
-            assert_eq!(record.call_stack.len(), 1);
-            assert_eq!(record.cause, StopCause::StorageLimit);
-            assert_eq!(
-                record.setting,
-                Some(match slot {
-                    ParallelStorage::Builder => ROUTE_STORAGE_SETTINGS.builder,
-                    ParallelStorage::Pending => ROUTE_STORAGE_SETTINGS.pending,
-                })
-            );
-            assert_eq!(context.builder().live(), 0);
-            assert_eq!(context.pending().live(), 0);
-            assert_eq!(context.frame_height(), 0);
-        }
-    }
-}
-
-#[test]
-#[trace("TC-1417", "FR-101-AC-18")]
 fn parallel_first_declared_stop_wins_over_the_later_rule() {
     let mut data = wide();
     data.rules[4].action = ParallelAction::Stop(ParallelDeclaredStop::IncompletePopulation);
@@ -559,7 +395,7 @@ fn parallel_first_declared_stop_wins_over_the_later_rule() {
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
     let bounds = route::bounds();
     let limits = ExplorationLimits::default();
-    let (serial, _) = eager(&data, limits, || false, &mut route::root(&bounds));
+    let serial = eager(&data, limits, || false, &mut route::root(&bounds));
     let mut buffer = vec![0; subject.workspace_bytes_per_slot() * 4];
     let actual = parallel(
         &subject,
@@ -570,11 +406,7 @@ fn parallel_first_declared_stop_wins_over_the_later_rule() {
         &mut route::root(&bounds),
     )
     .expect("parallel exploration");
-    assert_same(&actual.exploration, &serial);
-    let detail = actual.stop.expect("rule detail");
-    assert_eq!(detail.rule, Some(5));
-    assert!(detail.effect.is_none());
-    assert!(detail.record.is_none());
+    assert_same(&actual, &serial);
 }
 
 #[test]
@@ -602,60 +434,15 @@ fn poll_is_coordinator_only_and_preserves_the_original_cancellation_handle() {
         &mut context,
     )
     .expect("parallel exploration");
-    polls = 0;
-    let (serial, _) = eager(
-        &data,
-        limits,
-        || {
-            polls += 1;
-            polls == 3
-        },
-        &mut route::root(&bounds),
-    );
-    assert_same(&actual.exploration, &serial);
-    assert!(actual.stop.is_none());
+    assert!(matches!(actual.outcome, Outcome::Cancelled { .. }));
+    assert!(polls > 0);
     assert_eq!(
         (bounds.cancel().cause(), bounds.cancel().tripped()),
         original
     );
-    assert!(context.begin_dispatch().is_ok());
     let again = parallel(&subject, limits, 4, &mut buffer, || false, &mut context)
         .expect("the workspace and caller context are reusable");
-    assert!(matches!(again.exploration.outcome, Outcome::Exhaustive(_)));
-}
-
-#[test]
-#[trace("TC-1417", "FR-101-AC-19")]
-fn named_dispatch_interrupts_the_canonical_head_before_its_resize() {
-    let data = stopped(ParallelStorage::Builder);
-    let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
-    let bounds = route::bounds();
-    let start = || {
-        route::root(&bounds).stopping_at(StopAtStep {
-            step: NonZeroU64::new(2).expect("positive dispatch"),
-            cause: CancelCause::Requested,
-        })
-    };
-    let limits = ExplorationLimits::default();
-    let (_, expected) = eager(&data, limits, || false, &mut start());
-    let mut buffer = vec![0; subject.workspace_bytes_per_slot() * 4];
-    let mut context = start();
-    let actual = parallel(&subject, limits, 4, &mut buffer, || false, &mut context)
-        .expect("canonical interruption is an outcome");
-    assert!(
-        matches!(&actual.exploration.outcome, Outcome::Cancelled { frontier, .. }
-        if frontier.as_slice() == ["1", "2", "3", "4"].map(key))
-    );
-    let stop = actual.stop.expect("canonical effect detail");
-    assert_eq!(stop.rule, Some(5));
-    assert_eq!(stop.effect, Some(3));
-    let record = stop.record.expect("dispatch stop record");
-    assert_eq!(Some(&record), expected.as_ref());
-    assert_eq!(record.steps, Some(2));
-    assert_eq!(record.call_stack.len(), 1);
-    assert_eq!(context.builder().live(), 0);
-    assert_eq!(context.frame_height(), 0);
-    assert_eq!(bounds.cancel().cause(), None);
+    assert!(matches!(again.outcome, Outcome::Exhaustive(_)));
 }
 
 #[test]
@@ -688,15 +475,6 @@ fn valid_data_is_admitted_and_typed_subject_refusals_name_the_bad_input() {
     assert_eq!(
         CheckedParallelSubject::admit(data).expect_err("out-of-domain target"),
         ParallelSubjectRefusal::SuccessorOutsideDomain { rule: 4 }
-    );
-    let mut data = wide();
-    data.rules[0].effects.push(ParallelEffect::Acquire {
-        slot: ParallelStorage::Builder,
-        bytes: 2,
-    });
-    assert_eq!(
-        CheckedParallelSubject::admit(data).expect_err("unreleased lease"),
-        ParallelSubjectRefusal::InvalidEffect { rule: 4, effect: 1 }
     );
 }
 
@@ -761,13 +539,13 @@ fn one_admitted_slot_covers_a_wider_later_head_and_short_space_refuses() {
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
     let bounds = route::bounds();
     let limits = ExplorationLimits::default();
-    let (serial, _) = eager(&data, limits, || false, &mut route::root(&bounds));
+    let serial = eager(&data, limits, || false, &mut route::root(&bounds));
     let needed = subject.workspace_bytes_per_slot();
     let mut exact = vec![0; needed];
     let mut ctx = route::root(&bounds);
     let actual = parallel(&subject, limits, 64, &mut exact, || false, &mut ctx)
         .expect("one slot covers every head");
-    assert_same(&actual.exploration, &serial);
+    assert_same(&actual, &serial);
 
     for workers in [1, 2, 4, 64] {
         let mut short = vec![0xff; needed - 1];
@@ -817,7 +595,7 @@ fn empty_and_horizon_runs_do_not_need_staging() {
         &mut route::root(&bounds),
     )
     .expect("empty exploration");
-    assert!(matches!(outcome.exploration.outcome, Outcome::Exhaustive(stats) if stats.states == 0));
+    assert!(matches!(outcome.outcome, Outcome::Exhaustive(stats) if stats.states == 0));
     let subject = CheckedParallelSubject::admit(wide()).expect("checked rule data");
     let outcome = explore_request_parallel(
         &subject,
@@ -833,7 +611,7 @@ fn empty_and_horizon_runs_do_not_need_staging() {
     )
     .expect("zero-depth exploration");
     assert!(matches!(
-        outcome.exploration.outcome,
+        outcome.outcome,
         Outcome::BoundReached { depth: 0, .. }
     ));
 }

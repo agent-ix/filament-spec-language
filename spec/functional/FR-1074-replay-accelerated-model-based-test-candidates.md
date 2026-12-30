@@ -31,8 +31,8 @@ same setup, guards and coverage-closure bound. Candidate walks have a separate
 sampling bound. An edge is a concrete enabled transition
 including its typed identity and concrete endpoints. The transition-pair
 denominator consists of all pairs feasible consecutively on one admitted
-trace. Coverage counts a pair only after native replay observes both edges
-consecutively. Coverage-directed selection
+trace. Coverage counts a pair only after local semantic execution observes
+both edges consecutively. Coverage-directed selection
 uses a stable order to choose proposals against a committed coverage snapshot.
 Sampled or bounded observations do not establish global unreachability.
 Unfinished closure remains undetermined outside any explicitly closed bound.
@@ -52,15 +52,15 @@ unreachability.
 
 Every candidate draw in a window is considered in canonical ordinal order.
 Request-local expansion reuse may share only exact ordered expansion facts
-under the same subject, context and budget, preserving dispatch charges,
-cancellation and typed stops. A candidate that cannot beat the current best
+under the same subject, context and budget. Local execution still validates
+actions, coverage and effects; it observes cancellation and its own resource
+limits. A candidate that cannot beat the current best
 under the exact score may omit replay and effect construction only after its
 complete seeded native walk has been drawn and its score is known. That
-omission cannot alter the feasible denominator, an oracle result, an earlier
-candidate's score, or a draw stop. The selected path SHALL replay natively
-before any edge or pair is committed to observed coverage; a stopped or
-disagreeing replay contributes no coverage and returns its original typed
-failure. Ties retain the earliest ordinal. The scorer is separate from
+omission cannot alter the feasible denominator, an oracle result, or an earlier
+candidate's score. A chosen failing candidate SHALL replay natively before its
+witness is emitted; a stopped or disagreeing replay returns its original typed
+failure. Semantic scoring and coverage do not require replay. Ties retain the earliest ordinal. The scorer is separate from
 `run_model_based_test`: it does not suppress, reorder or replace that route's
 clause evaluations, first failure or native shrinking.
 
@@ -82,4 +82,4 @@ handling and produce no unverified coverage or witness.
 | FR-1074-AC-1 | For the same bounded model, profile and seed, reversing two accelerator completions preserves case order after boundary partitions, invocation identity, native oracle outcomes and first failure. Changing the recorded initial root or transition ordinal fails replay. | Test |
 | FR-1074-AC-2 | A suite that observes all edges but omits one feasible consecutive pair reports that pair uncovered. With a one-step bound, a pair whose edges can each occur separately within that bound is outside the exact bounded pair denominator. A disabled edge is outside the reachable-edge denominator, and a stopped exact search leaves unresolved denominator items undetermined. | Test |
 | FR-1074-AC-3 | A candidate ending at a truncated expansion follows native settlement. With no decisive counterexample and truncation that leaves the oracle undecided, the case remains incomplete. A malformed device result contributes no coverage. A replayed failing candidate is shrunk on CPU, and the minimized candidate satisfies the original setup and enabledness conditions and fails the same clause. | Test |
-| FR-1074-AC-4 | On a closed finite model, each guided window scores every fully drawn candidate against its one committed coverage snapshot by new consecutive pairs, new concrete edges and earliest ordinal. Candidate sampling and exact-closure bounds are explicit; every scored edge and pair must be present in the closure, even when candidate walks are longer. For a fixed seed, window size, candidate range and both bounds, pruning effects/replay from a lower-scoring loser preserves the selected ordinal, feasible denominator, all candidate draw stops and the separately run model-based-test oracle/failure/shrink result. A selected trace is replayed before its edges or pairs enter coverage. Reversing ties keeps the lower ordinal. | Test |
+| FR-1074-AC-4 | On a closed finite model, each guided window scores every fully drawn candidate against its one committed coverage snapshot by new consecutive pairs, new concrete edges and earliest ordinal. Candidate sampling and exact-closure bounds are explicit; every scored edge and pair must be present in the closure, even when candidate walks are longer. For a fixed seed, window size, candidate range and both bounds, pruning effects from a lower-scoring loser preserve the selected ordinal, feasible denominator and the separately run model-based-test oracle/failure/shrink result. Reversing ties keeps the lower ordinal. Local resource or cancellation stops follow the route's own limits. | Test |

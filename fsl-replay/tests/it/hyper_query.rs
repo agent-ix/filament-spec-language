@@ -482,35 +482,6 @@ fn a_calling_conjunct_does_not_stop_the_identity_of_its_request() {
     .expect("identified");
 }
 
-/// FR-487: a stop inside a `match` conjunct (here a cancellation at the first
-/// dispatch) is `MatchIncomplete`, carrying the kernel's stop; it is neither a
-/// matched joint step nor an unmatched one.
-#[trace("TC-1264", "FR-487-AC-8")]
-#[test]
-fn a_stop_inside_a_match_conjunct_is_incomplete_never_a_reading() {
-    let world = secure(CALLING);
-    let (zero, _) = steps(&world);
-    let labels = [StepLabel::Operation(&zero), StepLabel::Operation(&zero)];
-    let stopped = filament_eval::StopAtStep {
-        step: std::num::NonZeroU64::MIN,
-        cause: filament_exact::CancelCause::Requested,
-    };
-    let mut stopping = ctx().stopping_at(stopped);
-    let evaluator_clause = world.clause();
-    let reading = CheckedStepMatch::new(world.package(), evaluator_clause).universal(
-        &[binding(&world)],
-        &labels,
-        &mut stopping,
-    );
-    assert!(
-        matches!(
-            &reading,
-            Err(incomplete)
-                if incomplete.stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
-        ),
-        "{reading:?}"
-    );
-}
 
 /// FR-315-AC-48: a body whose divisors are not literals is refused
 /// `out-of-fragment` at the atom's site naming the component copy; the

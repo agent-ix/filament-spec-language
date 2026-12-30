@@ -47,8 +47,12 @@ LM-3). Reaching one SHALL stop the run and name the budget, its value and
 the request setting that raises it. FSL SHALL settle every item routed to
 EN-5 as exactly one FR-331 terminal record with ADR-018's verdict kinds and
 the numeric `ProofBasis` members `ExactValue` and `ValueBounds` (XV-1 to
-XV-7), or the existing value-free `Exhaustive` basis for certified
-conditional vacuity below, never with ADR-024's `measured`.
+XV-7), or the existing value-free `Exhaustive` basis for conditional
+vacuity below, never with ADR-024's `measured`. Evidence writing and
+independent certificate or witness checking are requested explicitly through
+FR-201's item option. Omission runs no independent checker or replay and
+writes no proof evidence; it does not weaken EN-5's mathematical acceptance
+rules or its checked rejection outcomes when evidence is requested.
 
 ## Use case
 
@@ -56,9 +60,9 @@ An operator's exact check of a large model stops at `max_states`. The result
 names `max_states`, its value and `exact_prob.max_states`; the operator raises
 it and reruns. A completed numeric proof settles `proved` with `ExactValue`
 and the least favourable initial state, or a refutation settles `refuted`
-after its witness replays. A conditional claim with no reachable activation
-settles a certified, value-free `Exhaustive` proof after its vacuity
-certificate is independently accepted.
+from its exact semantic witness. When evidence is explicitly requested,
+the result also includes the requested certificate or witness and its
+independent check.
 
 ## Inputs
 
@@ -72,9 +76,8 @@ pub struct ExactProbLimits {
     pub max_rational_bits: u64,       // default 65_536
     pub max_policy_iterations: u64,   // default 10_000
     pub max_witness_paths: u64,       // default 1_024
-    pub max_state_edge_visits: u64,   // cumulative item-wide state+edge visits across all EN-5 phases
 }
-pub enum ExactProbLimit { MaxStates, MaxTransitions, MaxAutomatonStates, MaxStateEdgeVisits, MaxIterations, MaxPrecisionBits, MaxRationalBits, MaxPolicyIterations, Time, MaxClauseInvocations, MaxCandidates, Cancelled }
+pub enum ExactProbLimit { MaxStates, MaxTransitions, MaxAutomatonStates, MaxIterations, MaxPrecisionBits, MaxRationalBits, MaxPolicyIterations, Time, MaxCandidates, Cancelled }
 ```
 
 - An EN-5 outcome (FR-197 to FR-200) with its certificate check (FR-201) or
@@ -119,17 +122,12 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
   `Incomplete(LimitReached{limit, value, setting})` naming the budget, its
   value and its setting otherwise, unless partial evidence already settles the
   item (FR-202).
-- One `exact_prob.max_state_edge_visits` counter SHALL count every state and
-  edge visit cumulatively across product production, certificate production
-  and checking, witness production and replay, and undefined-path
-  re-exploration. It is initialized once per item, SHALL NOT reset between
-  phases, and SHALL be checked before each visit. The separate
-  `exact_prob.max_states`, `exact_prob.max_transitions` and round limits remain
-  in force. Other work is bounded by its owning discrete count, including
-  candidate trials and clause invocations; no phase debits kernel charges or
-  a shared work total. A reached count limit stops the item without a verdict
-  or partial proof/refutation evidence. Cancellation and deadline retain
-  their direct stopped causes.
+- Product search, certificate construction, checking, witness production,
+  replay, and undefined-path exploration each use their own limits for the
+  discrete work they perform. Search limits retain their semantic meanings
+  for states, transitions and rounds; independent checking does not debit the
+  product search's counts. A local count stop has no truth value. Cancellation
+  and deadline retain their direct stopped causes.
 
 ### Certificate-production counts and storage
 
@@ -140,16 +138,13 @@ weighted run's step weights and the subsystem witness base.
 
 - **Visits.** Each pass SHALL enforce its owner-specific discrete count for
   queue entries, document rows, candidate components and (obligation, state)
-  checks. State and edge visits use the single item-wide
-  `exact_prob.max_state_edge_visits` count. Every count is checked before the
-  next visit and stops with a `search-limit` outcome when its bound would be
-  exceeded.
+  checks. State and edge visits use the limit owned by their current search or
+  checking phase. Every count is checked before the next visit and a local
+  limit stop has no truth value.
 - **Component analysis.** Strongly connected component analysis SHALL count
-  each state and edge visit against the item-wide state+edge visit bound.
-  Cancellation SHALL be polled during the traversal. EN-5's decision-side
-  refinement and policy bottom-component passes count their outgoing-edge
-  visits against the same item-wide count. No pass debits kernel work or a
-  shared accounting total.
+  each state and edge visit against its phase-owned bound. Cancellation SHALL
+  be polled during the traversal. EN-5's decision-side refinement and policy
+  bottom-component passes use their own outgoing-edge bounds.
 - **Storage.** Before retaining a document row or canonical key, the owner
   SHALL reserve its measured bytes against a finite storage limit and release
   them when the retained value is dropped. A failed reservation is a storage
@@ -216,41 +211,49 @@ weighted run's step weights and the subsystem witness base.
   SHALL NOT refute the probability bound: it establishes only its own path
   mass, not that the unrepresented mass also rejects. EN-5 SHALL NOT count
   unresolved, unexpanded or unrepresented mass as rejection.
-- EN-5 SHALL settle `refuted` and retain the counterexample only after FR-202
-  returns its reproduced-witness token for that path set. A path set whose
-  aggregate mass is at most `1 - theta`, whose paths do not all reject, or
-  which FR-202 does not accept SHALL NOT settle `refuted`.
-- Early search, path production and independent replay SHALL use the same
-  item-wide state+edge visit count, with no phase reset, plus their owner-specific
-  clause and witness visit bounds. If a search limit is
-  reached before sufficient
-  rejecting mass and accepted replay evidence have both been established, the
-  item SHALL settle `incomplete` with its existing typed limit cause, no truth
-  value and no accepted counterexample. The allowance SHALL NOT be replenished
-  for this route.
+- EN-5 SHALL settle `refuted` only when the exact rejecting-path mass exceeds
+  the threshold and all represented paths reject. When evidence writing is
+  explicitly selected, the result carries the path set. When supplied-evidence
+  checking is selected, FR-202 checks the supplied path set; a rejection keeps
+  the typed inconclusive outcome and does not change the mathematical
+  threshold.
+- Search, path production and independent replay use their phase-owned
+  discrete bounds. A limit reached before sufficient rejecting mass is
+  established yields the existing typed incomplete cause and no truth value.
 
 ### Settlement
+
+The following evidence-specific outcomes apply only when the request
+explicitly selects evidence writing or checking under FR-201. Evidence
+writing and checking are separate selections. With both omitted, EN-5 does
+not construct evidence, invoke FR-201 or FR-202, or write evidence members;
+the exact result still follows the mathematical acceptance rules below. A
+checking selection checks supplied evidence without requiring this run to
+write it. A checked rejection retains its existing `inconclusive` outcome
+and typed `CertificateRejected` or replay refusal.
 
 - This conditional-vacuity settlement SHALL apply to every conditional
   reading admitted by FR-201, including bounded quantiles under a workload
   or every scheduler, with or without fairness. When complete exploration
-  of such a claim finds no activating state reachable, so its condition has probability 0, EN-5 SHALL settle
-  `proved`, `Certified`, with the existing `Exhaustive` basis only after
-  FR-201's independent checker accepts the same item's `Conditional`
-  certificate in `Vacuous` mode. The checker SHALL rederive absence of
-  reachable activation for every initial state and binding under the
-  claim's admission rules. Settlement SHALL require opaque acceptance of
-  that certificate bound to the checked package, subject, claim and
-  binding; an engine's vacuity assertion alone SHALL NOT authorize proof.
-- This vacuous proof SHALL carry its accepted FR-412 conditional
-  certificate (`kind` `conditional`, `conditional` exactly
-  `{"mode": "vacuous"}`, empty `values`, no conditional parts) as the
-  result's `certificate`. Its wire basis SHALL be `{"type": "exhaustive"}`.
+  of such a claim finds no activating state reachable, so its condition has
+  probability 0, EN-5 SHALL settle `proved` with the existing `Exhaustive`
+  basis. When evidence writing is selected, it emits the item's `Conditional`
+  certificate in `Vacuous` mode. When checking is selected, FR-201 checks the
+  supplied document and rederives absence of reachable activation for every
+  initial state and binding under the claim's admission rules. The document
+  identity is bound to the checked package, subject, claim and binding.
+- A vacuous proof SHALL have wire basis `{"type": "exhaustive"}`. A selected
+  writer emits its FR-412 conditional certificate (`kind` `conditional`,
+  `conditional` exactly `{"mode": "vacuous"}`, empty `values`, no
+  conditional parts) as the result's `certificate`. A selected checker
+  records its supplied-document result separately as `certificate_check`; an
+  accepted check makes the terminal record `Certified`, while no selected
+  check leaves the same mathematical proof `Uncertified`.
   It SHALL carry no `ExactValue`, `ValueBounds`, numerical result entries,
   numeric value, bounds, counterpart or generic `evidence` member.
   Settlement SHALL NOT fabricate 0, `0/0`, or any other numerical
   placeholder for an undefined conditional value, or introduce a new basis.
-- For an `exhaustive` result, the only permitted certificate SHALL be that
+- For an `exhaustive` result, the only permitted emitted certificate SHALL be that
   conditional `vacuous` certificate; all other `exhaustive` results SHALL
   carry neither `certificate` nor `evidence`. A `ratio`, `optimum`, `exact`
   or other certificate SHALL NOT be accepted as the vacuity certificate.
@@ -271,12 +274,12 @@ weighted run's step weights and the subsystem witness base.
 
 | Outcome | FR-331 value | FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- |
-| Complete conditional exploration finds no reachable activation, `Conditional` `Vacuous` certificate independently accepted | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}`, value-free, carrying only the permitted certificate | success |
-| Exact value on the claim's side, certificate accepted | `proved` | `closed-scope` | `Proved{basis: ExactValue{…}, certification: Certified}` | success |
-| Sound interval on the claim's side, its `lower` and `upper` documents accepted, or a `lower` proof found on a partial product with `exploration: Partial` and the objective's least upper bound, its one document accepted (FR-1042) | `proved` | `closed-scope` | `Proved{basis: ValueBounds{…}, certification: Certified}` | success |
+| Complete conditional exploration finds no reachable activation | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` only when a selected check accepts the supplied `Conditional` `Vacuous` certificate; otherwise `Uncertified` | success |
+| Exact value on the claim's side | `proved` | `closed-scope` | `Proved{basis: ExactValue{…}, certification: Certified}` only when a selected check accepts the supplied certificate; otherwise `Uncertified` | success |
+| Sound interval on the claim's side | `proved` | `closed-scope` | `Proved{basis: ValueBounds{…}, certification: Certified}` only when a selected check accepts the supplied `lower` and `upper` documents, or the partial-product `lower` proof's one document (FR-1042); otherwise `Uncertified` | success |
 | `ValueBounds` whose claim-side document is accepted and whose counterpart is rejected (FR-1042) | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` with the counterpart's rule and locus | inconclusive |
 | `ValueBounds` that reaches settlement with no counterpart and without `exploration: Partial` (FR-1042) | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
-| Bound fails, witness replays | `refuted` | `decisive-counterexample` | `Refuted` | violation |
+| Bound fails; with requested evidence, witness replay accepts | `refuted` | `decisive-counterexample` | `Refuted` with requested evidence, otherwise no replay evidence | violation |
 | Undefined evaluation at a state of positive probability, `Undefined` path replays | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
 | Interval straddles at the budget | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(PrecisionBudget{…})` | incomplete |
 | Another limit reached | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` (ADR-018 V-7) | incomplete |
@@ -286,11 +289,12 @@ weighted run's step weights and the subsystem witness base.
 | `NoInitialState` (FR-125) | `inconclusive`, cause `no-initial-state` | `unsettled` | `Inconclusive(NoInitialState)` | inconclusive |
 | `NoInstance` (FR-125) | `inconclusive`, cause `no-instance` | `unsettled` | `Inconclusive(NoInstance)` | inconclusive |
 
-- A `proved` record SHALL carry its accepted certificate (FR-201) and a
-  `refuted` record its replayed witness (FR-202) as members of the item's
-  result in the `fsl analyze` result document (FR-741), so the evidence that
-  settled the item leaves the run with it and can be checked again later by
-  `fsl-probability-check`.
+- When evidence writing is selected, a `proved` record carries the emitted
+  certificate (FR-201) and a `refuted` record carries the replay witness
+  (FR-202) as members of the item's FR-741 result. When checking is selected,
+  the result carries a separate receipt for the supplied document. With both
+  selectors omitted, neither certificate document nor check receipt is
+  written.
 
 ### Build refusals and stops
 
@@ -359,22 +363,27 @@ weighted run's step weights and the subsystem witness base.
 
 ## Acceptance Criteria
 
+Certificate and witness assertions below apply when the corresponding
+evidence writing or checking selector is explicitly enabled. With selectors
+omitted, tests assert mathematical settlement without independent evidence
+work.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-203-AC-1 | §15.2 at `5 ms` settles `proved`, `closed-scope`, `Proved{ExactValue{24233/25000}, Certified}`, success, with one entry. §15.1 with `max_rational_bits` 1,024 settles `Proved{ValueBounds{…, BackwardInduction{64}}, Certified}` with FR-1042's `lower` and `upper` documents (FR-1042-AC-6). §15.4's `Deliver` settles `refuted`, `decisive-counterexample`, after FR-202's replay, with an entry marked `Min`. | Test (TC-638) |
+| FR-203-AC-1 | §15.2 at `5 ms` settles `proved`, `closed-scope`, `Proved{ExactValue{24233/25000}, Uncertified}`, success, with one entry when no check is selected. When checking is selected, a supplied valid `Exact` certificate is accepted and the record is `Certified`; selecting writing independently emits a certificate document. §15.1 with `max_rational_bits` 1,024 settles `Proved{ValueBounds{…, BackwardInduction{64}}, Uncertified}` without a selected check; a selected check consumes supplied FR-1042 `lower` and `upper` documents and certifies after both are accepted. §15.4's `Deliver` settles `refuted`, `decisive-counterexample`, after FR-202's replay, with an entry marked `Min`. | Test (TC-638) |
 | FR-203-AC-2 | FR-197-AC-4's straddling run settles `Incomplete(PrecisionBudget{lower, upper})` with `lower < 99/100 < upper`. §15.3's per-window claim with `max_states` 1,000 stops before the product completes and no partial evidence settles it: `Incomplete(ResourceExhausted)` naming `limits.max_states` and 1,000. A request omitting every limit runs with the defaults above. | Test (TC-638) |
-| FR-203-AC-3 | FR-201-AC-1's rejected certificate settles `inconclusive`, `CertificateRejected`; FR-202-AC-2's prefix-duplicated path set settles `inconclusive`, `ReplayParity`; FR-204-AC-3's exponential delay with exact evidence requested settles `unsupported`, `DelayDistribution`. None of these records carries a `measured` value. | Test (TC-638) |
+| FR-203-AC-3 | With checking selected, FR-201-AC-1's supplied rejected certificate settles `inconclusive`, `CertificateRejected`, with a separate check receipt and no accepted certification; with replay checking selected, FR-202-AC-2's supplied prefix-duplicated path set settles `inconclusive`, `ReplayParity`. FR-204-AC-3's exponential delay on the exact route settles `unsupported`, `DelayDistribution`. None of these records carries a `measured` value. | Test (TC-638) |
 | FR-203-AC-4 | A request whose proof summary holds AC-1's two proofs counts 2 proved items. `P95` with and without stated confidence parameters have different obligation identities, and the same claim requested with `exact` and with a changed `precision_bits` has one obligation identity. | Test (TC-638) |
 | FR-203-AC-5 | FR-196-AC-5's refutation settles `refuted`, `decisive-counterexample`, `Refuted`, category violation, with cause `UndefinedEvaluation{where: 1, cause: absent-key}`, after FR-202's replay of its FSpec FR-413 `undefined-path` evidence (FR-202-AC-24 for its checked-subject replay); the claim's threshold plays no part. | Test (TC-641) |
 | FR-203-AC-6 | A build stopped at `max_automaton_states` settles `incomplete`, `Incomplete(LimitReached{MaxAutomatonStates, value, exact_prob.max_automaton_states})`; a cancelled build settles `Incomplete(Cancelled{source})`; a build that meets an undecided successor settles `inconclusive`, `Inconclusive(UndecidedSuccessor)`; an expansion stop naming no limit settles `failed`, as an internal fault `runtime_invariant`/`established-invariant-broken` and otherwise with the stop's own cause; an `Internal` refusal settles `failed`. | Test (TC-638) |
 | FR-203-AC-7 | The build-result map is exhaustive over `ProductRefusal` and `ClauseOutcome` with no `_` arm. A build stopped at `max_candidates` 2 and one stopped by the predicate stage's visit bound each settle `incomplete` with the shared stop record; neither yields a verdict. A predicate refused `integer_out_of_domain`/`outside-domain` settles `failed`; `NotBoolean`, `CheckedInvariant` and `Translation` each settle `failed`, `runtime_invariant`/`established-invariant-broken`; admission and RequiresBound failures return no terminal record. | Test (TC-1166) |
-| FR-203-AC-8 | The `proved` record of FR-203-AC-1 carries its `Exact` certificate in its item result, and those certificate bytes are accepted by `fsl-probability-check` in a later process; the `refuted` record of FR-203-AC-5 carries its witness, which replays. | Test (TC-2065) |
+| FR-203-AC-8 | With certificate writing selected, the `proved` record of FR-203-AC-1 carries its emitted `Exact` certificate; independently, when checking is selected, the supplied certificate is accepted by `fsl-probability-check` in a later process and the terminal record is `Certified`. With neither selected, the same mathematical result is `Uncertified` and carries no certificate document or check receipt. The `refuted` record of FR-203-AC-5 carries its witness only when evidence writing is selected, and that witness replays. | Test (TC-2065) |
 | FR-203-AC-9 | A `ValueBounds` proof of FR-1042-AC-2's claim whose claim-side `lower` document `7/16` is accepted and whose counterpart `upper` `7/16` is rejected settles `inconclusive`, `CertificateRejected{InequalityFails, s}`; the same proof handed to settlement with no counterpart and no `exploration: Partial` settles `failed`, `runtime_invariant`/`established-invariant-broken`, category failed; with `exploration: Partial` and upper 1 it settles `proved`, `ValueBounds{7/16, 1, …}`. | Test (TC-3151) |
-| FR-203-AC-10 | The untimed claim `quantile 0.5 of (steps from holds(false) until holds(true) within 4) <= 2`, checked separately under a resolved workload and under every scheduler (with and without an admitted fairness set) has no activating state in the complete reachable product. Native checking independently accepts its `Conditional` `Vacuous` certificate and settlement returns `proved`, `closed-scope`, `Certified`, `Exhaustive`, category success, carrying that certificate with empty `values` and `conditional` exactly `{"mode": "vacuous"}`. The emitted result passes FR-331's contract with basis `{"type": "exhaustive"}` and no numeric value, numeric entries, bounds, counterpart or generic `evidence`; it contains neither `ExactValue` nor a fabricated 0 or `0/0`. | Test |
+| FR-203-AC-10 | The untimed claim `quantile 0.5 of (steps from holds(false) until holds(true) within 4) <= 2`, checked separately under a resolved workload and under every scheduler (with and without an admitted fairness set) has no activating state in the complete reachable product. When checking is selected with a supplied `Conditional` `Vacuous` certificate, the checker accepts it and settlement returns `proved`, `closed-scope`, `Certified`, `Exhaustive`, category success. With no selected check, settlement returns the same mathematical proof as `Uncertified`. When writing is selected, the output carries a certificate with empty `values` and `conditional` exactly `{"mode": "vacuous"}`. The emitted result passes FR-331's contract with basis `{"type": "exhaustive"}` and no numeric value, numeric entries, bounds, counterpart or generic `evidence`; it contains neither `ExactValue` nor a fabricated 0 or `0/0`. | Test |
 | FR-203-AC-11 | Changing AC-10's activation predicate to `holds(true)` makes the offered vacuous certificate reject `InequalityFails` and settle `inconclusive`, `CertificateRejected`, without vacuity acceptance. Offering an otherwise well-shaped `exact`, `ratio` or `optimum` certificate on `exhaustive`, or generic `evidence` with or without its permitted vacuous certificate, refuses the FR-331 result contract. An `exact-value` basis missing its value, using scalar zero or denominator zero refuses; AC-1's ordinary exact result with a valid `Rational` value remains admitted. An engine-only assertion, partial exploration, cancellation before or during checking, or a caller limit reached before checking completes produces no accepted vacuity evidence or proved record; cancellation and limits retain their typed incomplete causes. | Test |
-| FR-203-AC-12 | `Retry` has `Msg.delivered`, terminal when delivered, and the resolved `Steady` workload whose `fast` step delivers with probability `1/2` and whose `slow` weight is 0. With request initial states ordered as index 0 `{delivered: true}` and index 1 `{delivered: false}`, the same admitted binding `m`, and `quantile 0.5 of (steps from holds(not m.delivered) until holds(m.delivered) within 4) <= 2`, the independent conditional certificate check accounts for both pairs: index 0 has unreachable activation with numerator and denominator 0, while index 1 activates immediately with numerator `3/4`, denominator 1 and ratio `3/4`. Settlement is certified `proved`, `ExactValue{3/4}`, with exactly one numeric entry for index 1 and the least favourable activating pair correctly naming index 1; index 0 is omitted without evaluating or emitting `0/0` or a scalar placeholder. Adding an entry for index 0, omitting index 1, duplicating its entry, or substituting index 0 for it settles `failed`, diagnostic `runtime_invariant`/`established-invariant-broken`, instead of proof. Both pairs remain accounted for by checked acceptance and the existing certificate values and binding derivation, without a new external coverage field. | Test |
-| FR-203-AC-13 | Product construction, claim evaluation, certificate checking, witness production and replay, and undefined-path re-exploration share one `exact_prob.max_state_edge_visits` count for state and edge visits; it is initialized once per item and never reset between phases. Candidate trials, clause invocations, rows, boxes, obligations and other work use their owner-specific finite discrete counts. Exceeding a count stops the item with `cause: search-limit`, its setting and search position; no stopped item has a truth value. Cancellation retains its observed cause. | Test |
-| FR-203-AC-14 | On a nonterminal product node with zero remaining transition capacity, an instrumented successor provider observes no successor-construction call before `MaxTransitions` incomplete settlement. With one edge slot remaining and multiple possible edges, only that slot is admitted before the next planned edge is denied; the full planned-edge vector is never materialized. At a full state ceiling an existing target key reuses its slot, while the first new key stops `MaxStates` before its planned target representation is constructed or retained, after only the work needed to establish the key. Stops name the configured bounds and `exact_prob.max_transitions` or `exact_prob.max_states`; candidate and clause work is bounded by its owner-specific discrete count. | Test |
+| FR-203-AC-12 | `Retry` has `Msg.delivered`, terminal when delivered, and the resolved `Steady` workload whose `fast` step delivers with probability `1/2` and whose `slow` weight is 0. With request initial states ordered as index 0 `{delivered: true}` and index 1 `{delivered: false}`, the same admitted binding `m`, and `quantile 0.5 of (steps from holds(not m.delivered) until holds(m.delivered) within 4) <= 2`, when a supplied `Conditional` certificate is selected for checking, the independent checker accounts for both pairs: index 0 has unreachable activation with numerator and denominator 0, while index 1 activates immediately with numerator `3/4`, denominator 1 and ratio `3/4`. Settlement is `proved`, `ExactValue{3/4}`, `Certified`, with exactly one numeric entry for index 1 and the least favourable activating pair correctly naming index 1; index 0 is omitted without evaluating or emitting `0/0` or a scalar placeholder. Without a selected check, the same mathematical proof is `Uncertified`; a selected writer emits its document independently. Adding an entry for index 0, omitting index 1, duplicating its entry, or substituting index 0 for it settles `failed`, diagnostic `runtime_invariant`/`established-invariant-broken`, instead of proof. Both pairs remain accounted for by checked acceptance and the existing certificate values and binding derivation, without a new external coverage field. | Test |
+| FR-203-AC-13 | Product search, certificate construction, checking, witness production, replay and undefined-path exploration use their respective finite limits. A limit in one phase does not consume another phase's allowance or change the mathematical acceptance rule. Exceeding a local count returns the applicable incomplete result without a truth value; cancellation retains its observed cause. | Test |
+| FR-203-AC-14 | On a nonterminal product node with zero remaining transition capacity, an instrumented successor provider observes no successor-construction call before `MaxTransitions` incomplete settlement. With one edge slot remaining and multiple possible edges, only that slot is admitted before the next planned edge is denied; the full planned-edge vector is never materialized. At a full state ceiling an existing target key reuses its slot, while the first new key stops `MaxStates` before its planned target representation is constructed or retained, after only the work needed to establish the key. Stops name the configured bounds and `exact_prob.max_transitions` or `exact_prob.max_states`. | Test |
 | FR-203-AC-15 | When an expected-reward claim `expected total <= 1` has exact engine value `+infinity`, the item settles `refuted`, `decisive-counterexample`, `Refuted`, category violation only after FR-202 replay reproduces a lower certificate whose initial bound is `> 1`. The item's result carries the replayed witness and does not add an infinite numeric result entry or encode infinity as a finite `ExactValue`; a bare engine infinity remains unsettled. | Test (TC-3160) |
 | FR-203-AC-16 | When FR-204's digital timed-product builder detects a reachable zero-delay cycle as `ProductRefusal::ZeroDelayCycle`, the item settles `unsupported` with the existing `zero-delay-cycle` cause and the cycle's ordered product-state identities. A cycle for which the existing time-divergence or subsystem rules decide the initial outcome remains `proved` or `refuted` under those rules; in particular FR-202-AC-42 and AC-46's initial-decided cyclic claims still settle `refuted` after replay. This criterion applies only to the timed-product refusal, not the exact graph check in AC-18. | Test |
 | FR-203-AC-17 | When exact EN-5 encounters a digital timed state whose free delay is not stochastic, the item settles `unsupported` with the existing `not-stochastic` cause carrying that state's canonical product key and the typed transition identity (QSL-3143). This is one refusal family and does not turn a supported time-divergent zero-delay component into a refusal. | Test |
@@ -388,20 +397,20 @@ weighted run's step weights and the subsystem witness base.
 | FR-203-AC-25 | For an unconditional long-run-fraction claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-26 | For an unconditional subsystem claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-27 | For an unconditional elapsed-time claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
-| FR-203-AC-28 | The exact solver refuses before it builds a dense linear system and stops when cancelled while it solves one. Policy evaluation, reward evaluation, stationary distribution and bias each check the inline bytes of a `rows x (rows + 1)` system, counted for the rational system and for the integer system the elimination builds from it, against `certificate_check.max_working_bytes` (`ExactProbLimits.document.storage_bytes`) before the first row is allocated; digits a cell holds on the heap are not counted. A system over the bound settles `incomplete`, `Incomplete(LimitReached{CertificateMaxWorkingBytes, bound, certificate_check.max_working_bytes})`. The bound is exact to the byte, a request for 2^40 rows is refused without allocating, and a system at or under the bound is solved as before. The elimination polls the run's cancel handle at every matrix row and every pivot row, and a cancelled handle settles `incomplete`, `Incomplete(Cancelled{source})`. | Test (TC-638) |
-| FR-203-AC-29 | Certificate production stops when the single item-wide state+edge visit count or its own document-row or obligation-visit count is reached, carrying the relevant `search-limit` setting and position; it emits no partial certificate and settles without a truth value. | Test |
-| FR-203-AC-30 | Independent certificate checking stops when the item-wide state+edge visit count or its own box, constraint or witness-visit count is reached, carrying the relevant `search-limit` setting and certificate position; it emits no accepted certificate and settles without a truth value. | Test |
-| FR-203-AC-31 | Witness production uses the same item-wide state+edge visit count as product construction and certificate work; at the bound it emits no partial witness and settles without a truth value, with the current search position. | Test |
-| FR-203-AC-32 | Witness replay uses the same item-wide state+edge visit count as all earlier phases, with no reset; at the bound it does not settle `refuted` or emit a replayed witness, and its stop record carries the replay position. | Test |
-| FR-203-AC-33 | Undefined-path re-exploration, certificate work and witness work use the same item-wide state+edge visit count, with no phase reset. A stop preserves the phase position and yields no verdict; a completed run preserves the FR-196-AC-5 result. | Test |
+| FR-203-AC-28 | The exact solver refuses before it builds a dense linear system and stops when cancelled while it solves one. Policy evaluation, reward evaluation, stationary distribution and bias each bound actual allocated workspace by `certificate_check.max_working_bytes` (`ExactProbLimits.document.storage_bytes`) before allocation; heap-held cell digits are excluded from the documented inline-size measure. A system over the bound settles `incomplete` with the typed limit, setting and bound; a request for 2^40 rows is refused without allocating, and a system within the bound is solved as before. Cancellation yields the typed `Cancelled{source}` outcome when observed. No poll cadence or stop position is part of the contract. | Test (TC-638) |
+| FR-203-AC-29 | Certificate production obeys its configured search and document-size limits. A reached bound emits no partial certificate and settles without a truth value; phase-local work and stop positions need not match another route or phase. | Test |
+| FR-203-AC-30 | Independent certificate checking obeys its configured search and document-size limits. A reached bound does not accept the certificate and settles with the typed incomplete outcome; phase-local work and stop positions need not match another route or phase. | Test |
+| FR-203-AC-31 | Witness production obeys its configured search and storage limits. A reached bound emits no partial witness and settles without a truth value; no shared item-wide visit count or cross-phase charge order is required. | Test |
+| FR-203-AC-32 | Witness replay obeys its configured search and storage limits. If a reached bound prevents replay from establishing the witness, it does not settle `refuted`; its typed incomplete outcome preserves the actual cause without a required replay position. | Test |
+| FR-203-AC-33 | Undefined-path re-exploration and requested evidence work obey their configured search and storage limits. A reached bound yields the typed incomplete outcome and no verdict that depends on unfinished work; no phase-shared visit count or fixed poll position is required. | Test |
 | FR-203-AC-34 | An exact item whose subject has a non-empty `initial` list and no admitted key for the claim's `over` parameter, or none for its `on each` activation type, settles `inconclusive` with cause `no-instance`, `Inconclusive(NoInstance)`, never `proved`, `unsupported` or `failed`, with no certificate, counterexample or numeric entry. This holds also when the claim's form is outside what EN-5 admits. | Test (TC-3241) |
 | FR-203-AC-35 | FR-201's certificate checker, called directly with a well-formed document of the claim's identity, returns `NoInitialState` for AC-20's subjects and `NoInstance` for AC-34's, for an `on each` claim and for a claim that is not, and neither accepts the document nor reports it rejected, malformed or unsupported. The test states each expected cause itself and takes none from an engine result. | Test (TC-3241) |
 | FR-203-AC-36 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, an exact claim over `Animal` is a request refusal `invalid_runtime_input/conflicting-identity` with no terminal record; with the universe of a third overlapping population removed it is `RequiresBound`. | Test (TC-3241) |
 | FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
-| FR-203-AC-38 | State and edge visits in every certificate-production pass increment the single item-wide counter and do not reset between passes; queue, row, candidate and obligation-state visits increment their respective owner-specific counts. Each count is checked before a visit that would exceed it and yields `search-limit` with its setting and position. | Test |
+| FR-203-AC-38 | Certificate-production, checking and replay phases do not share an item-wide visit counter or require matching charge order. Each phase applies its own actual finite search and storage limits and returns its typed incomplete outcome when a limit prevents completion. | Test |
 | FR-203-AC-39 | Each such pass reserves measured bytes against `certificate_check.max_working_bytes` for each key copy and document row it retains and releases them when dropped. Over a hand-written graph whose retained byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `cause: storage-limit`, that setting, bound `S - 1` and needed size `S` under `S - 1`. | Test |
-| FR-203-AC-40 | The origin-activated bounded path-set cases preserve their completed proof/refutation results. If production or replay exceeds its own finite state, edge or witness visit bound, the item stops with that stage's setting and position, no truth value and no counterexample. | Test |
-| FR-203-AC-41 | A component-analysis caller counts each state and edge visit against the item's single `exact_prob.max_state_edge_visits` counter, including visits made by certificate-production analysis. At the exact bound it completes if no further state or edge visit is required; the next visit stops with `cause: search-limit`, that setting, the configured bound and the next position. Cancellation between visits returns the caller's cancelled result carrying the installed cause. | Test |
+| FR-203-AC-40 | The origin-activated bounded path-set cases preserve completed proof and refutation results. Production and replay may reach their own configured limits independently; an unfinished phase returns its typed incomplete outcome without a required shared counter, stop position or route-equivalent prefix. | Test |
+| FR-203-AC-41 | Component analysis obeys its actual finite state and edge search limits and returns an incomplete result with no truth value when a limit prevents completion. Cancellation returns its typed cause when observed; no exact polling cadence or position is required. | Test |
 | FR-203-AC-42 | With the opt-in phase observer enabled on an admitted finite-horizon exact probability item, the run reports product construction, sparse transition-row weighted sums, rational solve excluding those sums, evidence production and independent checking as separate elapsed-time observations. The phase observations do not change the settled result or command exit code compared with the same unobserved request. Without the observer, no phase callback is invoked. | Test (TC-638) |
 
 ## Dependencies

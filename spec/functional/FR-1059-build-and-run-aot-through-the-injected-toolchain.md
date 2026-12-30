@@ -142,18 +142,14 @@ reproducibility to the admitted inputs.
   parent SHALL validate the entire response against the original request
   before accepting the result. The child boundary exposes no Rust layout
   or Cranelift calling convention.
-- The parent SHALL retain its existing storage owner and caller bounds across
-  calls. When the parent is about to launch a child, the parent SHALL derive the child's byte
-  limit and deadline from its remaining allowance and reserve the child byte
-  limit with that owner. The request SHALL carry that cap and deadline with the
-  applicable value-size, live-frame and search bounds. The parent SHALL hold
-  the reservation until the child returns or is reaped. The child SHALL enforce
-  its assigned byte limit and deadline and observe the request's semantic value
-  and search bounds and cancellation. Child-reported resource use is
-  diagnostic only. The parent SHALL release the reservation after reaping and
-  admit a returned result using the existing owner before publication. A
-  failed or cancelled exchange SHALL publish no result and release transient
-  reservations before returning.
+- The parent SHALL enforce caller value, search, live-frame, storage and time
+  limits at this route's call boundary. The child SHALL return typed semantic
+  outcomes, including value-size or search-bound refusals with their cause and
+  location. The parent SHALL validate the response identity and shape before
+  publishing it, reject malformed responses as Fault, and reap the child and
+  release transient resources before returning. This route enforces its own
+  configured limits and returns typed results; it does not reproduce another
+  route's operation counts, resource charges or stop points.
 - While a call is running, the parent SHALL propagate cancellation to the child. The
   parent SHALL terminate and reap a cancelled child before
   returning, and SHALL NOT reuse its partial response as a value.
@@ -177,12 +173,12 @@ reproducibility to the admitted inputs.
 | --- | --- | --- |
 | FR-1059-AC-1 | An injected Rust fixture generator and explicit toolchain build selected entries once; ten calls reuse the prepared artifact and match the interpreter, including clause detail records. Two clean builds with equal inputs yield equal executable bytes; changing an explicit target or build option is recorded as a different toolchain input. No ambient PATH or network resolution changes the selected toolchain. | Test |
 | FR-1059-AC-2 | With the fixture's measured translated-node count N and retained artifact bytes B, prepare succeeds at N and B and returns FR-294 Limit at N−1 and B−1 naming the counter reached. Cancellation during generation and toolchain build returns Cancelled, leaves no prepared artifact and no live child. | Test |
-| FR-1059-AC-3 | Calls under equal caller value, search, live-frame and storage bounds return the same semantic outcome, typed cause, location and losses as the interpreter. Caller-bound stops carry the common stop record across the child boundary; cancelling during evaluation reaps the child and returns cancellation without a result. | Test |
-| FR-1059-AC-4 | Fixture children with truncated or duplicate frames, wrong entry identity, an impossible common stop record or an unexpected exit each yield Fault and no value; ordinary Undefined and Incomplete frames retain their interpreter payload. Dependency inspection finds no direct Driver, CG or IR dependency in the AOT launcher or emitted runtime. The existing checked-package reader edge through fsl-package-read to Contract IR is permitted. | Test |
+| FR-1059-AC-3 | Calls preserve semantic values, errors and findings, including value-size and search-bound outcomes. Caller-bound stops carry the typed stop record across the child boundary; route-local storage and cancellation stop positions may differ. Cancelling during evaluation reaps the child and returns cancellation without a result. | Test |
+| FR-1059-AC-4 | Fixture children with truncated or duplicate frames, wrong entry identity, an impossible common stop record or an unexpected exit each yield Fault and no value; ordinary Undefined and Incomplete frames retain their interpreter payload. Dependency inspection finds no direct Driver, CG or IR dependency in the AOT launcher or emitted runtime. The existing checked-package reader edge through fsl-package-read to filament-contract-model is permitted. | Test |
 | FR-1059-AC-5 | The same admitted package bytes, selected occurrences and generator inputs produce the same archive bytes, plan and crate digests and occurrence map from source and checked-package handoff. A changed plan or archive changes its corresponding digest. Each mapped archive range points into the expected regular file's payload and resolves to the same checked occurrence. | Test |
 | FR-1059-AC-6 | The materializer refuses a version, identity, digest or archive-path violation before invoking the toolchain. A matching version, archive and package builds through the named toolchain with the locked dependency inputs offline. A child with a mismatched package, plan or request identity yields Fault and no evaluation. | Test |
-| FR-1059-AC-7 | The production generator's focused qualification target checks the archive's Rust formatting, offline build and interpreter parity for each supported construct, including typed stops and refusals. Its coverage matrix lists each checked construct as emitted and exercised or refused by name with no artifact. Each change to the generator, shared executor or crate contract records that gate's result as pull-request evidence. | Test |
-| FR-1059-AC-8 | With a pre-existing reservation in the caller's storage owner and a partially elapsed deadline, successive calls receive byte caps and deadlines derived from the remaining caller allowance. The parent holds each cap against that owner while the child runs and releases it after the child returns or is reaped. The child enforces its assigned byte cap and deadline. Changing a well-formed usage report changes only diagnostics. A malformed, duplicate or cancelled response publishes no evaluation and releases the reservation after reaping the child; any retained result is admitted against the existing owner. | Test |
+| FR-1059-AC-7 | The production generator's focused qualification target checks the archive's Rust formatting, offline build and semantic outcomes for each supported construct. Its coverage matrix lists each checked construct as emitted and exercised or refused by name with no artifact. Route-local resource stop accounting is not compared with the interpreter. Each change to the generator, shared executor or crate contract records that gate's result as pull-request evidence. | Test |
+| FR-1059-AC-8 | Calls respect their own caller value, search, live-frame and storage limits. A malformed, duplicate or cancelled response publishes no evaluation; the parent reaps the child and releases transient resources. | Test |
 | FR-1059-AC-9 | A crate generated from an admitted package-only handoff builds and executes with no source files or source resolver, matching the interpreter for the same entry. A selected entry whose runtime data requires unavailable import or extension authority returns a typed unsupported refusal naming the construct and checked location, without emitting a crate for that entry. | Test |
 | FR-1059-AC-10 | Preparing an otherwise admitted crate with a toolchain target incompatible with the host returns a typed preparation failure before publishing an executable. No evaluation child launches. | Test |
 

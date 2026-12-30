@@ -4,13 +4,10 @@
 
 use ix_trace_rs::trace;
 
-use std::num::NonZeroU64;
-
-use filament_eval::{SessionLimits, StopAtStep};
-use filament_exact::{CancelCause, ValueLimits};
+use filament_exact::ValueLimits;
 
 use crate::common::{
-    int, interpreted, interpreted_stopping, jitted, jitted_stopping, package_of, prepare, ROOMY,
+    int, interpreted, jitted, package_of, prepare, ROOMY,
 };
 
 const SOURCE: &str = "\
@@ -143,83 +140,6 @@ fn a_value_limit_refusal_matches_the_interpreter() {
         }
     }
     assert!(refused > 0, "no case met the narrow integer width");
-}
-
-/// A stop injected before dispatch `n` is a cancellation, never a verdict:
-/// it carries a stop record of dispatch `n`, repeats exactly, and once `n`
-/// is past the last dispatch the call completes with the interpreter's value.
-#[trace("TC-1385")]
-#[test]
-fn a_stop_at_a_step_is_a_cancellation_and_reproduces() {
-    let package = package_of(SOURCE);
-    let names: Vec<_> = cases().iter().map(|(n, _)| *n).collect();
-    let prepared = prepare(&package, &names);
-    let mut stopped = 0;
-    for (function, tuples) in cases() {
-        let arguments = crate::common::copied(tuples.last().expect("a tuple"));
-        let want = interpreted(&package, function, &arguments, ROOMY);
-        let mut completed = false;
-        for step in 1..=64_u64 {
-            let at = Some(StopAtStep {
-                step: NonZeroU64::new(step).expect("a step"),
-                cause: CancelCause::Requested,
-            });
-            let run = |stop_at| {
-                jitted_stopping(
-                    &prepared,
-                    &package,
-                    function,
-                    &arguments,
-                    ROOMY,
-                    SessionLimits::default(),
-                    stop_at,
-                )
-            };
-            let got = run(at);
-            if got.cancelled {
-                stopped += 1;
-                assert_ne!(got.result, want.result, "{function} step {step}");
-                if let Some(record) = &got.stop {
-                    assert_eq!(record.steps, step, "{function} step {step}");
-                }
-                let again = run(at);
-                assert_eq!(got.result, again.result, "{function} step {step}");
-            } else {
-                assert_eq!(got.result, want.result, "{function} step {step}");
-                completed = true;
-                break;
-            }
-        }
-        assert!(completed, "{function} never completed within 64 steps");
-    }
-    assert!(stopped > 0, "no function was stopped at a step");
-}
-
-/// The interpreter reports the same cancellation class for a stop injected
-/// at its first dispatch.
-#[trace("TC-1385")]
-#[test]
-fn a_stop_at_the_first_step_is_a_cancellation_in_both_backends() {
-    let package = package_of(SOURCE);
-    let prepared = prepare(&package, &["add", "twice"]);
-    let at = Some(StopAtStep {
-        step: NonZeroU64::MIN,
-        cause: CancelCause::Requested,
-    });
-    for (function, arguments) in [("add", vec![int(3), int(4)]), ("twice", vec![int(3)])] {
-        let want = interpreted_stopping(&package, function, &arguments, ROOMY, at);
-        let got = jitted_stopping(
-            &prepared,
-            &package,
-            function,
-            &arguments,
-            ROOMY,
-            SessionLimits::default(),
-            at,
-        );
-        assert!(want.cancelled, "{function} interpreter {}", want.result);
-        assert!(got.cancelled, "{function} jit {}", got.result);
-    }
 }
 
 /// Result comparison sees the value, not only its kind: two decimals, records

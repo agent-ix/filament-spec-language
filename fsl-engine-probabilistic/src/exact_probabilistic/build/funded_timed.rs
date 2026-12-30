@@ -16,6 +16,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         subject,
         claim,
         limits,
+        ..
     } = request;
     let limits_all = limits;
     let limits = limits_all.model;

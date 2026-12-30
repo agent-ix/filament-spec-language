@@ -40,7 +40,7 @@ mod backend_conformance {
             let environment = ObjectEnvironment::default();
             for borrowed in [true, false] {
                 let mut run = supplied_run(&bounds);
-                let result = with_ctx(&bounds, None, |ctx| {
+                let result = with_ctx(&bounds, |ctx| {
                     if borrowed {
                         entry.call(&[], &environment, &limits, ctx, &mut run)
                     } else {
@@ -102,7 +102,6 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
         &[int(1)],
         &bounds,
         filament_eval::SessionLimits::default(),
-        None,
     );
     assert!(matches!(
         result,
@@ -200,7 +199,7 @@ fn reached_kernel_and_result_copy_boundaries_observe_the_original_cancel() {
             });
             let evaluation = crate::common::jitted_over(
                 &prepared, "total", &[int(4)], &Bounds::new(ROOMY, cancel.clone()),
-                filament_eval::SessionLimits::default(), None,
+                filament_eval::SessionLimits::default(),
             ).expect("the selected native body reports its reached stop");
             assert!(reached.load(Ordering::Relaxed));
             assert_eq!(cancel.cause(), Some(cause));

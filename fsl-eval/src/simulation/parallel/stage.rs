@@ -32,8 +32,8 @@ fn word(input: &[u8]) -> u32 {
 }
 
 /// The slot starts with its job state, then a match count and rule/target pairs.
-/// A rule index references its checked effect list, in effect order. The worker
-/// computes the target and the coordinator never reevaluates the rule or guard.
+/// A rule index references the checked rule in the admitted subject. The
+/// worker computes the target and the coordinator never reevaluates the guard.
 fn write_slot(subject: &CheckedParallelSubject, slot: &mut [u8]) {
     let (job, result) = slot.split_at_mut(JOB_BYTES);
     let state = word(job);
@@ -165,7 +165,8 @@ mod tests {
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
-    use filament_exact::{NodeKey, ValueType};
+    use filament_exact::{Cancel, NodeKey, ValueType};
+    use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
@@ -234,7 +235,6 @@ mod tests {
             .map(|id| ParallelRule {
                 id,
                 from: 0..=0,
-                effects: vec![],
                 action: ParallelAction::Assign {
                     state: id,
                     finding: Some(id),
@@ -244,7 +244,6 @@ mod tests {
         rules.push(ParallelRule {
             id: 5,
             from: 1..=1,
-            effects: vec![],
             action: ParallelAction::Add {
                 delta: 4,
                 finding: Some(5),
@@ -299,7 +298,7 @@ mod tests {
             frontier,
             limit,
             stats,
-        } = result.exploration.outcome
+        } = result.outcome
         else {
             panic!("the earlier state's new successor hits the state limit");
         };
@@ -310,7 +309,7 @@ mod tests {
             ["1", "2", "3", "4", "5"]
                 .map(|key| StateKey::from_canonical_bytes(key.as_bytes().to_vec()))
         );
-        assert_eq!(result.exploration.findings.len(), 1);
+        assert_eq!(result.findings.len(), 1);
     }
 
     #[test]
@@ -322,16 +321,13 @@ mod tests {
 
     #[test]
     #[trace("TC-1417", "FR-101-AC-25")]
-    fn optional_launch_decline_keeps_the_single_slot_result_and_charges() {
-        use crate::simulation::ParallelEffect;
-
+    fn optional_launch_decline_keeps_the_single_slot_result() {
         let subject = CheckedParallelSubject::admit(ParallelDescription {
             last_state: 2,
             initial: vec![0, 1, 2],
             rules: vec![ParallelRule {
                 id: 1,
                 from: 0..=2,
-                effects: vec![ParallelEffect::Dispatch],
                 action: ParallelAction::Add {
                     delta: 0,
                     finding: Some(1),
@@ -357,13 +353,7 @@ mod tests {
                 &mut ctx,
             )
             .expect("the caller slot always runs");
-            assert!(result.stop.is_none());
-            assert_eq!(
-                ctx.begin_dispatch()
-                    .expect("three canonical dispatches settled"),
-                4
-            );
-            result.exploration
+            result
         };
         let reference = run(1);
         let observer = Arc::new(Observer {
@@ -383,5 +373,40 @@ mod tests {
         assert_eq!(observer.peak_workers.load(Ordering::Relaxed), 0);
         assert_eq!(observer.peak_bytes.load(Ordering::Relaxed), 2 * slot_bytes);
         assert_eq!(*observer.starts.lock().expect("started states"), [0, 1, 2]);
+    }
+
+    #[test]
+    #[trace("FR-101-AC-26")]
+    fn context_deadline_is_reported_with_the_deadline_cause() {
+        let subject = CheckedParallelSubject::admit(ParallelDescription {
+            last_state: 0,
+            initial: vec![0],
+            rules: Vec::new(),
+        })
+        .expect("checked finite subject");
+        let cancel = Cancel::new().with_deadline(|| true);
+        let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+        let mut ctx = test_route::root(&bounds);
+        let mut buffer = vec![0; subject.workspace_bytes_per_slot()];
+        let result = explore_request_parallel(
+            &subject,
+            &[] as &[(NodeKey, &ValueType)],
+            &TypeEnvironment::default(),
+            100,
+            ExplorationLimits::default(),
+            None,
+            1,
+            &mut ParallelWorkspace::from_buffer(&mut buffer),
+            || false,
+            &mut ctx,
+        )
+        .expect("deadline is a typed outcome");
+        let Outcome::Cancelled { cause, stats, frontier } = result.outcome else {
+            panic!("deadline must stop before exploration");
+        };
+        assert_eq!(cause, CatalogCode::new("cancelled", "deadline"));
+        assert_eq!(stats.states, 1);
+        assert_eq!(stats.transitions, 0);
+        assert_eq!(frontier, [StateKey::from_canonical_bytes(b"0".to_vec())]);
     }
 }
