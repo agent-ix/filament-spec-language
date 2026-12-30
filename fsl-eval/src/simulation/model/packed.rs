@@ -4022,38 +4022,44 @@ impl PackedLayout {
             )));
         };
         let mut field_count = 0usize;
+        let mut field_lookup_count = 0usize;
         for population in &packed_populations {
-            let Some(references) = population_references.get(&population.key) else {
-                continue;
-            };
-            for reference in references {
-                let object_index = population
-                    .objects
-                    .iter()
-                    .position(|object| object.key == reference.object().as_str());
-                let Some(object_index) = object_index else {
-                    return Ok(None);
-                };
-                let original = reference.object_type().original();
-                let variant_identity = DeclarationKey {
-                    package: original.package().to_owned(),
-                    node: original.node().to_owned(),
-                };
-                let Some(variant) = population.objects.get(object_index).and_then(|object| {
-                    object
-                        .variants
+            for object in &population.objects {
+                for variant in &object.variants {
+                    field_count =
+                        field_count
+                            .checked_add(variant.fields.len())
+                            .ok_or_else(|| {
+                                Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                })
+                            })?;
+                }
+            }
+            if let Some(references) = population_references.get(&population.key) {
+                for reference in references {
+                    let Some(object) = population
+                        .objects
                         .iter()
-                        .find(|variant| variant.identity == variant_identity)
-                }) else {
-                    return Ok(None);
-                };
-                field_count = field_count
-                    .checked_add(variant.fields.len())
-                    .ok_or_else(|| {
-                        Stop::Physical(PhysicalStop::Allocation {
-                            requested_bytes: usize::MAX,
-                        })
-                    })?;
+                        .find(|object| object.key == reference.object().as_str())
+                    else {
+                        return Ok(None);
+                    };
+                    let original = reference.object_type().original();
+                    let Some(variant) = object.variants.iter().find(|variant| {
+                        variant.identity.package == original.package()
+                            && variant.identity.node == original.node()
+                    }) else {
+                        return Ok(None);
+                    };
+                    field_lookup_count = field_lookup_count
+                        .checked_add(variant.fields.len())
+                        .ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                }
             }
         }
         let mut object_slots = HashMap::new();
@@ -4073,9 +4079,9 @@ impl PackedLayout {
                 })
             })?;
         let mut field_lookup = HashMap::new();
-        field_lookup.try_reserve(field_count).map_err(|_| {
+        field_lookup.try_reserve(field_lookup_count).map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: field_count.saturating_mul(std::mem::size_of::<u32>()),
+                requested_bytes: field_lookup_count.saturating_mul(std::mem::size_of::<u32>()),
             })
         })?;
         let mut object_bit_offset = 0usize;
@@ -4115,16 +4121,10 @@ impl PackedLayout {
                         .filter(|reference| reference.object().as_str() == object.key)
                     {
                         let original = reference.object_type().original();
-                        let variant_identity = DeclarationKey {
-                            package: original.package().to_owned(),
-                            node: original.node().to_owned(),
-                        };
-                        let Some((variant_index, variant)) = object
-                            .variants
-                            .iter()
-                            .enumerate()
-                            .find(|(_, variant)| variant.identity == variant_identity)
-                        else {
+                        let Some(variant) = object.variants.iter().find(|variant| {
+                            variant.identity.package == original.package()
+                                && variant.identity.node == original.node()
+                        }) else {
                             return Ok(None);
                         };
                         let object_slot = PackedObjectSlot {
@@ -4137,53 +4137,70 @@ impl PackedLayout {
                         else {
                             return Ok(None);
                         };
-                        if object_slots
-                            .insert(object_identity.clone(), object_slot)
-                            .is_some()
-                        {
+                        if object_slots.insert(object_identity, object_slot).is_some() {
                             return Ok(None);
                         }
-                        let mut field_bit_offset = object_bit_offset
-                            .checked_add(1)
-                            .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
-                            .ok_or_else(|| {
-                                Stop::Physical(PhysicalStop::Allocation {
-                                    requested_bytes: usize::MAX,
-                                })
-                            })?;
-                        for (field_index, field) in variant.fields.iter().enumerate() {
-                            let ordinal = u32::try_from(field_descriptors.len()).map_err(|_| {
-                                Stop::Physical(PhysicalStop::Allocation {
-                                    requested_bytes: field_descriptors.len().saturating_mul(
-                                        std::mem::size_of::<PackedFieldDescriptor>(),
-                                    ),
-                                })
-                            })?;
-                            let bit_len = field.bit_len().ok_or_else(|| {
-                                Stop::Physical(PhysicalStop::Allocation {
-                                    requested_bytes: usize::MAX,
-                                })
-                            })?;
-                            let key = (object_identity.clone(), field.key.clone());
-                            if field_lookup.insert(key, ordinal).is_some() {
-                                return Ok(None);
+                    }
+                }
+                for (variant_index, variant) in object.variants.iter().enumerate() {
+                    let mut field_bit_offset = object_bit_offset
+                        .checked_add(1)
+                        .and_then(|offset| offset.checked_add(usize::from(object.type_bits)))
+                        .ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                    for (field_index, field) in variant.fields.iter().enumerate() {
+                        let ordinal = u32::try_from(field_descriptors.len()).map_err(|_| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: field_descriptors
+                                    .len()
+                                    .saturating_mul(std::mem::size_of::<PackedFieldDescriptor>()),
+                            })
+                        })?;
+                        let bit_len = field.bit_len().ok_or_else(|| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: usize::MAX,
+                            })
+                        })?;
+                        field_descriptors.push(PackedFieldDescriptor {
+                            population: population_index,
+                            object: object_index,
+                            variant: variant_index,
+                            field: field_index,
+                            object_bit_offset,
+                            bit_offset: field_bit_offset,
+                            bit_len,
+                        });
+                        if let Some(references) = references {
+                            for reference in references.iter().filter(|reference| {
+                                if reference.object().as_str() != object.key {
+                                    return false;
+                                }
+                                let original = reference.object_type().original();
+                                variant.identity.package == original.package()
+                                    && variant.identity.node == original.node()
+                            }) {
+                                let Some(object_identity) =
+                                    PackedObjectIdentity::of(&population.key, reference)
+                                else {
+                                    return Ok(None);
+                                };
+                                if field_lookup
+                                    .insert((object_identity, field.key.clone()), ordinal)
+                                    .is_some()
+                                {
+                                    return Ok(None);
+                                }
                             }
-                            field_descriptors.push(PackedFieldDescriptor {
-                                population: population_index,
-                                object: object_index,
-                                variant: variant_index,
-                                field: field_index,
-                                object_bit_offset,
-                                bit_offset: field_bit_offset,
-                                bit_len,
-                            });
-                            field_bit_offset =
-                                field_bit_offset.checked_add(bit_len).ok_or_else(|| {
-                                    Stop::Physical(PhysicalStop::Allocation {
-                                        requested_bytes: usize::MAX,
-                                    })
-                                })?;
                         }
+                        field_bit_offset =
+                            field_bit_offset.checked_add(bit_len).ok_or_else(|| {
+                                Stop::Physical(PhysicalStop::Allocation {
+                                    requested_bytes: usize::MAX,
+                                })
+                            })?;
                     }
                 }
                 object_bit_offset = object_bit_offset
@@ -8716,13 +8733,8 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_layout_reads_fixed_integer_and_schema_bound_object_presence() {
-        let reference = object_reference();
-        let references =
-            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
-        let layout = layout_with_references(integer_type(-3, -1), &references);
-        let object_id = layout
-            .object_id(&declaration("population"), &reference)
-            .expect("declared zero-field-capable object identity resolves");
+        let layout = layout(integer_type(-3, -1));
+        let object_id = layout.schema().object_id(0);
         let object = RowLayout::object(&layout, object_id).expect("layout issues object handle");
         let row_bytes = [0b0000_0101, 0, 0, 0, 0, 0, 0, 0];
         let row = RowLayout::validate(&layout, &row_bytes).expect("fixed row validates");
@@ -8803,7 +8815,6 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_layout_reports_presence_for_zero_field_object() {
-        let reference = object_reference();
         let population = StatePopulation {
             key: declaration("population"),
             member_types: vec![declaration("object-type")],
@@ -8813,14 +8824,12 @@ mod tests {
             declaration("object-type"),
             Arc::new(Vec::<StateField>::new()),
         )]);
-        let references =
-            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
         let layout = roomy(|bounds, storage| {
             PackedLayout::new(
                 &[population],
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
-                &references,
+                &BTreeMap::new(),
                 true,
                 bounds,
                 storage,
@@ -8828,9 +8837,7 @@ mod tests {
             .expect("empty fixed object layout checks")
         })
         .expect("zero-field objects keep an owner-issued layout");
-        let object_id = layout
-            .object_id(&declaration("population"), &reference)
-            .expect("empty object has a schema-bound id");
+        let object_id = layout.schema().object_id(0);
         let object = RowLayout::object(&layout, object_id).expect("object handle resolves");
         let present_bytes = [1, 0, 0, 0, 0, 0, 0, 0];
         let present = RowLayout::validate(&layout, &present_bytes).expect("present row validates");
@@ -9098,7 +9105,7 @@ mod tests {
                 bounds,
                 storage,
             )
-                .expect("the optional reference type is admitted")
+            .expect("the optional reference type is admitted")
         });
         let layout = layout_with_references(
             option_type,
@@ -9297,8 +9304,10 @@ mod tests {
             ),
             (
                 Value::Timestamp(
-                    roomy(|bounds, _| filament_exact::Timestamp::from_canonical_text("-17", bounds))
-                        .expect("canonical timestamp"),
+                    roomy(|bounds, _| {
+                        filament_exact::Timestamp::from_canonical_text("-17", bounds)
+                    })
+                    .expect("canonical timestamp"),
                 ),
                 ValueType::Timestamp,
                 10,
