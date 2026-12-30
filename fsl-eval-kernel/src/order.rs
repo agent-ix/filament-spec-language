@@ -109,6 +109,7 @@ mod tests {
         let (bounds, _) = test_context();
         let limits = ValueLimits {
             integer_bits: 65_536,
+            scale_expansion: 8192,
             ..*bounds.limits()
         };
         let bounds = Bounds::new(limits, Cancel::new());

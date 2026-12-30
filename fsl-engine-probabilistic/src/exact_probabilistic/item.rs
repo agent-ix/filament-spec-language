@@ -850,12 +850,12 @@ pub(super) mod fixture {
 mod tests {
     use super::fixture::item_with;
     use super::{ItemBounds, RationalStorage, MAX_STATE_EDGE_VISITS};
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::{Cancel, CancelCause, Integer};
     use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
     use ix_trace_rs::trace;
 
-    #[trace("FR-741-AC-12", "FR-277-AC-3")]
+    #[trace("FR-277-AC-3")]
     #[test]
     fn small_rational_results_and_copies_do_not_enter_builder_storage_or_poll() {
         let cancel = Cancel::new();

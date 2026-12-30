@@ -101,10 +101,10 @@ fn observe(
         1 => Outcome::Stopped(refused(Refusal::RationalOutOfDomain {
             target: StorageBox::admitted(
                 target
-                    .checked_copy(bounds, storage)
+                    .checked_copy(bounds, &storage)
                     .expect("the proof's storage is unlimited"),
                 bounds,
-                storage,
+                &storage,
             )
             .expect("the proof's storage is unlimited"),
         })),
