@@ -35,15 +35,58 @@ fn assert_counterexample_binding(item: &Value, result: &Value) {
     assert_eq!(binding["type"], "reference", "{result}");
     assert_eq!(binding["identity"], "61", "{result}");
     assert_eq!(
+        binding["universe"],
+        json!({
+            "ordinal": 0,
+            "package": "test/counter",
+            "path": ["model", "object_type", "ix://test/counter/Counter"]
+        }),
+        "{result}"
+    );
+    assert_eq!(
         binding["object_type"]["original"],
         json!({"package": "test/counter", "node": "ix://test/counter/Counter"}),
         "{result}"
     );
     assert_eq!(
-        counterexample["prefix"].as_array().map(Vec::len),
-        Some(3),
+        binding["object_type"]["owner_effective_type"],
+        Value::Null,
         "{result}"
     );
+    let prefix = counterexample["prefix"]
+        .as_array()
+        .expect("a concrete finite witness");
+    assert_eq!(prefix.len(), 3, "{result}");
+    assert!(
+        prefix.iter().all(|step| {
+            step["transition"]["operation"] == "ix://test/counter/Counter/inc"
+                && step["transition"]["receiver"]["identity"] == "61"
+        }),
+        "the witness increments the bound Counter: {result}"
+    );
+    assert_eq!(
+        prefix
+            .iter()
+            .map(|step| counter_state_value(&step["post_state"]))
+            .collect::<Vec<_>>(),
+        ["1", "2", "3"],
+        "{result}"
+    );
+}
+
+fn counter_state_value(post_state: &Value) -> String {
+    let state = crate::analyze_cli_support::decoded_state(post_state);
+    let fields = state["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"]
+        .as_array()
+        .expect("the admitted Counter fields");
+    let field = fields
+        .iter()
+        .find(|field| field["name"] == "value")
+        .expect("the Counter.value field");
+    field["value"]["value"]
+        .as_str()
+        .expect("the canonical integer")
+        .to_owned()
 }
 
 /// Ordinary holds keep the exact proof uncertified; checked holds retain a
