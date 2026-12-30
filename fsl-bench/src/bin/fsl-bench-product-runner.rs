@@ -68,13 +68,13 @@ fn run_tlc(arguments: &[std::ffi::OsString]) -> ! {
     let text = |index: usize| arguments[index].to_str().unwrap_or_else(|| usage());
     let timeout_ms = text(3).parse::<u64>().unwrap_or_else(|_| usage());
     let expected_exit_code = text(4).parse::<i32>().unwrap_or_else(|_| usage());
-    let arguments: Vec<String> = std::fs::read(text(2))
+    let tlc_arguments: Vec<String> = std::fs::read(text(2))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_else(|| usage());
     let command = TlcCommand {
         executable: PathBuf::from(text(1)),
-        arguments,
+        arguments: tlc_arguments,
         expected_exit_code,
     };
     let report = match run_tlc_reference(text(0), &command, Duration::from_millis(timeout_ms)) {

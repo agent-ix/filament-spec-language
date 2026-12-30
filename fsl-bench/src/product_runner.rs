@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! External measurements through the public Driver CLI.
 
-use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::Digest;
@@ -154,7 +153,6 @@ pub struct TlcObservation {
 }
 
 /// Run one bounded TLC reference command and parse its state counts.
-#[implements("NFR-147")]
 pub fn run_tlc_reference(
     row_id: impl Into<String>,
     command: &TlcCommand,
@@ -254,7 +252,6 @@ fn parse_tlc_state_counts(output: &str) -> (Option<u64>, Option<u64>) {
 /// every item names its expected executed backend, both sides returned a
 /// complete analysis outcome, and all semantic results agree.
 #[allow(clippy::too_many_arguments)]
-#[implements("NFR-147")]
 pub fn compare_product_requests(
     row_id: impl Into<String>,
     baseline: &ProductCommand,
@@ -406,7 +403,6 @@ pub fn compare_product_requests(
     })
 }
 
-#[implements("NFR-147")]
 fn eligible_times(observations: &[ProductObservation], side: &str) -> Vec<u128> {
     observations
         .iter()
@@ -421,7 +417,6 @@ fn eligible_times(observations: &[ProductObservation], side: &str) -> Vec<u128> 
         .collect()
 }
 
-#[implements("NFR-147")]
 fn median(values: &[u128]) -> Option<u128> {
     if values.is_empty() {
         return None;
@@ -431,7 +426,6 @@ fn median(values: &[u128]) -> Option<u128> {
     Some(sorted[sorted.len() / 2])
 }
 
-#[implements("NFR-147")]
 fn interquartile_range(values: &[u128]) -> Option<u128> {
     if values.len() < 2 {
         return None;
@@ -443,12 +437,10 @@ fn interquartile_range(values: &[u128]) -> Option<u128> {
     Some(upper - lower)
 }
 
-#[implements("NFR-147")]
 fn meets_median_target(candidate: u128, baseline: u128) -> bool {
     candidate <= baseline
 }
 
-#[implements("NFR-147")]
 fn relative_mad_ppm(values: &[u128], median_value: u128) -> u32 {
     if median_value == 0 || values.is_empty() {
         return u32::MAX;
@@ -461,7 +453,6 @@ fn relative_mad_ppm(values: &[u128], median_value: u128) -> u32 {
     u32::try_from(mad.saturating_mul(1_000_000) / median_value).unwrap_or(u32::MAX)
 }
 
-#[implements("NFR-147")]
 fn outcomes_differ(observations: &[ProductObservation]) -> bool {
     let mut expected = None;
     for observation in observations {
@@ -477,7 +468,6 @@ fn outcomes_differ(observations: &[ProductObservation]) -> bool {
     expected.is_none()
 }
 
-#[implements("NFR-147")]
 fn run_product(
     side: &str,
     round: usize,
@@ -532,6 +522,7 @@ fn run_product(
         }
         std::thread::yield_now();
     };
+    let wall_ns = start.elapsed().as_nanos();
     sampling_done.store(true, Ordering::Release);
     monitor.thread().unpark();
     monitor
@@ -542,7 +533,6 @@ fn run_product(
             0 => None,
             bytes => Some(bytes),
         };
-    let wall_ns = start.elapsed().as_nanos();
     let load_after = load_average();
     let stdout_bytes = fs::read(&stdout_path)?;
     let stderr_bytes = fs::read(&stderr_path)?;
@@ -581,13 +571,13 @@ fn run_product(
             .iter()
             .all(|backend| backend == &product.expected_backend);
     let complete_result = parsed.as_ref().is_some_and(has_complete_analysis_result);
-    if !complete_result && refusal.is_none() {
-        refusal = parsed
-            .as_ref()
-            .and_then(outcome_refusal_reason)
-            .or_else(|| {
-                Some("product outcome contains an incomplete or unsupported result".to_owned())
-            });
+    if !complete_result {
+        if let Some(reason) = parsed.as_ref().and_then(outcome_refusal_reason) {
+            refusal = Some(reason);
+        } else if refusal.is_none() {
+            refusal =
+                Some("product outcome contains an incomplete or unsupported result".to_owned());
+        }
     }
     if !outcome_present && refusal.is_none() {
         refusal = Some("stdout lacks a complete filament-outcome/1 analysis document".to_owned());
@@ -630,7 +620,6 @@ fn run_product(
     })
 }
 
-#[implements("NFR-147")]
 fn product_version(executable: &Path) -> Option<String> {
     let output = Command::new(executable).arg("--version").output().ok()?;
     if !output.status.success() {
@@ -641,7 +630,6 @@ fn product_version(executable: &Path) -> Option<String> {
     (!version.is_empty()).then(|| version.to_owned())
 }
 
-#[implements("NFR-147")]
 fn executable_sha256(executable: &Path) -> io::Result<String> {
     let mut file = File::open(executable)?;
     let mut digest = sha2::Sha256::new();
@@ -656,7 +644,6 @@ fn executable_sha256(executable: &Path) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-#[implements("NFR-147")]
 fn load_average() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -672,7 +659,6 @@ fn load_average() -> Option<String> {
     }
 }
 
-#[implements("NFR-147")]
 fn host_cpu() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -690,7 +676,6 @@ fn host_cpu() -> Option<String> {
     }
 }
 
-#[implements("NFR-147")]
 fn item_backends(outcome: &Value) -> Vec<String> {
     outcome["items"]
         .as_array()
@@ -700,7 +685,6 @@ fn item_backends(outcome: &Value) -> Vec<String> {
         .collect()
 }
 
-#[implements("NFR-147")]
 fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
     outcome["items"]
         .as_array()
@@ -716,7 +700,7 @@ fn has_complete_analysis_result(outcome: &Value) -> bool {
             !items.is_empty()
                 && items.iter().all(|item| {
                     item["record"]["settled_by"] == "result"
-                        && item["result"].as_str().is_some_and(|result| {
+                        && item["record"]["result"].as_str().is_some_and(|result| {
                             !matches!(result, "incomplete" | "unsupported" | "invalid-request")
                         })
                 })
@@ -730,7 +714,6 @@ fn outcome_refusal_reason(outcome: &Value) -> Option<String> {
     Some(format!("product refusal {code}: {message}"))
 }
 
-#[implements("NFR-147")]
 fn project_outcome(outcome: &Value) -> Value {
     let mut projected = outcome.clone();
     projected
@@ -750,7 +733,6 @@ fn project_outcome(outcome: &Value) -> Value {
     projected
 }
 
-#[implements("NFR-147")]
 fn process_peak_rss(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -777,7 +759,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[ix_trace_rs::trace("NFR-147")]
     fn semantic_projection_preserves_results_and_order_but_ignores_route_metadata() {
         let left = json!({
             "format":"filament-outcome/1", "operation":"analyze", "registry":[{"backend":"en-1"}],
@@ -797,7 +778,6 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("NFR-147")]
     fn backend_readback_rejects_missing_and_fallback_records() {
         let missing = json!({"items":[{"request_index":0,"record":{"verdict":"holds"}}]});
         let fallback = json!({"items":[{"request_index":0,"record":{"backend":"en-1"}}]});
@@ -813,20 +793,19 @@ mod tests {
         ));
     }
 
-    #[ix_trace_rs::trace("NFR-147")]
     #[test]
     fn incomplete_or_unsupported_outcomes_do_not_qualify_as_complete_results() {
         let completed = json!({
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"record":{"settled_by":"result", "backend":"native"}, "result":"holds"}]
+            "items": [{"record":{"settled_by":"result", "backend":"native", "result":"holds"}}]
         });
         let incomplete = json!({
             "aggregate": {"status":"incomplete", "gaps":[]},
-            "items": [{"record":{"settled_by":"result", "backend":"native"}, "result":"incomplete"}]
+            "items": [{"record":{"settled_by":"result", "backend":"native", "result":"incomplete"}}]
         });
         let unsupported = json!({
             "aggregate": {"status":"complete", "gaps":[]},
-            "items": [{"record":{"settled_by":"disposition", "backend":"native"}, "result":"unsupported"}]
+            "items": [{"record":{"settled_by":"disposition", "backend":"native", "result":"unsupported"}}]
         });
 
         assert!(has_complete_analysis_result(&completed));
@@ -835,7 +814,6 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("NFR-147")]
     fn tlc_reference_state_counts_parse_the_completed_count_line() {
         assert_eq!(
             parse_tlc_state_counts(
@@ -846,7 +824,20 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("NFR-147")]
+    fn product_refusal_reason_keeps_the_typed_diagnostic() {
+        let refusal = json!({
+            "diagnostics": [{
+                "code": "invalid_model_binding",
+                "message": "native-model-unit/1 requires a model unit with a domain identity"
+            }]
+        });
+        assert_eq!(
+            outcome_refusal_reason(&refusal).as_deref(),
+            Some("product refusal invalid_model_binding: native-model-unit/1 requires a model unit with a domain identity")
+        );
+    }
+
+    #[test]
     fn median_uses_the_live_odd_middle_sample() {
         assert_eq!(median(&[9, 1, 4, 2, 7]), Some(4));
         assert_eq!(median(&[]), None);
@@ -855,7 +846,6 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("NFR-147")]
     fn planted_slowdown_fails_the_per_row_target() {
         assert!(meets_median_target(100, 100));
         assert!(!meets_median_target(101, 100));
