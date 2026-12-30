@@ -1664,7 +1664,7 @@ mod tests {
 
     #[test]
     fn public_outcome_fallback_keeps_a_versioned_analyze_document() {
-        let bytes = br#"{"format":"filament-outcome/1","operation":"analyze","aggregate":{"status":"complete","gaps":[]},"items":[{"request_index":0,"claim_name":"Bounded","category":"success","record":{"settled_by":"result","backend":"en-1","result":"proved"}}],"legacy_extension":true}"#;
+        let bytes = br#"{"format":"filament-outcome/1","operation":"analyze","category":"success","aggregate":{"status":"complete","gaps":[]},"items":[{"request_index":0,"claim_name":"Bounded","category":"success","record":{"settled_by":"result","backend":"en-1","result":"proved"}}],"legacy_extension":true}"#;
         let outcome = parse_product_outcome(bytes).expect("versioned public outcome is retained");
         assert_eq!(outcome["legacy_extension"], true);
         assert_eq!(outcome["format"], "filament-outcome/1");
