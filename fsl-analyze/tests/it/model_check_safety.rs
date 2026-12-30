@@ -458,6 +458,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
+        independent_evidence: true,
         request: ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -475,22 +476,24 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             reductions: Default::default(),
         },
         stutter_closure: false,
-        certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            |subject| {
-                fsl_analyze::analyze::checked_model_subject(
-                    subject,
-                    &crate::route::TestRoot::new().exec(),
-                )
-                .expect("the fixture proof bounds fit")
-            },
-            &world.subject(&["a", "b"]),
-            &temporal_clock_selections,
-            &ModelCheckItem::Clause {
-                clause: world.clause(0),
-                letters: &letters,
-            },
-            Some(&claim),
-            Default::default(),
+        certificate: Some(
+            fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(
+                        subject,
+                        &crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the fixture proof bounds fit")
+                },
+                &world.subject(&["a", "b"]),
+                &temporal_clock_selections,
+                &ModelCheckItem::Clause {
+                    clause: world.clause(0),
+                    letters: &letters,
+                },
+                Some(&claim),
+                Default::default(),
+            ),
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),

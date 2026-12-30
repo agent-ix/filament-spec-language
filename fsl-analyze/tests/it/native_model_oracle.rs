@@ -4,6 +4,9 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_engine_explicit::model_check::{
+    check_model_with_native_preparation_limits, NativePreparationLimits,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
@@ -20,6 +23,23 @@ use ix_trace_rs::trace;
 
 use crate::graph_world::{Field, Model, Object, Operation, World};
 use crate::route::TestRoot;
+
+#[derive(Debug)]
+struct CountingCompiler(std::sync::atomic::AtomicUsize);
+
+impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
+    fn compile(
+        &self,
+        ir: fsl_eval::simulation::model::native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<
+        std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
+        fsl_eval::simulation::NativeKernelCompileError,
+    > {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        fsl_jit::NativeModelCompiler.compile(ir, meter)
+    }
+}
 
 fn new_stored_parent_range<'rows, 'model>(
     system: &'rows fsl_eval::simulation::model::ModelSystem<'model>,
@@ -100,6 +120,232 @@ fn outcome(
         &mut TestRoot::new().exec(),
     )
     .expect("the checked finite model produces a model-check result")
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn admitted_invariant_profile_reaches_the_native_compiler() {
+    let model = Model {
+        package: "test/native-invariant-profile",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
+    );
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cell]);
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("the invariant is checked");
+    let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(compiler.clone())
+        .with_independent_evidence(false);
+    let outcome = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the profile completes under the exact engine");
+    match outcome {
+        fsl_replay::ModelCheckOutcome::Violated { stats, .. } => {
+            assert!(
+                stats.product_edges > 0,
+                "the checked transition was explored"
+            );
+        }
+        other => panic!("expected a native invariant counterexample, got {other:?}"),
+    }
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn non_singleton_universe_uses_reference_without_native_preparation() {
+    let model = Model {
+        package: "test/native-invariant-non-singleton",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
+    );
+    let cells: [Object<'_>; 2] = [("x", &[("f0", 0)]), ("y", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cells]);
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("the invariant is checked");
+    let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let mut subject = world.subject(&["x", "y"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(compiler.clone())
+        .with_native_probe(probe.clone())
+        .with_independent_evidence(false);
+    let outcome = check_model_with_native_preparation_limits(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        NativePreparationLimits {
+            code_bytes: 0,
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("reference fallback completes the invariant check");
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        probe
+            .preparation_visits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert!(matches!(
+        outcome,
+        fsl_replay::ModelCheckOutcome::Violated { .. }
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn state_constraint_uses_reference_before_native_preparation_metering() {
+    let model = Model {
+        package: "test/native-invariant-state-constraint",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "constraint Low using v on M::Cell at current { self.f0 <= 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
+    );
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cell]);
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("the invariant is checked");
+    let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(compiler.clone())
+        .with_native_probe(probe.clone())
+        .with_independent_evidence(false);
+    let outcome = check_model_with_native_preparation_limits(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        NativePreparationLimits {
+            code_bytes: 0,
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the reference route runs without native preparation work");
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        probe
+            .preparation_visits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert!(matches!(
+        outcome,
+        fsl_replay::ModelCheckOutcome::Violated { .. }
+    ));
 }
 
 #[test]
@@ -721,6 +967,25 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     assert!(system
         .prepare_native_successors(&setup_ctx, &mut PreparationMeter)
         .expect("the complete native provider prepares"));
+    let root_state = system
+        .generated_initial()
+        .pull(&setup_ctx)
+        .expect("the generated root is admitted")
+        .expect("the singleton fixture has one root");
+    let mut strict_layout_ctx = fsl_replay_spine::route::route_ctx(
+        root.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: crate::route::STORAGE_BYTES,
+            builder_bytes: 0,
+        },
+    );
+    let strict_layout_failure = system
+        .materialize_native_expansion(&root_state, &mut strict_layout_ctx)
+        .expect_err("native layout storage failure stays typed");
+    assert!(matches!(
+        strict_layout_failure,
+        fsl_eval::simulation::NativeExpansionError::Semantic(_)
+    ));
     let layout = system
         .native_state_layout(&setup_ctx, &mut || Ok::<(), std::convert::Infallible>(()))
         .expect("the native packed layout exports");
@@ -2660,7 +2925,8 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 #[derive(Debug, Default)]
 struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
-    parents: std::sync::atomic::AtomicU64,
+    native_parents: std::sync::atomic::AtomicU64,
+    preparation_visits: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2670,16 +2936,18 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
         if route == "native" {
             assert!(visits > 0 && bytes > 0);
         }
+        self.preparation_visits
+            .fetch_add(visits, std::sync::atomic::Ordering::Relaxed);
         self.route.lock().unwrap().push(route.to_owned());
     }
 
     fn expanded(&self, _steps: u64, _successors: usize) {
-        self.parents
+        self.native_parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn scalar_expanded(&self, _successors: u64) {
-        self.parents
+        self.native_parents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -2690,7 +2958,24 @@ fn invariant_run(
     limits: ModelCheckLimits,
     compiled: bool,
 ) -> fsl_replay::ModelCheckOutcome {
-    invariant_with_expansion_bound(world, workers, limits, compiled, None)
+    invariant_with_expansion_bound(world, workers, limits, compiled, None, None)
+}
+
+fn invariant_run_expecting_route(
+    world: &World,
+    workers: usize,
+    limits: ModelCheckLimits,
+    compiled: bool,
+    expected_route: &str,
+) -> fsl_replay::ModelCheckOutcome {
+    invariant_with_expansion_bound(
+        world,
+        workers,
+        limits,
+        compiled,
+        None,
+        Some(expected_route),
+    )
 }
 
 fn invariant_with_expansion_bound(
@@ -2699,9 +2984,14 @@ fn invariant_with_expansion_bound(
     limits: ModelCheckLimits,
     compiled: bool,
     bound: Option<u64>,
+    expected_route: Option<&str>,
 ) -> fsl_replay::ModelCheckOutcome {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_independent_evidence(false);
     if let Some(bound) = bound {
         subject.simulation.limits.expansion.max_candidates = bound;
     }
@@ -2710,7 +3000,8 @@ fn invariant_with_expansion_bound(
         subject.simulation.input = subject
             .simulation
             .input
-            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler))
+            .with_independent_evidence(false);
     }
     let invariant = world
         .package
@@ -2738,12 +3029,24 @@ fn invariant_with_expansion_bound(
         &mut TestRoot::new().exec(),
     )
     .expect("checked invariant request");
-    let expected = if compiled { "native" } else { "no-compiler" };
-    assert_eq!(*probe.route.lock().unwrap(), [expected]);
-    let parents = probe.parents.load(std::sync::atomic::Ordering::Relaxed);
-    if result.stats().product_edges > 0 {
-        assert_eq!(parents > 0, compiled);
+    let route = probe.route.lock().unwrap().clone();
+    assert_eq!(route.len(), 1);
+    if let Some(expected_route) = expected_route {
+        assert_eq!(route, [expected_route]);
+    } else if !compiled {
+        assert_eq!(route, ["no-compiler"]);
+    } else if workers != 1 {
+        assert_eq!(route, ["excluded-request"]);
+    } else {
+        assert!(matches!(route[0].as_str(), "native" | "no-layout"), "{route:?}");
     }
+    assert_eq!(
+        probe
+            .native_parents
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0,
+        route == ["native"]
+    );
     result
 }
 
@@ -2790,6 +3093,7 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
             ModelCheckLimits::default(),
             compiled,
             Some(5),
+            None,
         );
         let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = limited else {
             panic!("candidate bound was not enforced: {limited:?}");
@@ -3000,13 +3304,25 @@ fn named_invariant_preserves_counterexample() {
     let world = case.world_with(
         "invariant Safe using v on M::Cell at current { self.f0 = 0 or self.f1 = 0 }\n",
     );
-    let complete = invariant_run(&world, 1, ModelCheckLimits::default(), false);
+    let complete = invariant_run_expecting_route(
+        &world,
+        1,
+        ModelCheckLimits::default(),
+        false,
+        "excluded-request",
+    );
     assert!(matches!(
         complete,
         fsl_replay::ModelCheckOutcome::Violated { .. }
     ));
     for workers in [1, 2, 3, 4, 7, 8] {
-        let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
+        let actual = invariant_run_expecting_route(
+            &world,
+            workers,
+            ModelCheckLimits::default(),
+            true,
+            "excluded-request",
+        );
         assert_eq!(
             format!("{actual:?}"),
             format!("{complete:?}"),
@@ -3017,7 +3333,7 @@ fn named_invariant_preserves_counterexample() {
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-951-AC-1")]
-fn linked_invariant_executes_native_work_and_settles_checked_closure() {
+fn linked_invariant_selects_native_or_checked_reference_route() {
     use fsl_analyze::analyze::{
         analyze_items, model_item, split_records, AnalyzeLimits, DeadlineSupply, ModelItem,
     };
@@ -3052,73 +3368,100 @@ fn linked_invariant_executes_native_work_and_settles_checked_closure() {
         .iter()
         .find(|clause| clause.name() == "Safe")
         .unwrap();
-    let probe = std::sync::Arc::new(AdmissionProbe::default());
-    let mut subject = world.subject(&["x"]);
-    subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
-    assert!(subject.simulation.input.native_kernel_compiler().is_none());
-    let request = ModelCheckRequest {
-        subject,
-        workers: 1,
-        temporal_clock_selections: &[],
-        fingerprint: None,
-        spill_memory_ceiling_bytes: None,
-        max_depth: None,
-        item: ModelCheckItem::Invariant {
-            clause: fsl_replay::InvariantClause::of(invariant),
-        },
-        limits: ModelCheckLimits::default(),
-        reductions: Default::default(),
-        smt_encoding: Default::default(),
-        smt_run: Default::default(),
-    };
-    let certificate = request
-        .certificate_request(None, |subject| {
-            fsl_replay::checked_subject(&subject.simulation, Vec::new())
-        })
-        .unwrap();
-    let item = ModelItem {
-        request,
-        certificate,
-        stutter_closure: false,
-        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-        engines: Default::default(),
-        value: crate::route::value_limits(),
-        replay: Err(fsl_replay::ReplayRefusal::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "test",
-                "proof-replay-not-demanded",
-            ),
-        )),
-    };
     let engines = fsl_command::linked_engines().expect("linked product registry");
-    let root = TestRoot::new();
-    let mut admission = crate::analyze_cli_support::output_admission_for_limits(
-        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-    );
-    let records = analyze_items(
-        &engines,
-        vec![model_item(fsl_foundation::RequestIndex::new(0), item).unwrap()],
-        &Cancel::new(),
-        &root.exec(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut admission,
-    )
-    .expect("settled analysis");
-    let (records, witnesses) = split_records(records, &world.package, &root.exec());
-    assert!(witnesses.is_empty());
-    assert_eq!(*probe.route.lock().unwrap(), ["native"]);
-    assert_eq!(probe.parents.load(std::sync::atomic::Ordering::Relaxed), 2);
-    assert!(
-        matches!(
-            records[0].value(),
-            fsl_replay::TerminalValue::Proved {
-                basis: fsl_replay::ProofBasis::Exhaustive,
-                certification: fsl_replay::Certification::Certified,
-            }
-        ),
-        "{:?}",
-        records[0].value()
-    );
+    for independent_evidence in [false, true] {
+        let probe = std::sync::Arc::new(AdmissionProbe::default());
+        let mut subject = world.subject(&["x"]);
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .with_native_probe(probe.clone())
+            .with_independent_evidence(independent_evidence);
+        assert!(subject.simulation.input.native_kernel_compiler().is_none());
+        let request = ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            max_depth: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            limits: ModelCheckLimits::default(),
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        };
+        let certificate = independent_evidence
+            .then(|| {
+                request
+                    .certificate_request(None, |subject| {
+                        fsl_replay::checked_subject(&subject.simulation, Vec::new())
+                    })
+                    .expect("checked evidence request")
+            });
+        let item = ModelItem {
+            request,
+            independent_evidence,
+            certificate,
+            stutter_closure: false,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            engines: Default::default(),
+            value: crate::route::value_limits(),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        };
+        let root = TestRoot::new();
+        let mut admission = crate::analyze_cli_support::output_admission_for_limits(
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        );
+        let records = analyze_items(
+            &engines,
+            vec![model_item(fsl_foundation::RequestIndex::new(0), item).unwrap()],
+            &Cancel::new(),
+            &root.exec(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut admission,
+        )
+        .expect("settled analysis");
+        let (records, witnesses) = split_records(records, &world.package, &root.exec());
+        assert!(witnesses.is_empty());
+        assert_eq!(
+            *probe.route.lock().unwrap(),
+            [if independent_evidence {
+                "excluded-request"
+            } else {
+                "native"
+            }]
+        );
+        assert_eq!(
+            probe
+                .native_parents
+                .load(std::sync::atomic::Ordering::Relaxed),
+            if independent_evidence { 0 } else { 2 }
+        );
+        let expected_certification = if independent_evidence {
+            fsl_replay::Certification::Certified
+        } else {
+            fsl_replay::Certification::Uncertified
+        };
+        assert!(
+            matches!(
+                records[0].value(),
+                fsl_replay::TerminalValue::Proved {
+                    basis: fsl_replay::ProofBasis::Exhaustive,
+                    certification,
+                } if *certification == expected_certification
+            ),
+            "{:?}",
+            records[0].value()
+        );
+    }
 }
 
 /// Match complete small arithmetic graphs and the first admission boundary
@@ -3140,7 +3483,7 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
                 ..ModelCheckLimits::default()
             }
         };
-        let expected = invariant_run(&world, 1, limits, false);
+        let expected = invariant_run_expecting_route(&world, 1, limits, false, "excluded-request");
         if complete {
             if let Some((states, edges)) = case.closed_form() {
                 assert_eq!(
@@ -3158,7 +3501,13 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
             }
         }
         for workers in [1, 3, 8] {
-            let actual = invariant_run(&world, workers, limits, true);
+            let actual = invariant_run_expecting_route(
+                &world,
+                workers,
+                limits,
+                true,
+                "excluded-request",
+            );
             assert_eq!(
                 format!("{actual:?}"),
                 format!("{expected:?}"),

@@ -119,12 +119,16 @@ pub(super) fn deadlock_item<'a>(
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+    let Some(mut item) =
+        deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)?
+    else {
         return Ok(None);
     };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
     let family = claim_family(package, ItemKind::DeadlockFreedom, claim);
-    Ok(Some(run_model_item(index, family, item).claimed(claim.clone())))
+    Ok(Some(
+        run_model_item(index, family, item).claimed(claim.clone()),
+    ))
 }
 
 /// The source route's EN-1 run of the derived deadlock-freedom item anchored
@@ -184,41 +188,56 @@ pub fn deadlock_model_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
         smt_run: Default::default(),
     };
-    let certificate = CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: match super::checked_model_subject(&request.subject, exec)? {
-            Some(subject) => subject,
-            None => return Ok(None),
-        },
-        package_provision: Ok(None),
-        item: fsl_replay::CheckItem::DeadlockFreedom,
-        smt_encoding: form.smt_encoding.unwrap_or_default(),
+    let independent_evidence = analysis.model.independent_evidence_requested();
+    let certificate = if independent_evidence {
+        Some(CertificateRequest {
+            temporal_clock_selections: &[],
+            subject: match super::checked_model_subject(&request.subject, exec)? {
+                Some(subject) => subject,
+                None => return Ok(None),
+            },
+            package_provision: Ok(None),
+            item: fsl_replay::CheckItem::DeadlockFreedom,
+            smt_encoding: form.smt_encoding.unwrap_or_default(),
+        })
+    } else {
+        None
     };
-    let replay = super::clause_item::trace_replay_data(
-        fsl_replay::TraceReplayRoute::Source {
-            bytes: provision.wire_entries(),
-            dependencies: crate::source_acquisition::dependency_wires(package),
-            emission_selections: crate::source_acquisition::acquire_clock_selections(
-                package, provision,
+    let replay = if independent_evidence {
+        super::clause_item::trace_replay_data(
+            fsl_replay::TraceReplayRoute::Source {
+                bytes: provision.wire_entries(),
+                dependencies: crate::source_acquisition::dependency_wires(package),
+                emission_selections: crate::source_acquisition::acquire_clock_selections(
+                    package, provision,
+                ),
+            },
+            &binding,
+            &limits,
+            super::clause_item::ReplayShape {
+                target: fsl_replay::RequestTargetWire::default(),
+                members: Default::default(),
+                node: claim.node().clone(),
+                occurrence: claim.clone(),
+                transcript: super::clause_item::CLAUSE_TRANSCRIPT,
+            },
+            en1::BACKEND_ID,
+            None,
+            None,
+        )
+    } else {
+        Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "model-check-settlement",
+                "independent-evidence-disabled",
             ),
-        },
-        &binding,
-        &limits,
-        super::clause_item::ReplayShape {
-            target: fsl_replay::RequestTargetWire::default(),
-            members: Default::default(),
-            node: claim.node().clone(),
-            occurrence: claim.clone(),
-            transcript: super::clause_item::CLAUSE_TRANSCRIPT,
-        },
-        en1::BACKEND_ID,
-        None,
-        None,
-    );
+        ))
+    };
     Ok(Some(ModelItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request,
         stutter_closure: false,
+        independent_evidence,
         certificate,
         engines: limits.engines,
         value: limits.value,
@@ -361,7 +380,8 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request,
             stutter_closure: false,
-            certificate,
+            independent_evidence: true,
+            certificate: Some(certificate),
             engines: self.limits.engines,
             value: self.limits.value,
             replay: super::clause_item::trace_replay_data(
@@ -404,7 +424,10 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),

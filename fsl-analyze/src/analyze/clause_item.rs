@@ -340,23 +340,56 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 };
-                let mut certificate_subject =
-                    match super::checked_model_subject(&model_subject, &exec) {
-                        Ok(Some(subject)) => subject,
-                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                        Err(stop) => {
-                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                                stop,
-                            )))
-                        }
-                    };
-                certificate_subject.binding.universe_selectors =
-                    subject.binding.universe_selectors.clone();
+                let independent_evidence = model_subject
+                    .simulation
+                    .input
+                    .independent_evidence_requested()
+                    || stutter_closure;
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
+                let certificate = if independent_evidence {
+                    let mut certificate_subject =
+                        match super::checked_model_subject(&model_subject, &exec) {
+                            Ok(Some(subject)) => subject,
+                            Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ))
+                            }
+                        };
+                    certificate_subject.binding.universe_selectors =
+                        subject.binding.universe_selectors.clone();
+                    Some(CertificateRequest {
+                        temporal_clock_selections: &subject.selections,
+                        subject: certificate_subject,
+                        package_provision: Ok(None),
+                        item: fsl_replay::CheckItem::Clause {
+                            claim: &certificate_claim,
+                        },
+                        smt_encoding: subject
+                            .temporal
+                            .as_ref()
+                            .and_then(|temporal| temporal.smt_encoding)
+                            .unwrap_or_default(),
+                    })
+                } else {
+                    None
+                };
+                let replay = if independent_evidence {
+                    subject.settlement_replay_data(en1::BACKEND_ID, exec.bounds(), exec.builder())
+                } else {
+                    Err(fsl_replay::ReplayRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "model-check-settlement",
+                            "independent-evidence-disabled",
+                        ),
+                    ))
+                };
                 let search = subject.limits.effective_model_check_search();
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        independent_evidence,
                         clocks: subject.settlement_clocks(),
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
@@ -391,26 +424,10 @@ impl<'a> ClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        certificate: CertificateRequest {
-                            temporal_clock_selections: &subject.selections,
-                            subject: certificate_subject,
-                            package_provision: Ok(None),
-                            item: fsl_replay::CheckItem::Clause {
-                                claim: &certificate_claim,
-                            },
-                            smt_encoding: subject
-                                .temporal
-                                .as_ref()
-                                .and_then(|temporal| temporal.smt_encoding)
-                                .unwrap_or_default(),
-                        },
+                        certificate,
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(
-                            en1::BACKEND_ID,
-                            exec.bounds(),
-                            exec.builder(),
-                        ),
+                        replay,
                     },
                     engine,
                     output_owner,
@@ -1879,6 +1896,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        independent_evidence: true,
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ModelCheckRequest {
                             fingerprint: search.fingerprint,
@@ -1913,7 +1931,7 @@ impl<'a> PackageClauseSubject<'a> {
                             smt_run: Default::default(),
                         },
                         stutter_closure,
-                        certificate: CertificateRequest {
+                        certificate: Some(CertificateRequest {
                             temporal_clock_selections: &[],
                             subject: certificate_subject,
                             package_provision: Ok(None),
@@ -1925,7 +1943,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .as_ref()
                                 .and_then(|temporal| temporal.smt_encoding)
                                 .unwrap_or_default(),
-                        },
+                        }),
                         engines: subject.limits.engines,
                         value: subject.limits.value,
                         replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),

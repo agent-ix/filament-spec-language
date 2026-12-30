@@ -6121,6 +6121,7 @@ fn settle_run_for_operation<'a>(
         evidence,
         operation,
         None,
+        None,
         checkpoint,
         &ledger,
         |_, _, _, _, _, _, _, _, execute| execute(None, None, None),
@@ -6200,6 +6201,36 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
     ledger: &'a SettledLedger,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    with_admitted_source_and_checkpoint_with_native_kernel_compiler(
+        run,
+        registry,
+        negotiate,
+        owner,
+        operation,
+        source_catalog,
+        checkpoint,
+        ledger,
+        None,
+        visit,
+    )
+}
+
+/// Admit a checked source and optionally install the caller-selected native
+/// successor compiler on its model input before model preparation.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn with_admitted_source_and_checkpoint_with_native_kernel_compiler<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
+    operation: fsl_replay::Operation,
+    source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+    checkpoint: super::ItemCheckpoint<'a>,
+    ledger: &'a SettledLedger,
+    native_kernel_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
     let cancel = owner.bounds().cancel().clone();
@@ -6210,6 +6241,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
         Vec::new(),
         operation,
         source_catalog,
+        native_kernel_compiler,
         checkpoint,
         ledger,
         |selected,
@@ -6260,6 +6292,7 @@ fn with_settlement<'a, R>(
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+    native_kernel_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
     checkpoint: super::ItemCheckpoint<'a>,
     ledger: &'a SettledLedger,
     visit: impl FnOnce(
@@ -6326,6 +6359,12 @@ fn with_settlement<'a, R>(
     // Reduction admission and later settlement share the original prepared
     // owners and native-join allowance, after the native package admission.
     let mut analysis = super::RunInput::source(package);
+    if let Some(compiler) = native_kernel_compiler {
+        analysis.model = analysis
+            .model
+            .with_native_kernel_compiler(compiler)
+            .with_independent_evidence(false);
+    }
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
@@ -8276,10 +8315,13 @@ pub(super) fn unavailable_graph_terminal(
             if matches!(
                 refusal.as_ref(),
                 fsl_package_base::EmitRefusal::UseLocationLimit { .. }
-            ) => refusal.limit().map_or_else(
+            ) =>
+        {
+            refusal.limit().map_or_else(
                 || "source-use location limit was reached".to_owned(),
                 |limit| format!("{limit} was reached"),
-            ),
+            )
+        }
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
             "the package has no complete emitted node graph".to_owned()
@@ -9434,12 +9476,9 @@ mod producer_use_readback_tests {
         let fixture = crate::test_context::TestRoot::new();
         let exec = fixture.exec();
         let model = crate::counter::document(false);
-        let packages = fsl_model_intake::package_input(
-            [model.as_slice()],
-            exec.bounds(),
-            exec.builder(),
-        )
-        .expect("the Counter model package compiles");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()], exec.bounds(), exec.builder())
+                .expect("the Counter model package compiles");
         let mut source = String::from(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -9685,9 +9724,7 @@ mod producer_use_readback_tests {
                     largest_alias_bound.saturating_sub(1),
                     u128::from(largest_alias_bound),
                 ),
-                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(
-                    alias_bounds[0].0,
-                ),
+                locus: fsl_semantics::check::SourceUseLocus::CompositeAlias(alias_bounds[0].0),
             };
             read_emitter_refusal(refusal);
         }
@@ -9700,10 +9737,7 @@ mod producer_use_readback_tests {
         let renders = |bound| {
             node.to_identity_text(
                 bounds,
-                &filament_exact::StorageBudget::new(
-                    filament_exact::StorageClass::Workspace,
-                    bound,
-                ),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, bound),
             )
             .is_ok()
         };

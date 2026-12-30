@@ -324,6 +324,8 @@ pub struct ModelCheckInput<'a> {
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
     native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
+    /// Whether independent certificate checking and replay are requested.
+    independent_evidence: bool,
     /// The source package the tables were read from; `None` on the package
     /// route.
     pub source: Option<&'a CheckedPackage>,
@@ -491,6 +493,26 @@ impl<'a> ModelCheckInput<'a> {
         self.native_kernel_compiler.as_ref()
     }
 
+    /// Whether this checked model has any task-set declarations. Native
+    /// state enumeration currently rejects task semantics as a whole.
+    #[must_use]
+    pub fn has_task_semantics(&self) -> bool {
+        !self.task_sets.is_empty()
+    }
+
+    /// Whether independent evidence was explicitly requested for this run.
+    #[must_use]
+    pub const fn independent_evidence_requested(&self) -> bool {
+        self.independent_evidence
+    }
+
+    /// Select independent certificate checking and counterexample replay.
+    #[must_use]
+    pub fn with_independent_evidence(mut self, requested: bool) -> Self {
+        self.independent_evidence = requested;
+        self
+    }
+
     /// Use the caller's live-occurrence ceiling for state-clause evaluation.
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
@@ -648,6 +670,7 @@ impl<'a> ModelCheckInput<'a> {
             evaluator: package,
             native_kernel_compiler: None,
             native_probe: None,
+            independent_evidence: true,
             source: Some(package),
             admitted: None,
             source_read: None,
@@ -3107,6 +3130,7 @@ impl<'p> PackageModelInput<'p> {
             evaluator: self.package,
             native_kernel_compiler: None,
             native_probe: None,
+            independent_evidence: true,
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,

@@ -3,8 +3,11 @@
 
 use super::ModelCheckRequest;
 use filament_exact::{Bounds, Needed};
-use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::native_ir::{
+    NativeClause, NativeExpression, NativeFieldLayout, NativeFrameAction, NativeFrameObject,
+    NativeInitialStates, NativeLiteral, NativeModelIr, NativeObservation, NativeValueDomain,
+};
 use fsl_eval::simulation::{
     model::ModelSystem, ExpansionFailure, NativeIrExportError, NativeIrUnsupported,
     NativeKernelCompileError, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
@@ -74,52 +77,84 @@ pub fn prepare_native_model(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     limits: NativePreparationLimits,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     prepare(
         request,
         system,
         &mut PreparationMeter::new(limits, ctx.bounds()),
+        retained,
         ctx,
     )
 }
 
 #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
-fn eligible(request: &ModelCheckRequest<'_>) -> bool {
+fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
+    let input = system.input();
+    let probability = &input.probabilistic;
+    let ModelCheckItem::Invariant { clause } = request.item else {
+        return false;
+    };
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|entry| entry.identity == *clause.node && entry.claim == *clause.claim);
     request.fingerprint.is_none()
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
         && request.temporal_clock_selections.is_empty()
+        && request.max_depth.is_none()
+        && input.time_sources.is_empty()
+        && input.timed_models.is_empty()
+        && !input.has_task_semantics()
+        && input.terminals.as_ref().is_ok_and(Vec::is_empty)
+        && probability.random_parameters().is_empty()
+        && probability.rewards().is_empty()
+        && probability.delays().is_empty()
+        && probability.workloads().is_empty()
+        && probability.claims().is_empty()
+        && request.workers == 1
+        && selected.is_some_and(|entry| {
+            entry.invariant
+                && entry.operation.is_none()
+                && entry.observation == filament_checked::model::observation::Observation::Current
+        })
+        && input
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .count()
+            == 1
+        && !input
+            .state_clauses
+            .iter()
+            .any(|entry| !entry.invariant && entry.operation.is_none())
+        && !input.independent_evidence_requested()
+        && system.native_singleton_preflight()
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
-        && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
+        && matches!(&request.item, ModelCheckItem::Invariant { clause }
             if request.subject.simulation.input.matches_native_invariant(clause.name, clause.node, clause.claim))
-            && request.subject.simulation.input.permits_untimed_native_invariant())
-            || matches!(
-                &request.item,
-                ModelCheckItem::Clause { clause, .. }
-                    if matches!(
-                        clause.property_form(),
-                        Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
-                    )
-            ))
+            && request.subject.simulation.input.permits_untimed_native_invariant()
 }
 
 pub(super) fn prepare(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     let Some(probe) = system.input().native_probe() else {
-        return select(request, system, meter, ctx);
+        return select(request, system, meter, retained, ctx);
     };
     let before = (meter.visits, meter.bytes);
     probe.preparing();
-    let result = select(request, system, meter, ctx);
+    let result = select(request, system, meter, retained, ctx);
     let reason = match &result {
         Ok(NativePreparationRoute::Native) => "native",
-        Ok(NativePreparationRoute::Reference) if !eligible(request) => "excluded-request",
+        Ok(NativePreparationRoute::Reference) if !eligible(request, system) => "excluded-request",
         Ok(NativePreparationRoute::Reference)
             if system.input().native_kernel_compiler().is_none() =>
         {
@@ -144,12 +179,15 @@ fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
-    if !eligible(request) || system.input().native_kernel_compiler().is_none() {
+    if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {
         return Ok(NativePreparationRoute::Reference);
     }
-    match system.prepare_native_successors(ctx, meter) {
+    match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
+        supports_narrow_safety_profile(ir, request, system, retained)
+    }) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
         Err(NativeModelPreparationError::Export(error)) => match error {
@@ -178,12 +216,523 @@ fn select(
     }
 }
 
+/// Keep this early profile deliberately smaller than the general packed IR.
+/// The outer EN-1 run still owns roots, FIFO failure choice, boundary handling,
+/// and canonical successor ordering; this admits only the relation shapes for
+/// which the native operation table has a complete, deterministic account.
+#[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+fn supports_narrow_safety_profile(
+    ir: &NativeModelIr,
+    request: &ModelCheckRequest<'_>,
+    system: &ModelSystem<'_>,
+    retained: &fsl_foundation::budget::Budget,
+) -> bool {
+    if ir.layout.objects.len() != 1 {
+        return false;
+    }
+    let object = &ir.layout.objects[0];
+    if object.variants.len() != 1 || !matches!(&ir.initial, NativeInitialStates::ReferenceGenerator)
+    {
+        return false;
+    }
+    let variant = &object.variants[0];
+    if variant.fields.iter().any(|field| {
+        field.optional
+            || !matches!(
+                field.domain,
+                NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+            )
+    }) {
+        return false;
+    }
+    let Some(key_bits) = variant.fields.iter().try_fold(0usize, |bits, field| {
+        bits.checked_add(usize::from(field.bit_width))
+    }) else {
+        return false;
+    };
+    // Constant presence and variant bits do not enter this first dense key.
+    let Some(key_bits) = u32::try_from(key_bits).ok().filter(|bits| *bits <= 32) else {
+        return false;
+    };
+    let Some(dense_bytes) = 1u64
+        .checked_shl(key_bits)
+        .and_then(|bits| bits.checked_add(7))
+        .map(|bits| bits / 8)
+    else {
+        return false;
+    };
+    let retained_setting = Setting::AnalysisRetainedBytes;
+    let available_retained = retained
+        .bound(retained_setting)
+        .unwrap_or(0)
+        .saturating_sub(retained.consumed(retained_setting).unwrap_or(0));
+    if variant.fields.iter().any(|field| field.bit_width == 0) || dense_bytes > available_retained {
+        return false;
+    }
+
+    let ModelCheckItem::Invariant { clause } = request.item else {
+        return false;
+    };
+    let Some(selected) = system
+        .input()
+        .state_clauses
+        .iter()
+        .find(|entry| entry.identity == *clause.node && entry.claim == *clause.claim)
+    else {
+        return false;
+    };
+    if !selected.invariant
+        || selected.operation.is_some()
+        || selected.observation != filament_checked::model::observation::Observation::Current
+        || variant.effective.as_ref() != Some(&selected.context)
+        || system
+            .input()
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .count()
+            != 1
+        || system
+            .input()
+            .state_clauses
+            .iter()
+            .any(|entry| entry.operation.is_none() && !entry.invariant)
+        || ir.invariants.len() != 1
+        || ir.invariants[0].identity != *clause.node
+        || !total_clause(&ir.invariants[0], true)
+    {
+        return false;
+    }
+
+    let declared_operations = system.operations();
+    if declared_operations.len() != ir.operations.len() {
+        return false;
+    }
+    ir.operations.iter().all(|operation| {
+        let Some((declaring, name, _text)) = declared_operations
+            .iter()
+            .find(|(_, _, text)| *text == operation.operation_text)
+        else {
+            return false;
+        };
+        if operation.receiver_variant != variant.declaration
+            || !variant.effective.as_ref().is_some_and(|receiver| {
+                system.native_operation_applies(receiver, &operation.declaration)
+            })
+            || !operation.parameters.is_empty()
+            || !operation
+                .preconditions
+                .iter()
+                .all(|clause| total_clause(clause, false))
+        {
+            return false;
+        }
+
+        let mut exported_clauses = operation
+            .preconditions
+            .iter()
+            .chain(&operation.postconditions)
+            .map(|clause| clause.identity.clone())
+            .collect::<Vec<_>>();
+        let mut admitted_clauses = system
+            .input()
+            .state_clauses
+            .iter()
+            .filter(|entry| {
+                entry
+                    .operation
+                    .as_ref()
+                    .is_some_and(|(owner, operation_name)| {
+                        owner == declaring && operation_name == name
+                    })
+            })
+            .map(|entry| entry.identity.clone())
+            .collect::<Vec<_>>();
+        exported_clauses.sort();
+        admitted_clauses.sort();
+        if exported_clauses != admitted_clauses {
+            return false;
+        }
+
+        let mut written_fields = Vec::new();
+        if !operation.frame.iter().all(|action| {
+            let NativeFrameAction::WriteField {
+                object: NativeFrameObject::Fixed(0) | NativeFrameObject::Receiver(0),
+                field,
+                ..
+            } = action
+            else {
+                return false;
+            };
+            if written_fields.contains(field) {
+                return false;
+            }
+            written_fields.push(*field);
+            variant
+                .fields
+                .iter()
+                .any(|candidate| candidate.index == *field)
+        }) {
+            return false;
+        }
+        valid_postconditions(&operation.postconditions, &written_fields, &variant.fields)
+    })
+}
+
+/// Exclude partial, dynamically bound, or history-dependent expressions.
+/// `current_only` is used for the selected safety invariant; transition clauses
+/// may read their checked pre/post observations.
+fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
+    if clause.root >= clause.nodes.len() {
+        return false;
+    }
+    let receiver = match clause.parameters.as_slice() {
+        [] => None,
+        [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
+        _ => return false,
+    };
+    for (index, node) in clause.nodes.iter().enumerate() {
+        if let NativeExpression::Local(slot) = &node.expression {
+            if receiver != Some(*slot)
+                || !clause.nodes.iter().any(|candidate| {
+                    matches!(
+                        &candidate.expression,
+                        NativeExpression::Field {
+                            object: Some(object),
+                            ..
+                        } if *object == index
+                    )
+                })
+            {
+                return false;
+            }
+        }
+    }
+    clause.nodes.iter().all(|node| {
+        if !matches!(
+            node.domain,
+            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+        ) && !matches!((&node.expression, receiver), (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver)
+        {
+            return false;
+        }
+        match &node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
+                true
+            }
+            NativeExpression::Literal(_) => false,
+            NativeExpression::Field {
+                object,
+                observation,
+                ..
+            } => {
+                let object_is_self = object.is_none_or(|object| {
+                    clause.nodes.get(object).is_some_and(|node| {
+                        matches!(
+                            (&node.expression, receiver),
+                            (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+                        )
+                    })
+                });
+                object_is_self
+                    && if current_only {
+                        *observation == NativeObservation::Current
+                    } else {
+                        *observation == NativeObservation::Pre
+                    }
+            }
+            NativeExpression::Pre(_) => false,
+            NativeExpression::IntegerIdentity(_)
+            | NativeExpression::Not(_)
+            | NativeExpression::And(_, _)
+            | NativeExpression::Or(_, _)
+            | NativeExpression::Implies(_, _)
+            | NativeExpression::Equal(_, _)
+            | NativeExpression::NotEqual(_, _)
+            | NativeExpression::Less(_, _)
+            | NativeExpression::LessEqual(_, _)
+            | NativeExpression::Greater(_, _)
+            | NativeExpression::GreaterEqual(_, _) => true,
+            NativeExpression::Local(slot) => receiver == Some(*slot),
+            NativeExpression::Present(_)
+            | NativeExpression::Unwrap(_)
+            | NativeExpression::Some(_)
+            | NativeExpression::Coerce { .. }
+            | NativeExpression::IeeeEqual(_, _) => false,
+        }
+    })
+}
+
+fn valid_postconditions(
+    clauses: &[NativeClause],
+    written_fields: &[u32],
+    fields: &[NativeFieldLayout],
+) -> bool {
+    let mut assignments = Vec::new();
+    for clause in clauses {
+        let mut pending = vec![clause.root];
+        while let Some(index) = pending.pop() {
+            let Some(node) = clause.nodes.get(index) else {
+                return false;
+            };
+            if let NativeExpression::And(left, right) = &node.expression {
+                pending.push(*left);
+                pending.push(*right);
+                continue;
+            }
+            if let Some(field) = post_assignment_field(clause, index, fields) {
+                assignments.push(field);
+            } else if !total_post_guard(clause, index) {
+                return false;
+            }
+        }
+    }
+    assignments.sort_unstable();
+    let mut expected = written_fields.to_vec();
+    expected.sort_unstable();
+    assignments == expected
+}
+
+fn post_assignment_field(
+    clause: &NativeClause,
+    root: usize,
+    fields: &[NativeFieldLayout],
+) -> Option<u32> {
+    let NativeExpression::Equal(left, right) = &clause.nodes.get(root)?.expression else {
+        return None;
+    };
+    let receiver = clause
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name.as_deref() == Some("self"))
+        .map(|parameter| parameter.slot);
+    let receiver_object = |object: Option<usize>| {
+        object.is_none_or(|object| {
+            clause.nodes.get(object).is_some_and(|node| {
+                matches!((&node.expression, receiver), (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver)
+            })
+        })
+    };
+    let post_field = |index: usize| match &clause.nodes.get(index)?.expression {
+        NativeExpression::Field {
+            object,
+            field,
+            observation: NativeObservation::Post,
+        } if receiver_object(*object) => Some(*field),
+        _ => None,
+    };
+    let copy_or_literal = |index: usize, layout: &NativeFieldLayout| {
+        clause
+            .nodes
+            .get(index)
+            .is_some_and(|node| match &node.expression {
+                NativeExpression::Literal(NativeLiteral::Boolean(_)) => {
+                    matches!(layout.domain, NativeValueDomain::Boolean)
+                }
+                NativeExpression::Literal(NativeLiteral::Integer(rank)) => {
+                    integer_literal_in_domain(*rank, &node.domain, &layout.domain)
+                }
+                _ => pre_field_domain(clause, index, receiver_object) == Some(&layout.domain),
+            })
+    };
+    for (target, value) in [(*left, *right), (*right, *left)] {
+        let Some(field) = post_field(target) else {
+            continue;
+        };
+        let layout = fields.iter().find(|candidate| candidate.index == field)?;
+        if copy_or_literal(value, layout) {
+            return Some(field);
+        }
+    }
+    None
+}
+
+fn integer_literal_in_domain(
+    rank: u64,
+    literal_domain: &NativeValueDomain,
+    field_domain: &NativeValueDomain,
+) -> bool {
+    let NativeValueDomain::Integer {
+        lower_value: literal_value,
+        upper_value: literal_upper,
+        ..
+    } = literal_domain
+    else {
+        return false;
+    };
+    if rank != 0 || literal_value != literal_upper {
+        return false;
+    }
+    let NativeValueDomain::Integer {
+        lower_value,
+        upper_value,
+        ..
+    } = field_domain
+    else {
+        return false;
+    };
+    lower_value.as_ref() <= literal_value.as_ref() && literal_value.as_ref() <= upper_value.as_ref()
+}
+
+fn pre_field_domain<'a>(
+    clause: &'a NativeClause,
+    index: usize,
+    receiver_object: impl Fn(Option<usize>) -> bool,
+) -> Option<&'a NativeValueDomain> {
+    let node = clause.nodes.get(index)?;
+    match &node.expression {
+        NativeExpression::Field {
+            object,
+            observation: NativeObservation::Pre,
+            ..
+        } if receiver_object(*object) => Some(&node.domain),
+        NativeExpression::Pre(child) => {
+            let node = clause.nodes.get(*child)?;
+            match &node.expression {
+                NativeExpression::Field {
+                    object,
+                    observation: NativeObservation::Post,
+                    ..
+                } if receiver_object(*object) => Some(&node.domain),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
+    let receiver = match clause.parameters.as_slice() {
+        [] => None,
+        [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
+        _ => return false,
+    };
+    const MAX_PENDING: usize = 512;
+    if root >= clause.nodes.len() {
+        return false;
+    }
+    let object_is_self = |object: Option<usize>| {
+        object.is_none_or(|object| {
+            clause.nodes.get(object).is_some_and(|node| {
+                matches!(
+                    (&node.expression, receiver),
+                    (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+                )
+            })
+        })
+    };
+    let mut pending = [0usize; MAX_PENDING];
+    let mut len = 1usize;
+    pending[0] = root;
+    while len != 0 {
+        len -= 1;
+        let index = pending[len];
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
+        };
+        if !matches!(
+            node.domain,
+            NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+        ) {
+            return false;
+        }
+        let mut push = |child: usize| {
+            if child >= clause.nodes.len() || len == MAX_PENDING {
+                return false;
+            }
+            pending[len] = child;
+            len += 1;
+            true
+        };
+        let supported = match &node.expression {
+            NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
+                true
+            }
+            NativeExpression::Field {
+                object,
+                observation: NativeObservation::Pre,
+                ..
+            } => object_is_self(*object),
+            NativeExpression::Pre(child) => clause.nodes.get(*child).is_some_and(|child| {
+                matches!(
+                    (&child.expression, &child.domain),
+                    (
+                        NativeExpression::Field {
+                            object,
+                            observation: NativeObservation::Post,
+                            ..
+                        },
+                        NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+                    ) if object_is_self(*object)
+                )
+            }),
+            NativeExpression::IntegerIdentity(child) | NativeExpression::Not(child) => push(*child),
+            NativeExpression::And(left, right)
+            | NativeExpression::Or(left, right)
+            | NativeExpression::Implies(left, right)
+            | NativeExpression::Equal(left, right)
+            | NativeExpression::NotEqual(left, right)
+            | NativeExpression::Less(left, right)
+            | NativeExpression::LessEqual(left, right)
+            | NativeExpression::Greater(left, right)
+            | NativeExpression::GreaterEqual(left, right) => push(*left) && push(*right),
+            NativeExpression::Field { .. }
+            | NativeExpression::Literal(_)
+            | NativeExpression::Local(_)
+            | NativeExpression::Present(_)
+            | NativeExpression::Unwrap(_)
+            | NativeExpression::Some(_)
+            | NativeExpression::Coerce { .. }
+            | NativeExpression::IeeeEqual(_, _) => false,
+        };
+        if !supported {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) struct PreparationMeter<'a> {
     limits: NativePreparationLimits,
     bounds: &'a Bounds,
     visits: u64,
     bytes: u64,
     failure: Option<NativePreparationError>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{integer_literal_in_domain, NativeValueDomain};
+    use filament_exact::Integer;
+    use std::sync::Arc;
+
+    fn integer_domain(lower: u64, upper: u64) -> NativeValueDomain {
+        NativeValueDomain::Integer {
+            lower: lower.to_string(),
+            upper: upper.to_string(),
+            lower_value: Arc::new(Integer::from(lower)),
+            upper_value: Arc::new(Integer::from(upper)),
+        }
+    }
+
+    #[test]
+    fn integer_literals_use_their_exact_singleton_domain_not_the_rank() {
+        assert!(integer_literal_in_domain(
+            0,
+            &integer_domain(11, 11),
+            &integer_domain(10, 11)
+        ));
+        assert!(!integer_literal_in_domain(
+            0,
+            &integer_domain(2, 2),
+            &integer_domain(0, 1)
+        ));
+        assert!(!integer_literal_in_domain(
+            1,
+            &integer_domain(1, 1),
+            &integer_domain(0, 1)
+        ));
+    }
 }
 
 impl<'a> PreparationMeter<'a> {

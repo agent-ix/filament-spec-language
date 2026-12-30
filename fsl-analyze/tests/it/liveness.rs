@@ -910,12 +910,13 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             reductions: Default::default(),
         };
         let mut item = ModelItem {
+            independent_evidence: true,
             request,
             stutter_closure: false,
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 fixture.temporal_clock_selections.clone(),
             ),
-            certificate: fixture.certificate_request(&letters, UNLIMITED),
+            certificate: Some(fixture.certificate_request(&letters, UNLIMITED)),
             engines: Default::default(),
             value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(

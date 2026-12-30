@@ -1001,6 +1001,26 @@ fn a_refuted_item_exits_10_with_a_counterexample() {
     );
 }
 
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn default_invariant_product_request_preserves_the_concrete_native_witness() {
+    let source = r#"language "ix:native" edition "1-draft";
+profile values = "filament.value.complete/v1";
+model Queue = "test/counter";
+pre CanStep using values on Queue::Counter::inc { self.value = 0 }
+post Step using values on Queue::Counter::inc { self.value = 1 }
+invariant Safe using values on Queue::Counter at current { self.value = 0 }
+"#;
+    let (_case, path) = counter(source.as_bytes(), &request(json!([{"claim": "Safe"}])));
+    let outcome = analyze(&path);
+    let document = outcome.expect("analyze", "violation", 10);
+    assert_eq!(results(document), ["refuted"]);
+    assert!(
+        document["items"][0]["counterexample"].is_object(),
+        "{document}"
+    );
+}
+
 /// FR-620-AC-7 and FR-285-AC-2: an item over its `max_states` budget is
 /// incomplete, and a refuted item beside it gives exit 22, not 10.
 #[test]

@@ -144,20 +144,12 @@ pub(crate) fn handoff_package(
         .expect("the strict reader admits the bytes");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .expect("the identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-        .expect("the equality rows");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the equality rows");
     Handoff {
         identity_bytes: identities
             .to_bytes(&admitted, witness_bounds, &witness_storage)
@@ -214,6 +206,7 @@ impl Case {
     /// counterexample replay of [`replay`] over this case's source.
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
+            independent_evidence: true,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ModelCheckRequest {
                 fingerprint: None,
@@ -229,7 +222,7 @@ impl Case {
                 reductions: Default::default(),
             },
             stutter_closure: false,
-            certificate: self.request(),
+            certificate: Some(self.request()),
             engines: Default::default(),
             replay: Ok(self.replay_data()),
             value: UNLIMITED,

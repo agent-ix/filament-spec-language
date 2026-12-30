@@ -2936,6 +2936,20 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<bool, NativeModelPreparationError> {
+        self.prepare_native_successors_with_profile(ctx, meter, |_| true)
+    }
+
+    /// Export this model once, admit the complete checked IR through a
+    /// caller-supplied capability predicate, then compile and install it.
+    /// A rejected profile returns `Ok(false)` without selecting the native
+    /// provider or compiling a partial relation.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn prepare_native_successors_with_profile(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+        admits: impl FnOnce(&native_ir::NativeModelIr) -> bool,
+    ) -> Result<bool, NativeModelPreparationError> {
         let Some(compiler) = self.input.native_kernel_compiler() else {
             return Err(NativeModelPreparationError::CompilerUnavailable);
         };
@@ -2945,6 +2959,9 @@ impl<'a> ModelSystem<'a> {
         let Some(ir) = ir else {
             return Ok(false);
         };
+        if !admits(&ir) {
+            return Ok(false);
+        }
         let kernel = compiler
             .compile(ir, meter)
             .map_err(NativeModelPreparationError::Compile)?;
@@ -3424,6 +3441,33 @@ impl<'a> ModelSystem<'a> {
     /// replay reconstructs an object-parameter binding.
     pub fn populations(&self) -> &[fsl_semantics::model::state::StatePopulation] {
         &self.populations
+    }
+
+    /// Whether the admitted universe contains one fixed root object.
+    ///
+    /// This reads only the universes and original admitted state already
+    /// retained by this system; it performs no model export or metered work.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-4")]
+    pub fn native_singleton_preflight(&self) -> bool {
+        let mut universe = self.universes.iter();
+        let Some((population, keys)) = universe.next() else {
+            return false;
+        };
+        if universe.next().is_some() || keys.len() != 1 || self.initial_base.len() != 1 {
+            return false;
+        }
+        let state = self.initial_base[0].state();
+        if !state.extents.is_empty() || state.populations.len() != 1 {
+            return false;
+        }
+        let Some(objects) = state.populations.get(population) else {
+            return false;
+        };
+        objects.len() == 1
+            && objects
+                .keys()
+                .next()
+                .is_some_and(|key| key.as_ref() == keys[0])
     }
 
     /// The first population overlapping `over` that the initial snapshot did
@@ -4343,13 +4387,23 @@ impl<'a> ModelSystem<'a> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
-        self.packed_layout_for(true, ctx)
+        self.packed_layout_for(true, false, ctx)
+    }
+
+    /// Derive the packed layout for an installed native provider, preserving
+    /// resource stops rather than converting them to reference fallback.
+    pub fn native_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, true, ctx)
     }
 
     #[implements("FR-101-AC-21")]
     fn packed_layout_for(
         &self,
         binary64: bool,
+        strict: bool,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         let cache = if binary64 {
@@ -4358,7 +4412,9 @@ impl<'a> ModelSystem<'a> {
             &self.reconstruction_layout
         };
         if let Some(layout) = cache.get() {
-            return Ok(layout.clone());
+            if layout.is_some() || !strict {
+                return Ok(layout.clone());
+            }
         }
         let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
         for population in &self.populations {
@@ -4381,6 +4437,9 @@ impl<'a> ModelSystem<'a> {
                         Err(AdmissionFailure::Stopped(stop @ Stop::Cancelled { .. })) => {
                             return Err(ExpansionFailure::from_stop(stop));
                         }
+                        Err(AdmissionFailure::Stopped(stop)) if strict => {
+                            return Err(ExpansionFailure::from_stop(stop));
+                        }
                         Err(AdmissionFailure::Stopped(_)) => return Ok(None),
                         Err(AdmissionFailure::Recorded(record)) => {
                             return Err(ExpansionFailure::Stopped(record));
@@ -4389,6 +4448,14 @@ impl<'a> ModelSystem<'a> {
                     };
                     if !values.contains(&reference) {
                         if values.try_reserve(1).is_err() {
+                            if strict {
+                                return Err(ExpansionFailure::allocation(
+                                    values
+                                        .len()
+                                        .saturating_add(1)
+                                        .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                                ));
+                            }
                             return Ok(None);
                         }
                         values.push(reference);
@@ -4410,6 +4477,9 @@ impl<'a> ModelSystem<'a> {
                 layout.probe = self.input().row_probe();
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
+                    Err(_) if strict => {
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
+                    }
                     Err(_) => return Ok(None),
                 }
             }
@@ -4417,8 +4487,12 @@ impl<'a> ModelSystem<'a> {
             Err(stop @ Stop::Cancelled { .. }) => {
                 return Err(ExpansionFailure::from_stop(stop));
             }
+            Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => return Ok(None),
         };
+        if strict && cache.get().is_some_and(Option::is_none) {
+            return Ok(layout);
+        }
         Ok(cache.get_or_init(|| layout).clone())
     }
 
@@ -7660,7 +7734,7 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout_for(false, ctx)? {
+        if let Some(layout) = self.packed_layout_for(false, false, ctx)? {
             let snapshot =
                 match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
                     Ok(snapshot) => snapshot,
