@@ -27,11 +27,11 @@ impl HistoryValues {
     pub fn copy_within(
         &self,
         bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<Self, filament_exact::Stop> {
         let mut entries = BTreeMap::new();
         for (key, value) in &self.entries {
-            entries.insert(key.clone(), value.checked_copy(bounds, storage)?);
+            entries.insert(key.clone(), value.checked_copy(bounds)?);
         }
         Ok(Self { entries })
     }

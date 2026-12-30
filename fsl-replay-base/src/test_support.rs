@@ -419,7 +419,7 @@ impl FixtureCheckedCopy for crate::result::SeparatingWitnessRecord {
         let context = FixtureContext::new();
         let copy_value = |value: &filament_exact::Value, name: &str| {
             value
-                .checked_copy(context.bounds(), context.storage())
+                .checked_copy(context.bounds())
                 .unwrap_or_else(|stop| {
                     panic!("fixture separating witness {name} copies within limits: {stop:?}")
                 })
@@ -445,11 +445,7 @@ impl FixtureCheckedCopy for crate::result::SeparatingWitnessRecord {
             decision_path: self.decision_path.clone(),
             deciding_element,
             index: self.index,
-            value_path: fixture_value_path_copy(
-                &self.value_path,
-                context.bounds(),
-                context.storage(),
-            ),
+            value_path: fixture_value_path_copy(&self.value_path, context.bounds()),
             trace_position: self.trace_position.clone(),
         }
     }
@@ -458,16 +454,12 @@ impl FixtureCheckedCopy for crate::result::SeparatingWitnessRecord {
 impl FixtureCheckedCopy for RuntimeValuePath {
     fn fixture_copy(&self) -> Self {
         let context = FixtureContext::new();
-        fixture_value_path_copy(self, context.bounds(), context.storage())
+        fixture_value_path_copy(self, context.bounds())
     }
 }
 
 #[track_caller]
-fn fixture_value_path_copy(
-    path: &RuntimeValuePath,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> RuntimeValuePath {
+fn fixture_value_path_copy(path: &RuntimeValuePath, bounds: &Bounds) -> RuntimeValuePath {
     use filament_semantic_value::value_path::ValuePathStep;
 
     let mut steps = Vec::new();
@@ -483,7 +475,7 @@ fn fixture_value_path_copy(
             ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
             ValuePathStep::Index(index) => ValuePathStep::Index(*index),
             ValuePathStep::MapKey(value) => {
-                ValuePathStep::MapKey(value.checked_copy(bounds, storage).unwrap_or_else(|stop| {
+                ValuePathStep::MapKey(value.checked_copy(bounds).unwrap_or_else(|stop| {
                     panic!("fixture separating witness map key copies within limits: {stop:?}")
                 }))
             }
@@ -756,8 +748,7 @@ pub fn fixture_origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     let (bounds, storage) = crate::shared_wire::serde_context();
     let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)
         .expect("a fixture role is admissible");
-    filament_exact::Origin::construct(role, ordinal, bounds, storage)
-        .expect("a fixture origin is admissible")
+    filament_exact::Origin::construct(role, ordinal)
 }
 
 /// A parameter node's transcript name.
@@ -894,14 +885,7 @@ pub fn fixture_object_reference(
         fixture_storage(),
     )
     .expect("a fixture object identity is admissible");
-    filament_exact::ObjectReference::construct(
-        universe,
-        object_type,
-        object,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("a fixture object reference is admissible")
+    filament_exact::ObjectReference::construct(universe, object_type, object)
 }
 
 /// A whole-number terminal rational under the fixture limits.
