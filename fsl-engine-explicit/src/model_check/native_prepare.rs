@@ -167,7 +167,7 @@ fn select(
         return Ok(NativePreparationRoute::Reference);
     }
     match system.prepare_native_successors_with_profile(ctx, meter, |ir| {
-        supports_narrow_safety_profile(ir, request, system)
+        supports_narrow_safety_profile(ir, request, system, ctx.builder())
     }) {
         Ok(true) => Ok(NativePreparationRoute::Native),
         Ok(false) => Ok(NativePreparationRoute::Reference),
@@ -206,8 +206,9 @@ fn supports_narrow_safety_profile(
     ir: &NativeModelIr,
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
+    storage: &filament_exact::StorageBudget,
 ) -> bool {
-    if ir.layout.objects.len() != 1 || !ir.layout.references.is_empty() {
+    if ir.layout.objects.len() != 1 {
         return false;
     }
     let object = &ir.layout.objects[0];
@@ -231,7 +232,15 @@ fn supports_narrow_safety_profile(
         return false;
     };
     // Constant presence and variant bits do not enter this first dense key.
-    if key_bits > 20 || variant.fields.iter().any(|field| field.bit_width == 0) {
+    let Some(key_bits) = u32::try_from(key_bits).ok().filter(|bits| *bits <= 32) else {
+        return false;
+    };
+    let Some(dense_bytes) = 1u64.checked_shl(key_bits).map(|bits| bits / 8) else {
+        return false;
+    };
+    if variant.fields.iter().any(|field| field.bit_width == 0)
+        || dense_bytes > storage.bound().saturating_sub(storage.live())
+    {
         return false;
     }
 
@@ -321,7 +330,7 @@ fn supports_narrow_safety_profile(
         }
 
         let mut written_fields = Vec::new();
-        operation.frame.iter().all(|action| {
+        if !operation.frame.iter().all(|action| {
             let NativeFrameAction::WriteField {
                 object: NativeFrameObject::Fixed(0) | NativeFrameObject::Receiver(0),
                 field,
@@ -334,20 +343,14 @@ fn supports_narrow_safety_profile(
                 return false;
             }
             written_fields.push(*field);
-            let Some(layout_field) = variant
+            variant
                 .fields
                 .iter()
-                .find(|candidate| candidate.index == *field)
-            else {
-                return false;
-            };
-            operation
-                .postconditions
-                .iter()
-                .filter(|clause| constant_post_assignment(clause, *field, layout_field))
-                .count()
-                == 1
-        })
+                .any(|candidate| candidate.index == *field)
+        }) {
+            return false;
+        }
+        valid_postconditions(&operation.postconditions, &written_fields, &variant.fields)
     })
 }
 
@@ -355,14 +358,20 @@ fn supports_narrow_safety_profile(
 /// `current_only` is used for the selected safety invariant; transition clauses
 /// may read their checked pre/post observations.
 fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
-    if !clause.parameters.is_empty() || clause.root >= clause.nodes.len() {
+    if clause.root >= clause.nodes.len() {
         return false;
     }
+    let receiver = match clause.parameters.as_slice() {
+        [] => None,
+        [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
+        _ => return false,
+    };
     clause.nodes.iter().all(|node| {
         if !matches!(
             node.domain,
             NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
-        ) {
+        ) && !matches!((&node.expression, receiver), (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver)
+        {
             return false;
         }
         match &node.expression {
@@ -371,15 +380,24 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             }
             NativeExpression::Literal(_) => false,
             NativeExpression::Field {
-                object: None,
+                object,
                 observation,
                 ..
             } => {
-                if current_only {
-                    *observation == NativeObservation::Current
-                } else {
-                    *observation != NativeObservation::Current
-                }
+                let object_is_self = object.is_none_or(|object| {
+                    clause.nodes.get(object).is_some_and(|node| {
+                        matches!(
+                            (&node.expression, receiver),
+                            (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+                        )
+                    })
+                });
+                object_is_self
+                    && if current_only {
+                        *observation == NativeObservation::Current
+                    } else {
+                        *observation != NativeObservation::Current
+                    }
             }
             NativeExpression::Pre(_) => !current_only,
             NativeExpression::IntegerIdentity(_)
@@ -393,10 +411,10 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             | NativeExpression::LessEqual(_, _)
             | NativeExpression::Greater(_, _)
             | NativeExpression::GreaterEqual(_, _) => true,
+            NativeExpression::Local(slot) => receiver == Some(*slot),
             NativeExpression::Present(_)
             | NativeExpression::Unwrap(_)
             | NativeExpression::Some(_)
-            | NativeExpression::Local(_)
             | NativeExpression::Coerce { .. }
             | NativeExpression::IeeeEqual(_, _)
             | NativeExpression::Field { .. } => false,
@@ -404,41 +422,122 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
     })
 }
 
-fn constant_post_assignment(
-    clause: &NativeClause,
-    field: u32,
-    layout_field: &NativeFieldLayout,
+fn valid_postconditions(
+    clauses: &[NativeClause],
+    written_fields: &[u32],
+    fields: &[NativeFieldLayout],
 ) -> bool {
-    let Some(root) = clause.nodes.get(clause.root) else {
-        return false;
+    let mut assignments = Vec::new();
+    for clause in clauses {
+        let mut pending = vec![clause.root];
+        while let Some(index) = pending.pop() {
+            let Some(node) = clause.nodes.get(index) else {
+                return false;
+            };
+            if let NativeExpression::And(left, right) = &node.expression {
+                pending.push(*left);
+                pending.push(*right);
+                continue;
+            }
+            if let Some(field) = post_assignment_field(clause, index, fields) {
+                assignments.push(field);
+            } else if subtree_reads_post(clause, index) {
+                return false;
+            }
+        }
+    }
+    assignments.sort_unstable();
+    let mut expected = written_fields.to_vec();
+    expected.sort_unstable();
+    assignments == expected
+}
+
+fn post_assignment_field(
+    clause: &NativeClause,
+    root: usize,
+    fields: &[NativeFieldLayout],
+) -> Option<u32> {
+    let NativeExpression::Equal(left, right) = &clause.nodes.get(root)?.expression else {
+        return None;
     };
-    let NativeExpression::Equal(left, right) = root.expression else {
-        return false;
+    let post_field = |index: usize| match &clause.nodes.get(index)?.expression {
+        NativeExpression::Field {
+            object: None,
+            field,
+            observation: NativeObservation::Post,
+        } => Some(*field),
+        _ => None,
     };
-    let is_written_field = |index: usize| {
+    let copy_or_literal = |index: usize, layout: &NativeFieldLayout| {
         clause.nodes.get(index).is_some_and(|node| {
-            matches!(
-                node.expression,
-                NativeExpression::Field {
-                    object: None,
-                    field: candidate,
-                    observation: NativeObservation::Post,
-                } if candidate == field
-            )
-        })
-    };
-    let is_literal = |index: usize| {
-        clause.nodes.get(index).is_some_and(|node| {
-            node.domain == layout_field.domain
-                && matches!(
-                    node.expression,
+            node.domain == layout.domain
+                && (matches!(
+                    &node.expression,
                     NativeExpression::Literal(
                         NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)
                     )
-                )
+                ) || matches!(
+                    &node.expression,
+                    NativeExpression::Field {
+                        observation: NativeObservation::Pre,
+                        ..
+                    }
+                ))
         })
     };
-    (is_written_field(left) && is_literal(right)) || (is_written_field(right) && is_literal(left))
+    for (target, value) in [(*left, *right), (*right, *left)] {
+        let Some(field) = post_field(target) else {
+            continue;
+        };
+        let layout = fields.iter().find(|candidate| candidate.index == field)?;
+        if copy_or_literal(value, layout) {
+            return Some(field);
+        }
+    }
+    None
+}
+
+fn subtree_reads_post(clause: &NativeClause, root: usize) -> bool {
+    let mut pending = vec![root];
+    while let Some(index) = pending.pop() {
+        let Some(node) = clause.nodes.get(index) else {
+            return true;
+        };
+        match &node.expression {
+            NativeExpression::Field {
+                observation: NativeObservation::Post,
+                ..
+            } => return true,
+            NativeExpression::Field {
+                object: Some(object),
+                ..
+            } => pending.push(*object),
+            NativeExpression::Present(value)
+            | NativeExpression::Unwrap(value)
+            | NativeExpression::Pre(value)
+            | NativeExpression::Some(value)
+            | NativeExpression::IntegerIdentity(value)
+            | NativeExpression::Not(value) => pending.push(*value),
+            NativeExpression::Coerce { value, .. } => pending.push(*value),
+            NativeExpression::And(left, right)
+            | NativeExpression::Or(left, right)
+            | NativeExpression::Implies(left, right)
+            | NativeExpression::Equal(left, right)
+            | NativeExpression::NotEqual(left, right)
+            | NativeExpression::IeeeEqual(left, right)
+            | NativeExpression::Less(left, right)
+            | NativeExpression::LessEqual(left, right)
+            | NativeExpression::Greater(left, right)
+            | NativeExpression::GreaterEqual(left, right) => {
+                pending.push(*left);
+                pending.push(*right);
+            }
+            NativeExpression::Literal(_)
+            | NativeExpression::Local(_)
+            | NativeExpression::Field { .. } => {}
+        }
+    }
+    false
 }
 
 pub(super) struct PreparationMeter<'a> {

@@ -14,9 +14,10 @@ use std::time::Duration;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
     resolve_items_with_protocol_ordinals, with_admitted_package_and_checkpoint,
-    with_admitted_source_and_checkpoint, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
-    AnalyzeSelection, ItemResolutionSubject, ItemSelection, Negotiate, PackageRun, PackageRunError,
-    ResolvedItem, SettledLedger, SettledRun, SubjectSelection,
+    with_admitted_source_and_checkpoint_with_native_kernel_compiler, AdmittedAnalyze,
+    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledLedger, SettledRun,
+    SubjectSelection,
 };
 use fsl_analyze::analyze::{
     AnalyzeLimits, AnalyzePhase, AnalyzePhaseObserver, DeadlineSupply, Engine, Engines,
@@ -3796,7 +3797,7 @@ fn with_settled_items<'u, R>(
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
     };
-    with_admitted_source_and_checkpoint(
+    with_admitted_source_and_checkpoint_with_native_kernel_compiler(
         run,
         &registry,
         &mut *settle.negotiator(),
@@ -3805,6 +3806,7 @@ fn with_settled_items<'u, R>(
         catalog,
         &|index| settle.checkpoint(index),
         settle.ledger,
+        Some(std::sync::Arc::new(fsl_jit::NativeModelCompiler)),
         |admitted| {
             visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;
@@ -3881,11 +3883,11 @@ fn is_emitter_stop_cancellation(refusal: &fsl_package::EmitRefusal) -> bool {
 
 #[cfg(test)]
 mod source_emitter_document_cause_tests {
-    use super::document_cause;
     use super::super::RunCause;
+    use super::document_cause;
     use filament_exact::{CancelCause, Stop};
-    use fsl_analyze::analyze::{AnalyzeRefusal, GraphUnavailable};
     use fsl_analyze::analyze::document::AnalyzeDocumentError;
+    use fsl_analyze::analyze::{AnalyzeRefusal, GraphUnavailable};
     use fsl_package::EmitRefusal;
     use ix_trace_rs::trace;
 
