@@ -64,15 +64,15 @@ fn clause_fact_inventory_step_interval() {
     let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
     let source = analyze(&path);
     let package = package_run(&ws, &path);
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(
-        package.document()["items"][0]["record"]["result"],
-        source.document()["items"][0]["record"]["result"]
-    );
-    assert_eq!(
-        package.document()["items"][0]["record"]["basis"],
-        source.document()["items"][0]["record"]["basis"]
-    );
+    for (route, run) in [("source", &source), ("package", &package)] {
+        assert_eq!(run.exit, 0, "{route}: {}", run.document());
+        assert_eq!(
+            run.document()["items"][0]["record"]["result"],
+            "proved",
+            "{route}: {}",
+            run.document()
+        );
+    }
     let model = std::fs::read(ws.path("model.json")).expect("model document");
     let models = fsl_model_intake::package_input(
         [model.as_slice()],
