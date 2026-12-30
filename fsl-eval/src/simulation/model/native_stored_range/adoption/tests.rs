@@ -20,7 +20,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let ctx = test_route::root(&bounds);
         super::super::tests::stage_equal_reference(&mut system);
         let generated = system.generated_initial().pull(&ctx).unwrap().unwrap();
-        let arena = ModelRowArena::new();
+        let mut arena = ModelRowArena::new();
         let mut meter = || Ok::<_, std::convert::Infallible>(());
         let source = NativeStoredParentRow::from_model_state(
             NativeParentOrdinal(7),
@@ -131,8 +131,8 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             .state_key(&generated, system.identity_limits(), &ctx)
             .unwrap();
         assert!(valid.bytes().eq(concrete));
-        let adopt = |key, origins| {
-            page.adopt_successor(row, key, Some(origins), NativeParentOrdinal(8), &arena)
+        let mut adopt = |key, origins| {
+            page.adopt_successor(row, key, Some(origins), NativeParentOrdinal(8), &mut arena)
         };
         assert!(matches!(
             adopt(&foreign, &deltas),
