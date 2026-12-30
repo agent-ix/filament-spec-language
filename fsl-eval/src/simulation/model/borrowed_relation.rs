@@ -9,9 +9,9 @@ use super::{
     native_ir::{
         NativeIrExportError, NativeModelIr, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
     },
-    walk::{exhausted, stop},
-    ExpansionFailure, ExpansionLimit, ModelKeyExpansionError, ModelSimState, ModelSystem,
-    PackedLayout, PackedModelState, BROKEN,
+    walk::stop,
+    ExpansionFailure, ModelKeyExpansionError, ModelSimState, ModelSystem, PackedLayout,
+    PackedModelState, BROKEN,
 };
 use crate::context::EvalContext;
 use crate::simulation::runtime_contract::{
@@ -287,7 +287,7 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut stack = Vec::new();
         let mut results = Vec::new();
-        let mut visited = 0u64;
+        let mut candidates = self.system.native_candidate_meter();
         for (action, positions) in self.plan.runs(None)? {
             // Argument groups may be separated by arbitrarily wide skipped frames.
             eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
@@ -305,14 +305,7 @@ impl BorrowedRelation<'_, '_> {
                 if offset != 0 && offset % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
-                if visited >= context.candidate_limit {
-                    return Err(exhausted(
-                        ExpansionLimit::MaxCandidates,
-                        context.candidate_limit,
-                        context.candidate_limit.saturating_add(1),
-                    ));
-                }
-                visited += 1;
+
                 if enabled
                     && matches!(
                         action.evaluate(
@@ -321,6 +314,7 @@ impl BorrowedRelation<'_, '_> {
                             parent,
                             &mut stack,
                             &mut results,
+                            &mut candidates,
                             eval
                         )?,
                         bind::Evaluation::Enabled(_)
@@ -427,6 +421,7 @@ impl BorrowedRelation<'_, '_> {
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut summary = ExpansionSummary::default();
+        let mut candidates = self.system.native_candidate_meter();
         let mut stack = Vec::new();
         let mut results = Vec::new();
         let mut values = Vec::new();
@@ -462,22 +457,26 @@ impl BorrowedRelation<'_, '_> {
                 if offset != 0 && offset % 1024 == 0 {
                     eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 }
-                if summary.candidates >= context.candidate_limit {
-                    return Err(exhausted(
-                        ExpansionLimit::MaxCandidates,
-                        context.candidate_limit,
-                        summary.candidates.saturating_add(1),
-                    ));
-                }
                 let occurrence = ActionOccurrence::general(
                     binding,
                     parent_id,
                     visit,
                     NativeRowOrdinal(index as u128),
                 );
-                summary.candidates += 1;
+                summary.candidates = summary
+                    .candidates
+                    .checked_add(1)
+                    .ok_or_else(|| stop(BROKEN))?;
                 let outcome = if enabled {
-                    action.evaluate(index, &self.plan, parent, &mut stack, &mut results, eval)?
+                    action.evaluate(
+                        index,
+                        &self.plan,
+                        parent,
+                        &mut stack,
+                        &mut results,
+                        &mut candidates,
+                        eval,
+                    )?
                 } else {
                     bind::Evaluation::Disabled
                 };

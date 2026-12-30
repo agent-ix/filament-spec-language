@@ -189,3 +189,48 @@ fn bounded_result_skips_unsatisfied_values_and_rejects_unsatisfied_frames() {
     );
     check(&source, 1, json!("1"), json!("2"));
 }
+
+#[test]
+#[trace("FR-1097-AC-9", "FR-226-AC-9")]
+fn late_result_cannot_escape_the_candidate_bound() {
+    use fsl_eval::simulation::ExpansionLimit;
+    let world = world("ix://filament/native/Boolean", "not hint", "result");
+    let mut request = world.subject(&["x"]).simulation;
+    // The first frame and its false result fit. The satisfying true result does not.
+    request.limits.expansion.max_candidates = 2;
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let keys = root.exec();
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "Safe", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let expected = Some(ExpansionLimit::MaxCandidates);
+    assert_eq!(
+        system.successors(&initial, &mut ctx).err().unwrap().limit(),
+        expected
+    );
+    relation
+        .root()
+        .with_row_view(|row| {
+            let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+            let mut scratch = ExpansionScratch::new(&mut []);
+            let mut output = Capture {
+                ctx: &keys,
+                hint: 0,
+                edges: Vec::new(),
+            };
+            let error = relation
+                .expand(row, &context, &mut ctx, &mut scratch, &mut output)
+                .unwrap_err();
+            assert_eq!(error.limit(), expected);
+            assert!(output.edges.is_empty());
+            let error = relation
+                .visit_choices(&context, &keys, |_, _| panic!("late choice"))
+                .unwrap_err();
+            assert_eq!(error.limit(), expected);
+        })
+        .unwrap();
+}

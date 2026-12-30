@@ -84,8 +84,12 @@ impl Action {
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
+        candidates: &mut super::super::NativeCandidateMeter,
         eval: &EvalContext<'_>,
     ) -> Result<Evaluation, ExpansionFailure> {
+        // A disabled invocation never enters a frame. Count each generated
+        // candidate and each attempted (candidate, result) pair separately.
+        candidates.advance(eval)?;
         results.clear();
         let slots = self
             .writes
@@ -131,9 +135,7 @@ impl Action {
             return Err(stop(EXHAUSTED));
         }
         for rank in 0..count {
-            if rank % 256 == 0 {
-                eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-            }
+            candidates.advance(eval)?;
             let value = domain.decode(rank as u128).ok_or_else(|| stop(BROKEN))?;
             results.push(value);
             let holds = self.residual.holds(plan, row, stack, results, binding)?;
