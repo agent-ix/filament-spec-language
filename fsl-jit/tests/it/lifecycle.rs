@@ -199,7 +199,7 @@ fn reached_kernel_and_result_copy_boundaries_observe_the_original_cancel() {
             });
             let evaluation = crate::common::jitted_over(
                 &prepared, "total", &[int(4)], &Bounds::new(ROOMY, cancel.clone()),
-                filament_eval::SessionLimits::default(), None,
+                filament_eval::SessionLimits::default(),
             ).expect("the selected native body reports its reached stop");
             assert!(reached.load(Ordering::Relaxed));
             assert_eq!(cancel.cause(), Some(cause));

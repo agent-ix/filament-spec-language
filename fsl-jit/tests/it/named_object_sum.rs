@@ -935,7 +935,7 @@ fn prepared_named_population_preserves_completed_result() {
 fn named_object_sum_keeps_field_reads_and_native_result() {
     let assessment = Assessment::new();
     let clause = name("TotalIs4096");
-    let observations = assessment.admit("TotalIs4096", 4096, None, true).unwrap();
+    let mut observations = assessment.admit("TotalIs4096", 4096, None, true).unwrap();
     let (observations, reference_reads) = attach_read_log(observations);
     let bounds = crate::common::bounds(ROOMY);
     let reference = with_ctx(&bounds, |ctx| {
