@@ -64,9 +64,23 @@ family's kind").
 
 ## Behavior
 
-- EN-1 SHALL explore the subject's reachable states, evaluating `I` at each
-  stored state, and SHALL report `Violated` at the first state in its search
-  order where `I` is false or undefined.
+- EN-1 SHALL establish an invariant by either reachable-state exploration or
+  finite induction. Exploration evaluates `I` at each stored state and reports
+  `Violated` at the first state in canonical search order where `I` is false
+  or undefined. A finite-induction proof of depth `k` SHALL establish `I` for
+  every admitted initial state and every state reachable in fewer than `k`
+  transitions, then establish that for every admitted state sequence of `k`
+  transitions whose first state satisfies `I`, the successor also satisfies
+  `I`. The proof SHALL use the complete invariant root and preserve the exact
+  checked subject transition relation, including transition definedness. Only
+  these obligations establish `Inductive{depth: k}` under FR-127; a bounded
+  prefix alone does not.
+- A finite-induction result SHALL report its `Inductive{depth: k}` basis and
+  truthful exploration statistics: it SHALL NOT report a reachable-state
+  count or exploration completion that the induction route did not compute.
+  If exploration finds a counterexample, the canonical first reached false or
+  undefined state remains the semantic refutation regardless of optional
+  evidence work.
 - The closure checker SHALL resolve the invariant root in the recompiled
   package, rederive `I`, and reject the certificate with `BadState` at a
   product state whose model state makes `I` false or undefined.
