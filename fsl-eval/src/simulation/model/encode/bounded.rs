@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{DecimalText, Integer, NodeKey, Value, VariantId};
+use filament_exact::{DecimalText, Integer, LimitKind, NodeKey, Value, VariantId};
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::Setting;
@@ -1182,10 +1182,25 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
     let mut writer = Writer::new(sink, Limits::new(identity.input_bytes));
     let inline = match value {
         Value::Boolean(value) => Some(writer.bool(*value)),
-        Value::Integer(value) => value
-            .to_i128()
-            .filter(|value| value.unsigned_abs() <= (1_u128 << 53))
-            .map(|value| writer.integer(value)),
+        Value::Integer(integer) => {
+            ctx.bounds()
+                .check(LimitKind::IntegerBits, integer.magnitude_bits())
+                .map_err(ModelKeyError::from)?;
+            integer
+                .to_i128()
+                .filter(|value| value.unsigned_abs() <= (1_u128 << 53))
+                .map(|value| {
+                    let mut decimal = [0_u8; 40];
+                    let text = write_i128_decimal(value, &mut decimal);
+                    let mut encoded = writer.begin_object();
+                    encoded
+                        .and_then(|()| writer.name("type"))
+                        .and_then(|()| writer.text("integer"))
+                        .and_then(|()| writer.name("value"))
+                        .and_then(|()| writer.text(text))
+                        .and_then(|()| writer.end_object())
+                })
+        }
         _ => None,
     };
     if let Some(result) = inline {
@@ -1197,6 +1212,25 @@ pub(in crate::simulation::model) fn write_key_value_into<'k, S: Sink + ?Sized>(
         .finish()
         .map(|_| ())
         .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))
+}
+
+fn write_i128_decimal(value: i128, buffer: &mut [u8; 40]) -> &str {
+    let negative = value < 0;
+    let mut magnitude = value.unsigned_abs();
+    let mut cursor = buffer.len();
+    loop {
+        cursor -= 1;
+        buffer[cursor] = b'0' + (magnitude % 10) as u8;
+        magnitude /= 10;
+        if magnitude == 0 {
+            break;
+        }
+    }
+    if negative {
+        cursor -= 1;
+        buffer[cursor] = b'-';
+    }
+    std::str::from_utf8(&buffer[cursor..]).expect("decimal digits are UTF-8")
 }
 
 /// The same native projection with its caller's original normalization mode.

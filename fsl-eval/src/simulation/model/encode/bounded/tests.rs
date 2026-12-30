@@ -47,21 +47,28 @@ fn signed_safe_integer_key_tokens_preserve_canonical_bytes() {
 
     let bounds = test_route::bounds(Cancel::new());
     let inline_ctx = test_route::context(&bounds, 0);
+    let fallback_ctx = test_route::context(&bounds, 1 << 20);
     for value in [Integer::from(-1_i64), Integer::from(-(1_i128 << 53))] {
-        let expected = value.to_string();
+        let value = Value::Integer(value);
+        let expected = value_bytes(
+            &value,
+            Typing::none(),
+            IdentityLimits::default(),
+            &fallback_ctx,
+        )
+        .expect("checked fallback encodes the same canonical value");
         let mut bytes = Vec::new();
         write_key_value_into(
-            &Value::Integer(value),
+            &value,
             Typing::none(),
             IdentityLimits::default(),
             &inline_ctx,
             &mut bytes,
         )
         .expect("signed safe-integer tokens do not need builder storage");
-        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(bytes, expected);
     }
 
-    let fallback_ctx = test_route::context(&bounds, 1 << 20);
     for value in [
         Integer::from(-((1_i128 << 53) + 1)),
         Integer::from(i128::MIN),
