@@ -152,6 +152,48 @@ pub struct RowComponentId {
     ordinal: u32,
 }
 
+/// Schema-bound identity of one declared object slot in a packed row.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowObjectId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
+
+impl RowObjectId {
+    /// Schema identity that issued this object slot.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// Object slot ordinal in the issuing layout.
+    #[must_use]
+    pub const fn ordinal(self) -> u32 {
+        self.ordinal
+    }
+}
+
+/// Prepared, schema-bound object-presence descriptor.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowObject {
+    schema: RowSchemaId,
+    id: RowObjectId,
+}
+
+impl RowObject {
+    /// Object identity selected by this descriptor.
+    #[must_use]
+    pub const fn id(self) -> RowObjectId {
+        self.id
+    }
+
+    /// Schema identity that issued this descriptor.
+    #[must_use]
+    pub const fn schema_id(self) -> RowSchemaId {
+        self.schema
+    }
+}
+
 /// Publication capability held privately by the layout that prepared a schema.
 /// Knowing the public schema alone never confers authority to publish payloads.
 #[derive(Debug)]
@@ -190,12 +232,7 @@ impl PayloadIssuer {
     /// Field descriptors are created during layout preparation and then reused
     /// for every row read. The schema owner validates both the field identity
     /// and its byte range before the descriptor can be used.
-    pub fn field(
-        &self,
-        id: FieldId,
-        start: usize,
-        end: usize,
-    ) -> Result<RowField, RowReadError> {
+    pub fn field(&self, id: FieldId, start: usize, end: usize) -> Result<RowField, RowReadError> {
         if id.schema_id() != self.0.id() {
             return Err(RowReadError::WrongSchema);
         }
@@ -203,6 +240,17 @@ impl PayloadIssuer {
             return Err(RowReadError::OutOfBounds);
         }
         Ok(RowField::new(self.0.id(), id, start, end))
+    }
+
+    /// Resolve an object identity against this exact schema.
+    pub fn object(&self, id: RowObjectId) -> Result<RowObject, RowReadError> {
+        if id.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        Ok(RowObject {
+            schema: self.0.id(),
+            id,
+        })
     }
 
     /// Append the next semantically validated component after all field payloads.
@@ -424,6 +472,15 @@ impl RowSchema {
     #[must_use]
     pub const fn field_id(self, ordinal: u32) -> FieldId {
         FieldId {
+            schema: self.id,
+            ordinal,
+        }
+    }
+
+    /// Bind an object slot ordinal to this exact layout identity.
+    #[must_use]
+    pub const fn object_id(self, ordinal: u32) -> RowObjectId {
+        RowObjectId {
             schema: self.id,
             ordinal,
         }
@@ -696,6 +753,13 @@ pub enum ValueRef<'a> {
     Bool(bool),
     /// A canonical signed integer value.
     Integer(&'a [u8]),
+    /// Signed bounded integer decoded from a packed rank without allocating.
+    BoundedInteger {
+        /// Checked lower endpoint retained by the prepared layout.
+        lower: &'a filament_exact::Integer,
+        /// Unsigned rank above `lower`, decoded from the row.
+        offset: u64,
+    },
     /// An unsigned bounded integer value.
     Unsigned(u128),
     /// Exact IEEE-754 binary32 bits.

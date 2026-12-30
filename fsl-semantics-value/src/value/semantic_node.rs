@@ -309,7 +309,7 @@ pub fn is_qualified_name(
         return Ok(false);
     }
     for segment in segments {
-        if !filament_exact::is_identifier(segment, bounds, storage)? {
+        if !filament_exact::is_identifier(segment, bounds)? {
             return Ok(false);
         }
     }

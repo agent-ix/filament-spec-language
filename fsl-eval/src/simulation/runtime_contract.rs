@@ -13,7 +13,9 @@ use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
-use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowBufferError, RowField, RowSchema};
+use fsl_eval_kernel::row_view::{
+    FieldId, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
+};
 pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
 use ix_trace_rs::implements;
@@ -145,6 +147,12 @@ pub trait RowLayout: Send + Sync {
     /// Resolve one checked field identity to its schema-bound byte range.
     fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError>;
 
+    /// Prepare a schema-bound object-presence handle.
+    fn object(&self, object: RowObjectId) -> Result<RowObject, RowLayoutError>;
+
+    /// Read whether the prepared object is present in this canonical row.
+    fn contains(&self, row: RowRef<'_>, object: &RowObject) -> Result<bool, RowLayoutError>;
+
     /// Validate schema, exact row length, and canonical padding.
     fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
         RowRef::try_from_bytes(bytes, self.schema()).map_err(Into::into)
@@ -152,7 +160,11 @@ pub trait RowLayout: Send + Sync {
 
     /// Read one typed scalar or nested value from a row validated against this layout.
     #[implements("FR-1097-AC-7")]
-    fn read<'a>(&'a self, row: RowRef<'a>, field: &RowField) -> Result<ValueRef<'a>, RowLayoutError>;
+    fn read<'a>(
+        &'a self,
+        row: RowRef<'a>,
+        field: &RowField,
+    ) -> Result<ValueRef<'a>, RowLayoutError>;
 
     /// Visit immediate children of a checked field or nested path in declared
     /// or canonical order. Empty values emit nothing. Invalid paths fail
@@ -844,9 +856,15 @@ mod compile_controls {
         }
 
         fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
-            self.issuer
-                .field(field, 0, 0)
-                .map_err(Into::into)
+            self.issuer.field(field, 0, 0).map_err(Into::into)
+        }
+
+        fn object(&self, object: RowObjectId) -> Result<RowObject, RowLayoutError> {
+            self.issuer.object(object).map_err(Into::into)
+        }
+
+        fn contains(&self, _row: RowRef<'_>, _object: &RowObject) -> Result<bool, RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
         fn visit_children<'a>(
