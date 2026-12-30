@@ -1856,10 +1856,8 @@ impl<'a> AnalyzeReadContext<'a> {
         use fsl_replay::{InconclusiveCause, ProofBasis};
         use serde_json::json;
 
-        if kind != "operation-contract"
-            || provider.id().as_str() != "en-1"
-            || (read.record["basis"]["type"] != "inductive"
-                && read.record["cause"]["basis"]["type"] != "inductive")
+        if read.record["basis"]["type"] != "finite-induction"
+            && read.record["cause"]["basis"]["type"] != "finite-induction"
         {
             return Ok(None);
         }
@@ -1882,6 +1880,8 @@ impl<'a> AnalyzeReadContext<'a> {
             || self.inputs.evidence_mode.is_checked()
             || self.selection().route(index) != Some(fsl_analyze::analyze::ItemRoute::InProcess)
             || !self.selection().is_state_search(index)
+            || kind != "operation-contract"
+            || provider.id().as_str() != "en-1"
             || !self.inputs.limits.permits_finite_induction()
             || explicit_search
             || read.checking != Some(Checking::NotChecked)
@@ -1893,7 +1893,7 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items/record/basis"));
         }
-        let basis = ProofBasis::finite_induction(std::num::NonZeroU64::MIN);
+        let basis = json!({"type": "finite-induction"});
         let (expected, value) = if self
             .inputs
             .effective_certification
@@ -1903,7 +1903,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 json!({"settled_by": "result", "backend": "en-1", "result": "inconclusive",
                     "cause": {"kind": "proof-not-certified", "basis": basis, "certification": "uncertified"}}),
                 TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                    basis: Some(Box::new(basis)),
+                    basis: Some(Box::new(ProofBasis::FiniteInduction)),
                     certification: Certification::Uncertified,
                 }),
             )
@@ -1912,7 +1912,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 json!({"settled_by": "result", "backend": "en-1", "result": "proved",
                     "basis": basis, "certification": "uncertified"}),
                 TerminalValue::Proved {
-                    basis,
+                    basis: ProofBasis::FiniteInduction,
                     certification: Certification::Uncertified,
                 },
             )

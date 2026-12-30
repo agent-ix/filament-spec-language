@@ -37,6 +37,10 @@
       }}}}
     },
     {"if": {"properties": {"operation": {"const": "generate"}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"$ref": "#/$defs/generateItem"}}, "artifacts": {"maxItems": 0}, "result": {"type": "null"}}}},
+    {
+      "if": {"required": ["operation"], "properties": {"operation": {"not": {"const": "analyze"}}}},
+      "then": {"properties": {"items": {"items": {"not": {"$ref": "#/$defs/finiteInductionPlacement"}}}}}
+    },
     {"if": {"properties": {"operation": {"not": {"const": "generate"}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"properties": {"diagnostics": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"if": {"required": ["code"], "properties": {"code": {"const": "invalid_result"}}}, "then": {"$ref": "#/$defs/itemDiagnostic"}, "else": {"$ref": "#/$defs/diagnostic"}}}}}}}}},
     {"if": {"properties": {"result": {"type": "object", "properties": {"kind": {"const": "packaged"}}, "required": ["kind"]}}, "required": ["result"]}, "then": {"properties": {"result": {"type": "object", "required": ["kind", "package"], "properties": {"kind": {"const": "packaged"}, "package": {"type": "object", "required": ["bytes", "output", "handoff"], "properties": {"bytes": {"type": "integer", "minimum": 0}, "output": {"type": ["string", "null"]}, "handoff": {"type": ["string", "null"]}}, "additionalProperties": false}}, "additionalProperties": false}}}},
     {"if": {"properties": {"operation": {"not": {"enum": ["analyze", "execute", "prove"]}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"required": ["result"]}}}}},
@@ -364,6 +368,38 @@
       },
       "additionalProperties": false
     },
+    "finiteInductionTag": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {"type": {"const": "finite-induction"}}
+    },
+    "finiteInductionBasis": {
+      "allOf": [{"$ref": "#/$defs/finiteInductionTag"}, {"maxProperties": 1}]
+    },
+    "finiteInductionDirect": {
+      "required": ["record"],
+      "properties": {"record": {
+        "required": ["basis"],
+        "properties": {"basis": {"$ref": "#/$defs/finiteInductionTag"}}
+      }}
+    },
+    "finiteInductionWithheld": {
+      "required": ["record"],
+      "properties": {"record": {
+        "required": ["cause"],
+        "properties": {"cause": {
+          "type": "object",
+          "required": ["basis"],
+          "properties": {"basis": {"$ref": "#/$defs/finiteInductionTag"}}
+        }}
+      }}
+    },
+    "finiteInductionPlacement": {
+      "anyOf": [
+        {"$ref": "#/$defs/finiteInductionDirect"},
+        {"$ref": "#/$defs/finiteInductionWithheld"}
+      ]
+    },
     "item": {
       "type": "object",
       "required": ["request_index", "category"],
@@ -388,6 +424,55 @@
         "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/itemNote"}}
       },
       "allOf": [
+        {
+          "if": {"$ref": "#/$defs/finiteInductionPlacement"},
+          "then": {
+            "required": ["checking", "request", "accounting"],
+            "properties": {
+              "checking": {"const": "not-checked"},
+              "accounting": {"required": ["method"], "properties": {"method": {"const": "induction"}, "max_depth": false}},
+              "request": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "operation-contract"}}},
+              "record": {
+                "required": ["result", "backend", "settled_by"],
+                "properties": {
+                  "backend": {"const": "en-1"},
+                  "settled_by": {"const": "result"}
+                },
+                "oneOf": [
+                  {
+                    "required": ["basis", "certification"],
+                    "maxProperties": 5,
+                    "properties": {
+                      "result": {"const": "proved"},
+                      "certification": {"const": "uncertified"},
+                      "basis": {"$ref": "#/$defs/finiteInductionBasis"}
+                    },
+                    "not": {"required": ["cause"]}
+                  },
+                  {
+                    "required": ["cause"],
+                    "maxProperties": 4,
+                    "properties": {
+                      "result": {"const": "inconclusive"},
+                      "cause": {
+                        "type": "object",
+                        "required": ["kind", "basis", "certification"],
+                        "properties": {
+                          "kind": {"const": "proof-not-certified"},
+                          "basis": {"$ref": "#/$defs/finiteInductionBasis"},
+                          "certification": {"const": "uncertified"}
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "not": {"anyOf": [{"required": ["basis"]}, {"required": ["certification"]}]}
+                  }
+                ]
+              }
+            },
+            "not": {"anyOf": [{"required": ["certificate"]}, {"required": ["counterexample"]}, {"required": ["replay"]}, {"required": ["exploration"]}]}
+          }
+        },
         {"if": {"required": ["axes"], "properties": {"axes": {"type": "object", "required": ["settlement"], "properties": {"settlement": {"const": "engine-finding"}}}}}, "then": {
           "required": ["checking", "counterexample"],
           "properties": {

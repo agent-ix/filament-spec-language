@@ -38,11 +38,11 @@ impl RuntimeSettlement for FiniteInductionSettlement<'_> {
         if options.independent_check || options.write_evidence {
             return Err(FiniteInductionSettlementError::RequestedVerification);
         }
-        let RuntimeOutcome::FiniteInduction { depth } = outcome else {
+        let RuntimeOutcome::FiniteInduction { .. } = outcome else {
             return Err(FiniteInductionSettlementError::WrongMethod);
         };
         let row = row_proof(
-            ProofBasis::finite_induction(depth),
+            ProofBasis::FiniteInduction,
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         );

@@ -93,7 +93,7 @@ fn assert_induction(item: &Value) {
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(
         item["record"]["basis"],
-        json!({"type": "inductive", "depth": 1}),
+        json!({"type": "finite-induction"}),
         "{item}"
     );
     assert_eq!(item["record"]["certification"], "uncertified", "{item}");
@@ -174,7 +174,7 @@ fn public_commit_finite_induction_measurement_cases() {
 
 fn assert_explored(item: &Value) {
     assert_ne!(
-        item["accounting"]["method"], "induction",
+        item["record"]["basis"]["type"], "finite-induction",
         "{item}"
     );
     assert!(item.get("exploration").is_some(), "{item}");
@@ -200,7 +200,7 @@ fn public_commit_finite_induction_and_fallback_controls() {
         "{withheld}"
     );
     assert_eq!(
-        withheld["record"]["cause"]["basis"], json!({"type": "inductive", "depth": 1}),
+        withheld["record"]["cause"]["basis"]["type"], "finite-induction",
         "{withheld}"
     );
     assert_eq!(withheld["checking"], "not-checked", "{withheld}");
