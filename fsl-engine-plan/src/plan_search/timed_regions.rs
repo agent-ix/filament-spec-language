@@ -171,7 +171,7 @@ impl PlanZones<'_> {
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
         let mut scale = self
             .scale
-            .checked_copy(self.exec.bounds(), self.exec.storage())
+            .checked_copy(self.exec.bounds())
             .map_err(kernel_stop)?;
         let (lower, open) = self
             .witness_bound(&zone, 0, self.cut, true)?

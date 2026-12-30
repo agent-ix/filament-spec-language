@@ -132,7 +132,7 @@ pub enum WireGraphPreparationError {
     Body(filament_contract_model::CheckedBodyLocationCursorError<core::convert::Infallible>),
     /// The original native integer/unit copy allocation refusal.
     #[error(transparent)]
-    Integer(filament_exact::IntegerReserveError),
+    Integer(filament_exact::IntegerError),
     /// Original native Text payload validation or storage failure.
     #[error(transparent)]
     TextPayload(filament_exact::TextPayloadError),

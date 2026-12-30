@@ -2661,11 +2661,11 @@ fn run_model_based_value_function(
                 ),
                 (
                     super::ModelBoundaryKind::LowerEndpoint,
-                    lower.checked_copy(bounds, storage)?,
+                    lower.checked_copy(bounds)?,
                 ),
                 (
                     super::ModelBoundaryKind::UpperEndpoint,
-                    upper.checked_copy(bounds, storage)?,
+                    upper.checked_copy(bounds)?,
                 ),
                 (
                     super::ModelBoundaryKind::UpperRefusal,
@@ -2687,10 +2687,9 @@ fn run_model_based_value_function(
             let lower = super::integer_arithmetic(IntegerArithmetic::Negate(&magnitude), ctx)?;
             let bound = StorageBox::admitted(
                 IntegerInterval::construct(
-                    lower.checked_copy(bounds, storage)?,
-                    magnitude.checked_copy(bounds, storage)?,
+                    lower.checked_copy(bounds)?,
+                    magnitude.checked_copy(bounds)?,
                     bounds,
-                    storage,
                 )?,
                 bounds,
                 storage,
@@ -2711,7 +2710,6 @@ fn run_model_based_value_function(
                     Integer::from(text_type.min()),
                     Integer::from(text_type.max()),
                     bounds,
-                    storage,
                 )?,
                 bounds,
                 storage,
@@ -4637,7 +4635,7 @@ fn value_partition_refusal(
         let Some(profile) = partition.text_profile else {
             return Ok(None);
         };
-        let length = profile.length(text, ctx.bounds(), ctx.builder())?;
+        let length = profile.length(text, ctx.bounds())?;
         let Ok(widened) = filament_exact::TextType::new(0, length.max(1), profile) else {
             return Ok(None);
         };
@@ -4645,7 +4643,7 @@ fn value_partition_refusal(
     }
     partition
         .value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map(|value| Some(Value::Integer(value)))
 }
 
@@ -4682,7 +4680,7 @@ fn value_partition_native(
     }
     partition
         .value
-        .checked_copy(ctx.bounds(), ctx.builder())
+        .checked_copy(ctx.bounds())
         .map(|value| Some(Value::Integer(value)))
 }
 

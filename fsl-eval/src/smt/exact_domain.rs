@@ -3,7 +3,7 @@
 
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, Decimal, DecimalType, Integer, IntegerArithmetic,
-    Rational, RationalDomain, Stop, StorageBudget, Value,
+    Rational, RationalDomain, Stop, Value,
 };
 
 use crate::value::stop::into_stop;
@@ -31,10 +31,9 @@ impl ExactDomain<'_> {
     pub fn raw_candidate_count(
         self,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<Option<u64>, Stop> {
         let count = |lower, upper| {
-            integer(IntegerArithmetic::Subtract(upper, lower), bounds, storage)
+            integer(IntegerArithmetic::Subtract(upper, lower), bounds)
                 .map(|difference| difference.to_u64().and_then(|width| width.checked_add(1)))
         };
         let (first, second) = match self {
@@ -64,10 +63,9 @@ impl ExactDomain<'_> {
     pub fn visit_values(
         self,
         bounds: &Bounds,
-        storage: &StorageBudget,
         mut visit: impl FnMut(Value) -> Result<bool, Stop>,
     ) -> Result<bool, Stop> {
-        self.visit_exact(bounds, storage, |value| {
+        self.visit_exact(bounds, |value| {
             visit(match value {
                 ExactValue::Rational(value) => Value::Rational(value),
                 ExactValue::Decimal(value) => Value::Decimal(value),
@@ -78,7 +76,6 @@ impl ExactDomain<'_> {
     pub(super) fn visit_exact(
         self,
         bounds: &Bounds,
-        storage: &StorageBudget,
         mut visit: impl FnMut(ExactValue) -> Result<bool, Stop>,
     ) -> Result<bool, Stop> {
         match self {
@@ -86,16 +83,14 @@ impl ExactDomain<'_> {
                 domain.numerator().lower(),
                 domain.numerator().upper(),
                 bounds,
-                storage,
                 |numerator| {
                     each_integer(
                         domain.denominator().lower(),
                         domain.denominator().upper(),
                         bounds,
-                        storage,
                         |denominator| {
                             let rational =
-                                Rational::from_parts(numerator, denominator, bounds, storage)?;
+                                Rational::from_parts(numerator, denominator, bounds)?;
                             if rational.numerator() == numerator
                                 && rational.denominator() == denominator
                             {
@@ -112,13 +107,11 @@ impl ExactDomain<'_> {
                         domain.lower(),
                         domain.upper(),
                         bounds,
-                        storage,
                         |coefficient| {
                             let decimal = Decimal::from_coefficient(
-                                coefficient.checked_copy(bounds, storage)?,
+                                coefficient.checked_copy(bounds)?,
                                 scale,
                                 bounds,
-                                storage,
                             )?;
                             if scale == decimal.normalized().scale().max(domain.min_scale()) {
                                 return visit(ExactValue::Decimal(decimal));
@@ -140,10 +133,9 @@ fn each_integer(
     lower: &Integer,
     upper: &Integer,
     bounds: &Bounds,
-    storage: &StorageBudget,
     mut visit: impl FnMut(&Integer) -> Result<bool, Stop>,
 ) -> Result<bool, Stop> {
-    let mut value = lower.checked_copy(bounds, storage)?;
+    let mut value = lower.checked_copy(bounds)?;
     let one = Integer::one();
     loop {
         bounds.poll()?;
@@ -153,18 +145,12 @@ fn each_integer(
         if &value == upper {
             return Ok(true);
         }
-        value = integer(IntegerArithmetic::Add(&value, &one), bounds, storage)?;
+        value = integer(IntegerArithmetic::Add(&value, &one), bounds)?;
     }
 }
 
-fn integer(
-    operation: IntegerArithmetic<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Integer, Stop> {
-    into_stop(evaluate_integer_arithmetic(
-        operation, None, bounds, storage,
-    ))
+fn integer(operation: IntegerArithmetic<'_>, bounds: &Bounds) -> Result<Integer, Stop> {
+    into_stop(evaluate_integer_arithmetic(operation, None, bounds))
 }
 
 #[cfg(test)]
@@ -177,24 +163,24 @@ mod tests {
     #[trace("FR-315-AC-66")]
     #[test]
     fn exact_value_visitor_preserves_order_and_stops_on_consumer_request() {
-        let (bounds, storage) = crate::test_support::context();
+        let (bounds, _) = crate::test_support::context();
         let interval = || {
-            IntegerInterval::construct(Integer::one(), Integer::from(2_i64), &bounds, &storage)
+            IntegerInterval::construct(Integer::one(), Integer::from(2_i64), &bounds)
                 .expect("checked interval")
         };
-        let domain = RationalDomain::construct(interval(), interval(), &bounds, &storage)
+        let domain = RationalDomain::construct(interval(), interval(), &bounds)
             .expect("checked rational domain");
         let domain = ExactDomain::Rational(&domain);
         assert_eq!(
             domain
-                .raw_candidate_count(&bounds, &storage)
+                .raw_candidate_count(&bounds)
                 .expect("count"),
             Some(4)
         );
 
         let mut seen = 0;
         let complete = domain
-            .visit_values(&bounds, &storage, |value| {
+            .visit_values(&bounds, |value| {
                 let Value::Rational(value) = value else {
                     panic!("a Rational domain visits only Rational values");
                 };

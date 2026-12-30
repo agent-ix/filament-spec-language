@@ -6123,20 +6123,18 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     }
                     let (bounds, storage) = (self.index.bounds, self.index.storage);
                     let value =
-                        filament_exact::Rational::from_parts(numerator, denominator, bounds, storage)?;
+                        filament_exact::Rational::from_parts(numerator, denominator, bounds)?;
                     let point = |value: &filament_exact::Integer| {
                         filament_exact::IntegerInterval::construct(
-                            value.checked_copy(bounds, storage)?,
-                            value.checked_copy(bounds, storage)?,
+                            value.checked_copy(bounds)?,
+                            value.checked_copy(bounds)?,
                             bounds,
-                            storage,
                         )
                     };
                     let domain = filament_exact::RationalDomain::construct(
                         point(value.numerator())?,
                         point(value.denominator())?,
                         bounds,
-                        storage,
                     )?;
                     return self.push(ReaderProjectedNode::leaf(
                         NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
@@ -6488,7 +6486,7 @@ impl<'projection> TypeReader<'projection> {
                 }
             },
             |lower, upper| {
-                self.exact(|bounds, storage| crate::exact::interval(lower, upper, bounds, storage))
+                self.exact(|bounds, storage| crate::exact::interval(lower, upper, bounds))
             },
         )
     }
@@ -7623,7 +7621,7 @@ fn integer_interval(
     ) else {
         return Ok(None);
     };
-    crate::exact::interval(lower, upper, bounds, storage).map_err(TypeError::Stopped)
+    crate::exact::interval(lower, upper, bounds).map_err(TypeError::Stopped)
 }
 
 fn integer_interval_using(
@@ -7687,7 +7685,7 @@ pub(crate) fn hybrid_range_type_native(
             || native.overflow(),
             |lower, upper| {
                 preparation::native_type::exact_with(native, |bounds, storage| {
-                    crate::exact::interval(lower, upper, bounds, storage)
+                    crate::exact::interval(lower, upper, bounds)
                 })
             },
         )
@@ -7700,7 +7698,7 @@ pub(crate) fn hybrid_range_type_native(
             },
             |numerator, denominator| {
                 preparation::native_type::exact_with(native, |bounds, storage| {
-                    crate::exact::rational_domain(numerator, denominator, bounds, storage)
+                    crate::exact::rational_domain(numerator, denominator, bounds)
                 })
             },
         )
@@ -7720,7 +7718,7 @@ pub fn rational_range_type(
     rational_range_type_using(
         &mut |lower, upper| integer_interval(&node.body, lower, upper, bounds, storage),
         |numerator, denominator| {
-            crate::exact::rational_domain(numerator, denominator, bounds, storage)
+            crate::exact::rational_domain(numerator, denominator, bounds)
                 .map_err(TypeError::Stopped)
         },
     )
@@ -7734,7 +7732,7 @@ fn rational_range_type_with_reader(
         &mut |lower, upper| index.integer_interval(&node.body, lower, upper),
         |numerator, denominator| {
             index.exact(|bounds, storage| {
-                crate::exact::rational_domain(numerator, denominator, bounds, storage)
+                crate::exact::rational_domain(numerator, denominator, bounds)
             })
         },
     )
@@ -8293,7 +8291,7 @@ fn literal_value_using(
         Literal::Decimal { coefficient, scale } => {
             let scale = u32::try_from(scale).ok()?;
             let decimal =
-                match filament_exact::Decimal::from_coefficient(coefficient, scale, bounds, storage) {
+                match filament_exact::Decimal::from_coefficient(coefficient, scale, bounds) {
                     Ok(decimal) => decimal,
                     Err(stop) => return Some(Err(stop)),
                 };
@@ -8311,7 +8309,7 @@ fn literal_value_using(
             else {
                 return None;
             };
-            match domain.try_contains(&decimal, bounds, storage) {
+            match domain.try_contains(&decimal, bounds) {
                 Ok(true) => {}
                 Ok(false) => return None,
                 Err(stop) => return Some(Err(stop)),

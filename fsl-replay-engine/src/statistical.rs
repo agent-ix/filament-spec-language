@@ -58,7 +58,6 @@ mod tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            exec.storage().budget(),
         )
         .expect("ratio")
     }

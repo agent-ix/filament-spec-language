@@ -3351,7 +3351,6 @@ mod float_members {
             filament_exact::IeeeOperation::Add(reading, limit),
             RoundingMode::Exact,
             exec.bounds(),
-            exec.storage(),
         );
         assert!(matches!(
             strict,
@@ -3366,7 +3365,6 @@ mod float_members {
             filament_exact::IeeeOperation::Add(reading, limit),
             RoundingMode::NearestEven,
             exec.bounds(),
-            exec.storage(),
         );
         assert!(matches!(
             rounded,
@@ -3398,7 +3396,6 @@ mod float_members {
                 nan,
                 nan,
                 exec.bounds(),
-                exec.storage(),
             ),
             Ok(filament_exact::Outcome::Completed(false))
         ));
@@ -3408,7 +3405,6 @@ mod float_members {
                 plus_zero,
                 minus_zero,
                 exec.bounds(),
-                exec.storage(),
             ),
             Ok(filament_exact::Outcome::Completed(true))
         ));

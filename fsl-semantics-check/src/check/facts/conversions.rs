@@ -66,7 +66,7 @@ impl Definedness<'_> {
         {
             let held = value
                 .representation()
-                .to_rational(exact.bounds(), exact.storage())
+                .to_rational(exact.bounds())
                 .and_then(|value| exact.contains_rational(target, &value));
             if Self::completed(node, held)? {
                 return Ok(());
@@ -77,7 +77,7 @@ impl Definedness<'_> {
         {
             if Self::completed(
                 node,
-                target.try_contains(value, exact.bounds(), exact.storage()),
+                target.try_contains(value, exact.bounds()),
             )? {
                 return Ok(());
             }
@@ -143,7 +143,6 @@ fn literal_type(value: Value, exact: Exact<'_>) -> Result<Option<ValueType>, Sto
             point(value.numerator())?,
             point(value.denominator())?,
             exact.bounds(),
-            exact.storage(),
         )?)),
         Value::Decimal(value) => {
             let value = value.normalized();
@@ -157,7 +156,6 @@ fn literal_type(value: Value, exact: Exact<'_>) -> Result<Option<ValueType>, Sto
                 u64::from(value.scale()),
                 RoundingMode::Exact,
                 exact.bounds(),
-                exact.storage(),
             )?
             .ok()
             .map(ValueType::Decimal)
@@ -168,7 +166,7 @@ fn literal_type(value: Value, exact: Exact<'_>) -> Result<Option<ValueType>, Sto
 
 /// `value / 10^scale` rounded toward negative infinity.
 fn floor_shifted(value: &Integer, scale: u32, exact: Exact<'_>) -> Result<Integer, Stop> {
-    let power = Integer::power_of_ten(u64::from(scale), exact.bounds(), exact.storage())?;
+    let power = Integer::power_of_ten(u64::from(scale), exact.bounds())?;
     exact.quotient(DivisionProfile::Floor, value, &power)
 }
 
@@ -217,7 +215,6 @@ impl Scaled {
             let power = Integer::power_of_ten(
                 u64::from(scale - value.scale),
                 exact.bounds(),
-                exact.storage(),
             )?;
             exact.mul(&value.numerator, &power)
         };
@@ -499,7 +496,6 @@ mod stack_safe_tests {
             2,
             rounding,
             exact.bounds(),
-            exact.storage(),
         )
         .expect("within the fixture limits")
         .expect("a well-formed decimal type")
@@ -510,7 +506,6 @@ mod stack_safe_tests {
             Integer::from(coefficient),
             scale,
             exact.bounds(),
-            exact.storage(),
         )
         .expect("within the fixture limits")
     }

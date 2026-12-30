@@ -174,7 +174,7 @@ impl ProtocolOccurrenceSchema {
                 return Err(OccurrenceKeyError::RepeatOrdinal {
                     dimension,
                     value: ordinal
-                        .checked_copy(bounds, storage)
+                        .checked_copy(bounds)
                         .map_err(OccurrenceKeyError::Stopped)?,
                 });
             }

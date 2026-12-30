@@ -78,14 +78,13 @@ mod tests {
 
     fn rational(text: &str, exec: &(impl Route + ?Sized)) -> Rational {
         let interval = |lower: i64, upper: i64| {
-            IntegerInterval::construct(lower.into(), upper.into(), exec.bounds(), exec.storage())
+            IntegerInterval::construct(lower.into(), upper.into(), exec.bounds())
                 .unwrap()
         };
         let domain = RationalDomain::construct(
             interval(-10_000, 10_000),
             interval(1, 10_000),
             exec.bounds(),
-            exec.storage(),
         )
         .unwrap();
         let (Value::Rational(value), None) = run(text, &ValueType::Rational(domain), exec).unwrap()
@@ -115,7 +114,6 @@ mod tests {
                 2,
                 RoundingMode::Exact,
                 exec.bounds(),
-                fixture.storage(),
             )
             .unwrap()
             .unwrap(),
@@ -284,7 +282,6 @@ mod tests {
                     2,
                     mode,
                     fixture.bounds(),
-                    fixture.storage(),
                 )
                 .expect("decimal bounds")
                 .expect("decimal target"),
@@ -302,7 +299,7 @@ mod tests {
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
-            loss.exact(exec.bounds(), fixture.storage())
+            loss.exact(exec.bounds())
                 .expect("exact loss"),
             rational("1.555", &exec)
         );

@@ -291,10 +291,10 @@ impl Reader<'_, '_, '_, '_, '_> {
         match value {
             ProbabilisticExact::Integer(value) if target.is_none() => {
                 let (bounds, storage) = self.limits();
-                let value = crate::exact::integer(&value.to_string(), bounds, storage)
+                let value = crate::exact::integer(&value.to_string(), bounds)
                     .map_err(super::preparation_stop)?
                     .ok_or_else(|| self.pending("probabilistic-exact-value"))?;
-                crate::exact::of_integer(&value, bounds, storage).map_err(super::preparation_stop)
+                crate::exact::of_integer(&value, bounds).map_err(super::preparation_stop)
             }
             ProbabilisticExact::Rational(value) if target.is_none() => {
                 self.rational(&value.numerator, &value.denominator)

@@ -434,7 +434,6 @@ fn range_0_1000() -> filament_exact::ValueType {
         Integer::from(0_i64),
         Integer::from(1000_i64),
         bounds,
-        storage,
     )))
 }
 
@@ -1139,14 +1138,12 @@ fn rational_slot() -> filament_exact::ValueType {
             Integer::from(low),
             Integer::from(high),
             bounds,
-            storage,
         ))
     };
     filament_exact::ValueType::Rational(built(filament_exact::RationalDomain::construct(
         interval(-10, 10),
         interval(1, 12),
         bounds,
-        storage,
     )))
 }
 
@@ -1171,7 +1168,6 @@ fn rational_of(numerator: i64, denominator: i64) -> filament_exact::Rational {
         &Integer::from(numerator),
         &Integer::from(denominator),
         bounds,
-        storage,
     ))
 }
 

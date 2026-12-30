@@ -94,7 +94,7 @@ fn bound_and_parameter(exec: &Exec<'_>) -> (Vec<ProofBound>, NodeKey) {
             path: vec![],
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64), bounds, storage).unwrap(),
+        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64), bounds).unwrap(),
     )
     .unwrap()];
     (bounds, parameter)

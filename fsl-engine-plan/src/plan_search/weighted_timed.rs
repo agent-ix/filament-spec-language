@@ -58,7 +58,7 @@ impl Timing {
         })?;
         let scale = self
             .scale
-            .checked_copy(ctx.bounds(), ctx.builder())
+            .checked_copy(ctx.bounds())
             .map_err(kernel_stop)?;
         Ok(super::timed_regions::Regions { scale, cut, phases })
     }

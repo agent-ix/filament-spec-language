@@ -60,7 +60,6 @@ fn a_function_compiled_from_source_is_called_by_name() {
             0_i64.into(),
             9_i64.into(),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -779,18 +778,15 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                         7_i64.into(),
                         7_i64.into(),
                         &route::bounds(),
-                        &route::builder(route::STORAGE_BYTES),
                     )
                     .expect("exact numerator"),
                     filament_exact::IntegerInterval::construct(
                         3_i64.into(),
                         3_i64.into(),
                         &route::bounds(),
-                        &route::builder(route::STORAGE_BYTES),
                     )
                     .expect("exact denominator"),
                     &route::bounds(),
-                    &route::builder(route::STORAGE_BYTES),
                 )
                 .expect("exact 7/3 domain");
                 assert_eq!(
@@ -973,7 +969,6 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
         &Integer::from(2_i64),
         &filament_exact::IntegerDomain::Mathematical,
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     );
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("expected a kernel outcome, got {:?}", evaluation.outcome);

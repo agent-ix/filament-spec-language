@@ -267,14 +267,13 @@ fn assert_literal_and_reference_layout(expected: &Value, actual: &Value, node: u
                         let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
                         let (bounds, storage) = crate::emit::tests::execution();
                         let parse = |digits: &str| {
-                            filament_exact::Integer::parse_canonical(digits, &bounds, &storage)
+                            filament_exact::Integer::parse_canonical(digits, &bounds)
                                 .expect("canonical integer digits")
                         };
                         filament_exact::Rational::from_parts(
                             &parse(numerator),
                             &parse(denominator),
                             &bounds,
-                            &storage,
                         )
                         .expect("a nonzero denominator")
                     };

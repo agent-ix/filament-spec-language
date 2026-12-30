@@ -4681,7 +4681,6 @@ mod locus_tests {
                         interval(numerator.0, numerator.1),
                         interval(denominator.0, denominator.1),
                         bounds(),
-                        storage(),
                     )
                     .expect("a positive denominator"),
                 ),

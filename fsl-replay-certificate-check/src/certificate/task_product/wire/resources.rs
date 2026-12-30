@@ -431,7 +431,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                 let bound = match value {
                     Some((integer, strict)) => Some((
                         integer
-                            .checked_copy(route.bounds(), route.storage())
+                            .checked_copy(route.bounds())
                             .map_err(|stop| self.halt(stop, pointer))?,
                         strict,
                     )),

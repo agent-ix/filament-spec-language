@@ -255,7 +255,6 @@ pub(crate) fn one_steps(
                                 &fixture_integer_value(0),
                                 &fixture_integer_value(1),
                                 bounds,
-                                &storage,
                             )
                             .expect("zero delay fits the route bounds"),
                             objective_bound: None,

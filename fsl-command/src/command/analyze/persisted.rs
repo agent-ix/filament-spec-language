@@ -1989,10 +1989,9 @@ fn assignment_value(
             WitnessValue::Integer(value) => Ok(Integer::parse_canonical(
                 &value.to_string(),
                 ctx.bounds(),
-                ctx.builder(),
             )?),
             WitnessValue::ExactInteger(value) => {
-                Ok(value.checked_copy(ctx.bounds(), ctx.builder())?)
+                Ok(value.checked_copy(ctx.bounds())?)
             }
             _ => Err(invalid()),
         }

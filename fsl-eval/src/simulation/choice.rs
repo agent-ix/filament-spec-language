@@ -180,7 +180,6 @@ fn power_of_two(exponent: u64, numbers: &Numbers<'_>) -> Result<Integer, Stop> {
     Integer::from(2_i64).pow(
         &Integer::from(exponent),
         numbers.bounds(),
-        numbers.storage(),
     )
 }
 
@@ -312,7 +311,7 @@ impl Weights {
             Items::Unit(count) => copies.extend(std::iter::repeat_with(Integer::one).take(*count)),
             Items::Scaled(scaled) => {
                 for weight in &scaled.weights {
-                    copies.push(weight.checked_copy(bounds, storage)?);
+                    copies.push(weight.checked_copy(bounds)?);
                 }
             }
         }
@@ -531,7 +530,6 @@ pub(crate) fn choose_integer(
         IntegerArithmetic::Subtract(count, &Integer::one()),
         None,
         bounds,
-        storage,
     ))?;
     let digests_per_choice = last.magnitude_bits().div_ceil(256);
     let Some(bits) = digests_per_choice.checked_mul(256) else {
@@ -922,12 +920,12 @@ mod tests {
         assert_eq!(integer_draws, 1);
 
         let text_count =
-            Integer::parse_canonical("1236687452161", numbers.bounds(), numbers.storage())
+            Integer::parse_canonical("1236687452161", numbers.bounds())
                 .expect("exact count");
         let (text_index, text_draws) = pick(10, &text_count);
         assert_eq!(
             text_index,
-            Integer::parse_canonical("968414557300", numbers.bounds(), numbers.storage())
+            Integer::parse_canonical("968414557300", numbers.bounds())
                 .expect("exact index")
         );
         assert_eq!(text_draws, 1);

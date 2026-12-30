@@ -966,12 +966,12 @@ mod tests {
             "0"
         );
         let spelling = "340282366920938463463374607431768211456";
-        let huge = Integer::parse_canonical(spelling, &bounds, &storage).expect("2^128");
+        let huge = Integer::parse_canonical(spelling, &bounds).expect("2^128");
         let decimal = Decimal::from_integer(&huge, &bounds, &storage)
             .expect("an unbounded nonnegative selector");
         assert_eq!(decimal.as_str(), spelling);
         let negative =
-            Integer::parse_canonical(&format!("-{spelling}"), &bounds, &storage).expect("-2^128");
+            Integer::parse_canonical(&format!("-{spelling}"), &bounds).expect("-2^128");
         assert!(matches!(
             Decimal::from_integer(&negative, &bounds, &storage),
             Err(IdentityError::Malformed)

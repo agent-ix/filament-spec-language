@@ -293,8 +293,7 @@ fn reset<'item: 'exec, 'exec>(
                 return Err(ProbabilityDocumentError::Malformed.into());
             };
             drop(exec);
-            let copy = super::super::arithmetic::copy_boxed(route, value)?;
-            terminal[state] = Some(route.boxed(copy)?);
+            terminal[state] = Some(route.copy(value)?);
             exec = route.ctx_mut();
         } else {
             waiting[state] = true;

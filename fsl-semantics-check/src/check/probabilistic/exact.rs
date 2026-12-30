@@ -136,7 +136,7 @@ pub(crate) fn value(
                 .ok_or(ExactFault::AboveCeiling { bits })?;
             Ok(exact
                 .of_integer(&first)?
-                .divided_by_power_of_ten(scale, bounds, storage)?)
+                .divided_by_power_of_ten(scale, bounds)?)
         }
     }
 }
@@ -154,7 +154,7 @@ mod tests {
     fn the_power_of_ten_bit_length_matches_the_expanded_power() {
         let exec = StageExec::roomy();
         for scale in (0..=20_000_u64).chain([65_536, 100_000]) {
-            let power = Integer::power_of_ten(scale, exec.bounds(), exec.storage())
+            let power = Integer::power_of_ten(scale, exec.bounds())
                 .expect("a roomy stage expands the power");
             assert_eq!(
                 power_of_ten_bits(Some(scale)),

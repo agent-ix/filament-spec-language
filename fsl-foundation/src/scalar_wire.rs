@@ -4,27 +4,21 @@
 use alloc::string::{String, ToString};
 use filament_canonical::{Error, Sink, Writer};
 use filament_exact::{length_amount, LimitKind};
-use filament_exact::{
-    Bounds, Integer, Needed, Rational, SemanticStop, Stop, StorageBudget, UnitId,
-};
+use filament_exact::{Bounds, Integer, Needed, Rational, SemanticStop, Stop, StorageBudget, UnitId};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Read the exact `numerator[/denominator]` scalar spelling under the
-/// caller's bounds and live storage.
+/// caller's value bounds.
 ///
 /// # Errors
-/// The kernel stop for a value limit, cancellation or storage refusal;
+/// The kernel stop for a value limit or cancellation;
 /// malformed scalar spellings and zero denominators return `Ok(None)`
 /// without a value.
 #[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
-pub fn rational(
-    text: &str,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<Rational>, Stop> {
+pub fn rational(text: &str, bounds: &Bounds) -> Result<Option<Rational>, Stop> {
     let (numerator, denominator) = rational_parts(text);
-    let integer = |text| match Integer::parse_canonical(text, bounds, storage) {
+    let integer = |text| match Integer::parse_canonical(text, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),
@@ -38,7 +32,7 @@ pub fn rational(
     if denominator.is_zero() {
         return Ok(None);
     }
-    Rational::from_parts(&numerator, &denominator, bounds, storage).map(Some)
+    Rational::from_parts(&numerator, &denominator, bounds).map(Some)
 }
 
 #[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
@@ -296,14 +290,14 @@ mod rational_spelling_tests {
             ("-3/2", -3, 2),
             ("6/4", 3, 2),
         ] {
-            let value = rational(text, &bounds, &storage)
+            let value = rational(text, &bounds)
                 .expect("within bounds")
                 .expect("canonical spelling");
             assert_eq!(value.numerator(), &Integer::from(numerator), "{text}");
             assert_eq!(value.denominator(), &Integer::from(denominator), "{text}");
         }
         for text in ["", "01", "-0", "1//2", "1/0", "1.5", "+1"] {
-            assert_eq!(rational(text, &bounds, &storage), Ok(None), "{text}");
+            assert_eq!(rational(text, &bounds), Ok(None), "{text}");
         }
     }
 
@@ -314,7 +308,6 @@ mod rational_spelling_tests {
         let stop = rational(
             "340282366920938463463374607431768211456/3",
             &bounds,
-            &storage,
         )
         .expect_err("the numerator exceeds eight bits");
         assert!(matches!(

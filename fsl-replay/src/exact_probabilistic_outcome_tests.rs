@@ -365,7 +365,6 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                             Integer::from(0_i64),
                             Integer::from(1_i64),
                             fixture_bounds(),
-                            fixture_storage(),
                         )
                         .expect("fixture interval"),
                         fixture_bounds(),

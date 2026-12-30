@@ -72,7 +72,6 @@ fn size_of(operand: Value, exec: &Exec<'_>) -> Result<Integer, Halt> {
         Value::Text(text) => Ok(Integer::from(text.text_type().profile().length(
             text.retained(),
             exec.bounds(),
-            exec.builder(),
         )?)),
         Value::Map(map) => Ok(Integer::from(map.entries().len())),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
@@ -313,7 +312,6 @@ impl<'a> Values<'a, '_> {
                             left,
                             right,
                             self.exec.bounds(),
-                            self.exec.builder(),
                         )
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
@@ -462,9 +460,9 @@ impl<'a> Values<'a, '_> {
                         ConvertedValue::Decimal(result) => result
                             .value()
                             .representation()
-                            .to_rational(bounds, storage)?,
+                            .to_rational(bounds)?,
                         ConvertedValue::Integer { value, .. } => {
-                            Rational::from_parts(value, &Integer::one(), bounds, storage)?
+                            Rational::from_parts(value, &Integer::one(), bounds)?
                         }
                     };
                     Value::Quantity(Quantity::new(magnitude, unit_id))
@@ -508,7 +506,7 @@ impl<'a> Values<'a, '_> {
                         (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
                             let interval = bounded_result_interval(bounded, self.exec)?;
                             let admitted =
-                                admit_quantity_result(quantity, &interval, bounds, storage)
+                                admit_quantity_result(quantity, &interval, bounds)
                                     .map_err(|_| {
                                         invariant("bounded-quantity-result-unit-mismatch")
                                     })?;
@@ -532,7 +530,6 @@ impl<'a> Values<'a, '_> {
                     value,
                     domain,
                     self.exec.bounds(),
-                    self.exec.builder(),
                 ))?;
                 if let Some(loss) = exact.loss() {
                     self.record(node, ValueLoss::IeeeExact(loss))?;
@@ -633,28 +630,24 @@ impl<'a> Values<'a, '_> {
                 width,
                 rounding,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             Value::Integer(integer) => exact_to_ieee(
                 integer,
                 width,
                 rounding,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             Value::Rational(rational) => exact_to_ieee(
                 rational,
                 width,
                 rounding,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             Value::Decimal(decimal) => exact_to_ieee(
                 decimal,
                 width,
                 rounding,
                 self.exec.bounds(),
-                self.exec.builder(),
             ),
             _ => return Err(invariant("ieee-conversion-operand-expected")),
         };
@@ -754,7 +747,6 @@ impl<'a> Values<'a, '_> {
             operator,
             operands,
             self.exec.bounds(),
-            self.exec.builder(),
         ))
         .map_err(Into::into)
     }

@@ -72,9 +72,9 @@ impl QuantityConversion {
             ConvertedValue::Decimal(result) => result
                 .value()
                 .representation()
-                .to_rational(bounds, storage)?,
+                .to_rational(bounds)?,
             ConvertedValue::Integer { value, .. } => {
-                Rational::from_parts(value, &Integer::one(), bounds, storage)?
+                Rational::from_parts(value, &Integer::one(), bounds)?
             }
         };
         Ok(Quantity::new(magnitude, self.unit))

@@ -394,7 +394,6 @@ pub(super) fn miss_wire(
                 &job,
                 &filament_exact::Integer::one(),
                 exec.bounds(),
-                exec.builder(),
             )?;
             let arrival = admission::interval(&found.arrival)
                 .checked_copy(exec.bounds(), exec.builder())?;
@@ -459,7 +458,6 @@ fn rational_arithmetic(
         operation,
         None,
         exec.bounds(),
-        exec.builder(),
     ) {
         filament_exact::Outcome::Completed(value) => Ok(value),
         filament_exact::Outcome::Stopped(stop) => Err(stop),

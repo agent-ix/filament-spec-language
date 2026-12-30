@@ -125,7 +125,6 @@ fn number(value: u64) -> Rational {
         &Integer::from(value),
         &Integer::from(1u64),
         &bounds,
-        &storage,
     )
     .unwrap()
 }

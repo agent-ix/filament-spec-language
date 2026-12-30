@@ -323,7 +323,7 @@ impl<'a, 'm> Funding<'a, 'm> {
     }
 
     fn arithmetic(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
-        match evaluate_rational_arithmetic(operation, None, self.bounds(), self.storage()) {
+        match evaluate_rational_arithmetic(operation, None, self.bounds()) {
             Outcome::Completed(value) => Ok(value),
             Outcome::Stopped(stop) => Err(stop),
         }
@@ -339,7 +339,6 @@ impl<'a, 'm> Funding<'a, 'm> {
             operator,
             OrderedOperands::Rationals(left, right),
             self.bounds(),
-            self.storage(),
         ) {
             Outcome::Completed(holds) => Ok(holds),
             Outcome::Stopped(stop) => Err(stop.into()),
@@ -413,7 +412,6 @@ impl<'a, 'm> Funding<'a, 'm> {
             denominator,
             &IntegerDomain::Mathematical,
             self.bounds(),
-            self.storage(),
         ) {
             Outcome::Completed(value) => Ok(value),
             Outcome::Stopped(stop) => Err(TimedClaimError::from(stop)),

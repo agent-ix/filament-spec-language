@@ -127,7 +127,7 @@ mod stack_safe_tests {
 
     fn rational(value: i64) -> Rational {
         let (bounds, storage) = context();
-        Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &bounds, &storage)
+        Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &bounds)
             .expect("a fixture rational")
     }
 

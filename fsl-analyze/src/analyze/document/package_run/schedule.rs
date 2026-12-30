@@ -86,12 +86,12 @@ fn rational(read: &CheckedLiteralRead<'_>, exec: &EvalContext<'_>) -> Result<Rat
             if denominator.is_zero() {
                 return Err(Unread::Malformed);
             }
-            Rational::from_parts(numerator, denominator, exec.bounds(), exec.builder())
+            Rational::from_parts(numerator, denominator, exec.bounds())
                 .map_err(Unread::Stopped)
         }
         CheckedLiteralValue::Integer(value) => {
             let one = Integer::from(1_i64);
-            Rational::from_parts(value, &one, exec.bounds(), exec.builder())
+            Rational::from_parts(value, &one, exec.bounds())
                 .map_err(Unread::Stopped)
         }
         _ => Err(Unread::Malformed),

@@ -288,7 +288,7 @@ pub(crate) fn canonical_integer(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<Integer>, Stop> {
-    match Integer::parse_canonical(spelling, bounds, storage) {
+    match Integer::parse_canonical(spelling, bounds) {
         Ok(integer) => Ok(Some(integer)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),

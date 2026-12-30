@@ -1440,14 +1440,14 @@ impl RenderedParts<'_, '_> {
                 .map_err(|_| SourceReadFailure::Preparation),
             Route::Plain(..) => self
                 .route
-                .exact(|bounds, storage| crate::exact::integer(text, bounds, storage)),
+                .exact(|bounds, storage| crate::exact::integer(text, bounds)),
         })
     }
 
     fn interval(&self, lower: Integer, upper: Integer) -> Option<IntegerInterval> {
         self.stopped(
             self.route
-                .exact(|bounds, storage| crate::exact::interval(lower, upper, bounds, storage)),
+                .exact(|bounds, storage| crate::exact::interval(lower, upper, bounds)),
         )
     }
 
@@ -1459,7 +1459,7 @@ impl RenderedParts<'_, '_> {
     ) -> Option<filament_exact::DecimalType> {
         self.stopped(self.route.exact(|bounds, storage| {
             filament_exact::DecimalType::from_bounds(
-                lower, upper, min_scale, max_scale, rounding, bounds, storage,
+                lower, upper, min_scale, max_scale, rounding, bounds,
             )
             .map(Result::ok)
         }))

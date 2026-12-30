@@ -38,6 +38,7 @@ use fsl_replay_base::test_support::{
 };
 use ix_trace_rs::trace;
 
+use crate::prob_world::number;
 use crate::timed_world::{self, World};
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
@@ -475,8 +476,8 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
             action: None,
             draw: None,
             to: rejected,
-            probability: boxed(ratio(1, 1)),
-            elapsed: boxed(ratio(0, 1)),
+            probability: number(ratio(1, 1)),
+            elapsed: number(ratio(0, 1)),
             rewards: boxed(Vec::new()),
         });
     product.edges.sort_by_key(|edge| edge.from);
@@ -528,8 +529,8 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
         .map(|choice| choice.map(|index| SchedulerChoice::Deterministic(ActionChoice(index))))
         .collect();
     randomized[start.index()] = Some(SchedulerChoice::Randomized(vec![
-        (ActionChoice(0), boxed(ratio(1, 2))),
-        (ActionChoice(1), boxed(ratio(1, 2))),
+        (ActionChoice(0), number(ratio(1, 2))),
+        (ActionChoice(1), number(ratio(1, 2))),
     ]));
     let entry = witness_or_stop(
         fsl_analyze::exact_probabilistic::entry_choice(
@@ -1054,7 +1055,7 @@ fn fair_reachability_takes_the_row_factored_exit() {
     assert_eq!(result.values.len(), built.states.len());
     assert_eq!(
         result.values[start.index()],
-        ExtRational::Finite(boxed(ratio(1, 1)))
+        ExtRational::Finite(number(ratio(1, 1)))
     );
     assert_eq!(
         witness(&world, &built, start, &deterministic(&result.policy)),
@@ -1090,7 +1091,7 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     );
     assert_eq!(
         reach.values[start.index()],
-        ExtRational::Finite(boxed(ratio(1, 1)))
+        ExtRational::Finite(number(ratio(1, 1)))
     );
 
     let built = build(&world, "Cost");
@@ -1110,7 +1111,7 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     assert_eq!(minimum.values.len(), built.states.len());
     assert_eq!(
         minimum.values[start.index()],
-        ExtRational::Finite(boxed(ratio(1, 4)))
+        ExtRational::Finite(number(ratio(1, 4)))
     );
     let policy = deterministic(minimum.policy.as_deref().expect("a fair scheduler"));
     assert_eq!(
@@ -1130,7 +1131,7 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     );
     assert_eq!(
         maximum.values[start.index()],
-        ExtRational::Finite(boxed(ratio(3, 2)))
+        ExtRational::Finite(number(ratio(3, 2)))
     );
 }
 
@@ -1186,7 +1187,7 @@ fn loop_witness_takes_the_end_component_exit() {
     );
     assert_eq!(
         maximum.values[start.index()],
-        ExtRational::Finite(boxed(ratio(1, 1)))
+        ExtRational::Finite(number(ratio(1, 1)))
     );
     assert!(
         fixture_less(&ratio(9, 10), &ratio(1, 1)),
@@ -1208,7 +1209,7 @@ fn loop_witness_takes_the_end_component_exit() {
     );
     assert_eq!(
         minimum.values[start.index()],
-        ExtRational::Finite(boxed(ratio(0, 1)))
+        ExtRational::Finite(number(ratio(0, 1)))
     );
     assert_eq!(
         witness(&world, &built, start, &minimum.policy),
@@ -2384,7 +2385,7 @@ fn randomized_policy(
 fn weights(list: &[(usize, Rational)]) -> SchedulerChoice {
     SchedulerChoice::Randomized(
         list.iter()
-            .map(|(index, mass)| (ActionChoice(*index), boxed(mass.fixture_copy())))
+            .map(|(index, mass)| (ActionChoice(*index), number(mass.fixture_copy())))
             .collect(),
     )
 }

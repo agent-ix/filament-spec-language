@@ -142,7 +142,6 @@ fn fractional_part(value: &Rational) -> Rational {
         value.denominator(),
         &IntegerDomain::Mathematical,
         context.bounds(),
-        context.storage(),
     ) {
         Outcome::Completed(remainder) => remainder,
         Outcome::Stopped(stop) => panic!("the fractional remainder fits: {stop:?}"),
@@ -151,7 +150,6 @@ fn fractional_part(value: &Rational) -> Rational {
         &remainder,
         value.denominator(),
         context.bounds(),
-        context.storage(),
     )
     .expect("the fractional part fits the fixture bounds")
 }

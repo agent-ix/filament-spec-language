@@ -259,13 +259,11 @@ fn source_record_admitted_i128_endpoint_types_are_copied_exactly() {
     let lower: filament_exact::Integer = filament_exact::Integer::parse_canonical(
         "-170141183460469231731687303715884105728",
         &bounds,
-        &storage,
     )
     .unwrap();
     let upper: filament_exact::Integer = filament_exact::Integer::parse_canonical(
         "170141183460469231731687303715884105727",
         &bounds,
-        &storage,
     )
     .unwrap();
     assert_eq!(interval.lower(), &lower);
@@ -333,13 +331,12 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         )
         .expect("the selected record domain evidence");
     let (bounds, storage) = execution();
-    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds)
         .expect("a rational");
     let zero = filament_exact::Rational::from_parts(
         &0_i64.into(),
         &filament_exact::Integer::from(1_i64),
         &bounds,
-        &storage,
     )
     .expect("a rational");
     let plan = MonitorPlanWire {

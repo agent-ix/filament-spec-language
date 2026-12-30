@@ -82,7 +82,6 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
     assert_eq!(equivalence.root_scale(), &Rational::from_parts(
         &Integer::from(1_i64), &Integer::from(1_i64),
         fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
     ).expect("unit ratio"));
     let package: Value =
         serde_json::from_slice(admitted.package().bytes()).expect("the emitted package is JSON");
@@ -142,7 +141,6 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         &Integer::from(3_i64),
         &Integer::from(1_i64),
         fixture.bounds(),
-        fixture.storage(),
     )
     .expect("integer ratio");
     let quantity = Quantity::new(integer_ratio, seconds.id());
@@ -163,7 +161,6 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         &Integer::from(3_i64),
         &Integer::from(1_i64),
         fixture.bounds(),
-        fixture.storage(),
     )
     .expect("expected integer ratio");
     assert_eq!(
@@ -237,12 +234,10 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
     assert_eq!(equal_equivalence.root_scale(), &Rational::from_parts(
         &Integer::from(1_i64), &Integer::from(1_i64),
         fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
     ).expect("unit ratio"));
     assert_eq!(scaled_equivalence.root_scale(), &Rational::from_parts(
         &Integer::from(2_i64), &Integer::from(1_i64),
         fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
     ).expect("scaled ratio"));
     assert_eq!(equal_equivalence.node(), scaled_equivalence.node());
 
@@ -288,7 +283,6 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
             &Integer::from(3_i64),
             &Integer::from(1_i64),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("integer ratio"),
         scaled_seconds.id(),
@@ -313,7 +307,6 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
                 &Integer::from(3_i64),
                 &Integer::from(2_i64),
                 fsl_replay_base::test_support::fixture_bounds(),
-                fsl_replay_base::test_support::fixture_storage(),
             ).expect("2 is a nonzero denominator")
         )
     );
@@ -347,7 +340,6 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
             &Integer::from(3_i64),
             &Integer::from(1_i64),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("integer ratio"),
         second.id(),

@@ -332,7 +332,6 @@ mod tests {
                                             &Integer::from(y),
                                             &IntegerDomain::Mathematical,
                                             exec.bounds(),
-                                            exec.storage(),
                                         );
                                         let Outcome::Completed(value) = actual else {
                                             panic!("{actual:?}")

@@ -4225,7 +4225,6 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             fsl_replay_base::test_support::fixture_integer_value(0),
             fsl_replay_base::test_support::fixture_integer_value(9),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture integer interval admits"),
     );
@@ -4252,7 +4251,6 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                     fsl_replay_base::test_support::fixture_integer_value(12_345),
                     2,
                     fixture.bounds(),
-                    fixture.storage(),
                 )
                 .expect("fixture decimal admits"),
             ),

@@ -162,7 +162,6 @@ fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
             fixture_integer_value(0),
             fixture_integer_value(9),
             bounds,
-            storage,
         )
         .expect("the authored integer domain is non-empty"),
     );

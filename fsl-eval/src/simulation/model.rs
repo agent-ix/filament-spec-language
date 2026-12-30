@@ -4129,7 +4129,6 @@ impl<'a> ModelSystem<'a> {
                         filament_exact::Integer::from((*shape).min().min(max)),
                         filament_exact::Integer::from(max),
                         bounds,
-                        storage,
                     )?),
                     None => ValueType::Integer,
                 };
@@ -4403,7 +4402,7 @@ impl<'a> ModelSystem<'a> {
                     match (&field.value_type, value) {
                         (ValueType::Boolean, Value::Boolean(value)) => Some(Value::Boolean(*value)),
                         (ValueType::Integer | ValueType::Int(_), Value::Integer(value)) => Some(
-                            Value::Integer(value.checked_copy(ctx.bounds(), ctx.builder())?),
+                            Value::Integer(value.checked_copy(ctx.bounds())?),
                         ),
                         _ => return Ok(None),
                     }
@@ -4730,7 +4729,7 @@ impl<'a> ModelSystem<'a> {
                                             Error::Model(ExpansionFailure::from_stop(stop))
                                         })?;
                                     let copy =
-                                        integer.checked_copy(ctx.bounds(), ctx.builder()).map_err(
+                                        integer.checked_copy(ctx.bounds()).map_err(
                                             |stop| Error::Model(ExpansionFailure::from_stop(stop)),
                                         )?;
                                     Ok((text.as_str().to_owned(), Arc::new(copy)))
@@ -6359,11 +6358,11 @@ impl<'a> ModelSystem<'a> {
                         ),
                         (
                             ModelBoundaryKind::LowerEndpoint,
-                            lower.checked_copy(bounds, storage)?,
+                            lower.checked_copy(bounds)?,
                         ),
                         (
                             ModelBoundaryKind::UpperEndpoint,
-                            upper.checked_copy(bounds, storage)?,
+                            upper.checked_copy(bounds)?,
                         ),
                         (
                             ModelBoundaryKind::UpperRefusal,
@@ -6388,7 +6387,6 @@ impl<'a> ModelSystem<'a> {
                             Integer::from(text_type.min()),
                             Integer::from(text_type.max()),
                             bounds,
-                            storage,
                         )?,
                         bounds,
                         storage,
@@ -6529,12 +6527,11 @@ impl<'a> ModelSystem<'a> {
                 let power = Integer::from(2_u64).pow(
                     &Integer::from(u64::from(size_bits)),
                     bounds,
-                    storage,
                 )?;
                 let extent =
                     integer_arithmetic(IntegerArithmetic::Subtract(&power, &Integer::one()), ctx)?;
                 let lower = integer_arithmetic(IntegerArithmetic::Negate(&extent), ctx)?;
-                ValueType::Int(IntegerInterval::construct(lower, extent, bounds, storage)?)
+                ValueType::Int(IntegerInterval::construct(lower, extent, bounds)?)
             } else {
                 value_type
             };
@@ -7731,7 +7728,7 @@ fn text_normalization_specs(
             spelling, &unbounded, bounds, storage,
         ))?;
         let retained = text.retained().to_owned();
-        let length = profile.length(&retained, bounds, storage)?;
+        let length = profile.length(&retained, bounds)?;
         if !(text_type.min()..=text_type.max()).contains(&length) || !seen.insert(retained.clone())
         {
             continue;
@@ -9786,7 +9783,6 @@ fn integer_arithmetic(
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))
 }
 

@@ -1788,7 +1788,7 @@ fn a_function_with_parameters_is_written_whole() {
 fn int_0_9() -> ValueType {
     let (bounds, storage) = crate::emit::tests::execution();
     ValueType::Int(
-        filament_exact::IntegerInterval::construct(0_i64.into(), 9_i64.into(), &bounds, &storage)
+        filament_exact::IntegerInterval::construct(0_i64.into(), 9_i64.into(), &bounds)
             .unwrap(),
     )
 }
@@ -5456,7 +5456,7 @@ fn dimension_equivalence_refuses_a_foreign_package_operand_and_keeps_local_ones(
     let key = |package: &str, name: &str| {
         crate::emit::tests::node_key(package, vec![PathSegment::Text(name.to_owned())], 0)
     };
-    let scale = || Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage)
+    let scale = || Rational::from_parts(&Integer::one(), &Integer::one(), &bounds)
         .expect("one");
     let equivalence = key("pkg", "equivalence");
     let ids = StructuralIds::default();
@@ -5500,7 +5500,7 @@ fn dimension_equivalence_emits_a_package_operand_for_a_selected_model() {
     let equivalence = key("acme/rpc", "equivalence");
     let payload = NominalPayload::DimensionEquivalence(DimensionEquivalencePayload::new(
         [local.clone(), foreign.clone()],
-        Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage)
+        Rational::from_parts(&Integer::one(), &Integer::one(), &bounds)
         .expect("one"),
     ));
     let selected = BTreeSet::from(["acme/rpc", "acme/flow"]);

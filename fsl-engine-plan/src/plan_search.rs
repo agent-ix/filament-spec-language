@@ -3089,7 +3089,6 @@ pub(crate) fn zero(ctx: &EvalContext<'_>) -> Result<Rational, KernelStop> {
         &filament_exact::Integer::zero(),
         &filament_exact::Integer::one(),
         ctx.bounds(),
-        ctx.builder(),
     )
 }
 

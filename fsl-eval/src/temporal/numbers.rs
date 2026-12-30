@@ -66,7 +66,7 @@ impl<'c> Numbers<'c> {
         numerator: &Integer,
         denominator: &Integer,
     ) -> Result<Rational, Stop> {
-        Rational::from_parts(numerator, denominator, self.bounds, self.storage)
+        Rational::from_parts(numerator, denominator, self.bounds)
     }
 
     /// The rational whose value is `whole`.
@@ -111,7 +111,6 @@ impl<'c> Numbers<'c> {
             operation,
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -145,7 +144,6 @@ impl<'c> Numbers<'c> {
             IntegerArithmetic::Add(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -159,7 +157,6 @@ impl<'c> Numbers<'c> {
             IntegerArithmetic::Multiply(left, right),
             None,
             self.bounds,
-            self.storage,
         ))
     }
 
@@ -174,13 +171,12 @@ impl<'c> Numbers<'c> {
             operator,
             OrderedOperands::Rationals(left, right),
             self.bounds,
-            self.storage,
         ))
     }
 
     /// The order of `left` and `right`.
     pub(crate) fn order(&self, left: &Rational, right: &Rational) -> Result<Ordering, Stop> {
-        fsl_eval_kernel::rational_compare(left, right, self.bounds, self.storage)
+        fsl_eval_kernel::rational_compare(left, right, self.bounds)
     }
 
     /// The floor quotient and the remainder of `numerator` by the non-zero
@@ -198,7 +194,6 @@ impl<'c> Numbers<'c> {
                 denominator,
                 &IntegerDomain::Mathematical,
                 self.bounds,
-                self.storage,
             ))
         };
         Ok((

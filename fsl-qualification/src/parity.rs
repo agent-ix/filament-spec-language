@@ -2663,7 +2663,7 @@ fn corpus_input_value(
             .and_then(serde_json::Value::as_str)
             .ok_or(Undecodable)
             .and_then(|spelling| {
-                Integer::parse_canonical(spelling, bounds, storage)
+                Integer::parse_canonical(spelling, bounds)
                     .map(Value::Integer)
                     .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))
             }),
@@ -2679,11 +2679,11 @@ fn corpus_input_value(
                 .get("denominator")
                 .and_then(serde_json::Value::as_str)
                 .ok_or(Undecodable)?;
-            let numerator = Integer::parse_canonical(numerator, bounds, storage)
+            let numerator = Integer::parse_canonical(numerator, bounds)
                 .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))?;
-            let denominator = Integer::parse_canonical(denominator, bounds, storage)
+            let denominator = Integer::parse_canonical(denominator, bounds)
                 .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))?;
-            filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)
+            filament_exact::Rational::from_parts(&numerator, &denominator, bounds)
                 .map(Value::Rational)
                 .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))
         }
@@ -2958,7 +2958,6 @@ impl ProgramGenerator {
                             Integer::from(coefficient),
                             0,
                             bounds,
-                            storage,
                         )?)])
                     })
                     .collect::<Result<Vec<_>, Stop>>()?,
@@ -2990,7 +2989,6 @@ impl ProgramGenerator {
                             &Integer::from(numerator),
                             &Integer::from(denominator),
                             bounds,
-                            storage,
                         )?)])
                     })
                     .collect::<Result<Vec<_>, Stop>>()?,
@@ -3244,7 +3242,6 @@ mod generator_tests {
                     &Integer::one(),
                     &Integer::one(),
                     route_ctx.bounds(),
-                    route_ctx.builder(),
                 )
                 .expect("one is a rational"),
             ),
@@ -3253,7 +3250,6 @@ mod generator_tests {
                     &Integer::zero(),
                     &Integer::one(),
                     route_ctx.bounds(),
-                    route_ctx.builder(),
                 )
                 .expect("zero is a rational"),
             ),

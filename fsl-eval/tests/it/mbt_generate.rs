@@ -52,7 +52,6 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             0_i64.into(),
             5_i64.into(),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the fixture has a nonempty counter domain");
         let partitions: Vec<_> = generated
@@ -117,7 +116,6 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
         0_i64.into(),
         5_i64.into(),
         &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the fixture has a nonempty counter domain");
     for partition in generated_partitions

@@ -230,10 +230,9 @@ fn round_to_integer(
         0,
         RoundingMode::NearestAway,
         bounds,
-        storage,
     )?
     .expect("the fixture's integer-scale decimal type is valid");
-    match evaluate_decimal(DecimalOperation::Round(value), &target, bounds, storage) {
+    match evaluate_decimal(DecimalOperation::Round(value), &target, bounds) {
         Outcome::Completed(rounded) => Ok(rounded.into_parts().0),
         Outcome::Stopped(stop) => Err(stop),
     }

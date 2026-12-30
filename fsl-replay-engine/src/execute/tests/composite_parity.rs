@@ -140,7 +140,6 @@ fn range(lower: i64, upper: i64) -> FiniteBound {
         fixture_integer_value(i128::from(lower)),
         fixture_integer_value(i128::from(upper)),
         bounds,
-        exec.storage().budget(),
     )
     .unwrap()
 }
@@ -981,7 +980,6 @@ fn text_leaf_is_tested(
                 fixture_integer_value(0_i128),
                 fixture_integer_value(9_i128),
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("fixture interval is admissible"),
         )
@@ -1349,7 +1347,6 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
                         fixture_integer_value(0_i128),
                         fixture_integer_value(9_i128),
                         fixture.bounds(),
-                        fixture.storage(),
                     )
                     .unwrap(),
                 ),
@@ -1899,7 +1896,6 @@ fn tc_907_an_integer_literal_operand_is_inline_unless_the_checker_narrows_it() {
             fixture_integer_value(3_i128),
             fixture_integer_value(3_i128),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture interval is admissible")
     );

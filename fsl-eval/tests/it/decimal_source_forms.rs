@@ -124,7 +124,7 @@ impl Run {
         };
         (
             built(loss.exact_numerator().checked_copy(&bounds(), &storage())),
-            built(loss.exact_denominator(&bounds(), &storage())),
+            built(loss.exact_denominator(&bounds())),
             built(
                 loss.rounded_coefficient()
                     .checked_copy(&bounds(), &storage()),
@@ -152,7 +152,7 @@ impl Run {
                     value
                         .representation()
                         .coefficient()
-                        .checked_copy(&bounds(), &storage()),
+                        .checked_copy(&bounds()),
                 ),
                 value.representation().scale(),
             ),

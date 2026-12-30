@@ -373,7 +373,6 @@ impl BarePackage<'_> {
                 bound("min")?,
                 bound("max")?,
                 caller.bounds(),
-                caller.storage_budget(),
             )
             .map_err(|stop| caller.stop(stop))?
             .ok_or_else(malformed)?;

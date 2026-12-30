@@ -2914,7 +2914,6 @@ mod package_property_budget_tests {
         let large = Integer::parse_canonical(
             "680564733841876926926749214863536422912",
             crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage(),
         )
         .unwrap();
         let bytes = large.copy_footprint().bytes as u64;

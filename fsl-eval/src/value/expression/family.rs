@@ -511,7 +511,6 @@ mod family_contract_tests {
                     filament_exact::Integer::from(coefficient),
                     0,
                     &bounds,
-                    &storage,
                 )
                 .expect("a small decimal"),
             )

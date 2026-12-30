@@ -464,7 +464,7 @@ fn read_horizon(value: &Value, pointer: String) -> Result<SolverHorizon, ReadFai
             .and_then(Value::as_str)
             .filter(|text| canonical_digits(text))
             .ok_or_else(refuse)?;
-        kernel(Integer::parse_canonical(text, bounds, storage), refuse)
+        kernel(Integer::parse_canonical(text, bounds), refuse)
     };
     let numerator = part("numerator")?;
     let denominator = part("denominator")?;

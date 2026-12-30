@@ -206,7 +206,6 @@ fn wire_greater(left: &Rational, right: &Rational) -> Wire<bool> {
         filament_exact::OrderingOperator::Greater,
         filament_exact::OrderedOperands::Rationals(left, right),
         bounds,
-        storage,
     ) {
         filament_exact::Outcome::Completed(greater) => Ok(greater),
         filament_exact::Outcome::Stopped(stop) => Err(stop.into()),
@@ -254,7 +253,7 @@ fn canonical_integer(text: &str) -> Wire<Option<Integer>> {
         return Ok(None);
     }
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-    match Integer::parse_canonical(text, bounds, storage) {
+    match Integer::parse_canonical(text, bounds) {
         Ok(integer) => Ok(Some(integer)),
         Err(filament_exact::Stop::Semantic(_)) => Ok(None),
         Err(stop) => Err(stop.into()),

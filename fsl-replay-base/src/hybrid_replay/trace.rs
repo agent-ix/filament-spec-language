@@ -142,7 +142,6 @@ fn greater(
         filament_exact::OrderingOperator::Greater,
         filament_exact::OrderedOperands::Rationals(a, b),
         w.bounds,
-        w.storage,
     ) {
         filament_exact::Outcome::Completed(greater) => Ok(greater),
         filament_exact::Outcome::Stopped(stop) => Err(stop),
@@ -408,7 +407,7 @@ fn read_rational(
     if denominator.is_zero() {
         return shape(at, Kind::Invalid);
     }
-    let reduced = filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)
+    let reduced = filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds)
         .map_err(HybridWireRefusal::Stopped)?;
     if reduced.numerator() == &numerator && reduced.denominator() == &denominator {
         Ok(reduced)

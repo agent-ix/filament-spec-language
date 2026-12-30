@@ -1540,7 +1540,7 @@ pub(crate) fn symbol_of(
     Ok(match value {
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
         Value::Integer(value) => Some(Sym::Int(Term::integer(
-            value.checked_copy(bounds, storage)?,
+            value.checked_copy(bounds)?,
             bounds,
             storage,
         )?)),

@@ -223,8 +223,8 @@ fn sort_of_inner(
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
         ValueType::Int(interval) => Ok(FieldSort::Int(Some((
-            held(interval.lower().checked_copy(bounds, storage)?)?,
-            held(interval.upper().checked_copy(bounds, storage)?)?,
+            held(interval.lower().checked_copy(bounds)?)?,
+            held(interval.upper().checked_copy(bounds)?)?,
         )))),
         ValueType::Enum(shape) => {
             let count = shape.variants().count();
@@ -783,7 +783,7 @@ fn recover_induction_value<'m>(
     let recovered = match (sort, value_type) {
         (FieldSort::Bool, ValueType::Boolean) => boolean("").map(|value| Value::Boolean(*value)),
         (FieldSort::Int(_), ValueType::Integer | ValueType::Int(_)) => match integer("") {
-            Some(value) => Some(Value::Integer(value.checked_copy(bounds, storage)?)),
+            Some(value) => Some(Value::Integer(value.checked_copy(bounds)?)),
             None => None,
         },
         (FieldSort::Int(_), ValueType::Enum(shape)) => {
@@ -826,14 +826,12 @@ fn recover_induction_value<'m>(
                     IntegerArithmetic::Multiply(&factor, &ten),
                     None,
                     bounds,
-                    storage,
                 ))?;
             }
             let numerator = completed(filament_exact::evaluate_integer_arithmetic(
                 IntegerArithmetic::Multiply(value.numerator(), &factor),
                 None,
                 bounds,
-                storage,
             ))?;
             let denominator = value.denominator();
             let remainder = completed(filament_exact::modulo(
@@ -841,7 +839,6 @@ fn recover_induction_value<'m>(
                 denominator,
                 &filament_exact::IntegerDomain::Mathematical,
                 bounds,
-                storage,
             ))?;
             if !remainder.is_zero() {
                 return Ok(None);
@@ -853,13 +850,11 @@ fn recover_induction_value<'m>(
                 denominator,
                 &filament_exact::IntegerDomain::Mathematical,
                 bounds,
-                storage,
             ))?;
             Some(Value::Decimal(filament_exact::Decimal::from_coefficient(
                 coefficient,
                 scale,
                 bounds,
-                storage,
             )?))
         }
         (FieldSort::Product(fields), ValueType::Composite(key)) => {
@@ -1450,7 +1445,7 @@ pub(super) fn value_terms(
     Ok(match (sort, value) {
         (FieldSort::Bool, Value::Boolean(value)) => scalar(Term::literal(*value)),
         (FieldSort::Int(_), Value::Integer(value)) => scalar(Term::integer(
-            value.checked_copy(bounds, storage)?,
+            value.checked_copy(bounds)?,
             bounds,
             storage,
         )?),
@@ -2664,7 +2659,7 @@ pub(crate) fn value_term(
     Ok(match value {
         Value::Boolean(value) => Some(Term::literal(*value)),
         Value::Integer(value) => Some(Term::integer(
-            value.checked_copy(bounds, storage)?,
+            value.checked_copy(bounds)?,
             bounds,
             storage,
         )?),
@@ -3804,7 +3799,6 @@ mod carried_quantity_tests {
             filament_exact::Integer::from(-2_i64),
             filament_exact::Integer::from(2_i64),
             &bounds,
-            &storage,
         )
         .expect("an interval");
         filament_exact::ValueType::CarriedQuantity(

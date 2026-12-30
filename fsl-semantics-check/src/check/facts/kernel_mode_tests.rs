@@ -42,7 +42,6 @@ fn domain() -> RationalDomain {
             Integer::from(low),
             Integer::from(high),
             exec.bounds(),
-            exec.storage(),
         )
         .expect("a non-empty interval")
     };
@@ -50,7 +49,6 @@ fn domain() -> RationalDomain {
         interval(0, 1),
         interval(1, 2),
         exec.bounds(),
-        exec.storage(),
     )
     .expect("the denominators are positive")
 }

@@ -48,7 +48,6 @@ fn range(lower: i64, upper: i64) -> FiniteBound {
         fixture_integer_value(i128::from(lower)),
         fixture_integer_value(i128::from(upper)),
         fixture.bounds(),
-        fixture.storage(),
     )
     .expect("a non-empty range")
 }

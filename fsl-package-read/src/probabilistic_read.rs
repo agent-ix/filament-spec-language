@@ -105,8 +105,8 @@ fn ratio(
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => exact::ratio(&numerator, &denominator, bounds, storage),
-        CheckedLiteralValue::Integer(value) => exact::of_integer(&value, bounds, storage).map(Some),
+        } => exact::ratio(&numerator, &denominator, bounds),
+        CheckedLiteralValue::Integer(value) => exact::of_integer(&value, bounds).map(Some),
         _ => Ok(None),
     }
 }

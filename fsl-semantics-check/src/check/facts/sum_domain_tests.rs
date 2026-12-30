@@ -30,7 +30,6 @@ fn rational(numerator: (i64, i64), denominator: (i64, i64)) -> RationalDomain {
         interval(numerator),
         interval(denominator),
         exec.bounds(),
-        exec.storage(),
     )
     .expect("a fixture domain with positive denominators")
 }
@@ -50,7 +49,6 @@ fn decimal_type(
         max_scale,
         rounding,
         exec.bounds(),
-        exec.storage(),
     )
     .expect("within the fixture limits")
 }

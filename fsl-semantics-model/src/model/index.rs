@@ -1620,7 +1620,6 @@ mod tests {
                     Integer::from(lower),
                     Integer::from(upper),
                     &bounds,
-                    &storage,
                 )
                 .expect("interval"),
             )

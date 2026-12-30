@@ -1078,7 +1078,6 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
                 fixture_integer_value(0),
                 fixture_integer_value(9),
                 value_fixture.bounds(),
-                value_fixture.storage(),
             )
             .expect("fixture integer interval admits"),
         ),
@@ -1319,7 +1318,6 @@ fn nested_predicate_query_preserves_nested_output_on_the_spine() {
                 fixture_integer_value(0),
                 fixture_integer_value(9),
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("fixture integer interval admits"),
         ),
@@ -1449,7 +1447,6 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             fixture_integer_value(0),
             fixture_integer_value(9),
             fixture.bounds(),
-            fixture.storage(),
         )
         .expect("fixture integer interval admits"),
     );
@@ -1523,7 +1520,6 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
                 fixture_integer_value(0),
                 fixture_integer_value(10),
                 fixture.bounds(),
-                fixture.storage(),
             )
             .expect("fixture integer interval admits"),
         ),

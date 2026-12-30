@@ -247,7 +247,6 @@ mod tests {
                             0_i64.into(),
                             15_i64.into(),
                             crate::test_support::fixture_bounds(),
-                            crate::test_support::fixture_storage(),
                         )
                         .expect("nonempty interval"),
                     )),

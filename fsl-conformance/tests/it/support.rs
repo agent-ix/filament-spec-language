@@ -353,7 +353,7 @@ fn assert_no_diagnostic_stream(stream: Option<&fsl_replay::RecordedDiagnosticStr
 
 fn assert_bytes(left: &[u8], right: &[u8], wire: &WireLimits<'_>, label: &str) {
     assert_eq!(
-        compare_bytes(left, right, wire.bounds, wire.storage)
+        compare_bytes(left, right, wire.bounds)
             .expect("fixture byte comparison completes"),
         std::cmp::Ordering::Equal,
         "{label}"
@@ -602,7 +602,6 @@ fn assert_same_number(operands: OrderedOperands<'_>, wire: &WireLimits<'_>, labe
                 operator,
                 operands,
                 wire.bounds,
-                wire.storage,
             ))
             .expect("fixture number comparison completes"),
             "{label}"

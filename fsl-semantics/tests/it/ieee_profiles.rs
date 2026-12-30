@@ -84,7 +84,6 @@ fn rational_type(lo: &BigInt, hi: &BigInt, dmin: &BigInt, dmax: &BigInt) -> Rati
         crate::kernel::interval(big(lo), big(hi)).unwrap(),
         crate::kernel::interval(big(dmin), big(dmax)).unwrap(),
         &crate::kernel::bounds(),
-        &crate::kernel::storage(),
     )
     .unwrap()
 }
@@ -101,7 +100,7 @@ fn every_finite_ieee() -> RationalDomain {
 }
 
 fn to_rational(value: IeeeValue, domain: &RationalDomain, env: &Limited) -> Outcome<IeeeExact> {
-    ieee_to_exact(value, domain, &env.bounds, &env.storage)
+    ieee_to_exact(value, domain, &env.bounds)
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -127,12 +126,12 @@ fn flags(list: &[IeeeFlag]) -> IeeeFlags {
 }
 
 fn eval_with(operation: IeeeOperation, mode: RoundingMode, env: &Limited) -> Outcome<IeeeResult> {
-    evaluate_ieee(operation, mode, &env.bounds, &env.storage).expect("same-width operands")
+    evaluate_ieee(operation, mode, &env.bounds).expect("same-width operands")
 }
 
 fn eval(operation: IeeeOperation, mode: RoundingMode) -> Outcome<IeeeResult> {
     let exec = TestExec::roomy();
-    evaluate_ieee(operation, mode, exec.bounds(), exec.storage()).expect("same-width operands")
+    evaluate_ieee(operation, mode, exec.bounds()).expect("same-width operands")
 }
 
 fn done(outcome: Outcome<IeeeResult>) -> IeeeResult {
@@ -149,7 +148,7 @@ fn bits_flags(outcome: Outcome<IeeeResult>) -> (u64, IeeeFlags) {
 
 fn compare(comparison: IeeeComparison, left: IeeeValue, right: IeeeValue) -> bool {
     let exec = TestExec::roomy();
-    match compare_ieee(comparison, left, right, exec.bounds(), exec.storage()) {
+    match compare_ieee(comparison, left, right, exec.bounds()) {
         Ok(Outcome::Completed(value)) => value,
         other => panic!("{comparison:?}: {other:?}"),
     }
@@ -261,7 +260,7 @@ fn f06_cross_width_comparison_is_ill_typed_until_an_explicit_conversion() {
     let exec = TestExec::roomy();
     for comparison in IeeeComparison::ALL {
         assert_eq!(
-            compare_ieee(comparison, narrow, wide, exec.bounds(), exec.storage()),
+            compare_ieee(comparison, narrow, wide, exec.bounds()),
             Err(ill_typed)
         );
     }
@@ -269,8 +268,7 @@ fn f06_cross_width_comparison_is_ill_typed_until_an_explicit_conversion() {
         evaluate_ieee(
             IeeeOperation::Add(narrow, wide),
             RoundingMode::NearestEven,
-            exec.bounds(),
-            exec.storage()
+            exec.bounds()
         ),
         Err(ill_typed)
     );
@@ -280,7 +278,6 @@ fn f06_cross_width_comparison_is_ill_typed_until_an_explicit_conversion() {
         IeeeWidth::Binary64,
         RoundingMode::Exact,
         exec.bounds(),
-        exec.storage(),
     ));
     assert_eq!(converted.value(), wide);
     assert!(converted.flags().is_empty());
@@ -543,7 +540,6 @@ fn f17_f18_classified_paths_complete_and_stop_on_cancellation() {
             f32v(0x7fc0_0001),
             f32v(0x3f80_0000),
             &env.bounds,
-            &env.storage,
         )
         .unwrap()
     };
@@ -665,7 +661,7 @@ fn semantic_admission_refuses_missing_repeated_mismatched_or_reserved_bindings()
 fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
     let convert = |value, target, mode| {
         let exec = TestExec::roomy();
-        convert_ieee_width(value, target, mode, exec.bounds(), exec.storage())
+        convert_ieee_width(value, target, mode, exec.bounds())
     };
     let even = RoundingMode::NearestEven;
     assert_eq!(
@@ -768,7 +764,7 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
         )
         .unwrap();
         let exec = TestExec::roomy();
-        exact_to_ieee(&value, width, mode, exec.bounds(), exec.storage())
+        exact_to_ieee(&value, width, mode, exec.bounds())
     };
     let int = BigInt::from;
     assert_eq!(
@@ -843,7 +839,6 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
                 width,
                 RoundingMode::Exact,
                 &roomy.bounds,
-                &roomy.storage,
             ));
             let expected = if exact.loss() == Some(IeeeExactLoss::NegativeZeroSign) {
                 0
@@ -858,15 +853,13 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
                 exact.value(),
                 width,
                 even,
-                &cancelled.bounds,
-                &cancelled.storage
+                &cancelled.bounds
             )));
             assert!(stopped_cancelled(&convert_ieee_width(
                 value,
                 IeeeWidth::Binary64,
                 even,
-                &cancelled.bounds,
-                &cancelled.storage
+                &cancelled.bounds
             )));
             assert!(stopped_cancelled(&to_rational(value, &every, &cancelled)));
         }
@@ -1506,7 +1499,6 @@ fn a_largest_scale_decimal_source_is_sized_without_materializing_its_power() {
         IeeeWidth::Binary64,
         RoundingMode::NearestEven,
         &env.bounds,
-        &env.storage,
     );
     assert!(stopped_on_bits(&outcome, 64, 14_267_572_524), "{outcome:?}");
 }
@@ -1521,8 +1513,7 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_limit_check() {
                 comparison,
                 f32v(0x3f80_0000),
                 f64v(0x3ff0_0000_0000_0000),
-                &env.bounds,
-                &env.storage
+                &env.bounds
             ),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctIeeeWidths
@@ -1538,7 +1529,6 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_limit_check() {
                 IeeeOperation::Add(f32v(0x3f80_0000), wide),
                 RoundingMode::NearestEven,
                 &env.bounds,
-                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::DistinctIeeeWidths,
@@ -1551,7 +1541,6 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_limit_check() {
                 ),
                 RoundingMode::NearestEven,
                 &env.bounds,
-                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::IeeeWithExactOperand,
@@ -1562,7 +1551,6 @@ fn f20_cross_width_comparisons_refuse_ill_typed_before_any_limit_check() {
                 f32v(0x3f80_0000),
                 ExactScalar::from(&one),
                 &env.bounds,
-                &env.storage,
             )
             .map(|_| ()),
             IllTypedCause::IeeeWithExactOperand,
@@ -1634,8 +1622,7 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
             f32v(0x3f80_0000),
             IeeeWidth::Binary64,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         (0x3ff0_0000_0000_0000, IeeeFlags::EMPTY)
     );
@@ -1645,7 +1632,6 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
         IeeeWidth::Binary64,
         even,
         &env.bounds,
-        &env.storage,
     );
     assert!(stopped_on_bits(&widened, 32, 64), "{widened:?}");
     let narrowed = convert_ieee_width(
@@ -1653,7 +1639,6 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
         IeeeWidth::Binary32,
         even,
         &env.bounds,
-        &env.storage,
     );
     assert!(stopped_on_bits(&narrowed, 32, 64), "{narrowed:?}");
 
@@ -1663,8 +1648,7 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
             &third,
             IeeeWidth::Binary32,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         (0x3eaa_aaab, flags(&[IeeeFlag::Inexact]))
     );
@@ -1674,7 +1658,6 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
         IeeeWidth::Binary32,
         even,
         &tight.bounds,
-        &tight.storage,
     );
     assert!(stopped_on_bits(&third_stopped, 2, 32), "{third_stopped:?}");
 
@@ -1722,7 +1705,6 @@ fn f25_nan_width_conversion_keeps_sign_and_payload_or_refuses() {
             target,
             even,
             &env.bounds,
-            &env.storage,
         ));
         assert_eq!((result.value().bits(), result.flags()), (expected, raised));
         assert_eq!(result.value().width(), target);
@@ -1735,8 +1717,7 @@ fn f25_nan_width_conversion_keeps_sign_and_payload_or_refuses() {
             wide_payload,
             IeeeWidth::Binary32,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         Some(Refusal::IeeeNanPayloadNotRepresentable { .. })
     ));
@@ -1756,8 +1737,7 @@ fn f25_nan_width_conversion_keeps_sign_and_payload_or_refuses() {
             f64v(0x7ff0_0000_0040_0000),
             IeeeWidth::Binary32,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         Some(Refusal::IeeeNanPayloadNotRepresentable { .. })
     ));
@@ -1773,8 +1753,7 @@ fn f26_zero_signs_survive_width_conversion_sums_and_differences() {
             f32v(0x8000_0000),
             IeeeWidth::Binary64,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         (0x8000_0000_0000_0000, IeeeFlags::EMPTY)
     );
@@ -1895,8 +1874,7 @@ fn f28_decimal_source_is_sized_by_its_retained_representation() {
             &decimal,
             IeeeWidth::Binary32,
             even,
-            &env.bounds,
-            &env.storage
+            &env.bounds
         )),
         (0x3f80_0000, IeeeFlags::EMPTY)
     );
@@ -1906,7 +1884,6 @@ fn f28_decimal_source_is_sized_by_its_retained_representation() {
         IeeeWidth::Binary32,
         even,
         &tight.bounds,
-        &tight.storage,
     );
     assert!(stopped_on_bits(&stopped, 6, 7), "{stopped:?}");
 }
@@ -1958,7 +1935,6 @@ fn f31_narrowing_conversion_rounds_overflows_and_underflows_once() {
             IeeeWidth::Binary32,
             mode,
             &env.bounds,
-            &env.storage,
         )
     };
     let even = RoundingMode::NearestEven;

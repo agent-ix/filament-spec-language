@@ -965,7 +965,6 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
         fixture_integer_value(i128::from(20_i64)),
         fixture_integer_value(i128::from(20_i64)),
         fixture_bounds(),
-        fixture_storage(),
     )
     .unwrap();
     let target = target
@@ -1111,7 +1110,6 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         fixture_integer_value(i128::from(10_i64)),
         fixture_integer_value(i128::from(20_i64)),
         fixture_bounds(),
-        fixture_storage(),
     )
     .unwrap();
     let target = target
@@ -1571,7 +1569,6 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         fixture_integer_value(i128::from(-3_i64)),
         fixture_integer_value(i128::from(3_i64)),
         fixture_bounds(),
-        fixture_storage(),
     )
     .unwrap();
     let target = target

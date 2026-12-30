@@ -161,7 +161,7 @@ fn reduce(
                 .to_u64()
                 .filter(|scale| *scale <= limits.decimal_scale);
             match scale {
-                Some(scale) => Integer::power_of_ten(scale, exact.bounds(), exact.storage())
+                Some(scale) => Integer::power_of_ten(scale, exact.bounds())
                     .map_err(stopped)?,
                 None => {
                     let actual = number.second.to_u64().map_or(u128::MAX, u128::from);

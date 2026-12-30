@@ -244,7 +244,7 @@ fn require_unit_rows(
 }
 
 fn integer(text: &str, bounds: &Bounds, storage: &StorageBudget) -> Result<Option<Integer>, Stop> {
-    match Integer::parse_canonical(text, bounds, storage) {
+    match Integer::parse_canonical(text, bounds) {
         Ok(value) => Ok(Some(value)),
         Err(Stop::Semantic(SemanticStop::IntegerSpelling)) => Ok(None),
         Err(stop) => Err(stop),
@@ -382,7 +382,7 @@ pub fn rational(
     if denominator.is_zero() {
         return Ok(None);
     }
-    let parsed = Rational::from_parts(&numerator, &denominator, bounds, storage)?;
+    let parsed = Rational::from_parts(&numerator, &denominator, bounds)?;
     Ok(
         (*parsed.numerator() == numerator && *parsed.denominator() == denominator)
             .then_some(parsed),

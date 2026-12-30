@@ -77,7 +77,7 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
                 rates: vec![
                     HybridTerm::Variable(VariableIndex::new(1)),
                     HybridTerm::Constant(
-                        crate::exact::of_integer(&1_i64.into(), &bounds, &storage)
+                        crate::exact::of_integer(&1_i64.into(), &bounds)
                             .expect("one within bounds"),
                     ),
                 ],

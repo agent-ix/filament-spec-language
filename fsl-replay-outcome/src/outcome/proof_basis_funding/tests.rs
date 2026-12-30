@@ -44,7 +44,6 @@ fn number() -> ExactRational {
         &fixture_integer("12345678901234567890123456789012345678901"),
         &fixture_integer("7"),
         fixture_bounds(),
-        fixture_storage(),
     )
     .unwrap_or_else(|stop| std::panic::panic_any(stop));
     ExactRational::new(value, fixture_bounds(), fixture_storage())

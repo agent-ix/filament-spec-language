@@ -48,7 +48,7 @@ pub(super) fn retain_accumulator(value: Value, exec: &Exec<'_>) -> Result<Value,
 /// The kernel's stop.
 pub(super) fn size(collection: &CollectionValue, exec: &Exec<'_>) -> Result<Value, Stop> {
     Ok(Value::Integer(
-        Integer::from(collection.elements().len()).checked_copy(exec.bounds(), exec.builder())?,
+        Integer::from(collection.elements().len()).checked_copy(exec.bounds())?,
     ))
 }
 
@@ -211,13 +211,11 @@ pub(super) fn exact_zero(value_type: &ValueType, exec: &Exec<'_>) -> Result<Opti
             &Integer::zero(),
             &Integer::one(),
             bounds,
-            storage,
         )?),
         ValueType::Decimal(_) => Value::Decimal(Decimal::from_coefficient(
             Integer::zero(),
             0,
             bounds,
-            storage,
         )?),
         _ => return Ok(None),
     }))
@@ -259,7 +257,6 @@ pub(super) fn sum_exact(
             IntegerArithmetic::Add(&total, &summand),
             sum_domain(value_type),
             bounds,
-            storage,
         )) {
             Err(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { .. }))) => {
                 Err(out_of_domain())
@@ -272,7 +269,6 @@ pub(super) fn sum_exact(
                 RationalArithmetic::Add(&total, &summand),
                 Some(domain),
                 bounds,
-                storage,
             )) {
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain {
                     ..
@@ -286,7 +282,6 @@ pub(super) fn sum_exact(
                 DecimalOperation::Add(&total, &summand),
                 target,
                 bounds,
-                storage,
             )) {
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {
                     ..
@@ -529,7 +524,7 @@ pub(super) fn iteration_finish(
             ),
             Visit::Count => {
                 let count =
-                    Value::Integer(Integer::from(state.count).checked_copy(bounds, storage)?);
+                    Value::Integer(Integer::from(state.count).checked_copy(bounds)?);
                 if let ValueType::Int(domain) = spec.value_type {
                     if !spec.value_type.admits(&count, bounds, storage)? {
                         return Err(refused(Refusal::IntegerOutOfDomain {
@@ -592,12 +587,11 @@ pub(super) fn sequence_step(
             .unwrap_or(u64::MAX)
             .saturating_add(1),
     )?;
-    let bound = state.next.checked_copy(bounds, storage)?;
+    let bound = state.next.checked_copy(bounds)?;
     state.next = into_stop(evaluate_integer_arithmetic(
         IntegerArithmetic::Add(&state.next, &Integer::one()),
         None,
         bounds,
-        storage,
     ))?;
     state.awaiting = true;
     Ok(Some(bound))

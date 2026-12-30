@@ -2017,7 +2017,6 @@ fn power_of_two(bits: u32, item: &ItemExec<'_>) -> Result<Integer, FhError> {
     let power = item.kernel(two.pow(
         &Integer::from(u64::from(bits)),
         item.bounds(),
-        item.storage(),
     ))?;
     Ok(item.copy_integer(power.numerator())?)
 }
@@ -2114,7 +2113,6 @@ mod tests {
                     &Integer::from(numerator),
                     &Integer::from(denominator),
                     self.item.bounds(),
-                    self.item.storage(),
                 ))
                 .expect("nonzero denominator")
         }

@@ -1402,7 +1402,6 @@ fn zero(funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
         &Integer::zero(),
         &Integer::one(),
         funding.bounds(),
-        funding.storage(),
     )?)
 }
 

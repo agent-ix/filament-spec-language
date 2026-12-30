@@ -6350,7 +6350,6 @@ mod time_window_exact {
                 &numerator,
                 &denominator,
                 context.bounds(),
-                context.storage(),
             )
             .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         )

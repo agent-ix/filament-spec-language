@@ -750,7 +750,7 @@ fn one_step_model_prefix(
                                 | filament_exact::ValueType::Int(_),
                                 filament_exact::Value::Integer(value),
                             ) => filament_exact::Value::Integer(
-                                value.checked_copy(exec.bounds(), exec.builder()).map_err(
+                                value.checked_copy(exec.bounds()).map_err(
                                     |stop| {
                                         TemporalSmtFailure::Subject(PolicyStateError::from(stop))
                                     },

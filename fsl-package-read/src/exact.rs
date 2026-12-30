@@ -34,10 +34,9 @@ pub(crate) fn interval(
     lower: Integer,
     upper: Integer,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<IntegerInterval>, Stop> {
     unless_refused(
-        IntegerInterval::construct(lower, upper, bounds, storage),
+        IntegerInterval::construct(lower, upper, bounds),
         |stop| matches!(stop, SemanticStop::EmptyIntegerInterval),
     )
 }
@@ -48,10 +47,9 @@ pub(crate) fn rational_domain(
     numerator: IntegerInterval,
     denominator: IntegerInterval,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<RationalDomain>, Stop> {
     unless_refused(
-        RationalDomain::construct(numerator, denominator, bounds, storage),
+        RationalDomain::construct(numerator, denominator, bounds),
         |stop| matches!(stop, SemanticStop::NonPositiveDenominatorBound),
     )
 }
@@ -61,12 +59,11 @@ pub(crate) fn ratio(
     numerator: &Integer,
     denominator: &Integer,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<Rational>, Stop> {
     if denominator.is_zero() {
         return Ok(None);
     }
-    Rational::from_parts(numerator, denominator, bounds, storage).map(Some)
+    Rational::from_parts(numerator, denominator, bounds).map(Some)
 }
 
 /// `text` as an identifier, or `None` when it is not one.
@@ -85,9 +82,8 @@ pub(crate) fn identifier(
 pub(crate) fn integer(
     text: &str,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<Integer>, Stop> {
-    unless_refused(Integer::parse_canonical(text, bounds, storage), |stop| {
+    unless_refused(Integer::parse_canonical(text, bounds), |stop| {
         matches!(stop, SemanticStop::IntegerSpelling)
     })
 }
@@ -127,7 +123,6 @@ pub(crate) fn effective_id(
 pub(crate) fn of_integer(
     value: &Integer,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Rational, Stop> {
-    Rational::from_parts(value, &Integer::one(), bounds, storage)
+    Rational::from_parts(value, &Integer::one(), bounds)
 }

@@ -171,7 +171,7 @@ impl Enumerated for Domain {
 /// The interval `[lower, upper]`.
 pub(super) fn interval(lower: Integer, upper: Integer) -> IntegerInterval {
     run(|ctx| {
-        IntegerInterval::construct(lower, upper, ctx.bounds(), ctx.builder())
+        IntegerInterval::construct(lower, upper, ctx.bounds())
             .expect("a nonempty interval")
     })
 }

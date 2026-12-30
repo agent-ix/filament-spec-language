@@ -16,7 +16,7 @@ pub(crate) fn construct(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<Rational>, Stop> {
-    crate::exact::ratio(numerator, denominator, bounds, storage)
+    crate::exact::ratio(numerator, denominator, bounds)
 }
 
 impl crate::input_preparation::InputPreparation<'_> {

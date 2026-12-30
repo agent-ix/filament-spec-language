@@ -230,7 +230,6 @@ impl ReferenceScope<'_, '_, '_, '_> {
                 numerator,
                 denominator,
                 admission.bounds,
-                admission.storage,
             )?)
         })
     }
@@ -610,7 +609,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
     }
     fn resource_integer(&mut self, text: &str) -> Result<Option<Integer>, ReferenceCodecError> {
         self.scope.with_admission(|admission| {
-            match Integer::parse_canonical(text, admission.bounds, admission.storage) {
+            match Integer::parse_canonical(text, admission.bounds) {
                 Ok(integer) => Ok(Some(integer)),
                 Err(Stop::Semantic(_)) => Ok(None),
                 Err(stop) => Err(ModelKeyError::from(stop)),
@@ -646,7 +645,6 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 filament_exact::IntegerArithmetic::Add(left, right),
                 None,
                 admission.bounds,
-                admission.storage,
             ) {
                 filament_exact::Outcome::Completed(sum) => Ok(sum),
                 filament_exact::Outcome::Stopped(stop) => Err(ModelKeyError::from(stop)),
@@ -660,14 +658,13 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 even,
                 &two,
                 admission.bounds,
-                admission.storage,
             )?;
             if !half.is_integer() {
                 return Err(ModelKeyError::Unsupported("half of an odd integer"));
             }
             Ok(half
                 .numerator()
-                .checked_copy(admission.bounds, admission.storage)?)
+                .checked_copy(admission.bounds)?)
         })
     }
     fn resource_compare(

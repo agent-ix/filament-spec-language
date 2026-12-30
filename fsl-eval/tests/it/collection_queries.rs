@@ -2152,7 +2152,6 @@ fn decimal_carrier(rounding: RoundingMode) -> QuantityCarrier {
             2,
             rounding,
             &kernel::bounds(),
-            &kernel::storage(),
         )
         .unwrap()
         .unwrap(),
@@ -2168,7 +2167,6 @@ fn rational_carrier() -> QuantityCarrier {
             interval(-3, 7),
             interval(1, 12),
             &kernel::bounds(),
-            &kernel::storage(),
         )
         .unwrap(),
     )

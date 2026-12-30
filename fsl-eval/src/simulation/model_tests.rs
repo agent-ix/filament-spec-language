@@ -178,7 +178,6 @@ mod tests {
                             Integer::from(0_i64),
                             Integer::from(10_i64),
                             &bounds,
-                            &storage,
                         )
                         .expect("ordered carrier bounds"),
                         rounding: RoundingMode::Exact,

@@ -463,8 +463,8 @@ mod tests {
             Bound::Depth(maximum) => Bound::Depth(*maximum),
             Bound::Variants(members) => Bound::Variants(members.clone()),
             Bound::IntegerRange(low, high) => Bound::IntegerRange(
-                low.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
-                high.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
+                low.checked_copy(fixture_bounds()).unwrap(),
+                high.checked_copy(fixture_bounds()).unwrap(),
             ),
         }
     }
@@ -526,7 +526,6 @@ mod tests {
                         low(),
                         high(),
                         fixture_bounds(),
-                        fixture_storage(),
                     )
                     .unwrap(),
                 ),

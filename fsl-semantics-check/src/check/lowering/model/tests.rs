@@ -2333,7 +2333,6 @@ mod quantities {
                         2,
                         rounding,
                         bounds(),
-                        storage(),
                     )
                     .expect("within the fixture limits")
                     .expect("ordered bounds"),
@@ -2438,7 +2437,6 @@ mod quantities {
                     2,
                     RoundingMode::Exact,
                     bounds(),
-                    storage(),
                 )
                 .expect("within the fixture limits")
                 .expect("ordered bounds"),
@@ -2452,7 +2450,6 @@ mod quantities {
                 .interval(Integer::one(), Integer::from(12_i64))
                 .expect("ordered bounds"),
             bounds(),
-            storage(),
         )
         .expect("valid rational bounds");
         let rational = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
@@ -2521,7 +2518,6 @@ mod quantities {
                         interval(numerator.0, numerator.1),
                         interval(denominator.0, denominator.1),
                         bounds(),
-                        storage(),
                     )
                     .expect("a positive denominator"),
                 ),
@@ -2587,7 +2583,6 @@ mod quantities {
                         .interval(Integer::from(1_i64), Integer::from(12_i64))
                         .expect("ordered bounds"),
                     bounds(),
-                    storage(),
                 )
                 .expect("a positive denominator"),
             ),

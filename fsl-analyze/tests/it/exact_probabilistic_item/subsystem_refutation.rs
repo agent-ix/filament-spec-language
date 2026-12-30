@@ -1222,7 +1222,6 @@ fn reidentified(
             &numerator,
             &denominator,
             fixture_bounds(),
-            fixture_storage(),
         )
         .expect("fixture rational is admissible")
     };

@@ -133,7 +133,6 @@ fn exact(
         operation,
         None,
         ctx.bounds(),
-        ctx.builder(),
     ))?)
 }
 
@@ -268,7 +267,7 @@ fn original_factor<'a, N: PlanNode<'a>>(
                     Value::Decimal(decimal) => Some(
                         decimal
                             .representation()
-                            .to_rational(ctx.bounds(), ctx.builder())?,
+                            .to_rational(ctx.bounds())?,
                     ),
                     _ => None,
                 };

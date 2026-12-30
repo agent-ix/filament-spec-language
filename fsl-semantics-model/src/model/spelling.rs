@@ -580,14 +580,12 @@ mod tests {
             &Integer::from(3_i64),
             &Integer::from(1_i64),
             &bounds,
-            &storage,
         )
         .expect("a whole rational");
         let half = Rational::from_parts(
             &Integer::from(-1_i64),
             &Integer::from(2_i64),
             &bounds,
-            &storage,
         )
         .expect("a fraction");
         assert_eq!(
@@ -607,7 +605,6 @@ mod tests {
             &Integer::from(3_i64),
             &Integer::from(1_i64),
             &bounds,
-            &storage,
         )
         .expect("a whole rational");
         let cancel = Cancel::new();

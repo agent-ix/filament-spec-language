@@ -207,7 +207,6 @@ impl<'a> ProbabilityCheck<'a> {
             operation,
             None,
             &self.bounds.bounds,
-            &self.storage,
         )
     }
 
@@ -217,7 +216,7 @@ impl<'a> ProbabilityCheck<'a> {
         operator: OrderingOperator,
         operands: OrderedOperands<'_>,
     ) -> Outcome<bool> {
-        filament_exact::order_numbers(operator, operands, &self.bounds.bounds, &self.storage)
+        filament_exact::order_numbers(operator, operands, &self.bounds.bounds)
     }
 
     /// `a + b` under the check's bounds.

@@ -244,7 +244,6 @@ fn decimal_sum() -> CheckedPackage {
                 2,
                 filament_exact::RoundingMode::NearestEven,
                 &bounds,
-                &storage,
             )
             .expect("an unbounded construction")
             .expect("a well-formed decimal type")

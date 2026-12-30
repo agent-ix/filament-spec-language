@@ -37,7 +37,6 @@ fn one() -> Rc<Term> {
             &Integer::one(),
             &Integer::one(),
             ctx.bounds(),
-            ctx.builder(),
         )
         .expect("one is bounded"),
         real: false,
@@ -139,7 +138,6 @@ fn term_walks_run_on_a_small_stack() {
             &fixture_integer_value(i128::from(i64::try_from(DEPTH).unwrap() + 1)),
             &Integer::one(),
             ctx.bounds(),
-            ctx.builder(),
         )
         .unwrap();
         assert_eq!(combination.constant, expected);

@@ -68,13 +68,12 @@ impl ValueForm {
                 }
             }
             Self::Decimal { scale } => {
-                let unit = Rational::from_parts(&Integer::one(), &Integer::one(), bounds, storage)?;
-                let step = unit.divided_by_power_of_ten(u64::from(*scale), bounds, storage)?;
+                let unit = Rational::from_parts(&Integer::one(), &Integer::one(), bounds)?;
+                let step = unit.divided_by_power_of_ten(u64::from(*scale), bounds)?;
                 let shifted = match filament_exact::evaluate_rational_arithmetic(
                     filament_exact::RationalArithmetic::Divide(value, &step),
                     None,
                     bounds,
-                    storage,
                 ) {
                     filament_exact::Outcome::Completed(shifted) => shifted,
                     filament_exact::Outcome::Stopped(stop) => return Err(stop),

@@ -52,7 +52,7 @@ impl<'a> WireLimits<'a> {
     /// # Errors
     /// The kernel stop when a bound or the cancel stopped the parse.
     pub fn parse_integer(&self, text: &str) -> Result<Option<Integer>, Stop> {
-        settle(Integer::parse_canonical(text, self.bounds, self.storage))
+        settle(Integer::parse_canonical(text, self.bounds))
     }
 }
 

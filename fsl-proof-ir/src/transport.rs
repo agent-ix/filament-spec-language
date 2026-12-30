@@ -703,7 +703,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 let length =
                     text.text_type()
                         .profile()
-                        .length(retained, self.bounds, self.storage)?;
+                        .length(retained, self.bounds)?;
                 check_length(id, *size, length)?;
                 visit(Occurrence::Exact(value))?;
                 visit(Occurrence::Count(self.scalar_count(retained)?))?;
@@ -840,7 +840,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                     .map_err(membership_stop)
             }
             QuantityCarrier::Decimal(domain) => {
-                match domain.place(value, self.bounds, self.storage) {
+                match domain.place(value, self.bounds) {
                     Ok(placed) => Ok(placed.loss().is_none()),
                     Err(Stop::Semantic(SemanticStop::Refused(
                         Refusal::DecimalOutOfDomain { .. } | Refusal::InexactDecimal { .. },

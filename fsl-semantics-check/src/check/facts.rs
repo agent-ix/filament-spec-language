@@ -416,14 +416,12 @@ pub(super) fn rational_literal_domain(
             exact.copy(end)?,
             exact.copy(end)?,
             exact.bounds(),
-            exact.storage(),
         )
     };
     RationalDomain::construct(
         point(value.numerator())?,
         point(value.denominator())?,
         exact.bounds(),
-        exact.storage(),
     )
     .map(Some)
 }
@@ -2065,8 +2063,8 @@ impl<'a> Definedness<'a> {
                 }
                 let (bounds, storage) = (self.exact.bounds(), self.exact.storage());
                 let result =
-                    Self::completed(node, left.result_of(*operator, right, bounds, storage))?;
-                if Self::completed(node, domain.contains_domain(&result, bounds, storage))? {
+                    Self::completed(node, left.result_of(*operator, right, bounds))?;
+                if Self::completed(node, domain.contains_domain(&result, bounds))? {
                     Ok(())
                 } else {
                     Err(Self::refuse(node, Obligation::RationalRange))
@@ -2076,8 +2074,8 @@ impl<'a> Definedness<'a> {
                 let (bounds, storage) = (self.exact.bounds(), self.exact.storage());
                 let contained = match node.at(*operand).value_type() {
                     ValueType::Rational(source) => {
-                        let negated = Self::completed(node, source.negated(bounds, storage))?;
-                        Self::completed(node, domain.contains_domain(&negated, bounds, storage))?
+                        let negated = Self::completed(node, source.negated(bounds))?;
+                        Self::completed(node, domain.contains_domain(&negated, bounds))?
                     }
                     _ => false,
                 };

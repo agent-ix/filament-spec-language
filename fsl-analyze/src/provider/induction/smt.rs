@@ -784,7 +784,7 @@ fn parse_model_rational(
     if denominator.is_zero() {
         return Ok(None);
     }
-    filament_exact::Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.builder())
+    filament_exact::Rational::from_parts(&numerator, &denominator, exec.bounds())
         .map(Some)
 }
 

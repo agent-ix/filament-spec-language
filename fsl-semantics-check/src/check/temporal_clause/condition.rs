@@ -594,7 +594,6 @@ fn exact_fraction(
         numerators,
         denominators,
         exact.bounds(),
-        exact.storage(),
     )
     .map_err(stopped)?;
     let literal = |value: &filament_exact::Integer| {

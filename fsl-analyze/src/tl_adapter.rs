@@ -761,7 +761,6 @@ fn package_interval(
                     &bound.numerator,
                     &bound.denominator,
                     bounds,
-                    storage,
                 )
                 .map_err(|stop| TlLoweringError::Atom(stop.into()))
             };

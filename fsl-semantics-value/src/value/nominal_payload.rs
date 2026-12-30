@@ -298,8 +298,8 @@ impl UnitPayload {
         let mut payload = Self::new(
             preimage.dimension().clone(),
             preimage.target().cloned(),
-            Rational::from_parts(scale_n, scale_d, bounds, storage)?,
-            Rational::from_parts(offset_n, offset_d, bounds, storage)?,
+            Rational::from_parts(scale_n, scale_d, bounds)?,
+            Rational::from_parts(offset_n, offset_d, bounds)?,
         );
         payload.owner = Some(preimage.owner().clone());
         Ok(Some(payload))

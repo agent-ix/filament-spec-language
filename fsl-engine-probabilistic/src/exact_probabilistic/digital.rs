@@ -2029,7 +2029,6 @@ fn add_rewards(
                         ),
                         None,
                         item.bounds(),
-                        item.storage(),
                     ))?;
                     Value::Quantity(Quantity::new(magnitude, first.unit().clone()))
                 }
@@ -3816,7 +3815,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         Ok(self.item.copy(value)?)
     }
 
-    /// One exact rational operation under the item's bounds and storage.
+    /// One exact rational operation under the item's value bounds.
     #[implements("FR-204-AC-45")]
     fn source_arithmetic(&self, operation: filament_exact::RationalArithmetic<'_>) -> Step<Q> {
         Ok(self.item.rational(operation)?)
@@ -4232,7 +4231,6 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     &Integer::from(clocks[place]),
                     &denominator,
                     self.item.bounds(),
-                    self.item.storage(),
                 )
             },
         )
@@ -6058,7 +6056,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 self.reserve_working_bytes(reserved)?;
             }
             let zero_delay = edge.zero_delay;
-            let elapsed = self.elapsed_q(edge.elapsed_ticks)?;
+            let elapsed = self.elapsed_q(edge.elapsed_ticks)?.retain(self.item)?;
+            let probability = edge.probability.retain(self.item)?;
             let rewards = if matches!(self.form, Form::MeanTime { .. }) {
                 let name = self.item.kernel(Identifier::construct(
                     ELAPSED_REWARD.to_owned(),
@@ -6069,7 +6068,6 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     &Integer::from(edge.elapsed_ticks),
                     &Integer::from(self.scale),
                     self.item.bounds(),
-                    self.item.storage(),
                 ))?;
                 let unit =
                     filament_exact::UnitId::Declared(self.timed.source().unit_node().clone());
@@ -6096,7 +6094,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         choice: edge.choice,
                         action: edge.action,
                         draw: edge.draw,
-                        probability: edge.probability,
+                        probability,
                         rewards,
                         elapsed,
                     },
@@ -6137,7 +6135,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 action: edge.action,
                 draw: edge.draw,
                 to: ProbStateId(to),
-                probability: edge.probability,
+                probability,
                 elapsed,
                 rewards,
             });

@@ -54,7 +54,7 @@ pub(crate) fn rational_of(
     denominator: &Integer,
 ) -> Result<Option<Rational>, filament_exact::Stop> {
     let (bounds, storage) = serde_context();
-    match Rational::from_parts(numerator, denominator, bounds, storage) {
+    match Rational::from_parts(numerator, denominator, bounds) {
         Ok(rational) => Ok(Some(rational)),
         Err(filament_exact::Stop::Semantic(_)) => Ok(None),
         Err(stop) => Err(stop),
@@ -169,7 +169,7 @@ fn parts(
     if denominator.is_zero() || denominator.is_negative() {
         return Ok(Err(WireDefect::new("", WireDefectKind::Invalid)));
     }
-    let reduced = Rational::from_parts(&numerator, &denominator, bounds, storage)?;
+    let reduced = Rational::from_parts(&numerator, &denominator, bounds)?;
     Ok(Ok((numerator, denominator, reduced)))
 }
 

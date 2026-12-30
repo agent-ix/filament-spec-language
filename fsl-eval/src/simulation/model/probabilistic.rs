@@ -309,7 +309,7 @@ pub(crate) fn order_key(
         Value::Decimal(decimal) => OrderKey::Number(
             decimal
                 .representation()
-                .to_rational(ctx.bounds(), ctx.builder())
+                .to_rational(ctx.bounds())
                 .map_err(ExpansionFailure::from_stop)?,
         ),
         Value::Quantity(quantity) => OrderKey::Number(

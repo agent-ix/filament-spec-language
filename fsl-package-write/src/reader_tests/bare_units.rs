@@ -25,7 +25,6 @@ mod tests {
             &Integer::from(numerator),
             &Integer::from(denominator),
             &bounds,
-            &storage,
         )
         .expect("a small rational")
     }

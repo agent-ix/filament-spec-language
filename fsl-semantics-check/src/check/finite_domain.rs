@@ -182,7 +182,6 @@ mod tests {
                     .interval(Integer::from(1_i64), Integer::from(2_i64))
                     .unwrap(),
                 bounds(),
-                storage(),
             )
             .unwrap(),
         );

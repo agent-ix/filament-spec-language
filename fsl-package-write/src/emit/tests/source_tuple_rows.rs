@@ -935,7 +935,6 @@ pub(super) fn map_record_package() -> CheckedPackage {
             filament_exact::Integer::from(0_i64),
             filament_exact::Integer::from(9_i64),
             &bounds,
-            &storage,
         )
         .expect("an interval"),
     );

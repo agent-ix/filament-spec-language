@@ -281,7 +281,7 @@ impl Digit {
         bounds.poll()?;
         match domain {
             ParameterDomain::Integers(Some(interval)) => Ok(Some(Self::Integer(
-                interval.lower().checked_copy(bounds, storage)?,
+                interval.lower().checked_copy(bounds)?,
             ))),
             ParameterDomain::Boolean => Ok(Some(Self::At(0))),
             ParameterDomain::Values(values) => Ok((!values.is_empty()).then_some(Self::At(0))),
@@ -345,11 +345,10 @@ impl Digit {
                         IntegerArithmetic::Add(&*current, &Integer::one()),
                         None,
                         bounds,
-                        storage,
                     ))?;
                     return Ok(true);
                 }
-                *current = interval.lower().checked_copy(bounds, storage)?;
+                *current = interval.lower().checked_copy(bounds)?;
                 Ok(false)
             }
             (Self::At(at), ParameterDomain::Boolean) => Ok(Self::step(at, 2)),
@@ -397,7 +396,7 @@ impl Digit {
     ) -> Result<Value, Halt> {
         match (self, domain) {
             (Self::Integer(current), ParameterDomain::Integers(Some(_))) => {
-                Ok(Value::Integer(current.checked_copy(bounds, storage)?))
+                Ok(Value::Integer(current.checked_copy(bounds)?))
             }
             (Self::At(at), ParameterDomain::Boolean) => Ok(Value::Boolean(*at == 1)),
             (Self::At(at), ParameterDomain::Values(values)) => Ok(values
@@ -514,7 +513,6 @@ fn demand_probe(
                 IntegerArithmetic::Add(boundary, &Integer::from(offset)),
                 None,
                 bounds,
-                storage,
             ))?;
             if !values.iter().any(|held| matches!(held, Value::Integer(held) if held == &value)) {
                 values.push(Value::Integer(value));

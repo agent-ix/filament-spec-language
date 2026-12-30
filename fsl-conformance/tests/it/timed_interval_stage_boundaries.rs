@@ -184,7 +184,6 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
         &filament_exact::Integer::from(3_u64),
         &filament_exact::Integer::from(1_u64),
         fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the denominator is nonzero");
     assert_eq!(checked_interval.upper(), Some(&expected));

@@ -9432,14 +9432,14 @@ fn recording_clock_within(
         })
     };
     let Some(reading) =
-        fsl_foundation::scalar_wire::rational(text, bounds, storage).map_err(stopped)?
+        fsl_foundation::scalar_wire::rational(text, bounds).map_err(stopped)?
     else {
         return Ok(None);
     };
     // The u64 endpoints are inline in the kernel's integer carrier.
     let one = Integer::from(1u64);
     let endpoint = |value: u64| {
-        Rational::from_parts(&Integer::from(value), &one, bounds, storage).map_err(stopped)
+        Rational::from_parts(&Integer::from(value), &one, bounds).map_err(stopped)
     };
     let lower = endpoint(within.lower())?;
     let upper = endpoint(within.upper())?;
@@ -9447,7 +9447,6 @@ fn recording_clock_within(
         operator,
         OrderedOperands::Rationals(&reading, endpoint),
         bounds,
-        storage,
     ) {
         Outcome::Completed(holds) => Ok(holds),
         Outcome::Stopped(stop) => Err(stopped(stop)),

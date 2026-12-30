@@ -798,7 +798,7 @@ fn integer(joins: &impl TypeKeys, json: &Json) -> Result<Integer, Bad> {
     if !canonical_integer(spelling) {
         return malformed(format!("integer `{spelling}`"));
     }
-    exact::integer(spelling, joins.bounds(), joins.storage())?
+    exact::integer(spelling, joins.bounds())?
         .map_or_else(|| malformed(format!("integer `{spelling}`")), Ok)
 }
 
@@ -954,7 +954,6 @@ fn interval_of(joins: &impl TypeKeys, lower: &Json, upper: &Json) -> Result<Inte
         integer(joins, lower)?,
         integer(joins, upper)?,
         joins.bounds(),
-        joins.storage(),
     )?
     .map_or_else(|| malformed("an empty interval"), Ok)
 }
@@ -975,7 +974,6 @@ fn rational_domain_from(
         interval_from(joins, numerator)?,
         interval_from(joins, denominator)?,
         joins.bounds(),
-        joins.storage(),
     )?
     .map_or_else(|| malformed(what), Ok)
 }
@@ -997,7 +995,6 @@ fn decimal_type_from(
         max_scale,
         unspelled(&ROUNDINGS, rounding)?,
         joins.bounds(),
-        joins.storage(),
     )?
     .or_else(|_| malformed(what))
 }
@@ -1297,7 +1294,6 @@ fn bound_quantity_from(joins: &impl TypeKeys, json: &Json) -> Result<Option<Quan
         &integer(joins, &text(&*magnitude.numerator))?,
         &integer(joins, &text(&*magnitude.denominator))?,
         joins.bounds(),
-        joins.storage(),
     )?
     .map_or_else(|| malformed("a zero denominator"), Ok)?;
     Ok(Some(Quantity::new(

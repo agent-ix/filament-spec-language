@@ -305,7 +305,6 @@ mod tests {
                 filament_exact::Integer::from(0_i64),
                 filament_exact::Integer::from(1000_i64),
                 &bounds,
-                &storage,
             )
                 .unwrap(),
                 &bounds,

@@ -169,7 +169,6 @@ impl ScalarOperand {
                 Integer::from(value),
                 Integer::from(value),
                 bounds,
-                storage,
             )?,
             identity: OperandIdentity::InlineLiteral,
         })
@@ -415,7 +414,7 @@ impl NativeOutcome {
             StorageBox::admitted(range.checked_copy(bounds, storage)?, bounds, storage)
         };
         Ok(match self {
-            Self::Completed(value) => Self::Completed(value.checked_copy(bounds, storage)?),
+            Self::Completed(value) => Self::Completed(value.checked_copy(bounds)?),
             Self::RefusedOutOfRange => Self::RefusedOutOfRange,
             Self::DivisionOutOfDomain { member, domain } => Self::DivisionOutOfDomain {
                 member: *member,

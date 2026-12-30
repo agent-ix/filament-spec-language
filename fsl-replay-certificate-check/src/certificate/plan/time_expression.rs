@@ -200,7 +200,7 @@ fn factor_value<'a, N: PlanNode<'a>>(
                     Value::Rational(value) => copy_policy_delay(value, exec)?,
                     Value::Decimal(value) => value
                         .normalized()
-                        .to_rational(exec.bounds(), exec.builder())?,
+                        .to_rational(exec.bounds())?,
                     _ => return Ok(None),
                 };
                 if negative {

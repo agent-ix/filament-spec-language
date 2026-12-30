@@ -164,7 +164,6 @@ impl PlanInput {
                 &Integer::from(value.numerator()),
                 &Integer::from(value.denominator()),
                 bounds,
-                storage,
             )
             .map_err(PlanRootRefusal::Stopped)
         };

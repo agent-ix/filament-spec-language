@@ -381,7 +381,7 @@ mod tests {
         };
         let decimal = || {
             Value::Decimal(
-                Decimal::from_coefficient(Integer::from(150_i64), 2, &bounds, &storage)
+                Decimal::from_coefficient(Integer::from(150_i64), 2, &bounds)
                     .expect("a test decimal"),
             )
         };
@@ -397,7 +397,6 @@ mod tests {
                 2,
                 RoundingMode::Exact,
                 &bounds,
-                &storage,
             )
             .expect("the bounds are admitted")
             .expect("a test decimal type"),
@@ -438,7 +437,6 @@ mod tests {
                         &Integer::from(2_i64),
                         &Integer::from(4_i64),
                         &bounds,
-                        &storage,
                     )
                     .expect("a test rational"),
                 ),

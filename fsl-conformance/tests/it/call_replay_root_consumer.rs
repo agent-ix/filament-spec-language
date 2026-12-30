@@ -84,7 +84,6 @@ fn public_root_consumer_runs_builds_and_settles() {
             Integer::from(0_i64),
             Integer::from(9_i64),
             fixture.bounds(),
-            fixture.storage(),
         )
             .expect("integer range"),
     )

@@ -48,7 +48,6 @@ fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
             lower.into(),
             upper.into(),
             exec.bounds(),
-            exec.storage().budget(),
         )
         .expect("a nonempty interval"),
     )

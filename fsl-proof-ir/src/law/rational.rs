@@ -82,7 +82,6 @@ impl RationalApplication {
                 operator,
                 OrderedOperands::Rationals(left, right),
                 bounds,
-                storage,
             ) {
                 Outcome::Completed(holds) => Ok(Some(Value::Boolean(holds))),
                 Outcome::Stopped(stop) => Err(stop),
@@ -109,13 +108,13 @@ impl RationalApplication {
             (Self::Divide, [Value::Integer(left), Value::Integer(right)]) => {
                 // The native adapter promotes the popped right operand first.
                 let one = Integer::one();
-                promoted_right = Rational::from_parts(right, &one, bounds, storage)?;
-                promoted_left = Rational::from_parts(left, &one, bounds, storage)?;
+                promoted_right = Rational::from_parts(right, &one, bounds)?;
+                promoted_left = Rational::from_parts(left, &one, bounds)?;
                 RationalArithmetic::Divide(&promoted_left, &promoted_right)
             }
             _ => return Ok(None),
         };
-        match evaluate_rational_arithmetic(operation, Some(domain), bounds, storage) {
+        match evaluate_rational_arithmetic(operation, Some(domain), bounds) {
             Outcome::Completed(value) => Ok(Some(Value::Rational(value))),
             Outcome::Stopped(stop) => Err(stop),
         }

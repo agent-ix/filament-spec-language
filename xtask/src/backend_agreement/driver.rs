@@ -387,11 +387,10 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
             fsl_replay::WitnessValue::Integer(value) => filament_exact::Integer::parse_canonical(
                 &value.to_string(),
                 context.bounds(),
-                context.builder(),
             )
             .map(RuntimeValue::Integer),
             fsl_replay::WitnessValue::ExactInteger(value) => value
-                .checked_copy(context.bounds(), context.builder())
+                .checked_copy(context.bounds())
                 .map(RuntimeValue::Integer),
             fsl_replay::WitnessValue::Boolean(value) => Ok(RuntimeValue::Boolean(*value)),
             _ => return refused("witness-value-not-supported"),

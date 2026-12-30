@@ -100,7 +100,6 @@ fn ieee_add(
             IeeeOperation::Add(total, summand),
             float.rounding(),
             ctx.bounds(),
-            ctx.builder(),
         )
         .map_err(|_| ValueCollectionHalt::Fault("ieee-operation-rejected"))?,
     )?;
@@ -129,7 +128,6 @@ pub(super) fn zero(value_type: &ValueType, ctx: &impl Scope) -> Result<Value, Va
         &Integer::zero(),
         &Integer::one(),
         ctx.bounds(),
-        ctx.builder(),
     )?;
     Ok(Value::Quantity(Quantity::new(magnitude, unit.clone())))
 }

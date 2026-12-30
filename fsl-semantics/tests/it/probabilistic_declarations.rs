@@ -564,7 +564,7 @@ fn power_of_two_plus(shift: u64, offset: u64) -> String {
 }
 
 fn copy_integer(value: &Integer) -> Integer {
-    crate::kernel::built(value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()))
+    crate::kernel::built(value.checked_copy(&crate::kernel::bounds()))
 }
 
 fn copy_rational(value: &Rational) -> Rational {
@@ -990,7 +990,6 @@ fn exact_values_are_bounded_as_written() {
             crate::kernel::whole(crate::kernel::built(Integer::parse_canonical(
                 &m,
                 &crate::kernel::bounds(),
-                &crate::kernel::storage(),
             ))),
         ),
         (
@@ -999,7 +998,6 @@ fn exact_values_are_bounded_as_written() {
                 .divided_by_power_of_ten(
                     19_728,
                     &crate::kernel::bounds(),
-                    &crate::kernel::storage(),
                 )
                 .expect("the roomy test limits stop nothing"),
         ),
