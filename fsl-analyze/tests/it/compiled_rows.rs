@@ -573,7 +573,7 @@ fn ordered_effects_include_unchanged_fields_in_small_and_spilled_frames() {
             updates.push(format!("self.{name} = 0"));
         }
         source.body = format!(
-            "post Set using v on M::Cell::step {{ {} }}\n\
+            "post Advance using v on M::Cell::step {{ {} }}\n\
              invariant TypeSafety using v on M::Cell at current {{ self.v <= 1 }}\n",
             updates.join(" and ")
         );
