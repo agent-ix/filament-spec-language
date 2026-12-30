@@ -272,6 +272,14 @@ fn packed_row_layout_round_trips_a_reader_owned_integer_field() {
                 .expect("encoded row matches the prepared schema");
             let field = layout.schema().field_id(0);
             assert!(matches!(
+                <PackedLayout as RowLayout>::read(
+                    &independently_admitted,
+                    row,
+                    independently_admitted.schema().field_id(0),
+                ),
+                Err(error) if error.code == super::runtime_contract::RowLayoutErrorCode::WrongSchema
+            ));
+            assert!(matches!(
                 <PackedLayout as RowLayout>::read(&layout, row, field)
                     .expect("checked integer field reads"),
                 ValueRef::Integer(bytes) if bytes == b"1"
