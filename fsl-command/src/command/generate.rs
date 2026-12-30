@@ -4878,11 +4878,8 @@ mod tests {
 
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
-            _: usize,
-            _: &GenerateRequestItem,
-            _: &str,
-            _: &GenerateClaimContext,
+            _: &Self::Prepared,
+            _: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             panic!("the AOT item uses the typed native callback");
         }
@@ -4894,11 +4891,10 @@ mod tests {
         ) -> GenerateExecution {
             let GenerateAotRequest {
                 inputs,
-                request_index,
-                item,
-                backend,
                 claim,
+                dispatch,
                 cancel,
+                ..
             } = request;
             let GenerateAdmittedInputs::Package(handoff) = inputs else {
                 panic!("the native callback retains the original strict handoff");
@@ -4910,12 +4906,10 @@ mod tests {
             assert!(!handoff.identity_bytes().is_empty());
             assert!(cancel.cause().is_none());
             assert!(
-                claim.aot_function().is_some(),
+                claim.value_function_node().is_some(),
                 "callback requires a checked function"
             );
-            let mut execution =
-                self.inner
-                    .generate_item(prepared, request_index, item, backend, claim);
+            let mut execution = self.inner.generate_item(prepared, dispatch);
             let package = prepared.checked_package();
             let context = FixtureContext::new();
             let (bounds, storage) = (context.bounds(), context.storage());

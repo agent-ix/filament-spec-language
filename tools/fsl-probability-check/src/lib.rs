@@ -1181,7 +1181,7 @@ mod tests {
 
         let record = |code, cause| AdmissionRecord {
             catalog: CatalogCode::new(code, cause),
-            fields: BTreeMap::from([("document", "snapshot.native".to_owned())]),
+            fields: BTreeMap::from([("document", "snapshot.native".to_owned())]).into(),
             path: vec![PathStep::Field("samples".to_owned()), PathStep::Index(2)],
             kernel: None,
         };

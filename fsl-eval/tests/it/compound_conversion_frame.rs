@@ -27,7 +27,7 @@ fn unit_copy(unit: &UnitId) -> UnitId {
                 .map(|(key, exponent)| {
                     (
                         key.clone(),
-                        kernel::built(exponent.checked_copy(&kernel::bounds(), &kernel::storage())),
+                        kernel::built(exponent.checked_copy(&kernel::bounds())),
                     )
                 })
                 .collect(),

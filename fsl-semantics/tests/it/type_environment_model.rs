@@ -604,7 +604,7 @@ fn int(value: i64) -> FieldValue {
 fn slot_integer(slot: Option<&FieldValue>) -> Integer {
     match slot {
         Some(FieldValue::Present(Value::Integer(value))) => crate::kernel::built(
-            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            value.checked_copy(&crate::kernel::bounds()),
         ),
         other => panic!("a present integer slot, not {other:?}"),
     }

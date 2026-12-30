@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
 use filament_exact::{DecimalType, RoundingMode, ValueType};
+use filament_semantic_value::admission::AdmissionFields;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
@@ -830,7 +831,7 @@ fn meter_fields(put: (&str, Value)) -> Value {
 fn admit_meter(
     checked: &Checked,
     fields: Value,
-) -> Result<(), (String, BTreeMap<&'static str, String>)> {
+) -> Result<(), (String, AdmissionFields)> {
     let reference = DocumentRef {
         authority: "test".to_owned(),
         identity: "decimal-current".to_owned(),

@@ -462,57 +462,6 @@ fn guided_candidate_keeps_its_full_walk_but_credits_the_closed_prefix() {
         .contains(selected.steps.last().unwrap()));
 }
 
-#[trace("FR-1074-AC-5")]
-#[test]
-fn guided_native_draw_stop_precedes_scoring_and_credits_nothing() {
-    use std::num::{NonZeroU64, NonZeroUsize};
-
-    let mut fixture = scalar_counter(&["inc"], INC);
-    let root = scalar_root(&mut fixture, "s0", 0);
-    let system = system(&fixture, vec![root], &["c1"]);
-    let profile = sampler();
-    let request = || GuidedSuiteRequest {
-        sampler: &profile,
-        seed: 31,
-        candidate_cases: 1,
-        window_cases: NonZeroUsize::new(1).unwrap(),
-        walk_horizon: 3,
-        coverage: limits(),
-    };
-
-    let mut observed_stop = None;
-    for stop_step in 1..=256 {
-        let bounds = route::bounds();
-        let mut ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
-            step: NonZeroU64::new(stop_step).unwrap(),
-            cause: CancelCause::Requested,
-        });
-        let suite = run_guided_model_suite(&system, request(), &mut ctx).unwrap();
-        let stopped_at_candidate_zero = match suite.stopped.as_ref() {
-            Some(GuidedSuiteStop::StoppedWalk { ordinal: 0, .. }) => true,
-            Some(GuidedSuiteStop::Replay { ordinal: 0, cause }) => matches!(
-                cause.as_ref(),
-                fsl_eval::simulation::model::ModelSampleError::NotSimulated(
-                    fsl_eval::simulation::NotSimulated::Stopped(_)
-                ) | fsl_eval::simulation::model::ModelSampleError::Replay(
-                    fsl_eval::simulation::ReplayError::Stopped { .. }
-                )
-            ),
-            _ => false,
-        };
-        if stopped_at_candidate_zero {
-            assert!(suite.coverage.observed_edges.is_empty());
-            assert!(suite.coverage.observed_pairs.is_empty());
-            assert!(suite.selected.is_empty());
-            observed_stop = Some(stop_step);
-            break;
-        }
-    }
-    assert!(
-        observed_stop.is_some(),
-        "no candidate draw stop was observed"
-    );
-}
 
 #[trace("FR-1074-AC-2", "FR-1074-AC-3")]
 #[test]

@@ -509,7 +509,7 @@ fn a_ten_to_fortieth_tick_period_is_checked_exactly() {
         )
         .expect("a 10^40 period is representable");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::whole(filament_exact::Integer::power_of_ten(40, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::whole(filament_exact::Integer::power_of_ten(40, &crate::kernel::bounds()).expect("the roomy test limits stop nothing")))
     );
 }
 

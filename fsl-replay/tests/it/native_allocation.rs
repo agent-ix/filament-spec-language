@@ -134,7 +134,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
         "the input requires a native heap copy"
     );
     fsv_failing_allocator::arm(0);
-    let result = integer.checked_copy(fixture_bounds(), fixture_storage());
+    let result = integer.checked_copy(fixture_bounds());
     let failed = fsv_failing_allocator::disarm()
         .expect("the original native allocator actually refused a layout");
     let Err(Stop::Physical(PhysicalStop::Allocation {
@@ -210,7 +210,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     assert!(!validator.is_valid(&malformed));
     assert_eq!(
         &integer
-            .checked_copy(fixture_bounds(), fixture_storage())
+            .checked_copy(fixture_bounds())
             .expect("a disarmed retry succeeds"),
         integer
     );

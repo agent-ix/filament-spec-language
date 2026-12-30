@@ -420,7 +420,7 @@ fn elements(value: &Value) -> Vec<Value> {
 fn integer_of(value: &Value) -> Integer {
     match value {
         Value::Integer(integer) => {
-            kernel::built(integer.checked_copy(&kernel::bounds(), &kernel::storage()))
+            kernel::built(integer.checked_copy(&kernel::bounds()))
         }
         other => panic!("an integer, not {other:?}"),
     }

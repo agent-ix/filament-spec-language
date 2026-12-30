@@ -2743,7 +2743,7 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
         CallAdmissionRecord {
             record: filament_semantic_value::admission::AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "unknown-member"),
-                fields: BTreeMap::new(),
+                fields: BTreeMap::new().into(),
                 path: Vec::new(),
                 kernel: None,
             },

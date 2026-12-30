@@ -1397,7 +1397,6 @@ dependencies = [
 name = "fsl-command"
 version = "0.1.0"
 dependencies = [
- "allocation-counter",
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
@@ -2026,7 +2025,6 @@ dependencies = [
 name = "fsl-monitor"
 version = "0.4.3"
 dependencies = [
- "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",

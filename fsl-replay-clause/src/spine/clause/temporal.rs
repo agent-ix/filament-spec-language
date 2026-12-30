@@ -5641,7 +5641,7 @@ mod package_admission_tests {
                 };
                 let record = AdmissionRecord {
                     catalog,
-                    fields: BTreeMap::from([("member", "holds[0]".to_owned())]),
+                    fields: BTreeMap::from([("member", "holds[0]".to_owned())]).into(),
                     path: Vec::new(),
                     kernel: None,
                 };

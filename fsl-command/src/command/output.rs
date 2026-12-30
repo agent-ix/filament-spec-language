@@ -2770,7 +2770,7 @@ mod tests {
                     fields: std::collections::BTreeMap::from([
                         ("object", "customer-7".to_owned()),
                         ("field", "address".to_owned()),
-                    ]),
+                    ]).into(),
                     path: Vec::new(),
                     kernel: None,
                 }),

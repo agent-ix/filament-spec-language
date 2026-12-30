@@ -1691,7 +1691,7 @@ mod tests {
     ) -> Box<filament_semantic_value::admission::AdmissionRecord> {
         Box::new(filament_semantic_value::admission::AdmissionRecord {
             catalog: filament_semantic_value::catalog::CatalogCode::new(code, cause),
-            fields: std::collections::BTreeMap::from([("population", "Order".to_owned())]),
+            fields: std::collections::BTreeMap::from([("population", "Order".to_owned())]).into(),
             path: Vec::new(),
             kernel: None,
         })

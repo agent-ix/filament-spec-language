@@ -331,7 +331,6 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 limits,
                 certification: Default::default(),
                 evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
-                evidence_mode: fsl_foundation::evidence::EvidenceMode::Checked,
                 invocation: None,
                 selections: &selections,
             },

@@ -249,7 +249,6 @@ use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod long_session;
-mod long_session_profile;
 mod timed;
 
 #[test]

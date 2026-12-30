@@ -66,7 +66,7 @@ fn native_collection_string_bytes_and_json_members_keep_their_payloads() {
 fn decimal_slot() -> ValueType {
     let declared = filament_exact::NativeDecimalType::new(0, 10000, 2, 2, RoundingMode::Exact)
         .expect("a well-typed decimal declaration");
-    ValueType::Decimal(built(declared.to_decimal_type(ctx().0, ctx().1)))
+    ValueType::Decimal(built(declared.to_decimal_type(ctx().0)))
 }
 
 /// A copy of `slot` under the test bounds.

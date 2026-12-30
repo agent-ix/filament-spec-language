@@ -2699,7 +2699,6 @@ fn profile_length(text: &filament_exact::Text) -> u64 {
     kernel::built(text.text_type().profile().length(
         text.retained(),
         &kernel::bounds(),
-        &kernel::storage(),
     ))
 }
 

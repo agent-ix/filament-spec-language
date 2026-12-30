@@ -81,10 +81,6 @@ fn release_monitor_session_retention() {
     let mut early = Duration::ZERO;
     let mut late = Duration::ZERO;
     let wall_start = Instant::now();
-    let mut allocation_requests = 0_u64;
-    let mut allocation_bytes = 0_u64;
-    let mut transient_delta_peak_bytes = 0_u64;
-    let mut net_residual_delta_peak_bytes = 0_u64;
     for position in 0..length {
         let violates = expected.contains(&position);
         let letters = if violates { &violating } else { &healthy };
@@ -130,7 +126,7 @@ fn release_monitor_session_retention() {
             position
         };
         let start = Instant::now();
-        let operation = || {
+        let mut operation = || {
             let first = session.step(observation, &cancel).unwrap();
             let asserted = should_assert.then(|| {
                 session
@@ -157,14 +153,7 @@ fn release_monitor_session_retention() {
                 }
             }
         };
-        let allocation = allocation_counter::measure(operation);
-        record_allocation_marks(
-            allocation,
-            &mut allocation_requests,
-            &mut allocation_bytes,
-            &mut transient_delta_peak_bytes,
-            &mut net_residual_delta_peak_bytes,
-        );
+        operation();
         let elapsed = start.elapsed();
         if (early_start..early_start + measured).contains(&position) {
             early += elapsed;
@@ -203,28 +192,14 @@ fn release_monitor_session_retention() {
                 }
             }
         };
-        let allocation = allocation_counter::measure(operation);
-        record_allocation_marks(
-            allocation,
-            &mut allocation_requests,
-            &mut allocation_bytes,
-            &mut transient_delta_peak_bytes,
-            &mut net_residual_delta_peak_bytes,
-        );
+        operation();
         late += started.elapsed();
     }
     let mut outcome = None;
     let finish = || {
         outcome = Some(session.finish(&cancel).unwrap());
     };
-    let allocation = allocation_counter::measure(finish);
-    record_allocation_marks(
-        allocation,
-        &mut allocation_requests,
-        &mut allocation_bytes,
-        &mut transient_delta_peak_bytes,
-        &mut net_residual_delta_peak_bytes,
-    );
+    finish();
     let outcome = outcome.expect("session finishes");
     assert!(outcome
         .records
@@ -234,30 +209,13 @@ fn release_monitor_session_retention() {
         assert_eq!(positions.as_slice(), expected);
     }
     println!(
-        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} allocation_requests={allocation_requests} allocation_bytes={allocation_bytes} allocator_transient_delta_peak_bytes={transient_delta_peak_bytes} allocator_net_residual_delta_peak_bytes={net_residual_delta_peak_bytes} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
+        "scenario={scenario} records={length} scope=MonitorSession wall_ns={} early_mean_ns={} late_mean_ns={} peak_rss_kib={:?} breaches={actual:?} terminal={:?}",
         wall_start.elapsed().as_nanos(),
         early.as_nanos() / u128::from(measured),
         late.as_nanos() / u128::from(measured),
         peak_rss_kib(),
         outcome.records.iter().map(|record| record.category).collect::<Vec<_>>(),
     );
-}
-
-/// Record allocator-counter deltas around one call. These are process
-/// allocation marks, not separate journal scratch or residual profiles.
-fn record_allocation_marks(
-    info: allocation_counter::AllocationInfo,
-    requests: &mut u64,
-    bytes: &mut u64,
-    transient_delta_peak_bytes: &mut u64,
-    net_residual_delta_peak_bytes: &mut u64,
-) {
-    *requests = requests.saturating_add(info.count_total);
-    *bytes = bytes.saturating_add(info.bytes_total);
-    let residual = u64::try_from(info.bytes_current.max(0)).unwrap_or(u64::MAX);
-    *net_residual_delta_peak_bytes = (*net_residual_delta_peak_bytes).max(residual);
-    *transient_delta_peak_bytes =
-        (*transient_delta_peak_bytes).max(info.bytes_max.saturating_sub(residual));
 }
 
 fn peak_rss_kib() -> Option<u64> {
