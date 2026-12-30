@@ -77,38 +77,15 @@ impl<'m> ModelSystem<'m> {
         let Some(plan) = bind::Plan::bind(&model, &layout, invariant) else {
             return Ok(None);
         };
-        let reference = &model.layout.references[plan.receiver].reference;
-        if !self
-            .bound_invariants(reference.object_type())
-            .any(|entry| entry.identity == selected.identity && entry.name == selected.name)
+        // All receivers have the same effective type and clause table.
+        let effective = model.layout.objects[0].variants[0].effective.as_ref();
+        if !self.native_scalar_matches(&model)
+            || !effective.is_some_and(|receiver| {
+                self.bound_invariants(receiver)
+                    .any(|entry| entry.identity == selected.identity && entry.name == selected.name)
+            })
         {
             return Ok(None);
-        }
-        let Some(actions) = self.bound_actions(reference.object_type()) else {
-            return Ok(None);
-        };
-        if actions.len() != model.operations.len() {
-            return Ok(None);
-        }
-        for (action, operation) in actions.zip(&model.operations) {
-            // State clauses exported by declaring operation must be precisely
-            // the clauses applicable to this receiver. Requires and ensures
-            // are distinct checked bodies outside this initial fragment.
-            if action.operation() != &operation.declaration
-                || action.requires().len() != 0
-                || action.ensures().len() != 0
-                || action.declaration().result().is_some()
-                || !action
-                    .preconditions()
-                    .map(|c| &c.identity)
-                    .eq(operation.preconditions.iter().map(|c| &c.identity))
-                || !action
-                    .postconditions()
-                    .map(|c| &c.identity)
-                    .eq(operation.postconditions.iter().map(|c| &c.identity))
-            {
-                return Ok(None);
-            }
         }
         let Some(root) = layout
             .pack_strict(root.state(), ctx.bounds(), ctx.builder())
@@ -116,11 +93,12 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let object = &model.layout.objects[0];
         let present = root
             .with_row_view(|row| {
-                super::native_expansion::read_packed_bits(row.bytes(), object.presence_bit, 1)
-                    == Some(1)
+                model.layout.objects.iter().all(|object| {
+                    super::native_expansion::read_packed_bits(row.bytes(), object.presence_bit, 1)
+                        == Some(1)
+                })
             })
             .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?;
         if !present {
@@ -147,10 +125,11 @@ struct Label<'a, 's, 'm> {
 
 impl TransitionLabel for Label<'_, '_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        let action = &self.relation.plan.actions[self.action];
         Ok(self
             .relation
             .system
-            .zero_argument_label(&self.relation.model, self.action, 0, ctx)?
+            .zero_argument_label(&self.relation.model, action.operation, action.object, ctx)?
             .key)
     }
 }
@@ -167,7 +146,13 @@ impl BorrowedRelation<'_, '_> {
         if self.layout.row_schema() != row.schema() {
             return Err(stop(BROKEN));
         }
-        self.plan.invariant.holds(&self.plan, row)
+        let mut stack = Vec::new();
+        for invariant in &self.plan.invariants {
+            if !invariant.holds(&self.plan, row, &mut stack)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Bind a discovered parent to this relation and its original search bound.
@@ -227,6 +212,8 @@ impl BorrowedRelation<'_, '_> {
             return Err(stop(BROKEN));
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let mut stack = Vec::new();
+        let mut results = Vec::new();
         for (index, action) in self.plan.actions.iter().enumerate() {
             if index as u64 >= context.candidate_limit {
                 return Err(exhausted(
@@ -235,7 +222,7 @@ impl BorrowedRelation<'_, '_> {
                     context.candidate_limit.saturating_add(1),
                 ));
             }
-            if action.guard.holds(&self.plan, parent)? {
+            if action.evaluate(&self.plan, parent, &mut stack, &mut results)? {
                 let occurrence = ActionOccurrence::general(
                     binding,
                     parent_id,
@@ -243,7 +230,7 @@ impl BorrowedRelation<'_, '_> {
                     NativeRowOrdinal(index as u128),
                 );
                 offer(
-                    &self.model.operations[index].declaration,
+                    &self.model.operations[action.operation].declaration,
                     BoundChoice { parent, occurrence },
                 )?;
             }
@@ -281,7 +268,9 @@ impl BorrowedRelation<'_, '_> {
         let index = occurrence
             .index_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
-        self.system.zero_argument_label(&self.model, index, 0, ctx)
+        let action = self.plan.actions.get(index).ok_or_else(|| stop(BROKEN))?;
+        self.system
+            .zero_argument_label(&self.model, action.operation, action.object, ctx)
     }
 
     fn visit<S: SuccessorSink>(
@@ -305,9 +294,9 @@ impl BorrowedRelation<'_, '_> {
         }
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut summary = ExpansionSummary::default();
-        let object = &self.model.layout.objects[0];
-        let receiver = &self.model.layout.references[self.plan.receiver].reference;
-        let mut effects = Vec::new();
+        let mut stack = Vec::new();
+        let mut results = Vec::new();
+        let mut values = Vec::new();
         let out = &mut scratch.successor;
         let range = match selection {
             Some(occurrence) => {
@@ -338,13 +327,26 @@ impl BorrowedRelation<'_, '_> {
                 NativeRowOrdinal(index as u128),
             );
             summary.candidates += 1;
-            if !action.guard.holds(&self.plan, parent)? {
+            if !action.evaluate(&self.plan, parent, &mut stack, &mut results)? {
                 sink.observe(ExpansionEvent::Disabled {
                     occurrence: occurrence.disabled(),
                 })?;
                 continue;
             }
-            effects.clear();
+            let object = &self.model.layout.objects[action.object];
+            let receiver = &self.model.layout.references[action.reference].reference;
+            values.clear();
+            values.try_reserve(results.len()).map_err(|_| {
+                ExpansionFailure::allocation(
+                    results
+                        .len()
+                        .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
+                )
+            })?;
+            for (assignment, &result) in action.writes.iter().zip(&results) {
+                values.push(assignment.domain.field_value(result));
+            }
+            let mut effects = Vec::new();
             effects.try_reserve(action.writes.len()).map_err(|_| {
                 ExpansionFailure::allocation(
                     action
@@ -353,12 +355,12 @@ impl BorrowedRelation<'_, '_> {
                         .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
                 )
             })?;
-            for assignment in &action.writes {
+            for (assignment, value) in action.writes.iter().zip(&values) {
                 effects.push(RowUpdate::Field {
                     population: &object.identity.population,
                     object: receiver,
                     field: &object.variants[0].fields[assignment.field].declaration,
-                    value: &assignment.value,
+                    value,
                 });
             }
             self.layout
@@ -383,7 +385,7 @@ impl BorrowedRelation<'_, '_> {
             let step = StepRef {
                 parent,
                 post_state,
-                operation: &self.model.operations[index].declaration,
+                operation: &self.model.operations[action.operation].declaration,
                 receiver: Some(receiver),
                 arguments: &[],
                 argument_ranks: &[],

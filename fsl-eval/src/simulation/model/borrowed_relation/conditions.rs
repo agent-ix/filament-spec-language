@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Prepare total integer tests over checked C1 field IDs. A conjunction may
-//! bind a post-state field only when its equality is unconditional.
+//! Total checked expressions over a borrowed predecessor. Only unconditional
+//! post-field equalities can define writes. Other post reads need a residual
+//! relation, so this deterministic plan declines them at binding.
 
 use super::super::native_expansion::read_packed_bits;
 use super::super::native_ir::{
@@ -8,6 +9,7 @@ use super::super::native_ir::{
 };
 use super::super::{walk::stop, ExpansionFailure, BROKEN};
 use super::bind::Plan;
+use filament_exact::{FieldValue, Integer, Value};
 use fsl_eval_kernel::row_view::{FieldId, RowRef};
 
 #[derive(Clone, Copy)]
@@ -18,62 +20,106 @@ pub(super) enum Phase {
 }
 
 #[derive(Clone, Copy)]
-enum Operand {
-    Field(u32, bool),
-    Integer(u64),
+pub(super) enum Domain {
+    Boolean,
+    Integer { lower: i128, upper: i128 },
 }
 
-fn interval(domain: &NativeValueDomain) -> Option<(u64, u64)> {
-    let NativeValueDomain::Integer { lower, upper, .. } = domain else {
+impl Domain {
+    pub(super) fn bind(domain: &NativeValueDomain) -> Option<Self> {
+        match domain {
+            NativeValueDomain::Boolean => Some(Self::Boolean),
+            NativeValueDomain::Integer { lower, upper, .. } => {
+                // Native integer arithmetic proves its complete image fits i64.
+                // Keep the full u64 literal rank even across a signed origin.
+                let lower = lower.parse::<i128>().ok()?;
+                let upper = upper.parse::<i128>().ok()?;
+                u64::try_from(upper.checked_sub(lower)?).ok()?;
+                (lower <= upper).then_some(Self::Integer { lower, upper })
+            }
+            _ => None,
+        }
+    }
+
+    fn decode(self, rank: u128) -> Option<i128> {
+        match self {
+            Self::Boolean => (rank <= 1).then_some(rank as i128),
+            Self::Integer { lower, upper } => {
+                let value = lower.checked_add(i128::try_from(rank).ok()?)?;
+                (value <= upper).then_some(value)
+            }
+        }
+    }
+
+    pub(super) fn contains(self, value: i128) -> bool {
+        match self {
+            Self::Boolean => matches!(value, 0 | 1),
+            Self::Integer { lower, upper } => (lower..=upper).contains(&value),
+        }
+    }
+
+    pub(super) fn field_value(self, value: i128) -> FieldValue {
+        FieldValue::Present(match self {
+            Self::Boolean => Value::Boolean(value != 0),
+            Self::Integer { .. } => Value::Integer(Integer::from(value)),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Op {
+    Literal(i128),
+    Field(FieldId),
+    Not,
+    Modulo(i128),
+    Add,
+    Subtract,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Implies,
+}
+
+fn receiver(clause: &NativeClause, object: Option<usize>) -> Option<()> {
+    if let Some(object) = object {
+        let Expr::Local(slot) = clause.nodes.get(object)?.expression else {
+            return None;
+        };
+        clause
+            .parameters
+            .iter()
+            .find(|p| p.slot == slot && p.name.as_deref() == Some("self"))?;
+    }
+    Some(())
+}
+
+fn widening(clause: &NativeClause, child: usize, index: usize) -> Option<()> {
+    let Domain::Integer { lower, upper } = Domain::bind(&clause.nodes.get(child)?.domain)? else {
         return None;
     };
-    Some((lower.parse().ok()?, upper.parse().ok()?))
+    let target = Domain::bind(&clause.nodes.get(index)?.domain)?;
+    (target.contains(lower) && target.contains(upper)).then_some(())
 }
 
-fn operand(clause: &NativeClause, mut index: usize, phase: Phase) -> Option<Operand> {
-    let mut before = false;
+fn target(clause: &NativeClause, mut index: usize) -> Option<u32> {
     for _ in 0..clause.nodes.len() {
-        let node = clause.nodes.get(index)?;
-        match node.expression {
-            Expr::IntegerIdentity(child) => index = child,
-            Expr::Coerce { value, .. } => {
-                let (lo, hi) = interval(&clause.nodes.get(value)?.domain)?;
-                let (a, b) = interval(&node.domain)?;
-                if lo < a || hi > b {
-                    return None;
-                }
-                index = value;
-            }
-            Expr::Pre(child) if matches!(phase, Phase::Relation) => {
-                before = true;
+        match clause.nodes.get(index)?.expression {
+            Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } => {
+                widening(clause, child, index)?;
                 index = child;
-            }
-            Expr::Literal(NativeLiteral::Integer(rank)) => {
-                let (lo, hi) = interval(&node.domain)?;
-                let value = lo.checked_add(rank)?;
-                return (value <= hi).then_some(Operand::Integer(value));
             }
             Expr::Field {
                 object,
                 field,
-                observation,
+                observation: NativeObservation::Post,
             } => {
-                if let Some(object) = object {
-                    let Expr::Local(slot) = clause.nodes.get(object)?.expression else {
-                        return None;
-                    };
-                    clause
-                        .parameters
-                        .iter()
-                        .find(|p| p.slot == slot && p.name.as_deref() == Some("self"))?;
-                }
-                let post = match (phase, observation) {
-                    (Phase::Invariant, NativeObservation::Current)
-                    | (Phase::Guard | Phase::Relation, NativeObservation::Pre) => false,
-                    (Phase::Relation, NativeObservation::Post) => !before,
-                    _ => return None,
-                };
-                return Some(Operand::Field(field, post));
+                receiver(clause, object)?;
+                return Some(field);
             }
             _ => return None,
         }
@@ -81,78 +127,171 @@ fn operand(clause: &NativeClause, mut index: usize, phase: Phase) -> Option<Oper
     None
 }
 
-#[derive(Clone, Copy)]
-enum Comparison {
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
+/// Stack code is bound once. The only arithmetic admitted by the checked
+/// export has a finite image and a constant nonzero divisor. Both sides of
+/// a Boolean expression are total; no branch can hide an undefined read.
+pub(super) struct Expression(Vec<Op>);
+
+enum Pending {
+    Node(usize, bool),
+    Emit(Op),
 }
 
-enum Test {
-    Constant(bool),
-    Field {
-        id: FieldId,
-        comparison: Comparison,
-        literal: u64,
-    },
-}
+impl Expression {
+    fn bind(
+        clause: &NativeClause,
+        root: usize,
+        phase: Phase,
+        field: &impl Fn(u32) -> Option<FieldId>,
+    ) -> Option<Self> {
+        let mut pending = vec![Pending::Node(root, false)];
+        let mut code = Vec::new();
+        let mut remaining = clause.nodes.len();
+        while let Some(item) = pending.pop() {
+            let (index, before) = match item {
+                Pending::Node(index, before) => (index, before),
+                Pending::Emit(op) => {
+                    code.push(op);
+                    continue;
+                }
+            };
+            remaining = remaining.checked_sub(1)?;
+            let node = clause.nodes.get(index)?;
+            let domain = Domain::bind(&node.domain)?;
+            let pair = match node.expression {
+                Expr::Literal(NativeLiteral::Integer(rank)) => {
+                    code.push(Op::Literal(domain.decode(u128::from(rank))?));
+                    continue;
+                }
+                Expr::Literal(NativeLiteral::Boolean(value)) => {
+                    code.push(Op::Literal(i128::from(value)));
+                    continue;
+                }
+                Expr::Field {
+                    object,
+                    field: slot,
+                    observation,
+                } => {
+                    receiver(clause, object)?;
+                    match (phase, observation) {
+                        (Phase::Invariant, NativeObservation::Current)
+                        | (Phase::Guard | Phase::Relation, NativeObservation::Pre) => {}
+                        (Phase::Relation, NativeObservation::Post) if before => {}
+                        _ => return None,
+                    }
+                    code.push(Op::Field(field(slot)?));
+                    continue;
+                }
+                Expr::Pre(child) if matches!(phase, Phase::Relation) => {
+                    pending.push(Pending::Node(child, true));
+                    continue;
+                }
+                Expr::IntegerIdentity(child) | Expr::Coerce { value: child, .. } => {
+                    widening(clause, child, index)?;
+                    pending.push(Pending::Node(child, before));
+                    continue;
+                }
+                Expr::Not(child) => {
+                    pending.extend([Pending::Emit(Op::Not), Pending::Node(child, before)]);
+                    continue;
+                }
+                Expr::IntegerModulo(child, modulus, _) if modulus != 0 => {
+                    pending.extend([
+                        Pending::Emit(Op::Modulo(i128::from(modulus))),
+                        Pending::Node(child, before),
+                    ]);
+                    continue;
+                }
+                Expr::IntegerAdd(a, b) => (a, b, Op::Add),
+                Expr::IntegerSubtract(a, b, _) => (a, b, Op::Subtract),
+                Expr::Equal(a, b) => (a, b, Op::Eq),
+                Expr::NotEqual(a, b) => (a, b, Op::Ne),
+                Expr::Less(a, b) => (a, b, Op::Lt),
+                Expr::LessEqual(a, b) => (a, b, Op::Le),
+                Expr::Greater(a, b) => (a, b, Op::Gt),
+                Expr::GreaterEqual(a, b) => (a, b, Op::Ge),
+                Expr::And(a, b) => (a, b, Op::And),
+                Expr::Or(a, b) => (a, b, Op::Or),
+                Expr::Implies(a, b) => (a, b, Op::Implies),
+                _ => return None,
+            };
+            pending.extend([
+                Pending::Emit(pair.2),
+                Pending::Node(pair.1, before),
+                Pending::Node(pair.0, before),
+            ]);
+        }
+        Some(Self(code))
+    }
 
-impl Test {
-    fn evaluate(&self, layout: &Plan, parent: RowRef<'_>) -> Result<bool, ExpansionFailure> {
-        match *self {
-            Test::Constant(value) => Ok(value),
-            Test::Field {
-                id,
-                comparison,
-                literal,
-            } => {
-                let &(start, width, max) = layout
-                    .fields
-                    .get(id.ordinal() as usize)
-                    .ok_or_else(|| stop(BROKEN))?;
-                let value = read_packed_bits(parent.bytes(), start, usize::from(width))
-                    .filter(|value| *value <= u128::from(max))
-                    .ok_or_else(|| stop(BROKEN))?;
-                let literal = u128::from(literal);
-                Ok(match comparison {
-                    Comparison::Eq => value == literal,
-                    Comparison::Ne => value != literal,
-                    Comparison::Lt => value < literal,
-                    Comparison::Le => value <= literal,
-                    Comparison::Gt => value > literal,
-                    Comparison::Ge => value >= literal,
-                })
-            }
+    pub(super) fn evaluate(
+        &self,
+        layout: &Plan,
+        parent: RowRef<'_>,
+        stack: &mut Vec<i128>,
+    ) -> Result<i128, ExpansionFailure> {
+        stack.clear();
+        stack.try_reserve(self.0.len()).map_err(|_| {
+            ExpansionFailure::allocation(self.0.len().saturating_mul(std::mem::size_of::<i128>()))
+        })?;
+        let invalid = || stop(BROKEN);
+        for &op in &self.0 {
+            let mut pop = || stack.pop().ok_or_else(invalid);
+            let value = match op {
+                Op::Literal(value) => value,
+                Op::Field(id) => {
+                    let &(start, width, domain) = layout
+                        .fields
+                        .get(id.ordinal() as usize)
+                        .ok_or_else(invalid)?;
+                    read_packed_bits(parent.bytes(), start, usize::from(width))
+                        .and_then(|rank| domain.decode(rank))
+                        .ok_or_else(invalid)?
+                }
+                Op::Not => i128::from(pop()? == 0),
+                Op::Modulo(m) => pop()?.rem_euclid(m),
+                _ => {
+                    let b = pop()?;
+                    let a = pop()?;
+                    match op {
+                        Op::Add => a.checked_add(b).ok_or_else(invalid)?,
+                        Op::Subtract => a.checked_sub(b).ok_or_else(invalid)?,
+                        Op::Eq => i128::from(a == b),
+                        Op::Ne => i128::from(a != b),
+                        Op::Lt => i128::from(a < b),
+                        Op::Le => i128::from(a <= b),
+                        Op::Gt => i128::from(a > b),
+                        Op::Ge => i128::from(a >= b),
+                        Op::And => i128::from(a != 0 && b != 0),
+                        Op::Or => i128::from(a != 0 || b != 0),
+                        Op::Implies => i128::from(a == 0 || b != 0),
+                        _ => return Err(invalid()),
+                    }
+                }
+            };
+            stack.push(value);
+        }
+        match stack.as_slice() {
+            [value] => Ok(*value),
+            _ => Err(invalid()),
         }
     }
 }
 
-/// AND of ordered alternatives. All operands are total and owner-resolved.
-/// No DNF expansion, recursion, or evaluation-time allocation.
 #[derive(Default)]
-pub(super) struct Conditions {
-    terms: Vec<Test>,
-    ends: Vec<usize>,
-}
+pub(super) struct Conditions(Vec<Expression>);
 
 impl Conditions {
-    pub(super) fn holds(&self, layout: &Plan, row: RowRef<'_>) -> Result<bool, ExpansionFailure> {
-        let mut start = 0;
-        for &end in &self.ends {
-            let mut matched = false;
-            for test in &self.terms[start..end] {
-                if test.evaluate(layout, row)? {
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
+    pub(super) fn holds(
+        &self,
+        layout: &Plan,
+        row: RowRef<'_>,
+        stack: &mut Vec<i128>,
+    ) -> Result<bool, ExpansionFailure> {
+        for test in &self.0 {
+            if test.evaluate(layout, row, stack)? == 0 {
                 return Ok(false);
             }
-            start = end;
         }
         Ok(true)
     }
@@ -162,60 +301,30 @@ impl Conditions {
         clause: &NativeClause,
         phase: Phase,
         field: impl Fn(u32) -> Option<FieldId>,
-        mut assign: impl FnMut(u32, u64) -> Option<()>,
+        mut assign: impl FnMut(u32, Expression) -> Option<()>,
     ) -> Option<()> {
         let mut pending = vec![clause.root];
-        let mut alternatives = Vec::new();
         let mut remaining = clause.nodes.len();
         while let Some(root) = pending.pop() {
-            if let Expr::And(left, right) = clause.nodes.get(root)?.expression {
-                remaining = remaining.checked_sub(1)?;
-                pending.extend([right, left]);
-                continue;
-            }
-            let start = self.terms.len();
-            alternatives.push(root);
-            while let Some(index) = alternatives.pop() {
-                remaining = remaining.checked_sub(1)?;
-                let (a, b, comparison) = match clause.nodes.get(index)?.expression {
-                    Expr::Or(a, b) => {
-                        alternatives.extend([b, a]);
-                        continue;
-                    }
-                    Expr::Literal(NativeLiteral::Boolean(value)) => {
-                        self.terms.push(Test::Constant(value));
-                        continue;
-                    }
-                    Expr::Equal(a, b) => (a, b, Comparison::Eq),
-                    Expr::NotEqual(a, b) => (a, b, Comparison::Ne),
-                    Expr::Less(a, b) => (a, b, Comparison::Lt),
-                    Expr::LessEqual(a, b) => (a, b, Comparison::Le),
-                    Expr::Greater(a, b) => (a, b, Comparison::Gt),
-                    Expr::GreaterEqual(a, b) => (a, b, Comparison::Ge),
-                    _ => return None,
-                };
-                let (Operand::Field(slot, post), Operand::Integer(literal)) =
-                    (operand(clause, a, phase)?, operand(clause, b, phase)?)
-                else {
-                    return None;
-                };
-                let id = field(slot)?;
-                if post {
-                    if index != root || !matches!(comparison, Comparison::Eq) {
-                        return None;
-                    }
-                    assign(slot, literal)?;
-                } else {
-                    self.terms.push(Test::Field {
-                        id,
-                        comparison,
-                        literal,
-                    });
+            remaining = remaining.checked_sub(1)?;
+            match clause.nodes.get(root)?.expression {
+                Expr::And(left, right) => {
+                    pending.extend([right, left]);
+                    continue;
                 }
+                Expr::Equal(left, right) if matches!(phase, Phase::Relation) => {
+                    if let Some(slot) = target(clause, left) {
+                        assign(slot, Expression::bind(clause, right, phase, &field)?)?;
+                        continue;
+                    }
+                    if let Some(slot) = target(clause, right) {
+                        assign(slot, Expression::bind(clause, left, phase, &field)?)?;
+                        continue;
+                    }
+                }
+                _ => {}
             }
-            if self.terms.len() != start {
-                self.ends.push(self.terms.len());
-            }
+            self.0.push(Expression::bind(clause, root, phase, &field)?);
         }
         Some(())
     }
