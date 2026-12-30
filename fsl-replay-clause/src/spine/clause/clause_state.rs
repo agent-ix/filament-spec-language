@@ -3549,6 +3549,11 @@ impl<'a> ClauseState<'a> {
         // The provisional timestamped evaluation calls `order_covered` and
         // then restores its input order; preserve the tail for that rollback.
         let mut mark = self.mark_in(ctx, false)?;
+        #[cfg(feature = "test-support")]
+        {
+            mark.fail_timestamped_progress_reservation =
+                _transaction.fail_timestamped_progress_reservation;
+        }
         let evaluated = (|| {
             let provisional_assertion = reading.unwrap_or_else(Self::open_assertion);
             let report = {
