@@ -183,6 +183,11 @@ and a plan's own fields cannot act as the trust root for that binding.
 - Before execution the router SHALL select the implementation independently
   for each checked operation and predicate. A typed capability decline selects
   exact interpretation. A failure after selection cannot change that binding.
+- For bounded Possible, the router may use packed discovery when a fixed live
+  scalar layout gives every operation a total guard and a single simultaneous
+  assignment for its complete frame. Under this binding, discovery uses the
+  exact state store in FR-1097, and FR-167 and FR-168 still own graph openness,
+  predicate evaluation, and canonical witness selection.
 - While native-kernel preparation is active, the EN-1 router SHALL charge
   `code_bytes` for the
   exact output bytes before retaining generated executable code or immutable
