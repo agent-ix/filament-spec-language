@@ -294,7 +294,7 @@ impl CollectionBuilder {
     /// failure; each leaves the builder and the owner's live total unchanged.
     #[implements("FR-255-AC-77")]
     pub fn push(&mut self, value: Value, bounds: &Bounds) -> Result<(), Stop> {
-        let retained = value.checked_retained_bytes(bounds, &self.occurrences.owner)?;
+        let retained = value.checked_retained_bytes(bounds)?;
         let extra = length_amount(retained.saturating_sub(core::mem::size_of::<Value>()));
         let previous = self.payload.bytes();
         let total = previous.checked_add(extra).ok_or(capacity())?;
