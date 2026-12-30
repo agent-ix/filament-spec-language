@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 use fsl_engine_kernel::model_check::runtime_contract::{
     Insertion, StateStore, StoreError, StoreErrorCode,
 };
+use fsl_engine_kernel::model_check::store::ExactKeyFingerprint;
 use fsl_eval::simulation::model::BorrowedRelation;
 use fsl_eval::simulation::runtime_contract::{
     ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
@@ -24,7 +25,7 @@ use super::{
     ModelCheckOutcome, ModelCheckRefusal, ModelSystem, NativePreparationLimits, RunStats,
 };
 
-trait RetainedKey: Borrow<[u8]> + Eq + Hash {
+trait RetainedKey: Borrow<[u8]> + Eq + Hash + ExactKeyFingerprint {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
     where
         Self: Sized;
@@ -60,6 +61,12 @@ impl<const N: usize> Borrow<[u8]> for InlineKey<N> {
     }
 }
 
+impl<const N: usize> ExactKeyFingerprint for InlineKey<N> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.0.as_slice().exact_key_fingerprint()
+    }
+}
+
 impl<const N: usize> Hash for InlineKey<N> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         Borrow::<[u8]>::borrow(self).hash(state);
@@ -89,7 +96,7 @@ fn frontier_failure(error: FrontierError) -> ExpansionFailure {
         FrontierError::Stopped(record) => record.into(),
         FrontierError::QueueAllocation(_) => ExpansionFailure::allocation(0),
         FrontierError::Store(error) if error.code == StoreErrorCode::Allocation => {
-            ExpansionFailure::allocation(0)
+            ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0))
         }
         _ => checkpoint_fault("borrowed-checkpoint-store-insert"),
     }
@@ -126,7 +133,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
                 });
                 retained.map_err(|error| {
                     retention_error = Some(error);
-                    StoreError::new(StoreErrorCode::Allocation)
+                    StoreError::allocation(row.bytes().len())
                 })
             });
         if let Some(error) = retention_error {
@@ -262,7 +269,7 @@ fn measure_retention<K: RetainedKey>(
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
     if let Err(error) = frontier.admit_root(root, || {
-        K::retain(root).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
+        K::retain(root).map_err(|_| StoreError::allocation(root.len()))
     }) {
         return match frontier_failure(error) {
             ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
@@ -387,6 +394,17 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use std::hash::DefaultHasher;
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn frontier_preserves_known_store_allocation_size() {
+        assert_eq!(
+            frontier_failure(FrontierError::Store(StoreError::allocation(37))),
+            ExpansionFailure::Allocation {
+                requested_bytes: 37
+            }
+        );
+    }
 
     #[test]
     #[trace("FR-1097-AC-8")]

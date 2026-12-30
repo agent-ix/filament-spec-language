@@ -4,6 +4,8 @@
 use std::borrow::Borrow;
 use std::hash::Hash;
 
+use super::store::ExactKeyFingerprint;
+
 use fsl_eval::simulation::model::native_ir::NativeRank;
 use fsl_eval::simulation::model::{ModelRowId, NativeCandidateOriginDelta};
 use fsl_eval::simulation::runtime_contract::{ActionOccurrence, ObservationContext, StepRef};
@@ -169,13 +171,27 @@ pub enum StoreErrorCode {
 pub struct StoreError {
     /// Stable failure classification.
     pub code: StoreErrorCode,
+    /// Minimum additional bytes requested when allocation failed, if known.
+    pub requested_bytes: Option<usize>,
 }
 
 impl StoreError {
     /// Construct a typed store failure.
     #[must_use]
     pub const fn new(code: StoreErrorCode) -> Self {
-        Self { code }
+        Self {
+            code,
+            requested_bytes: None,
+        }
+    }
+
+    /// Construct an allocation failure with its known minimum request.
+    #[must_use]
+    pub const fn allocation(requested_bytes: usize) -> Self {
+        Self {
+            code: StoreErrorCode::Allocation,
+            requested_bytes: Some(requested_bytes),
+        }
     }
 }
 
@@ -191,7 +207,7 @@ pub trait StateStore<K> {
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
         K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized;
+        Q: Eq + Hash + ExactKeyFingerprint + ?Sized;
 
     /// Publish a new state and first predecessor, or retain the existing one.
     #[implements("FR-1097-AC-8")]
@@ -345,7 +361,7 @@ mod compile_controls {
         fn lookup<Q>(&self, _key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
         where
             K: Borrow<Q>,
-            Q: Eq + Hash + ?Sized,
+            Q: Eq + Hash + ExactKeyFingerprint + ?Sized,
         {
             Ok(None)
         }

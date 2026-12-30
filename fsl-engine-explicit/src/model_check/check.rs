@@ -107,6 +107,10 @@ use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
+use fsl_engine_kernel::model_check::runtime_contract::{
+    Insertion, StateStore, StoreError, StoreErrorCode, StoreProductStateId,
+};
+use fsl_engine_kernel::model_check::store::ExactStateStore;
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -117,10 +121,11 @@ use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
+use fsl_eval::simulation::model::NativeScalarPlan;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
-    GuardStop, ModelFinding, ModelSimState, ModelSystem, PackedProductDirectory,
-    ProtocolDefinition, TerminalClass,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, NativeScalarRelation,
+    PackedProductDirectory, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -131,15 +136,19 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
+use fsl_eval::simulation::runtime_contract::{
+    ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
+};
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NativeExpansionError, NativeExpansionOrdinal,
     NativeExpansionProviderStop, NativeKernelProviderFailure, NotSimulated, OfferedReductions,
     Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
-use fsl_eval::simulation::{StateKey, StateKeyError};
+use fsl_eval::simulation::{NativeParentOrdinal, StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval_kernel::row_view::RowRef;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
@@ -177,7 +186,6 @@ mod ordered_witness;
 #[cfg(feature = "engine-probe")]
 mod borrowed_checkpoint;
 mod product;
-pub(super) mod scalar_seen;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
@@ -1542,7 +1550,7 @@ fn check_safety<'a>(
                     }
                 });
         }
-        match native_prepare::prepare(request, &system, native_meter, retained, ctx)
+        match native_prepare::prepare(request, &system, native_meter, ctx)
             .map_err(native_preparation_refusal)?
         {
             NativePreparationRoute::Native => {
@@ -1580,7 +1588,7 @@ fn check_safety<'a>(
     })
 }
 
-/// Consume the producer's one-worker packed scalar plan for the exact
+/// Consume the producer's one-worker packed scalar relation for the exact
 /// untimed, single-invariant profile. `Ok(None)` selects the general explorer
 /// before publishing any result; producer stops and allocations stay typed.
 fn native_scalar_invariant(
@@ -1608,28 +1616,26 @@ fn native_scalar_invariant(
             }));
         }
     };
-    let plan = match system.native_scalar_plan(&first_root, invariant, ctx) {
-        Ok(Some(plan)) => plan,
+    let relation = match system.native_scalar_relation(&first_root, invariant, ctx) {
+        Ok(Some(relation)) => relation,
         Ok(None) => return Ok(None),
         Err(error) => return Err(native_scalar_plan_refusal(error)),
     };
-    let mut seen = scalar_seen::ScalarSeen::new(plan.key_bits(), limits.max_states, ctx.builder())?;
-    let mut rows = Vec::new();
-    let mut parents = Vec::new();
-    let mut actions = Vec::new();
+    let plan = relation.plan();
+    let mut store = ExactStateStore::for_relation(limits.max_states, relation.discovery_key());
+    let mut frontier = Vec::new();
     let mut depths = Vec::new();
-    let mut root_indices = Vec::new();
     let mut witness_path = Vec::new();
     let mut witness_prefix = Vec::new();
     let mut scratch = ScalarScratch::new(ctx)?;
-    let mut original_root_index = 0_usize;
     let mut first_bad = None;
     let mut pending_root = Some(first_root);
     loop {
+        let explored = store.len();
         if let Some(outcome) = scalar_cancelled(
             ctx,
             RunStats {
-                product_states: widen(rows.len()),
+                product_states: widen(explored),
                 ..RunStats::default()
             },
         ) {
@@ -1645,7 +1651,7 @@ fn native_scalar_invariant(
                         ctx,
                         system.max_candidates(),
                         RunStats {
-                            product_states: widen(rows.len()),
+                            product_states: widen(store.len()),
                             ..RunStats::default()
                         },
                     )
@@ -1653,11 +1659,11 @@ fn native_scalar_invariant(
                 None => break,
             },
         };
-        let root_plan = if rows.is_empty() {
-            None
+        let root_word = if explored == 0 {
+            plan.root()
         } else {
-            match system.native_scalar_plan(&root, invariant, ctx) {
-                Ok(Some(plan)) => Some(plan),
+            let root_plan = match system.native_scalar_plan(&root, invariant, ctx) {
+                Ok(Some(plan)) => plan,
                 Ok(None) => return Err(fault("admitted-native-scalar-root-has-no-plan")),
                 Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
                     return native_scalar_expansion_outcome(
@@ -1665,7 +1671,7 @@ fn native_scalar_invariant(
                         ctx,
                         system.max_candidates(),
                         RunStats {
-                            product_states: widen(rows.len()),
+                            product_states: widen(explored),
                             ..RunStats::default()
                         },
                     )
@@ -1676,70 +1682,94 @@ fn native_scalar_invariant(
                     return Ok(Some(native_scalar_key_stop(
                         record,
                         RunStats {
-                            product_states: widen(rows.len()),
+                            product_states: widen(explored),
                             ..RunStats::default()
                         },
                     )))
                 }
                 Err(error) => return Err(native_scalar_plan_refusal(error)),
+            };
+            if root_plan.key_bits() != plan.key_bits()
+                || root_plan.action_count() != plan.action_count()
+            {
+                return Err(fault("native-scalar-root-profile-mismatch"));
             }
+            root_plan.root()
         };
-        let root_word = root_plan.as_ref().map_or_else(|| plan.root(), |p| p.root());
-        if root_plan.as_ref().is_some_and(|p| {
-            p.key_bits() != plan.key_bits() || p.action_count() != plan.action_count()
-        }) {
-            return Err(fault("native-scalar-root-profile-mismatch"));
-        }
-        let key = plan.scalar_key(root_word);
-        let fresh = seen.fresh(key)?;
+        let root_bytes = root_word.to_le_bytes();
+        let existing = store
+            .lookup(&root_bytes[..])
+            .map_err(native_scalar_store_refusal)?;
         if let Some(probe) = system.input().native_probe() {
             probe.scalar_probes(1);
         }
-        if fresh {
-            if rows.len() >= limits.max_states {
+        let next_states = if existing.is_none() {
+            if store.len() >= limits.max_states {
                 return Ok(Some(scalar_limit_outcome(
                     ModelCheckLimit::MaxStates,
                     widen(limits.max_states),
                     RunStats::default(),
                 )));
             }
-            scratch.grow_one(&mut rows, limits.max_states)?;
-            scratch.grow_one(&mut parents, limits.max_states)?;
-            scratch.grow_one(&mut actions, limits.max_states)?;
+            scratch.grow_one(&mut frontier, limits.max_states)?;
             scratch.grow_one(&mut depths, limits.max_states)?;
-            scratch.grow_one(&mut root_indices, limits.max_states)?;
-            seen.mark(key)?;
-            let index = rows.len();
-            rows.push(root_word);
-            parents.push(usize::MAX);
-            actions.push(u32::MAX);
-            depths.push(0_u64);
-            root_indices.push(original_root_index);
+            Some(
+                store
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?,
+            )
+        } else {
+            None
+        };
+        let mut store_admission_failure = None;
+        let insertion = store
+            .discover_root(&root_bytes[..], || {
+                let Some(next_states) = next_states else {
+                    return Err(StoreError::new(StoreErrorCode::UnknownId));
+                };
+                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
+                    store_admission_failure = Some(refusal);
+                    return Err(StoreError::allocation(0));
+                }
+                scalar_copy_key(&root_bytes)
+            })
+            .map_err(|error| {
+                store_admission_failure
+                    .take()
+                    .unwrap_or_else(|| native_scalar_store_refusal(error))
+            })?;
+        if let Insertion::New(id) = insertion {
+            let index = store
+                .discovery_ordinal(id)
+                .map_err(native_scalar_store_refusal)?;
+            if index != depths.len() || frontier.len() != depths.len() {
+                return Err(fault("native-scalar-store-order-mismatch"));
+            }
+            frontier.push(id);
+            depths.push(0);
             match plan.holds(root_word) {
                 Some(true) => {}
                 Some(false) => {
-                    first_bad = Some(index);
+                    first_bad = Some(id);
                     break;
                 }
                 None => return Err(fault("native-scalar-invariant-provider-failed")),
             }
         }
-        original_root_index = original_root_index
-            .checked_add(1)
-            .ok_or_else(|| fault("native-scalar-root-index-overflow"))?;
     }
-    if rows.is_empty() {
+    if store.is_empty() {
         return Err(fault("admitted-native-scalar-search-has-a-root"));
     }
 
     let mut edges = 0_u64;
     let mut deepest = 0_u64;
     let mut at = 0_usize;
-    while at < rows.len() {
+    while at < frontier.len() {
         if let Some(outcome) = scalar_cancelled(
             ctx,
             RunStats {
-                product_states: widen(rows.len()),
+                product_states: widen(store.len()),
                 product_edges: edges,
                 depth: deepest,
                 ..RunStats::default()
@@ -1747,16 +1777,16 @@ fn native_scalar_invariant(
         ) {
             return Ok(Some(outcome));
         }
-        if first_bad == Some(at) {
+        let parent_id = *frontier
+            .get(at)
+            .ok_or_else(|| fault("native-scalar-frontier-parent-missing"))?;
+        if first_bad == Some(parent_id) {
             return scalar_invariant_violation(
                 system,
-                &*plan,
-                &rows,
-                &parents,
+                &relation,
+                &store,
                 &depths,
-                &actions,
-                &root_indices,
-                at,
+                parent_id,
                 edges,
                 deepest,
                 &mut witness_path,
@@ -1774,7 +1804,7 @@ fn native_scalar_invariant(
                 ModelCheckLimit::MaxCandidates,
                 candidate_limit,
                 RunStats {
-                    product_states: widen(rows.len()),
+                    product_states: widen(store.len()),
                     product_edges: edges,
                     depth: deepest,
                     ..RunStats::default()
@@ -1784,124 +1814,65 @@ fn native_scalar_invariant(
         // The sole admitted invariant is a total state finding and was
         // evaluated at discovery. Once pending, finish the ordered producer
         // walk without admitting later successors; the FIFO prefix decides.
-        let parent = rows[at];
-        let mut search_stop = None;
-        let mut provider_fault = false;
-        let mut scratch_failure = None;
-        let mut cancelled = None;
-        let positions = plan.expand(parent, &mut |action, successor| {
-            if cancelled.is_some()
-                || search_stop.is_some()
-                || provider_fault
-                || scratch_failure.is_some()
-            {
-                return false;
-            }
-            if let Some(source) = scalar_cancel_cause(ctx) {
-                cancelled = Some(source);
-                return false;
-            }
-            let candidate = match scalar_validate_pending_candidate(
-                &*plan,
-                &seen,
-                action,
-                successor,
-                first_bad.is_some(),
-            ) {
-                Ok(candidate) => candidate,
-                Err(_) => {
-                    provider_fault = true;
-                    return false;
-                }
-            };
-            if let Some(probe) = system.input().native_probe() {
-                probe.scalar_probes(1);
-            }
-            let key = candidate.key;
-            let fresh = candidate.fresh;
-            // Continue checking the complete producer row sequence after a
-            // bad state is pending, but do not admit any later discoveries.
-            if !fresh {
-                if first_bad.is_none() {
-                    if edges >= limits.max_transitions as u64 {
-                        search_stop = Some((
-                            ModelCheckLimit::MaxTransitions,
-                            widen(limits.max_transitions),
-                        ));
-                        return false;
-                    }
-                    edges += 1;
-                }
-                return true;
-            }
-            if !candidate.admit {
-                return true;
-            }
-            if edges >= limits.max_transitions as u64 {
-                search_stop = Some((
-                    ModelCheckLimit::MaxTransitions,
-                    widen(limits.max_transitions),
-                ));
-                return false;
-            }
-            edges += 1;
-            if rows.len() >= limits.max_states {
-                search_stop = Some((ModelCheckLimit::MaxStates, widen(limits.max_states)));
-                return false;
-            }
-            for result in [
-                scratch.grow_one(&mut rows, limits.max_states),
-                scratch.grow_one(&mut parents, limits.max_states),
-                scratch.grow_one(&mut actions, limits.max_states),
-                scratch.grow_one(&mut depths, limits.max_states),
-                scratch.grow_one(&mut root_indices, limits.max_states),
-            ] {
-                if let Err(error) = result {
-                    scratch_failure = Some(error);
-                    return false;
-                }
-            }
-            if let Err(error) = seen.mark(key) {
-                scratch_failure = Some(error);
-                return false;
-            }
-            let index = rows.len();
-            let depth = depths[at].saturating_add(1);
-            rows.push(successor);
-            parents.push(at);
-            actions.push(action);
-            depths.push(depth);
-            root_indices.push(root_indices[at]);
-            deepest = deepest.max(depth);
-            match plan.holds(successor) {
-                Some(true) => {}
-                Some(false) => first_bad = Some(index),
-                None => provider_fault = true,
-            }
-            !provider_fault
-        }).map_err(|_| fault("native-scalar-predicate-evaluation-failed"))?;
-        if let Some(source) = cancelled {
-            return Ok(Some(scalar_cancelled_outcome(
-                source,
-                RunStats {
-                    product_states: widen(rows.len()),
-                    product_edges: edges,
-                    depth: deepest,
-                    ..RunStats::default()
-                },
-            )));
-        }
         if let Some(source) = scalar_cancel_cause(ctx) {
             return Ok(Some(scalar_cancelled_outcome(
                 source,
                 RunStats {
-                    product_states: widen(rows.len()),
+                    product_states: widen(store.len()),
                     product_edges: edges,
                     depth: deepest,
                     ..RunStats::default()
                 },
             )));
         }
+        let parent_bytes = store
+            .with_key(parent_id, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
+            .map_err(native_scalar_store_refusal)?
+            .ok_or_else(|| fault("native-scalar-parent-width-mismatch"))?;
+        let parent_row = RowRef::try_from_bytes(&parent_bytes, relation.schema())
+            .map_err(|_| fault("native-scalar-parent-schema-mismatch"))?;
+        let parent_ordinal = NativeParentOrdinal(
+            u128::try_from(
+                store
+                    .discovery_ordinal(parent_id)
+                    .map_err(native_scalar_store_refusal)?,
+            )
+            .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?,
+        );
+        let context = relation
+            .context(parent_ordinal, parent_row)
+            .map_err(|failure| ModelCheckRefusal::StateUnobservable(failure))?;
+        let row_width = relation.schema().byte_len;
+        if row_width != 8 {
+            return Err(fault("native-scalar-row-width-is-not-one-word"));
+        }
+        let mut expansion_bytes = [0_u8; 8];
+        let mut expansion_scratch = ExpansionScratch::new(&mut expansion_bytes);
+        let mut sink = NativeScalarStoreSink {
+            system,
+            plan,
+            store: &mut store,
+            parent: parent_id,
+            parent_row,
+            parent_index: at,
+            max_states: limits.max_states,
+            max_transitions: limits.max_transitions,
+            queue: &mut frontier,
+            depths: &mut depths,
+            first_bad: &mut first_bad,
+            edges: &mut edges,
+            deepest: &mut deepest,
+            scratch: &mut scratch,
+            search_stop: None,
+            scratch_failure: None,
+            provider_fault: false,
+        };
+        let expansion =
+            relation.expand(parent_row, &context, ctx, &mut expansion_scratch, &mut sink);
+        let search_stop = sink.search_stop;
+        let scratch_failure = sink.scratch_failure.take();
+        let provider_fault = sink.provider_fault;
+        drop(sink);
         if let Some(error) = scratch_failure {
             return Err(error);
         }
@@ -1913,19 +1884,35 @@ fn native_scalar_invariant(
                 limit,
                 bound,
                 RunStats {
-                    product_states: widen(rows.len()),
+                    product_states: widen(store.len()),
                     product_edges: edges,
                     depth: deepest,
                     ..RunStats::default()
                 },
             )));
         }
-        if first_bad.is_none() && u64::from(positions) > candidate_limit {
+        let summary = match expansion {
+            Ok(summary) => summary,
+            Err(failure) => {
+                return native_scalar_expansion_outcome(
+                    failure,
+                    ctx,
+                    system.max_candidates(),
+                    RunStats {
+                        product_states: widen(store.len()),
+                        product_edges: edges,
+                        depth: deepest,
+                        ..RunStats::default()
+                    },
+                )
+            }
+        };
+        if first_bad.is_none() && summary.candidates > candidate_limit {
             return Ok(Some(scalar_limit_outcome(
                 ModelCheckLimit::MaxCandidates,
                 candidate_limit,
                 RunStats {
-                    product_states: widen(rows.len()),
+                    product_states: widen(store.len()),
                     product_edges: edges,
                     depth: deepest,
                     ..RunStats::default()
@@ -1938,7 +1925,7 @@ fn native_scalar_invariant(
     if let Some(outcome) = scalar_cancelled(
         ctx,
         RunStats {
-            product_states: widen(rows.len()),
+            product_states: widen(store.len()),
             product_edges: edges,
             depth: deepest,
             ..RunStats::default()
@@ -1949,12 +1936,201 @@ fn native_scalar_invariant(
     Ok(Some(ModelCheckOutcome::HoldsReduced {
         reductions: Vec::new(),
         stats: RunStats {
-            product_states: widen(rows.len()),
+            product_states: widen(store.len()),
             product_edges: edges,
             depth: deepest,
             ..RunStats::default()
         },
     }))
+}
+
+struct NativeScalarStoreSink<'a, 'm, 'r> {
+    system: &'a ModelSystem<'m>,
+    plan: &'a dyn NativeScalarPlan,
+    store: &'a mut ExactStateStore<Vec<u8>>,
+    parent: StoreProductStateId,
+    parent_row: RowRef<'r>,
+    parent_index: usize,
+    max_states: usize,
+    max_transitions: usize,
+    queue: &'a mut Vec<StoreProductStateId>,
+    depths: &'a mut Vec<u64>,
+    first_bad: &'a mut Option<StoreProductStateId>,
+    edges: &'a mut u64,
+    deepest: &'a mut u64,
+    scratch: &'a mut ScalarScratch,
+    search_stop: Option<(ModelCheckLimit, u64)>,
+    scratch_failure: Option<ModelCheckRefusal>,
+    provider_fault: bool,
+}
+
+impl NativeScalarStoreSink<'_, '_, '_> {
+    fn stop_for(&mut self, limit: ModelCheckLimit, bound: u64) -> ExpansionFailure {
+        self.search_stop = Some((limit, bound));
+        ExpansionFailure::Stopped(limit.stop_record(bound, None))
+    }
+
+    fn record_storage_failure(&mut self, error: ModelCheckRefusal) -> ExpansionFailure {
+        let failure = match &error {
+            ModelCheckRefusal::StateUnobservable(failure) => failure.clone(),
+            _ => ExpansionFailure::allocation(0),
+        };
+        self.scratch_failure = Some(error);
+        failure
+    }
+
+    fn expansion_for_store_error(&mut self, error: StoreError) -> ExpansionFailure {
+        if error.code == StoreErrorCode::Allocation {
+            return self.record_storage_failure(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::allocation(error.requested_bytes.unwrap_or(0)),
+            ));
+        }
+        self.provider_fault = true;
+        ExpansionFailure::fault(CatalogCode::new(
+            "runtime_invariant",
+            "native-scalar-store-rejected-producer-step",
+        ))
+    }
+
+    fn enabled(
+        &mut self,
+        step: fsl_eval::simulation::runtime_contract::StepRef<'_>,
+    ) -> Result<(), ExpansionFailure> {
+        let post_state = step.post_state();
+        let existing = self
+            .store
+            .lookup(post_state.bytes())
+            .map_err(|error| self.expansion_for_store_error(error))?;
+        if let Some(probe) = self.system.input().native_probe() {
+            probe.scalar_probes(1);
+        }
+        if self.first_bad.is_some() {
+            return Ok(());
+        }
+        if *self.edges >= u64::try_from(self.max_transitions).unwrap_or(u64::MAX) {
+            return Err(self.stop_for(ModelCheckLimit::MaxTransitions, widen(self.max_transitions)));
+        }
+        *self.edges = self.edges.saturating_add(1);
+        if existing.is_some() {
+            return Ok(());
+        }
+        if self.store.len() >= self.max_states {
+            return Err(self.stop_for(ModelCheckLimit::MaxStates, widen(self.max_states)));
+        }
+        let Some(next_states) = self.store.len().checked_add(1) else {
+            self.provider_fault = true;
+            return Err(ExpansionFailure::fault(CatalogCode::new(
+                "runtime_invariant",
+                "native-scalar-store-capacity-overflow",
+            )));
+        };
+        for result in [
+            self.scratch.grow_one(self.queue, self.max_states),
+            self.scratch.grow_one(self.depths, self.max_states),
+        ] {
+            if let Err(error) = result {
+                return Err(self.record_storage_failure(error));
+            }
+        }
+        let mut store_admission_failure = None;
+        let (store, scratch) = (&mut self.store, &mut self.scratch);
+        let insertion = store
+            .discover_step(self.parent, self.parent_row, step, || {
+                if let Err(refusal) = scratch.admit_store_capacity(next_states) {
+                    store_admission_failure = Some(refusal);
+                    return Err(StoreError::allocation(0));
+                }
+                scalar_copy_key(post_state.bytes())
+            })
+            .map_err(|error| match store_admission_failure.take() {
+                Some(refusal) => self.record_storage_failure(refusal),
+                None => self.expansion_for_store_error(error),
+            })?;
+        if let Insertion::New(id) = insertion {
+            let index = self
+                .store
+                .discovery_ordinal(id)
+                .map_err(|error| self.expansion_for_store_error(error))?;
+            if index != self.depths.len() || self.queue.len() != self.depths.len() {
+                self.provider_fault = true;
+                return Err(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "native-scalar-store-order-mismatch",
+                )));
+            }
+            let parent_depth = *self.depths.get(self.parent_index).ok_or_else(|| {
+                ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "native-scalar-parent-depth-missing",
+                ))
+            })?;
+            let depth = parent_depth.saturating_add(1);
+            self.queue.push(id);
+            self.depths.push(depth);
+            *self.deepest = (*self.deepest).max(depth);
+            let word = u64::from_le_bytes(post_state.bytes().try_into().map_err(|_| {
+                ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "native-scalar-successor-width-mismatch",
+                ))
+            })?);
+            match self.plan.holds(word) {
+                Some(true) => {}
+                Some(false) => *self.first_bad = Some(id),
+                None => {
+                    self.provider_fault = true;
+                    return Err(ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "native-scalar-invariant-provider-failed",
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SuccessorSink for NativeScalarStoreSink<'_, '_, '_> {
+    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        match event {
+            ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
+                self.enabled(step)
+            }
+            ExpansionEvent::Disabled { .. } => Ok(()),
+            ExpansionEvent::Finding { .. }
+            | ExpansionEvent::Undefined { .. }
+            | ExpansionEvent::Refused { .. } => {
+                self.provider_fault = true;
+                Err(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "native-scalar-relation-emitted-unadmitted-event",
+                )))
+            }
+        }
+    }
+}
+
+fn scalar_copy_key(bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let mut key = Vec::new();
+    key.try_reserve_exact(bytes.len())
+        .map_err(|_| StoreError::allocation(bytes.len()))?;
+    key.extend_from_slice(bytes);
+    Ok(key)
+}
+
+fn native_scalar_store_refusal(error: StoreError) -> ModelCheckRefusal {
+    match error.code {
+        StoreErrorCode::Allocation => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(
+                error.requested_bytes.unwrap_or(0),
+            ))
+        }
+        StoreErrorCode::Bound => fault("native-scalar-store-bound-exceeded-before-admission"),
+        StoreErrorCode::IdOverflow => fault("native-scalar-store-id-overflow"),
+        StoreErrorCode::Read => fault("native-scalar-store-read-failed"),
+        StoreErrorCode::KeyMismatch => fault("native-scalar-store-key-mismatch"),
+        StoreErrorCode::UnknownId => fault("native-scalar-store-id-not-owned"),
+    }
 }
 
 fn native_scalar_plan_refusal(
@@ -2012,6 +2188,7 @@ fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutc
 struct ScalarScratch {
     lease: StorageLease,
     bytes: u64,
+    store_bytes: u64,
 }
 
 impl ScalarScratch {
@@ -2019,7 +2196,33 @@ impl ScalarScratch {
         Ok(Self {
             lease: ctx.builder().reserve(0).map_err(stopped_refusal)?,
             bytes: 0,
+            store_bytes: 0,
         })
+    }
+
+    /// Admit the shared store's planned retained-capacity increase before a
+    /// new key can grow its arrays or index. Key payloads are eight-byte rows
+    /// in this scalar relation; allocator metadata is outside logical storage.
+    fn admit_store_capacity(&mut self, next_states: usize) -> Result<(), ModelCheckRefusal> {
+        let bytes = fsl_engine_kernel::model_check::store::ExactStateStore::<Vec<u8>>::planned_retained_capacity_bytes_with_payload(
+            next_states,
+            std::mem::size_of::<u64>(),
+        )
+            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
+        let planned_store_bytes =
+            u64::try_from(bytes).map_err(|_| fault("native-scalar-store-capacity-overflow"))?;
+        if planned_store_bytes <= self.store_bytes {
+            return Ok(());
+        }
+        let additional = planned_store_bytes - self.store_bytes;
+        let planned_total = self
+            .bytes
+            .checked_add(additional)
+            .ok_or_else(|| fault("native-scalar-store-capacity-overflow"))?;
+        self.lease.resize(planned_total).map_err(stopped_refusal)?;
+        self.bytes = planned_total;
+        self.store_bytes = planned_store_bytes;
+        Ok(())
     }
 
     /// Grow one retained vector under a single live-storage lease. The lease
@@ -2082,41 +2285,6 @@ impl ScalarScratch {
     }
 }
 
-fn scalar_validate_candidate(
-    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
-    seen: &scalar_seen::ScalarSeen,
-    action: u32,
-    successor: u64,
-) -> Result<(u64, bool), ModelCheckRefusal> {
-    if plan.action(action).is_none() {
-        return Err(fault("native-scalar-action-out-of-range"));
-    }
-    let key = plan.scalar_key(successor);
-    Ok((key, seen.fresh(key)?))
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ValidatedScalarCandidate {
-    key: u64,
-    fresh: bool,
-    admit: bool,
-}
-
-fn scalar_validate_pending_candidate(
-    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
-    seen: &scalar_seen::ScalarSeen,
-    action: u32,
-    successor: u64,
-    pending_bad: bool,
-) -> Result<ValidatedScalarCandidate, ModelCheckRefusal> {
-    let (key, fresh) = scalar_validate_candidate(plan, seen, action, successor)?;
-    Ok(ValidatedScalarCandidate {
-        key,
-        fresh,
-        admit: fresh && !pending_bad,
-    })
-}
-
 fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> ModelCheckOutcome {
     ModelCheckOutcome::Stopped {
         stop: limit.stop_record(bound, None),
@@ -2145,16 +2313,13 @@ fn scalar_cancelled(ctx: &EvalContext<'_>, stats: RunStats) -> Option<ModelCheck
 
 fn scalar_invariant_violation(
     system: &ModelSystem<'_>,
-    plan: &dyn fsl_eval::simulation::NativeScalarPlan,
-    rows: &[u64],
-    parents: &[usize],
+    relation: &NativeScalarRelation<'_>,
+    store: &ExactStateStore<Vec<u8>>,
     depths: &[u64],
-    actions: &[u32],
-    root_indices: &[usize],
-    at: usize,
+    at: StoreProductStateId,
     edges: u64,
     deepest: u64,
-    path: &mut Vec<usize>,
+    path: &mut Vec<StoreProductStateId>,
     prefix: &mut Vec<ModelStep>,
     scratch: &mut ScalarScratch,
     max_states: usize,
@@ -2163,7 +2328,7 @@ fn scalar_invariant_violation(
     if let Some(outcome) = scalar_cancelled(
         ctx,
         RunStats {
-            product_states: widen(rows.len()),
+            product_states: widen(store.len()),
             product_edges: edges,
             depth: deepest,
             ..RunStats::default()
@@ -2171,16 +2336,19 @@ fn scalar_invariant_violation(
     ) {
         return Ok(Some(outcome));
     }
+    let at_index = store
+        .discovery_ordinal(at)
+        .map_err(native_scalar_store_refusal)?;
     let witness_depth = *depths
-        .get(at)
+        .get(at_index)
         .ok_or_else(|| fault("native-scalar-witness-depth-missing"))?;
     path.clear();
     let mut index = at;
-    loop {
+    let initial_state = loop {
         if let Some(outcome) = scalar_cancelled(
             ctx,
             RunStats {
-                product_states: widen(rows.len()),
+                product_states: widen(store.len()),
                 product_edges: edges,
                 depth: witness_depth,
                 ..RunStats::default()
@@ -2188,30 +2356,36 @@ fn scalar_invariant_violation(
         ) {
             return Ok(Some(outcome));
         }
-        let parent = parents
-            .get(index)
-            .copied()
-            .ok_or_else(|| fault("native-scalar-witness-parent-missing"))?;
-        if parent == usize::MAX {
-            break;
+        let (root, step) = store
+            .with_predecessor(index, |predecessor| {
+                (
+                    predecessor.root_ordinal(),
+                    predecessor
+                        .step()
+                        .map(|step| (step.parent, step.occurrence)),
+                )
+            })
+            .map_err(native_scalar_store_refusal)?;
+        if let Some((parent, _)) = step {
+            scratch.grow_one(path, max_states)?;
+            path.push(index);
+            index = parent;
+            continue;
         }
-        scratch.grow_one(path, max_states)?;
-        path.push(index);
-        index = parent;
-    }
-    let initial_state = *root_indices
-        .get(index)
-        .ok_or_else(|| fault("native-scalar-witness-root-missing"))?;
+        let root = root.ok_or_else(|| fault("native-scalar-witness-root-missing"))?;
+        break usize::try_from(root.0)
+            .map_err(|_| fault("native-scalar-witness-root-index-overflow"))?;
+    };
     path.reverse();
     prefix.clear();
     if path.len() > max_states {
         return Err(fault("native-scalar-witness-capacity-exceeded"));
     }
-    for index in path.iter().copied() {
+    for child in path.iter().copied() {
         if let Some(outcome) = scalar_cancelled(
             ctx,
             RunStats {
-                product_states: widen(rows.len()),
+                product_states: widen(store.len()),
                 product_edges: edges,
                 depth: witness_depth,
                 ..RunStats::default()
@@ -2219,16 +2393,28 @@ fn scalar_invariant_violation(
         ) {
             return Ok(Some(outcome));
         }
-        let action_index = *actions
-            .get(index)
+        let (parent, occurrence) = store
+            .with_predecessor(child, |predecessor| {
+                predecessor
+                    .step()
+                    .map(|step| (step.parent, step.occurrence))
+            })
+            .map_err(native_scalar_store_refusal)?
             .ok_or_else(|| fault("native-scalar-witness-action-missing"))?;
-        let action = plan
-            .action(action_index)
-            .ok_or_else(|| fault("native-scalar-witness-action-invalid"))?;
-        let row = *rows
-            .get(index)
-            .ok_or_else(|| fault("native-scalar-witness-row-missing"))?;
-        let post_state = match system.native_scalar_state_key(row, ctx) {
+        let parent_ordinal = u128::try_from(
+            store
+                .discovery_ordinal(parent)
+                .map_err(native_scalar_store_refusal)?,
+        )
+        .map_err(|_| fault("native-scalar-parent-ordinal-overflow"))?;
+        let action = relation
+            .retained_label(NativeParentOrdinal(parent_ordinal), occurrence)
+            .map_err(ModelCheckRefusal::StateUnobservable)?;
+        let row = store
+            .with_key(child, |key| <[u8; 8]>::try_from(key.as_slice()).ok())
+            .map_err(native_scalar_store_refusal)?
+            .ok_or_else(|| fault("native-scalar-witness-row-width-mismatch"))?;
+        let post_state = match system.native_scalar_state_key(u64::from_le_bytes(row), ctx) {
             Ok(Some(key)) => key,
             Ok(None) => return Err(fault("native-scalar-witness-key-missing")),
             Err(fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(failure)) => {
@@ -2237,7 +2423,7 @@ fn scalar_invariant_violation(
                     ctx,
                     system.max_candidates(),
                     RunStats {
-                        product_states: widen(rows.len()),
+                        product_states: widen(store.len()),
                         product_edges: edges,
                         depth: witness_depth,
                         ..RunStats::default()
@@ -2253,7 +2439,7 @@ fn scalar_invariant_violation(
                 return Ok(Some(native_scalar_key_stop(
                     record,
                     RunStats {
-                        product_states: widen(rows.len()),
+                        product_states: widen(store.len()),
                         product_edges: edges,
                         depth: witness_depth,
                         ..RunStats::default()
@@ -2272,7 +2458,7 @@ fn scalar_invariant_violation(
     if let Some(outcome) = scalar_cancelled(
         ctx,
         RunStats {
-            product_states: widen(rows.len()),
+            product_states: widen(store.len()),
             product_edges: edges,
             depth: witness_depth,
             ..RunStats::default()
@@ -2294,7 +2480,7 @@ fn scalar_invariant_violation(
             closure_stutters: Vec::new(),
         }),
         stats: RunStats {
-            product_states: widen(rows.len()),
+            product_states: widen(store.len()),
             product_edges: edges,
             depth: witness_depth,
             ..RunStats::default()
@@ -2305,94 +2491,6 @@ fn scalar_invariant_violation(
 #[cfg(test)]
 mod native_scalar_contract_tests {
     use super::*;
-
-    struct Plan {
-        key: u32,
-        action: Option<fsl_eval::simulation::model::NativeScalarAction>,
-    }
-
-    impl fsl_eval::simulation::NativeScalarPlan for Plan {
-        fn root(&self) -> u64 {
-            0
-        }
-
-        fn key_bits(&self) -> u32 {
-            3
-        }
-
-        fn scalar_key(&self, _row: u64) -> u64 {
-            self.key.into()
-        }
-
-        fn action_count(&self) -> u32 {
-            1
-        }
-
-        fn visit_positions(&self, _parent: u64, _emit: &mut dyn FnMut(u32, Option<u64>) -> bool) -> Result<u32, NativeKernelProviderFailure> {
-            Ok(0)
-        }
-
-        fn holds(&self, _state: u64) -> Option<bool> {
-            Some(true)
-        }
-
-        fn action(&self, index: u32) -> Option<&fsl_eval::simulation::model::NativeScalarAction> {
-            (index == 0).then_some(self.action.as_ref()).flatten()
-        }
-    }
-
-    fn action() -> fsl_eval::simulation::model::NativeScalarAction {
-        fsl_eval::simulation::model::NativeScalarAction {
-            key: Arc::from([]),
-            transition: ModelTransition::new(
-                "\"Step\"".to_owned(),
-                None,
-                Vec::new(),
-                filament_canonical::Limits::new(1 << 20),
-            )
-            .expect("canonical test transition"),
-        }
-    }
-
-    fn seen(bits: u32) -> scalar_seen::ScalarSeen {
-        let budget =
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1024);
-        scalar_seen::ScalarSeen::new(bits, 64, &budget).unwrap()
-    }
-    #[test]
-    fn native_scalar_dense_keys_reject_machine_word_padding() {
-        assert!(seen(2).fresh(4).is_err());
-        assert!(seen(6).fresh(63).is_ok());
-        assert!(seen(6).fresh(64).is_err());
-        assert!(seen(7).fresh(63).is_ok());
-    }
-
-    #[test]
-    fn native_scalar_pending_finding_still_validates_action_and_key() {
-        let valid = Plan {
-            key: 0,
-            action: Some(action()),
-        };
-        let candidate = scalar_validate_pending_candidate(&valid, &seen(3), 0, 1, true)
-            .expect("pending bad still validates a well-formed candidate");
-        assert!(candidate.fresh);
-        assert!(
-            !candidate.admit,
-            "a pending FIFO finding suppresses admission"
-        );
-
-        let missing_action = Plan {
-            key: 0,
-            action: None,
-        };
-        assert!(scalar_validate_pending_candidate(&missing_action, &seen(3), 0, 1, true).is_err());
-
-        let padded_key = Plan {
-            key: 7,
-            action: Some(action()),
-        };
-        assert!(scalar_validate_pending_candidate(&padded_key, &seen(2), 0, 1, true).is_err());
-    }
 
     #[test]
     fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
@@ -3509,8 +3607,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     }
                     outcome => outcome,
                 };
-                let outcome = settle_stop(outcome, ctx)
-                    .map(|outcome| outcome.with_evidence_mode(evidence));
+                let outcome =
+                    settle_stop(outcome, ctx).map(|outcome| outcome.with_evidence_mode(evidence));
                 finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
             },
             ctx,
