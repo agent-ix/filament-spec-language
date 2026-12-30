@@ -198,15 +198,6 @@ impl ModelSystem<'_> {
     /// table before trusting ordinal-only witness labels.
     #[implements("FR-1070-AC-1")]
     pub fn native_scalar_matches(&self, ir: &NativeModelIr) -> bool {
-        let Some(object) = ir.layout.objects.first() else {
-            return false;
-        };
-        let [variant] = object.variants.as_slice() else {
-            return false;
-        };
-        let Some(effective) = variant.effective.as_ref() else {
-            return false;
-        };
         let [property] = ir.invariants.as_slice() else {
             return false;
         };
@@ -216,6 +207,19 @@ impl ModelSystem<'_> {
         if selected.identity != property.identity || selected.name != property.name {
             return false;
         }
+        self.native_actions_match(ir)
+    }
+
+    pub(super) fn native_actions_match(&self, ir: &NativeModelIr) -> bool {
+        let Some(object) = ir.layout.objects.first() else {
+            return false;
+        };
+        let [variant] = object.variants.as_slice() else {
+            return false;
+        };
+        let Some(effective) = variant.effective.as_ref() else {
+            return false;
+        };
         let apps = self
             .applications
             .get(effective)

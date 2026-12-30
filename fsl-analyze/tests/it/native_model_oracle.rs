@@ -4925,3 +4925,46 @@ fn borrowed_commit_detects_an_invalid_initial_participant() {
         .findings
         .is_empty());
 }
+
+#[test]
+#[trace("FR-120-AC-5", "FR-1097-AC-10")]
+fn borrowed_selected_invariant_is_independent_of_ordered_findings() {
+    let mut source = fsl_bench::mc::ring(2, 3, false, "");
+    source.objects.reverse();
+    source.body = concat!(
+        "post Move using v on M::Cell::step { self.v = 1 }\n",
+        "invariant Zed using v on M::Cell at current { self.v > 1 }\n",
+        "invariant Selected using v on M::Cell at current { self.v <= 1 }\n",
+        "invariant Alpha using v on M::Cell at current { self.v != 0 }\n",
+    )
+    .into();
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let initial = system.initial_states(&ctx).unwrap()[0].clone();
+    let relation = system
+        .borrowed_relation(&initial, "Selected", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let oracle = system.successors(&initial, &mut ctx).unwrap();
+    assert_eq!(oracle.findings.len(), 4);
+    assert!(relation
+        .root()
+        .with_row_view(|row| relation.holds(row))
+        .unwrap()
+        .unwrap());
+    let mut actual = Vec::new();
+    relation
+        .visit_root_findings(|finding| {
+            actual.push(finding);
+            Ok(())
+        })
+        .unwrap();
+    assert!(system
+        .findings_equal(&actual, &oracle.findings, ctx.bounds(), ctx.builder())
+        .unwrap());
+}

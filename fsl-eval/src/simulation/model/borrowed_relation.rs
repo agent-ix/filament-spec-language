@@ -36,6 +36,7 @@ pub struct BorrowedRelation<'s, 'm> {
     model: NativeModelIr,
     plan: bind::Plan,
     root: PackedModelState,
+    root_anchor: super::SelectedAnchor,
     binding: u64,
 }
 
@@ -49,18 +50,28 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        let [selected] = self.clauses.invariants.as_slice() else {
-            return Ok(None);
-        };
         if !root.admitted_by(&self.observation_owner)
-            || selected.name != invariant
             || !self.input().permits_untimed_native_invariant()
             || !self.native_fixed_population_preflight()
+            || !self.member_bounds.is_empty()
+            || self
+                .clauses
+                .invariants
+                .iter()
+                .filter(|c| c.name == invariant)
+                .count()
+                != 1
         {
             return Ok(None);
         }
-        self.check_package_context_population_bound(root, selected, ctx)
-            .map_err(NativeIrExportError::Model)?;
+        for clause in &self.clauses.invariants {
+            self.check_package_context_population_bound(root, clause, ctx)
+                .map_err(NativeIrExportError::Model)?;
+        }
+        let root_anchor = root
+            .required_anchor()
+            .map_err(NativeIrExportError::Model)?
+            .clone();
         let Some(layout) = self
             .packed_layout(ctx)
             .map_err(NativeIrExportError::Model)?
@@ -79,10 +90,14 @@ impl<'m> ModelSystem<'m> {
         };
         // All receivers have the same effective type and clause table.
         let effective = model.layout.objects[0].variants[0].effective.as_ref();
-        if !self.native_scalar_matches(&model)
+        if !self.native_actions_match(&model)
             || !effective.is_some_and(|receiver| {
                 self.bound_invariants(receiver)
-                    .any(|entry| entry.identity == selected.identity && entry.name == selected.name)
+                    .map(|entry| (&entry.identity, &entry.name))
+                    .eq(model
+                        .invariants
+                        .iter()
+                        .map(|entry| (&entry.identity, &entry.name)))
             })
         {
             return Ok(None);
@@ -112,6 +127,7 @@ impl<'m> ModelSystem<'m> {
             layout,
             model,
             plan,
+            root_anchor,
             root,
             binding,
         }))
@@ -148,11 +164,70 @@ impl BorrowedRelation<'_, '_> {
         }
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
-            if !invariant.holds(&self.plan, row, &mut stack, &[])? {
+            if invariant.property == self.plan.selected
+                && !invariant
+                    .condition
+                    .holds(&self.plan, row, &mut stack, &[])?
+            {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// Visit root violations in clause and reference order.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_root_findings(
+        &self,
+        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.root
+            .with_row_view(|row| self.visit_findings(row, None, emit))
+            .map_err(|_| stop(BROKEN))?
+    }
+
+    /// Read the post-state and handler anchor from the same issued step.
+    #[implements("FR-120-AC-5", "FR-1097-AC-10")]
+    pub fn visit_step_findings(
+        &self,
+        parent: NativeParentOrdinal,
+        step: StepRef<'_>,
+        emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let action = step
+            .occurrence()
+            .index_in(self.binding, parent)
+            .and_then(|index| self.plan.action(index))
+            .ok_or_else(|| stop(BROKEN))?;
+        self.visit_findings(
+            step.post_state(),
+            Some(&self.model.operations[action.operation].operation_text),
+            emit,
+        )
+    }
+
+    fn visit_findings(
+        &self,
+        row: RowRef<'_>,
+        handler: Option<&str>,
+        mut emit: impl FnMut(super::ModelFinding) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        let mut stack = Vec::new();
+        for test in &self.plan.invariants {
+            if !test.condition.holds(&self.plan, row, &mut stack, &[])? {
+                emit(super::ModelFinding::InvariantViolated {
+                    clause: self.model.invariants[test.property].name.clone(),
+                    self_object: self.model.layout.references[test.reference]
+                        .reference
+                        .clone(),
+                    anchor: match handler {
+                        Some(name) => super::handler_anchor(name),
+                        None => self.root_anchor.clone(),
+                    },
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Bind a discovered parent to this relation and its original search bound.

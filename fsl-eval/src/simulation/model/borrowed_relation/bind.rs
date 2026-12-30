@@ -31,9 +31,16 @@ pub(super) struct Action {
     pub(super) writes: Vec<Assignment>,
 }
 
+pub(super) struct Invariant {
+    pub(super) property: usize,
+    pub(super) reference: usize,
+    pub(super) condition: Conditions,
+}
+
 pub(super) struct Plan {
+    pub(super) selected: usize,
     pub(super) fields: Vec<(usize, u8, Domain)>,
-    pub(super) invariants: Vec<Conditions>,
+    pub(super) invariants: Vec<Invariant>,
     pub(super) actions: Vec<Action>,
 }
 
@@ -240,12 +247,10 @@ impl Plan {
         if !ir.homogeneous_scalar_receivers() {
             return None;
         }
-        let [property] = ir.invariants.as_slice() else {
-            return None;
-        };
-        if property.name != invariant {
-            return None;
-        }
+        let selected = ir
+            .invariants
+            .iter()
+            .position(|property| property.name == invariant)?;
         let mut reads = Vec::new();
         let mut invariants = Vec::new();
         let mut receivers = Vec::new();
@@ -279,15 +284,26 @@ impl Plan {
                 ids,
                 reference: receiver,
             };
-            let mut invariant = Conditions::default();
-            invariant.bind(
-                property,
-                Phase::Invariant,
-                |slot| fields.field(slot),
-                |_, _| None,
-            )?;
-            invariants.push(invariant);
             receivers.push(fields);
+        }
+        // Findings are ordered by clause name and then exact object reference.
+        let mut references = receivers.iter().collect::<Vec<_>>();
+        references.sort_by_key(|fields| &ir.layout.references[fields.reference].reference);
+        for (index, property) in ir.invariants.iter().enumerate() {
+            for fields in &references {
+                let mut condition = Conditions::default();
+                condition.bind(
+                    property,
+                    Phase::Invariant,
+                    |slot| fields.field(slot),
+                    |_, _| None,
+                )?;
+                invariants.push(Invariant {
+                    property: index,
+                    reference: fields.reference,
+                    condition,
+                });
+            }
         }
         // Keep physical offsets and FieldIds in the packed layout's order.
         // FR-120 enumerates receivers by population and raw object key.
@@ -310,6 +326,7 @@ impl Plan {
         }
         Some(Self {
             fields: reads,
+            selected,
             invariants,
             actions,
         })
