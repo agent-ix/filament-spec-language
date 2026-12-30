@@ -522,14 +522,6 @@ pub struct ProbabilisticItem {
     pub symmetry: Vec<fsl_route::reductions::SymmetryDeclaration>,
     /// Timed statistical sampling settings.
     pub timed_sampling: Option<fsl_replay::statistical::TimedSampling>,
-    /// Selected exact execution route; `product/v1` is the default.
-    pub exact_route: &'static str,
-    /// Selected certificate writing profile; empty means no write.
-    pub exact_write: &'static str,
-    /// Selected supplied-certificate checking profile; empty means no check.
-    pub exact_check: &'static str,
-    /// Supplied certificate bytes, admitted only with `exact_check`.
-    pub certificate: Option<Vec<u8>>,
 }
 
 /// Kind-specific probabilistic budgets; the evidence and budget must agree.
@@ -1449,10 +1441,7 @@ pub(crate) fn probability_simulation<'a>(
 }
 
 enum ProbabilityWork<'a> {
-    Exact(
-        crate::exact_probabilistic::ProductRequest<'a>,
-        super::exact::ExactProductSelection,
-    ),
+    Exact(crate::exact_probabilistic::ProductRequest<'a>),
     Statistical(crate::statistical::StatisticalRequest<'a>),
 }
 
@@ -1482,22 +1471,6 @@ fn probability_work<'a>(
                 },
                 claim,
                 limits: exact,
-            }, super::exact::ExactProductSelection {
-                route: Some(match form.exact_route {
-                    "stationary-survival/v1" => crate::exact_probabilistic::ExactProbabilityProfile::StationarySurvival,
-                    _ => crate::exact_probabilistic::ExactProbabilityProfile::Expanded,
-                }),
-                evidence_profile: match form.exact_write {
-                    "stationary-survival/v1" => Some(crate::exact_probabilistic::ExactProbabilityProfile::StationarySurvival),
-                    "expanded" => Some(crate::exact_probabilistic::ExactProbabilityProfile::Expanded),
-                    _ => None,
-                },
-                check_profile: match form.exact_check {
-                    "stationary-survival/v1" => Some(crate::exact_probabilistic::ExactProbabilityProfile::StationarySurvival),
-                    "expanded" => Some(crate::exact_probabilistic::ExactProbabilityProfile::Expanded),
-                    _ => None,
-                },
-                supplied_certificate: form.certificate.clone(),
             }),
         ),
         (Some(claim), EvidenceKind::Statistical, ProbabilisticLimits::Statistical(statistical)) => {
@@ -2173,13 +2146,8 @@ fn work<'a>(
             if item.kind == Capability::ProbabilisticSatisfaction =>
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
-                Some(ProbabilityWork::Exact(request, selection)) => {
-                    super::exact::exact_probabilistic_item_selected(
-                        item.request_index,
-                        request,
-                        limits.value,
-                        selection,
-                    )
+                Some(ProbabilityWork::Exact(request)) => {
+                    super::exact_probabilistic_item(item.request_index, request, limits.value)
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
                     super::statistical_item(item.request_index, request, limits.value)
@@ -3051,15 +3019,11 @@ mod tests {
                 workers: std::num::NonZeroU32::new(4),
                 symmetry: Vec::new(),
                 timed_sampling: None,
-                exact_route: "product/v1",
-                exact_write: "",
-                exact_check: "",
-                certificate: None,
             };
             let work = super::probability_work(&analysis, &binding, occurrence, &form, &limits)
                 .unwrap_or_else(|| panic!("the fixture has a probabilistic claim"));
             let simulation = match (evidence, work) {
-                (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request, _selection)) => {
+                (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
                     assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
