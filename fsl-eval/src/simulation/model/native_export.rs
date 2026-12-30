@@ -10,7 +10,8 @@ pub(super) type ResultDomains = BTreeMap<DeclarationKey, NativeValueDomain>;
 
 impl<'a> super::ModelSystem<'a> {
     fn fixed_specialization(&self) -> bool {
-        self.native_fixed_population_preflight()
+        self.single_initial_membership()
+            && self.native_fixed_population_preflight()
             && self.applications.values().flatten().all(|application| {
                 let effect = application.declaration.effect();
                 effect.creates.is_empty()

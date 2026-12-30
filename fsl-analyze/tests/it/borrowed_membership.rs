@@ -543,15 +543,16 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
         "invariant Live using m on M::Cell at current { self.v = 1 }\n",
         &[
             &[("x", &[("v", 1)])],
-            &[("x", &[("v", 0)])],
+            &[("y", &[("v", 0)])],
             &[("x", &[("v", 1)])],
         ],
     );
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let system = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
     let mut stream = system.generated_initial();
     let first = stream.pull(&ctx).unwrap().unwrap();
+    assert_eq!(system.generated_initial_count(), 1);
     let relation = system
         .borrowed_relation(&first, "Live", &mut ctx)
         .unwrap()
@@ -581,13 +582,15 @@ fn admitted_roots_keep_stream_order_lazy_findings_and_original_anchors() {
             .unwrap();
     };
     publish(&first);
+    assert_eq!(system.generated_initial_count(), 1);
     while let Some(next) = stream.pull(&ctx) {
         publish(&next.unwrap());
     }
+    assert_eq!(system.generated_initial_count(), 3);
     assert_eq!(rows.len(), 3);
     assert_ne!(rows[0], rows[1]);
 
-    let foreign = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let foreign = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
     let foreign_initial = &foreign.initial_states(&ctx).unwrap()[0];
     assert!(relation
         .with_admitted_root::<()>(foreign_initial, &ctx, |_| panic!("foreign owner published"))

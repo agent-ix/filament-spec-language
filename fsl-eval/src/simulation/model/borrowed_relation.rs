@@ -68,7 +68,7 @@ pub struct BorrowedRelation<'s, 'm> {
     model: Arc<NativeModelIr>,
     compiled: Option<compiled_rows::NativeCompiledRows>,
     plan: bind::Plan,
-    /// Fixed frames preserve the root's exact occupied slots, including holes.
+    /// Only a proven common membership may be reused across the stream.
     fixed_receivers: Option<u64>,
     constraints: std::collections::BTreeMap<String, usize>,
     root: PackedModelState,
@@ -90,7 +90,7 @@ impl<'m> ModelSystem<'m> {
         if self.has_constraint(invariant)
             || !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
-            || !self.borrowed_universe()
+            || self.universes.len() != 1
             || !self.member_bounds.is_empty()
             || self
                 .clauses
@@ -172,10 +172,13 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let fixed_receivers = if plan
-            .actions
-            .iter()
-            .any(|action| action.membership.is_some())
+        // Never specialize subsequent roots to the first root's occupied
+        // slots. C1 checks each original state as the explorer supplies it.
+        let fixed_receivers = if !self.single_initial_membership()
+            || plan
+                .actions
+                .iter()
+                .any(|action| action.membership.is_some())
         {
             None
         } else {

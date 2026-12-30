@@ -3,7 +3,6 @@
 
 use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
-    NativeValueDomain,
 };
 use super::super::PackedLayout;
 use super::super::{

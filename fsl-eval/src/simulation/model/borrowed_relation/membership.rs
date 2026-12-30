@@ -117,24 +117,10 @@ impl super::ModelSystem<'_> {
         Ok(true)
     }
 
-    pub(super) fn borrowed_universe(&self) -> bool {
-        let mut universe = self.universes.iter();
-        let Some((population, keys)) = universe.next() else {
-            return false;
-        };
-        universe.next().is_none()
-            && (1..=64).contains(&keys.len())
-            && !self.initial_base.is_empty()
-            && self.initial_base.iter().all(|initial| {
-                let state = initial.state();
-                state.extents.is_empty()
-                    && state.populations.len() == 1
-                    && state.populations.get(population).is_some_and(|objects| {
-                        objects
-                            .keys()
-                            .all(|key| keys.iter().any(|id| key.as_ref() == id))
-                    })
-            })
+    // A single staged base can vary its fields, but only separate snapshots
+    // or a domain generator can introduce another initial membership.
+    pub(super) fn single_initial_membership(&self) -> bool {
+        !self.initial_domain && self.initial_base.len() == 1
     }
 }
 

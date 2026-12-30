@@ -124,7 +124,8 @@ impl BorrowedRelation<'_, '_> {
         };
         // Compiled reads assume every receiver stays live with its initial
         // variant. Membership-changing relations use the ordinary evaluator.
-        if !self.system.native_fixed_population_preflight()
+        if self.fixed_receivers.is_none()
+            || !self.system.native_fixed_population_preflight()
             || self
                 .model
                 .operations
