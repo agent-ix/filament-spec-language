@@ -955,12 +955,9 @@ fn write_stop_location<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
 ) -> Result<(), filament_eval::result_wire::ResultWireError> {
     limits.bounds.poll()?;
-    let node = filament_exact::node_wire::node_key_to_text(
-        location.node(),
-        limits.bounds,
-        limits.storage,
-    )
-        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+    let node =
+        filament_exact::node_wire::node_key_to_text(location.node(), limits.bounds, limits.storage)
+            .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
     writer.begin_object()?;
     writer.name("node")?;
     writer.string(node.as_str())?;
