@@ -653,33 +653,6 @@ type Finding = (CounterexampleKind, usize);
 /// position, and what the read found.
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 
-/// Each instance's atom observations by canonical model state.
-type AtomReadings = BTreeMap<Vec<u8>, BTreeMap<usize, Vec<Option<AtomReading>>>>;
-
-/// Retain one atom reading before exposing it to a later cache lookup.
-fn retain_atom_reading(
-    atom_readings: &mut AtomReadings,
-    state_key: &[u8],
-    instance: usize,
-    index: usize,
-    atom_count: usize,
-    reading: AtomReading,
-) -> Result<AtomReading, AtomReadingCacheStop> {
-    let slot = atom_readings
-        .entry(state_key.to_vec())
-        .or_default()
-        .entry(instance)
-        .or_insert_with(|| vec![None; atom_count])
-        .get_mut(index)
-        .ok_or(AtomReadingCacheStop::MissingSlot)?;
-    *slot = Some(reading.clone());
-    Ok(reading)
-}
-
-enum AtomReadingCacheStop {
-    MissingSlot,
-}
-
 /// One successor of an expansion: the transition identity's order bytes, the
 /// successor's state-key bytes, the transition (none for the
 /// terminal stutter), the canonical state and the permutation that
@@ -1461,7 +1434,6 @@ fn check_safety<'a>(
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            atom_readings: BTreeMap::new(),
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -2690,7 +2662,6 @@ impl ProtocolRun<'_> {
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
-            atom_readings: BTreeMap::new(),
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -2940,7 +2911,7 @@ fn check_reduced<'a>(
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
-    _retained: &Budget,
+    retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -3080,7 +3051,6 @@ fn check_reduced<'a>(
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
-                atom_readings: BTreeMap::new(),
                 known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
@@ -4311,8 +4281,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
-    /// Atom values already read, by model state and instance.
-    atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
     known: SeenSet,
@@ -5035,31 +5003,6 @@ where
         match exec::record(ctx, stop) {
             Ok(record) => Self::stopped_by(record).into(),
             Err(stop) => stopped_refusal(stop).into(),
-        }
-    }
-
-    /// Retain an atom reading for reuse at later product states.
-    #[implements("FR-126-AC-7")]
-    fn retain_atom_reading(
-        &mut self,
-        state_key: &[u8],
-        instance: usize,
-        index: usize,
-        atom_count: usize,
-        reading: AtomReading,
-    ) -> Step<AtomReading> {
-        match retain_atom_reading(
-            &mut self.atom_readings,
-            state_key,
-            instance,
-            index,
-            atom_count,
-            reading,
-        ) {
-            Ok(reading) => Ok(reading),
-            Err(AtomReadingCacheStop::MissingSlot) => {
-                Err(fault("a-clause-atom-has-a-cache-slot").into())
-            }
         }
     }
 
@@ -6543,7 +6486,7 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
-        if self.spill_memory_ceiling_bytes.is_none() && add_known {
+        if self.spill_memory_ceiling_bytes.is_none() && add_known && bad.is_none() {
             let key_len = usize::try_from(self.product_identity.len()).unwrap_or(usize::MAX);
             self.reserve_seen_insert(key_len)?;
         }
@@ -6817,60 +6760,25 @@ where
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll(ctx)?;
-            // Spill mode already has the state's identity in its node and
-            // disk-backed seen set. Avoid retaining another full exact key
-            // per model state as an atom-reading cache key; reads are pure
-            // and can be recomputed for the spilled run.
-            let cached = if self.spill_memory_ceiling_bytes.is_none() && !reads_steps {
-                node.identity
-                    .memory()
-                    .and_then(|identity| self.atom_readings.get(identity))
-                    .and_then(|instances| instances.get(&instance))
-                    .and_then(|readings| readings.get(index))
-                    .and_then(Option::as_ref)
-                    .cloned()
-            } else {
-                None
-            };
-            let reading = match cached {
-                Some(reading) => reading,
-                None => {
-                    #[cfg(feature = "engine-probe")]
-                    if let Some(probe) = self.probe {
-                        probe.safety_atom();
-                    }
-                    let reading = letters
-                        .atom(
-                            EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
-                            binding,
-                            &self.system.atom_state(
-                                node.state
-                                    .as_ref()
-                                    .expect("new nodes retain their state while read"),
-                            ),
-                            ctx,
-                        )
-                        .map_err(|stop| match atom_refusal(stop, ctx) {
-                            Ok(refusal) => Halt::Refusal(refusal),
-                            Err(record) => Self::stopped_by(record).into(),
-                        })?;
-                    // A step read depends on the step into the node, which the
-                    // state-keyed cache does not hold.
-                    if self.spill_memory_ceiling_bytes.is_some() || reads_steps {
-                        reading
-                    } else {
-                        self.retain_atom_reading(
-                            node.identity
-                                .memory()
-                                .expect("non-spilled atom-cache keys are resident"),
-                            instance,
-                            index,
-                            atoms.len(),
-                            reading,
-                        )?
-                    }
-                }
-            };
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.safety_atom();
+            }
+            let reading = letters
+                .atom(
+                    EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
+                    binding,
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
+                    ctx,
+                )
+                .map_err(|stop| match atom_refusal(stop, ctx) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(record) => Self::stopped_by(record).into(),
+                })?;
             match reading {
                 AtomReading::True => {
                     letter = letter.with(atom);

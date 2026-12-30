@@ -465,7 +465,7 @@ impl SeenSet {
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
         // Check before creating any file, so a refusal leaves no segment.
-        if self.memory.capacity() != 0 {
+        if self.memory.slots.capacity() != 0 || self.memory.keys.capacity() != 0 {
             return Err(invalid_segment("seen-set", "verify"));
         }
         let scratch = match scratch {
