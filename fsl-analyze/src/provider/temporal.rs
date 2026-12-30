@@ -1080,6 +1080,8 @@ pub(super) fn finish(
         ));
     };
     let mut evidence = *evidence;
+    let bound_trusted_solver =
+        target.trusted_linked_smt_grant && !evidence.needs_legacy_preparation();
     // Older linked providers encode outside the bound request. Recheck only
     // their positive contributions with the caller's bounds and storage.
     if evidence.needs_legacy_preparation() {
@@ -1231,6 +1233,20 @@ pub(super) fn finish(
         .as_ref()
         .and_then(fsl_replay::SmtProofSettlement::checker);
     let record = match (proof, status) {
+        (Some(proof), _)
+            if !bound_trusted_solver
+                && checker.is_none()
+                && matches!(proof.value(), fsl_replay::TerminalValue::Proved { .. }) =>
+        {
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                fsl_replay::InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            )
+        }
         (Some(proof), _) => {
             match <TerminalRecord as TerminalRecordCrossCheck>::from_smt_settlement(
                 index, backend, proof,

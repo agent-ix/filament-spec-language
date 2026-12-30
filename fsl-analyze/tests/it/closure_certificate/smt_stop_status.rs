@@ -30,6 +30,7 @@ enum LinkedTemporal {
     UnsealedComparison,
     Model(&'static [u8]),
     PreparedModel(&'static [u8]),
+    UncheckedProof,
     CheckerBudgetStop,
     WrongPreparationContext,
     ProbeMismatch,
@@ -123,6 +124,27 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
         if let Some(failure) = tool_failure {
             return Ok(vec![request
                 .smt_tool_unavailable(item.index(), failure, None)
+                .unwrap()]);
+        }
+        if matches!(self, Self::UncheckedProof) {
+            let (prepared, _) = request
+                .prepare_legacy_temporal_queries(item.index())
+                .unwrap();
+            let outcome = fsl_replay::SmtProofOutcome {
+                basis: selected.proof_basis(),
+                certificate: None,
+            };
+            let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                &prepared,
+                Ok(&outcome),
+                Vec::new(),
+                selected.certificate_limits(),
+                owner,
+                &mut exec,
+            )
+            .unwrap();
+            return Ok(vec![request
+                .temporal_smt_answer(item.index(), evidence)
                 .unwrap()]);
         }
         if matches!(self, Self::CheckerBudgetStop) {
@@ -554,6 +576,20 @@ fn linked_temporal_model_refutation_requires_native_replay() {
         short_prefix.records[0].value()
     );
     assert!(short_prefix.counterexamples.is_empty());
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-127-AC-22")]
+fn linked_temporal_unchecked_proof_requires_a_trusted_solver() {
+    let run = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::UncheckedProof,
+    );
+    assert!(matches!(
+        run.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::SolverInconclusive { .. })
+    ));
+    assert!(run.details[0].checker.is_none());
 }
 
 #[test]
