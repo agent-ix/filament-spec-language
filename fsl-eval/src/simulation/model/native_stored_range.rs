@@ -33,7 +33,7 @@ pub struct NativeStoredParentRow {
     pub ordinal: NativeParentOrdinal,
     /// Row handle owned by the accompanying [`ModelRowArena`].
     pub row: ModelRowId,
-    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+    origin_custody: Option<triomphe::Arc<NativeStoredParentOriginCustody>>,
 }
 
 /// Exact native provenance roots paired with one owner-validated packed row.
@@ -48,6 +48,8 @@ pub struct NativeStoredParentOriginCustody {
     row: ModelRowId,
     indices: ReferenceOriginIndices,
     writes: Option<Arc<ReferenceOriginWrites>>,
+    root_lease: triomphe::Arc<StorageLease>,
+    overlay_lease: Option<triomphe::Arc<StorageLease>>,
     _lease: StorageLease,
 }
 
@@ -126,6 +128,11 @@ impl NativeStoredParentRow {
         let origin_custody = if !layout_has_reference_fields(&checked_layout) {
             None
         } else if let Some((indices, writes)) = state.origin_custody() {
+            let root_lease = retain_origin_storage(
+                super::retained::origin_custody(indices, writes, ctx.bounds(), ctx.builder()),
+                ctx,
+            )
+            .map_err(NativeStoredParentOriginError::OriginStorage)?;
             let indices = indices.clone();
             let writes = writes.cloned();
             let requested = origin_sidecar_allocation_bytes();
@@ -141,14 +148,23 @@ impl NativeStoredParentRow {
                     crate::simulation::ExpansionFailure::from_stop(stop),
                 )
             })?;
-            Some(Arc::new(NativeStoredParentOriginCustody {
-                owner: system.observation_owner.clone(),
-                parent: ordinal,
-                row: row.clone(),
-                indices,
-                writes,
-                _lease: lease,
-            }))
+            Some(
+                triomphe::Arc::try_new(NativeStoredParentOriginCustody {
+                    owner: system.observation_owner.clone(),
+                    root_lease,
+                    overlay_lease: None,
+                    parent: ordinal,
+                    row: row.clone(),
+                    indices,
+                    writes,
+                    _lease: lease,
+                })
+                .map_err(|_| {
+                    NativeStoredParentOriginError::OriginStorage(
+                        crate::simulation::ExpansionFailure::allocation(requested),
+                    )
+                })?,
+            )
         } else {
             None
         };
@@ -187,9 +203,29 @@ pub enum NativeStoredParentOriginError<E> {
     OriginStorage(crate::simulation::ExpansionFailure),
 }
 
+pub(super) fn retain_origin_storage(
+    measured: Result<Option<usize>, filament_exact::Stop>,
+    ctx: &EvalContext<'_>,
+) -> Result<triomphe::Arc<StorageLease>, crate::simulation::ExpansionFailure> {
+    use crate::simulation::ExpansionFailure;
+    let requested = measured
+        .map_err(ExpansionFailure::from_stop)?
+        .and_then(|bytes| bytes.checked_add(shared_allocation_bytes::<StorageLease>()))
+        .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
+    let lease = ctx
+        .builder()
+        .reserve(u64::try_from(requested).map_err(|_| ExpansionFailure::allocation(requested))?)
+        .map_err(ExpansionFailure::from_stop)?;
+    triomphe::Arc::try_new(lease).map_err(|_| ExpansionFailure::allocation(requested))
+}
+
 fn origin_sidecar_allocation_bytes() -> usize {
-    Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
-        .extend(Layout::new::<NativeStoredParentOriginCustody>())
+    shared_allocation_bytes::<NativeStoredParentOriginCustody>()
+}
+
+fn shared_allocation_bytes<T>() -> usize {
+    Layout::new::<std::sync::atomic::AtomicUsize>()
+        .extend(Layout::new::<T>())
         .map(|(layout, _)| layout.pad_to_align().size())
         .unwrap_or(usize::MAX)
 }
@@ -529,7 +565,7 @@ pub struct NativeStoredParentSession<'session, 'range, 'model> {
     range: &'session mut NativeStoredParentRange<'range, 'model>,
     session: NativeExpansionSession<'session>,
     global_base: NativeRowOrdinal,
-    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+    origin_custody: Option<triomphe::Arc<NativeStoredParentOriginCustody>>,
     completed: bool,
 }
 
@@ -547,7 +583,7 @@ pub struct NativeStoredParentSessionPage {
     session_id: u64,
     page: NativeExpansionSessionPage,
     global_base: NativeRowOrdinal,
-    origin_custody: Option<Arc<NativeStoredParentOriginCustody>>,
+    origin_custody: Option<triomphe::Arc<NativeStoredParentOriginCustody>>,
 }
 
 /// Ordered native origin deltas for one stored-parent event page.
@@ -557,6 +593,8 @@ pub struct NativeCandidateOriginDeltaPage {
     page_index: u128,
     parent: NativeParentOrdinal,
     deltas: Vec<NativeCandidateOriginDelta>,
+    // Delta indices share the original roots even after the source page is dropped.
+    _root_lease: Option<triomphe::Arc<StorageLease>>,
     _lease: Option<StorageLease>,
 }
 
@@ -755,6 +793,7 @@ impl NativeStoredParentSessionPage {
             session_id: self.session_id,
             page_index: self.page.page_index,
             parent: self.page.parent,
+            _root_lease: (!deltas.is_empty()).then(|| custody.root_lease.clone()),
             deltas,
             _lease: lease,
         }))
@@ -772,7 +811,7 @@ impl NativeStoredParentSessionPage {
         self,
     ) -> (
         NativeExpansionSessionPage,
-        Option<Arc<NativeStoredParentOriginCustody>>,
+        Option<triomphe::Arc<NativeStoredParentOriginCustody>>,
     ) {
         (self.page, self.origin_custody)
     }
@@ -804,8 +843,7 @@ impl NativeStoredParentSession<'_, '_, '_> {
                 .system
                 .native_successors
                 .get()
-                .and_then(|kernel| kernel.prepared_model())
-                .cloned(),
+                .map(|installed| installed.model.clone()),
             source_row: self.source_row.clone(),
             owner: self.range.system.observation_owner.clone(),
             shape: self.range.layout,

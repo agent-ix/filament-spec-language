@@ -11,7 +11,7 @@ use crate::simulation::model::{
 };
 use filament_exact::IntegerArithmetic;
 
-const INVALID: ModelKeyError = ModelKeyError::Unsupported("invalid packed identity field");
+use super::super::INVALID_PACKED_FIELD as INVALID;
 
 #[implements("FR-120-AC-4", "FR-1097-AC-9")]
 pub(in crate::simulation::model::encode) fn project_packed_state<

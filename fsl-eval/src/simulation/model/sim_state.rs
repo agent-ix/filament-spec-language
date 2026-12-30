@@ -284,15 +284,16 @@ impl ModelSimState {
         Self::new(state, provenance)
     }
 
-    /// A checked native frame with no field writes preserves both origin roots.
-    pub(super) fn reached_without_writes(
+    /// Native assignments only add empty-origin overrides. Preserve the
+    /// independent mask from generated roots even after unrelated writes.
+    pub(super) fn reached_native(
         &self,
         state: ModelState,
         anchor: SelectedAnchor,
         effect: StepEffect,
+        indices: ReferenceOriginIndices,
     ) -> Self {
-        let mut next = self.reached(state, anchor, effect);
-        next.origin_indices = self.origin_indices.clone();
+        let mut next = self.reached_with_origins(state, anchor, effect, indices);
         next.origin_writes = self.origin_writes.clone();
         next
     }

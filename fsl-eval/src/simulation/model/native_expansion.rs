@@ -146,6 +146,7 @@ pub struct NativeCandidateOriginDelta {
     global_ordinal: NativeRowOrdinal,
     writes: Vec<NativeCandidateOriginWrite>,
     indices: ReferenceOriginIndices,
+    pub(super) overlay_lease: triomphe::Arc<filament_exact::StorageLease>,
 }
 
 impl NativeCandidateOriginDelta {
@@ -324,6 +325,23 @@ pub struct NativeExpansionSessionPage {
     /// Peak scratch bytes reserved while producing this page.
     pub scratch_bytes: u64,
     completion_token: Option<NativeParentCommitToken>,
+}
+
+#[cfg(test)]
+pub(super) fn single_successor_page(
+    candidate: NativeExpansionCandidate,
+) -> NativeExpansionSessionPage {
+    NativeExpansionSessionPage {
+        parent: candidate.parent,
+        page_index: 0,
+        next_local_ordinal: NativeExpansionOrdinal(candidate.ordinal.0 + 1),
+        next_global_ordinal: NativeRowOrdinal(candidate.global_ordinal.0 + 1),
+        events: vec![NativeExpansionPageEvent::Candidate(candidate)],
+        state: NativeExpansionPageState::Complete,
+        output_bytes: 0,
+        scratch_bytes: 0,
+        completion_token: None,
+    }
 }
 
 /// Caller-owned resumable cursor for one parent. The pinned parent and the
@@ -694,10 +712,23 @@ impl<'a> NativeExpansionSession<'a> {
             };
             match advance {
                 NativeCandidateAdvance::Candidate {
-                    candidate: mut candidate,
+                    candidate,
                     output_bytes: candidate_output,
                     scratch_bytes: candidate_scratch,
                 } => {
+                    if candidate.ordinal != self.next_local
+                        || candidate.global_ordinal != self.next_global
+                        || candidate.global_ordinal.0 == u128::MAX
+                    {
+                        break NativeExpansionPageState::Stopped(range_stop(
+                            self.parent,
+                            self.cursor.global_base.0,
+                            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                                ordinal: self.next_local,
+                                failure: NativeKernelProviderFailure::MalformedOutput,
+                            }),
+                        ));
+                    }
                     let Some(total) = output_bytes.checked_add(candidate_output) else {
                         break NativeExpansionPageState::Stopped(range_stop(
                             self.parent,
@@ -734,9 +765,8 @@ impl<'a> NativeExpansionSession<'a> {
                             }),
                         ));
                     }
-                    self.next_local = NativeExpansionOrdinal(candidate.ordinal.0.saturating_add(1));
-                    self.next_global =
-                        NativeRowOrdinal(candidate.global_ordinal.0.saturating_add(1));
+                    self.next_local = NativeExpansionOrdinal(candidate.ordinal.0 + 1);
+                    self.next_global = NativeRowOrdinal(candidate.global_ordinal.0 + 1);
                     if let Some(
                         outcome @ (NativeTransitionKeyOutcome::Refused(_)
                         | NativeTransitionKeyOutcome::DeferredStop(_)),
@@ -1812,13 +1842,14 @@ impl ModelSystem<'_> {
         let Some((indices, _)) = predecessor.origin_custody() else {
             return Ok((transition, predecessor.reached(post, anchor, effect)));
         };
-        if candidate.writes.is_empty() {
-            return Ok((transition, predecessor.reached_without_writes(post, anchor, effect)));
-        }
-        let indices = self.native_candidate_origin_indices(indices, &candidate, ctx)?;
+        let indices = if candidate.writes.is_empty() {
+            indices.clone()
+        } else {
+            self.native_candidate_origin_indices(indices, &candidate, ctx)?
+        };
         Ok((
             transition,
-            predecessor.reached_with_origins(post, anchor, effect, indices),
+            predecessor.reached_native(post, anchor, effect, indices),
         ))
     }
 
@@ -1837,7 +1868,12 @@ impl ModelSystem<'_> {
         }
         let indices = self.native_candidate_origin_indices(base, candidate, ctx)?;
         let writes = self.native_candidate_origin_writes(candidate)?;
+        let overlay_lease = super::native_stored_range::retain_origin_storage(
+            super::retained::origin_overlay(&indices, ctx.bounds(), ctx.builder()),
+            ctx,
+        )?;
         Ok(Some(NativeCandidateOriginDelta {
+            overlay_lease,
             parent: candidate.parent,
             ordinal: candidate.ordinal,
             global_ordinal: candidate.global_ordinal,
@@ -2665,6 +2701,53 @@ mod range_tests {
             .next_candidate()
             .expect("cursor terminates")
             .is_none());
+    }
+
+    #[test]
+    fn stored_session_stops_before_a_skipped_ordinal_across_pages() {
+        let cursor = NativeExpansionCursor::new(
+            Box::new(CandidateSequence {
+                rows: [0, 2]
+                    .map(|n| {
+                        candidate(n, NativeExpansionCandidateDisposition::PreconditionRejected)
+                    })
+                    .into(),
+                position: 0,
+            }),
+            NativeParentOrdinal(4),
+            NativeRowOrdinal(19),
+            0,
+            0,
+        );
+        let mut session = NativeExpansionSession::new(
+            cursor,
+            NativeParentPreflight {
+                token_id: 0,
+                parent: NativeParentOrdinal(4),
+                global_base: NativeRowOrdinal(19),
+                pinned_parent: std::sync::Arc::from([]),
+                kernel: None,
+                outcomes: Vec::new(),
+                output_bytes: 0,
+                scratch_bytes: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(session.next_page(1, u64::MAX, u64::MAX).events.len(), 1);
+        let page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(page.events.is_empty());
+        assert!(matches!(
+            page.state,
+            NativeExpansionPageState::Stopped(NativeExpansionRangeStop {
+                ordinal: NativeExpansionOrdinal(1),
+                global_ordinal: Some(NativeRowOrdinal(20)),
+                error: NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                    ..
+                }),
+                ..
+            })
+        ));
     }
 
     #[test]

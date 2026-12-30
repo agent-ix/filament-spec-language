@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Adopt only a successor lent by its original stored-parent page.
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     candidate_global_ordinal, origin_sidecar_allocation_bytes, ModelRowArena, ModelRowError,
     NativeCandidateOriginDeltaPage, NativeExpansionPageEvent, NativePackedRowError,
@@ -18,7 +21,7 @@ use std::sync::Arc;
 /// Producer-issued identity unique to one bound session and candidate occurrence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeCandidateId {
-    binding: u64,
+    pub(in crate::simulation::model) binding: u64,
     /// Parent ordinal in the bound range.
     pub parent: NativeParentOrdinal,
     /// Local enumeration ordinal, including disabled occurrences.
@@ -40,6 +43,47 @@ pub enum NativeAdoptionError {
     Row(ModelRowError),
     /// The retained child would exceed caller storage.
     Storage(ExpansionFailure),
+}
+
+fn validate_inactive_bits(
+    layout: &super::NativeStateLayout,
+    row: &[u8],
+) -> Result<(), NativeAdoptionError> {
+    use super::super::native_expansion::read_packed_bits;
+    for (i, object) in layout.objects.iter().enumerate() {
+        let end = layout
+            .objects
+            .get(i + 1)
+            .map_or(layout.bit_len, |next| next.presence_bit);
+        let mut start = object.variant_bit;
+        if read_packed_bits(row, object.presence_bit, 1) == Some(1) {
+            let index =
+                read_packed_bits(row, object.variant_bit, usize::from(object.variant_width))
+                    .and_then(|code| usize::try_from(code).ok())
+                    .ok_or(NativeAdoptionError::Binding)?;
+            let variant = object
+                .variants
+                .get(index)
+                .ok_or(NativeAdoptionError::Binding)?;
+            start = variant.fields.last().map_or(
+                object.variant_bit + usize::from(object.variant_width),
+                |field| field.bit_offset + usize::from(field.bit_width),
+            );
+        }
+        if start > end {
+            return Err(NativeAdoptionError::Binding);
+        }
+        while start < end {
+            let width = (end - start).min(128);
+            if read_packed_bits(row, start, width) != Some(0) {
+                return Err(NativeAdoptionError::Packed(
+                    NativePackedRowError::NonzeroPadding,
+                ));
+            }
+            start += width;
+        }
+    }
+    Ok(())
 }
 
 fn reserve(storage: &StorageBudget, bytes: usize) -> Result<StorageLease, NativeAdoptionError> {
@@ -112,6 +156,7 @@ impl NativeStoredParentSessionPage {
         {
             return Err(NativeAdoptionError::Binding);
         }
+        validate_inactive_bits(&candidate.model.layout, bytes)?;
         Ok(bytes)
     }
 
@@ -139,7 +184,7 @@ impl NativeStoredParentSessionPage {
                 ctx,
             ) {
                 Ok(key) => key,
-                Err(super::super::ModelKeyError::Unsupported("invalid packed identity field")) => {
+                Err(error) if error == encode::INVALID_PACKED_FIELD => {
                     return Err(NativeAdoptionError::Binding)
                 }
                 Err(error) => match encode::state_key_error(error, system.identity_limits()) {
@@ -178,8 +223,8 @@ impl NativeStoredParentSessionPage {
                     && base.row == self.source_row
                     && Arc::ptr_eq(&base.owner, &self.owner) =>
             {
-                let (indices, writes) = if candidate.writes.is_empty() {
-                    (&base.indices, base.writes.clone())
+                let (indices, overlay) = if candidate.writes.is_empty() {
+                    (&base.indices, base.overlay_lease.clone())
                 } else {
                     let index = page
                         .deltas
@@ -191,10 +236,16 @@ impl NativeStoredParentSessionPage {
                     {
                         return Err(NativeAdoptionError::Binding);
                     }
-                    (delta.indices(), None)
+                    (delta.indices(), Some(delta.overlay_lease.clone()))
                 };
                 let lease = reserve(storage, origin_sidecar_allocation_bytes())?;
-                Some((indices.clone(), writes, lease))
+                Some((
+                    indices.clone(),
+                    base.writes.clone(),
+                    base.root_lease.clone(),
+                    overlay,
+                    lease,
+                ))
             }
             _ => return Err(NativeAdoptionError::Binding),
         };
@@ -215,16 +266,25 @@ impl NativeStoredParentSessionPage {
         let row = arena
             .intern_owned_leased(padded, lease)
             .map_err(NativeAdoptionError::Row)?;
-        let origin_custody = custody.map(|(indices, writes, lease)| {
-            Arc::new(NativeStoredParentOriginCustody {
-                owner: self.owner.clone(),
-                parent: next,
-                row: row.clone(),
-                indices,
-                writes,
-                _lease: lease,
+        let origin_custody = custody
+            .map(|(indices, writes, root_lease, overlay_lease, lease)| {
+                triomphe::Arc::try_new(NativeStoredParentOriginCustody {
+                    owner: self.owner.clone(),
+                    root_lease,
+                    overlay_lease,
+                    parent: next,
+                    row: row.clone(),
+                    indices,
+                    writes,
+                    _lease: lease,
+                })
+                .map_err(|_| {
+                    NativeAdoptionError::Storage(ExpansionFailure::allocation(
+                        origin_sidecar_allocation_bytes(),
+                    ))
+                })
             })
-        });
+            .transpose()?;
         Ok(NativeStoredParentRow {
             ordinal: next,
             row,

@@ -30,7 +30,7 @@ struct CountingCompiler(std::sync::atomic::AtomicUsize);
 impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
     fn compile(
         &self,
-        ir: fsl_eval::simulation::model::native_ir::NativeModelIr,
+        ir: std::sync::Arc<fsl_eval::simulation::model::native_ir::NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<
         std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
@@ -38,6 +38,22 @@ impl fsl_eval::simulation::NativeKernelCompiler for CountingCompiler {
     > {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         fsl_jit::NativeModelCompiler.compile(ir, meter)
+    }
+}
+
+#[derive(Debug)]
+struct RebindingCompiler;
+
+impl fsl_eval::simulation::NativeKernelCompiler for RebindingCompiler {
+    fn compile(
+        &self,
+        ir: std::sync::Arc<fsl_eval::simulation::NativeModelIr>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<
+        std::sync::Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
+        fsl_eval::simulation::NativeKernelCompileError,
+    > {
+        fsl_jit::NativeModelCompiler.compile(std::sync::Arc::new((*ir).clone()), meter)
     }
 }
 
@@ -1476,14 +1492,32 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let body = "invariant Safe using v on M::Cell at current { self.f0 <= 1 }\n";
     let cells: [Object<'_>; 1] = [("x", &[("f0", 0)])];
     let world = World::new(model, body, &[&cells]);
+    let root = TestRoot::new();
+    let mut setup_ctx = root.exec();
+    let mut rebound = world.subject(&["x"]);
+    rebound.simulation.input = rebound
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(RebindingCompiler));
+    let foreign_system =
+        fsl_eval::simulation::model::ModelSystem::new(rebound.simulation, &mut setup_ctx)
+            .expect("the checked input admits before compilation");
+    assert!(
+        matches!(
+            foreign_system.prepare_native_successors(&setup_ctx, &mut PreparationMeter),
+            Err(fsl_eval::simulation::NativeModelPreparationError::Compile(
+                fsl_eval::simulation::NativeKernelCompileError::MalformedIr
+            ))
+        ),
+        "a structurally identical second IR owner must not be installed"
+    );
     let mut subject = world.subject(&["x"]);
     subject.simulation.input = subject
         .simulation
         .input
         .clone()
         .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
-    let root = TestRoot::new();
-    let mut setup_ctx = root.exec();
     let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut setup_ctx)
         .expect("the checked finite model admits");
     assert!(system

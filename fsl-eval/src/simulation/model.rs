@@ -1873,10 +1873,10 @@ pub trait NativeCandidateCursor {
 
 /// Safe compiler boundary for the complete checked native-model profile.
 pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
-    /// Compile the admitted finite model under the caller's preparation meter.
+    /// Compile and retain this exact admitted IR allocation for emitted events.
     fn compile(
         &self,
-        ir: native_ir::NativeModelIr,
+        ir: Arc<native_ir::NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
 }
@@ -1994,12 +1994,25 @@ impl NativeCandidateMeter {
     }
 }
 
+struct InstalledNativeKernel {
+    kernel: Arc<dyn NativeSuccessorKernel>,
+    model: Arc<native_ir::NativeModelIr>,
+}
+
+impl std::ops::Deref for InstalledNativeKernel {
+    type Target = Arc<dyn NativeSuccessorKernel>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kernel
+    }
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
     /// Optional compiled successor provider installed after complete model
     /// admission. EN-1 remains the owner of all search and replay state.
-    native_successors: std::sync::OnceLock<Arc<dyn NativeSuccessorKernel>>,
+    native_successors: std::sync::OnceLock<InstalledNativeKernel>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -2940,8 +2953,11 @@ impl<'a> ModelSystem<'a> {
     fn install_native_successors(
         &self,
         kernel: Arc<dyn NativeSuccessorKernel>,
+        model: Arc<native_ir::NativeModelIr>,
     ) -> Result<(), Arc<dyn NativeSuccessorKernel>> {
-        self.native_successors.set(kernel)
+        self.native_successors
+            .set(InstalledNativeKernel { kernel, model })
+            .map_err(|binding| binding.kernel)
     }
 
     /// Export and compile this exact admitted model, then install its provider
@@ -2977,10 +2993,19 @@ impl<'a> ModelSystem<'a> {
         if !admits(&ir) {
             return Ok(false);
         }
+        let ir = Arc::new(ir);
         let kernel = compiler
-            .compile(ir, meter)
+            .compile(Arc::clone(&ir), meter)
             .map_err(NativeModelPreparationError::Compile)?;
-        self.install_native_successors(kernel)
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        self.install_native_successors(kernel, ir)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
         Ok(true)
     }
@@ -3255,7 +3280,7 @@ impl<'a> ModelSystem<'a> {
                 parent_ordinal,
                 global_base,
                 pinned_parent,
-                kernel.clone(),
+                kernel.kernel.clone(),
                 findings.outcomes,
                 output_bytes,
                 scratch_bytes,

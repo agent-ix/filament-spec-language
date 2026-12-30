@@ -35,6 +35,8 @@ use ix_trace_rs::implements;
 use super::key_budget::{KeyAdmission, KeyBounds, KeyRoute};
 
 pub(in crate::simulation) mod bounded;
+pub(super) const INVALID_PACKED_FIELD: super::ModelKeyError =
+    super::ModelKeyError::Unsupported("invalid packed identity field");
 pub(crate) use bounded::write_value_into;
 use fsl_eval_kernel::EncCompareBudget;
 pub(crate) use fsl_eval_kernel::{

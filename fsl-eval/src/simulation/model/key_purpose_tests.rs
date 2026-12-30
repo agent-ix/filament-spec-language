@@ -448,7 +448,10 @@ fn range_session_runs_active_empty_active_parents_with_global_continuity() {
             invariants: Vec::new(),
         });
         assert!(system
-            .install_native_successors(std::sync::Arc::new(RangeFixtureKernel { ir }))
+            .install_native_successors(
+                std::sync::Arc::new(RangeFixtureKernel { ir: ir.clone() }),
+                ir
+            )
             .is_ok());
         with_context(|ctx| {
             let parents = super::native_ir::NativeParentRange::new(vec![
