@@ -521,14 +521,17 @@ pub fn run_native(
     let mut prefix_steps = 0;
     let mut steps_to_95 = None;
     for trace in &selected_traces {
+        let mut source = trace.trace.initial.clone();
         for step in &trace.trace.steps {
             prefix_steps += 1;
+            let target = step.key.clone();
             let edge = fsl_eval::simulation::model::ConcreteModelEdge {
-                source: step.source.clone(),
+                source: source.clone(),
                 transition: step.transition.clone(),
                 ordinal: step.ordinal,
-                target: step.target.clone(),
+                target: target.clone(),
             };
+            source = target;
             if report
                 .feasible_edges
                 .iter()
@@ -559,12 +562,20 @@ pub fn run_native(
             "ordinal": ordinal,
             "initial": hex(trace.trace.initial.as_bytes()),
             "stopped": format!("{:?}", trace.trace.provenance.as_ref().map(|p| &p.stopped)),
-            "steps": trace.trace.steps.iter().map(|edge| json!({
-                "source": hex(edge.source.as_bytes()),
-                "operation": edge.transition.operation(),
-                "ordinal": edge.ordinal,
-                "target": hex(edge.target.as_bytes()),
-            })).collect::<Vec<_>>(),
+            "steps": {
+                let mut source = trace.trace.initial.clone();
+                trace.trace.steps.iter().map(|step| {
+                    let target = step.key.clone();
+                    let edge = json!({
+                        "source": hex(source.as_bytes()),
+                        "operation": step.transition.operation(),
+                        "ordinal": step.ordinal,
+                        "target": hex(target.as_bytes()),
+                    });
+                    source = target;
+                    edge
+                }).collect::<Vec<_>>()
+            },
         })).collect::<Vec<_>>(),
     });
     let output_started = Instant::now();
