@@ -7,30 +7,24 @@ use fsl_eval_kernel::row_view::RowRef;
 use ix_trace_rs::implements;
 
 use super::super::super::runtime_contract::RowLayout;
-use super::super::ModelKeyExpansionError;
+use super::super::{ModelKeyExpansionError, NativeKeyProjection};
 use super::PackedLayout;
 
 impl PackedLayout {
-    /// Lend a retained row to the prepared canonical writer and compare its output.
+    /// Compare the canonical key of a retained row with the producer's key.
     ///
-    /// `write_key` is supplied by the owner of the prepared model-key writer.
-    /// It must finish writing the complete key before returning success. The
-    /// outer result reports row custody failures. The inner result preserves
-    /// writer failures even if the keys have already differed.
+    /// The prepared model owner binds the query and supplies `write_key`,
+    /// which must finish the complete key before returning success. The outer
+    /// result reports row custody failures. The inner result preserves writer
+    /// failures even if the keys have already differed.
     #[implements("FR-1097-AC-7")]
-    pub(super) fn retained_key_matches<'key, I>(
+    pub(super) fn retained_key_matches(
         &self,
         rows: &impl SchemaRows,
         id: &ModelRowId,
-        chunks: I,
-        write_key: impl FnOnce(
-            RowRef<'_>,
-            &mut CanonicalKeyMatch<'key, I>,
-        ) -> Result<(), ModelKeyExpansionError>,
-    ) -> Result<Result<bool, ModelKeyExpansionError>, ModelRowError>
-    where
-        I: Iterator<Item = &'key [u8]>,
-    {
+        query: &NativeKeyProjection,
+        write_key: impl FnOnce(RowRef<'_>, &mut dyn Sink) -> Result<(), ModelKeyExpansionError>,
+    ) -> Result<Result<bool, ModelKeyExpansionError>, ModelRowError> {
         let schema = self.schema();
         if rows.schema() != schema {
             return Err(ModelRowError::WrongSchema);
@@ -39,14 +33,14 @@ impl PackedLayout {
             if row.schema() != schema {
                 return Err(ModelRowError::WrongSchema);
             }
-            let mut comparison = CanonicalKeyMatch::new(chunks);
+            let mut comparison = CanonicalKeyMatch::new(query.chunks());
             Ok(write_key(row, &mut comparison).map(|()| comparison.finish()))
         })?
     }
 }
 
 /// Consume canonical writer output against borrowed chunks of another key.
-pub(super) struct CanonicalKeyMatch<'key, I> {
+struct CanonicalKeyMatch<'key, I> {
     chunks: I,
     remaining: &'key [u8],
     equal: bool,
@@ -116,10 +110,12 @@ mod tests {
     #[test]
     #[trace("FR-1097-AC-7")]
     fn canonical_key_comparison_distinguishes_a_prefix_and_a_changed_key() {
+        let same_length = "[\"B雪\",true]".as_bytes();
+        assert_eq!(same_length.len(), "[\"A雪\",true]".len());
         let differing: [&[u8]; 3] = [
             "[\"A雪\",true".as_bytes(),
             "[\"A雪\",true] ".as_bytes(),
-            "[\"A雪\",false]".as_bytes(),
+            same_length,
         ];
         for key in differing {
             let mut comparison = CanonicalKeyMatch::new([&key[..1], &key[1..]].into_iter());
