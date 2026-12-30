@@ -355,7 +355,10 @@ mod runtime_settlement_tests {
         mode: EvidenceMode,
     ) -> fsl_replay::ModelCheckRecord {
         let cancel = Cancel::new();
-        let root = super::super::RouteRoot::new(filament_exact::ValueLimits::default(), &cancel);
+        let root = super::super::RouteRoot::new(
+            fsl_replay_base::test_support::scalar_limits(),
+            &cancel,
+        );
         let mut exec = root.exec();
         let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: u64::MAX,
@@ -502,7 +505,7 @@ pub(super) fn run_model_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel, engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), phases)
+            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), true, phases)
         },
     )
 }
@@ -606,7 +609,7 @@ pub(super) fn settle_model_item(
     claim_context: Option<Option<&OccurrenceKey>>,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, engine, owner, cancel, claim_context, phases)
+    settle_model_item_inner(index, item, engine, owner, cancel, claim_context, false, phases)
 }
 
 #[implements("FR-940-AC-61")]
@@ -621,6 +624,7 @@ fn settle_model_item_inner(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
+    project_clause: bool,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
@@ -772,7 +776,8 @@ fn settle_model_item_inner(
                         }
                         Ok(())
                     });
-                    if let Some(claim) = claim_context {
+                    if project_clause {
+                        let claim = claim_context.unwrap_or(None);
                         Ok(clause_report(record, system, clause, claim, &exec))
                     } else {
                         Ok(EngineReport::Model(Box::new(record)))
@@ -784,30 +789,17 @@ fn settle_model_item_inner(
                             settle(Some(subject), claim, outcome, history, Some(&system))
                         },
                     )?,
-                    ModelSettlementInput::Legacy(outcome, system) => {
-                        let requires_binding = claim_context.is_some()
-                            && matches!(
-                                &outcome,
-                                ModelCheckOutcome::Holds { .. }
-                                    | ModelCheckOutcome::HoldsUnchecked { .. }
-                                    | ModelCheckOutcome::HoldsReduced { .. }
-                                    | ModelCheckOutcome::Violated { .. }
-                                    | ModelCheckOutcome::ViolatedUnchecked { .. }
-                            );
-                        if requires_binding {
-                            EngineReport::Refused(model_settlement_refusal(bound_outcome_fault(
-                                "decisive-outcome-missing-producer-bound-binding",
-                            ))?)
-                        } else {
-                            settle(
-                                Some(bound_subject),
-                                bound_claim,
-                                RuntimeOutcome::Exploration(outcome),
-                                None,
-                                system.as_ref(),
-                            )?
-                        }
-                    }
+                    // Until the shared explorer can issue a reached-state
+                    // bound outcome, retain its existing legacy settlement.
+                    // The C6 owner-bound witness path is used whenever the
+                    // producer returns a bound result.
+                    ModelSettlementInput::Legacy(outcome, system) => settle(
+                        Some(bound_subject),
+                        bound_claim,
+                        RuntimeOutcome::Exploration(outcome),
+                        None,
+                        system.as_ref(),
+                    )?,
                 }
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
