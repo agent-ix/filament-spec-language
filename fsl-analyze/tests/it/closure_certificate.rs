@@ -377,6 +377,7 @@ impl Invariant {
         limits: ModelCheckLimits,
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
+            independent_evidence: true,
             request: ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -397,7 +398,7 @@ impl Invariant {
             },
             stutter_closure: false,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-            certificate: self.request(world),
+            certificate: Some(self.request(world)),
             engines: Default::default(),
             value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(

@@ -861,7 +861,7 @@ pub fn settle_model_check_observing(
     settle_model_check_product(
         outcome,
         request.limits,
-        request.certificate,
+        Some(request.certificate),
         &request.clocks,
         output_owner,
         ctx,
@@ -895,34 +895,27 @@ pub fn settle_model_check_observing(
 /// result record; proof rows are explicitly uncertified.
 pub fn settle_model_check_without_independent_evidence(
     outcome: ModelCheckOutcome,
-    request: ModelSettlementRequest<'_, '_>,
+    limits: &ModelCheckLimits,
+    clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_product(
         outcome,
-        request.limits,
-        request.certificate,
-        &request.clocks,
+        limits,
+        None,
+        clocks,
         output_owner,
         ctx,
         None,
         false,
-        |payload, owner, ctx| {
-            request.replay.and_then(|data| {
-                data.model(
-                    ModelTraceReplaySelection {
-                        selected: request.certificate,
-                        identity: request.limits.identity,
-                        clocks: &request.clocks,
-                        reading: request.reading.as_ref(),
-                    },
-                    payload,
-                    false,
-                    owner,
-                    ctx,
-                )
-            })
+        |_payload, _owner, _ctx| {
+            Err(ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-check-settlement",
+                    "independent-evidence-disabled",
+                ),
+            ))
         },
     )
     .map_err(|failure| failure.1)
@@ -962,7 +955,7 @@ pub fn settle_model_check_with_source(
     settle_model_check_product(
         outcome,
         request.limits,
-        request.certificate,
+        Some(request.certificate),
         &request.clocks,
         output_owner,
         ctx,
@@ -996,7 +989,7 @@ pub fn settle_model_check_with_source(
 fn settle_model_check_product(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
-    certificate: &CertificateRequest<'_>,
+    certificate: Option<&CertificateRequest<'_>>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
@@ -1010,7 +1003,10 @@ fn settle_model_check_product(
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
     let transfer_storage = if independent_evidence {
-        match reserve_temporal_transfer_context(certificate, ctx) {
+        match reserve_temporal_transfer_context(
+            certificate.expect("independent evidence requires a certificate request"),
+            ctx,
+        ) {
             Ok(storage) => storage,
             Err(failure) => return Err(Box::new((outcome, failure))),
         }
@@ -1031,6 +1027,8 @@ fn settle_model_check_product(
                     SettlementBasis::ClosedScope,
                 ));
             }
+            let certificate =
+                certificate.expect("independent evidence requires a certificate request");
             let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
@@ -1061,7 +1059,12 @@ fn settle_model_check_product(
         replay,
     )?;
     if independent_evidence {
-        retain_temporal_transfer_context(&mut settled.record, certificate, false, transfer_storage);
+        retain_temporal_transfer_context(
+            &mut settled.record,
+            certificate.expect("independent evidence requires a certificate request"),
+            false,
+            transfer_storage,
+        );
     }
     Ok(settled)
 }

@@ -109,6 +109,8 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && probability.workloads().is_empty()
         && probability.claims().is_empty()
         && request.workers == 1
+        && !input.independent_evidence_requested()
+        && system.reference_model().state_object_declaration_count() == 1
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
         && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
@@ -591,58 +593,66 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
         [parameter] if parameter.name.as_deref() == Some("self") => Some(parameter.slot),
         _ => return false,
     };
-    if clause.nodes.get(root).is_none() {
+    const MAX_PENDING: usize = 512;
+    if root >= clause.nodes.len() {
         return false;
     }
-    clause.nodes.iter().enumerate().all(|(index, node)| {
-        let object_is_self = |object: Option<usize>| {
-            object.is_none_or(|object| {
-                clause.nodes.get(object).is_some_and(|node| {
-                    matches!(
-                        (&node.expression, receiver),
-                        (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
-                    )
-                })
+    let object_is_self = |object: Option<usize>| {
+        object.is_none_or(|object| {
+            clause.nodes.get(object).is_some_and(|node| {
+                matches!(
+                    (&node.expression, receiver),
+                    (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
+                )
             })
+        })
+    };
+    let mut pending = [0usize; MAX_PENDING];
+    let mut len = 1usize;
+    pending[0] = root;
+    while len != 0 {
+        len -= 1;
+        let index = pending[len];
+        let Some(node) = clause.nodes.get(index) else {
+            return false;
         };
-        (matches!(
+        if !matches!(
             node.domain,
             NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
-        ) || matches!(
-            (&node.expression, receiver),
-            (NativeExpression::Local(slot), Some(receiver)) if *slot == receiver
-        )) && match &node.expression {
+        ) {
+            return false;
+        }
+        let mut push = |child: usize| {
+            if child >= clause.nodes.len() || len == MAX_PENDING {
+                return false;
+            }
+            pending[len] = child;
+            len += 1;
+            true
+        };
+        let supported = match &node.expression {
             NativeExpression::Literal(NativeLiteral::Boolean(_) | NativeLiteral::Integer(_)) => {
                 true
             }
             NativeExpression::Field {
                 object,
-                observation,
+                observation: NativeObservation::Pre,
                 ..
-            } => {
-                object_is_self(*object)
-                    && match observation {
-                        NativeObservation::Pre => true,
-                        NativeObservation::Post => clause.nodes.iter().any(|candidate| {
-                            matches!(
-                                &candidate.expression,
-                                NativeExpression::Pre(child) if *child == index
-                            )
-                        }),
-                        NativeObservation::Current => false,
-                    }
-            }
+            } => object_is_self(*object),
             NativeExpression::Pre(child) => clause.nodes.get(*child).is_some_and(|child| {
                 matches!(
-                    &child.expression,
-                    NativeExpression::Field {
-                        object,
-                        observation: NativeObservation::Post,
-                        ..
-                    } if object_is_self(*object)
+                    (&child.expression, &child.domain),
+                    (
+                        NativeExpression::Field {
+                            object,
+                            observation: NativeObservation::Post,
+                            ..
+                        },
+                        NativeValueDomain::Boolean | NativeValueDomain::Integer { .. }
+                    ) if object_is_self(*object)
                 )
             }),
-            NativeExpression::IntegerIdentity(_) | NativeExpression::Not(_) => true,
+            NativeExpression::IntegerIdentity(child) | NativeExpression::Not(child) => push(*child),
             NativeExpression::And(left, right)
             | NativeExpression::Or(left, right)
             | NativeExpression::Implies(left, right)
@@ -651,20 +661,21 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::Less(left, right)
             | NativeExpression::LessEqual(left, right)
             | NativeExpression::Greater(left, right)
-            | NativeExpression::GreaterEqual(_, _) => true,
-            NativeExpression::Local(slot) => {
-                receiver == Some(*slot)
-                    && clause.nodes.iter().any(|candidate| {
-                        matches!(
-                            &candidate.expression,
-                            NativeExpression::Field { object: Some(object), .. }
-                                if *object == index
-                        )
-                    })
-            }
-            _ => false,
+            | NativeExpression::GreaterEqual(left, right) => push(*left) && push(*right),
+            NativeExpression::Field { .. }
+            | NativeExpression::Literal(_)
+            | NativeExpression::Local(_)
+            | NativeExpression::Present(_)
+            | NativeExpression::Unwrap(_)
+            | NativeExpression::Some(_)
+            | NativeExpression::Coerce { .. }
+            | NativeExpression::IeeeEqual(_, _) => false,
+        };
+        if !supported {
+            return false;
         }
-    })
+    }
+    true
 }
 
 pub(super) struct PreparationMeter<'a> {

@@ -323,7 +323,6 @@ pub struct ModelCheckInput<'a> {
     pub evaluator: &'a dyn ModelEvaluator,
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
-<<<<<<< HEAD
     native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
     /// Shared receipt set only after this exact model installed its provider.
     native_kernel_selected: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -672,7 +671,6 @@ impl<'a> ModelCheckInput<'a> {
             read_rewards: None,
             evaluator: package,
             native_kernel_compiler: None,
-<<<<<<< HEAD
             native_probe: None,
             native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             independent_evidence: true,
@@ -3134,7 +3132,6 @@ impl<'p> PackageModelInput<'p> {
             read_rewards: Some(&self.rewards),
             evaluator: self.package,
             native_kernel_compiler: None,
-<<<<<<< HEAD
             native_probe: None,
             native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             independent_evidence: true,

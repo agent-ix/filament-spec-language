@@ -157,7 +157,8 @@ fn admitted_invariant_profile_reaches_the_native_compiler() {
         .simulation
         .input
         .clone()
-        .with_native_kernel_compiler(compiler.clone());
+        .with_native_kernel_compiler(compiler.clone())
+        .with_independent_evidence(false);
     let outcome = check_model(
         ModelCheckRequest {
             subject,

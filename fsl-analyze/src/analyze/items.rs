@@ -125,7 +125,7 @@ pub struct ModelItem<'a> {
     /// Whether independent checking and counterexample replay were requested.
     pub independent_evidence: bool,
     /// The closure checker's request over the same subject and item.
-    pub certificate: CertificateRequest<'a>,
+    pub certificate: Option<CertificateRequest<'a>>,
     /// Replays the run's counterexample.
     pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings: the run stores its states within their
@@ -372,22 +372,33 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let settlement = fsl_replay::ModelSettlementRequest {
-                    clocks,
-                    reading: None,
-                    certificate: &certificate,
-                    limits: &limits,
-                    replay,
-                };
                 let record = if stutter_closure {
+                    let settlement = fsl_replay::ModelSettlementRequest {
+                        clocks,
+                        reading: None,
+                        certificate: certificate
+                            .as_ref()
+                            .expect("closure checks require a certificate"),
+                        limits: &limits,
+                        replay,
+                    };
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome, settlement, owner, &mut exec,
                     )
                 } else if !independent_evidence {
                     fsl_replay::settle_model_check_without_independent_evidence(
-                        outcome, settlement, owner, &mut exec,
+                        outcome, &limits, &clocks, owner, &mut exec,
                     )
                 } else {
+                    let settlement = fsl_replay::ModelSettlementRequest {
+                        clocks,
+                        reading: None,
+                        certificate: certificate
+                            .as_ref()
+                            .expect("independent checks require a certificate"),
+                        limits: &limits,
+                        replay,
+                    };
                     let observe = |elapsed| {
                         if let Some(observe) = phases {
                             observe(super::AnalyzePhaseObservation {
