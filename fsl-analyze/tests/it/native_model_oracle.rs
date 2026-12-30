@@ -4606,6 +4606,7 @@ fn borrowed_guard_and_simultaneous_writes_read_the_same_signed_parent() {
 #[trace("FR-1097-AC-9")]
 fn borrowed_advance_binds_each_receiver_to_its_own_fields() {
     let mut source = fsl_bench::mc::ring(2, 3, false, "");
+    source.objects.reverse();
     source.body = concat!(
         "pre Live using v on M::Cell::step { self.v < 2 }\n",
         "post Move using v on M::Cell::step { self.v = pre(self.v) + 1 }\n",
@@ -4615,7 +4616,28 @@ fn borrowed_advance_binds_each_receiver_to_its_own_fields() {
     compare_borrowed_edges(source, 9);
 }
 
+#[test]
+#[trace("FR-1097-AC-9")]
+fn borrowed_residual_keeps_two_distinct_successors_for_the_same_label() {
+    let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.body = concat!(
+        "post Move using v on M::Cell::step { self.v != pre(self.v) }\n",
+        "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
+    )
+    .into();
+    compare_borrowed_positions(source, 3, 3);
+}
+
 fn compare_borrowed_edges(source: fsl_bench::world::Model, expected_states: usize) {
+    let positions = source.operations.len() * source.objects.len();
+    compare_borrowed_positions(source, expected_states, positions);
+}
+
+fn compare_borrowed_positions(
+    source: fsl_bench::world::Model,
+    expected_states: usize,
+    positions: usize,
+) {
     use fsl_eval::simulation::runtime_contract::{
         ActionKernel, ExpansionEvent, ExpansionScratch, SuccessorSink,
     };
@@ -4722,14 +4744,8 @@ fn compare_borrowed_edges(source: fsl_bench::world::Model, expected_states: usiz
                 for disabled in &actual.disabled {
                     assert!(relation.retained_label(*disabled, ordinal, &keys).is_err());
                 }
-                assert_eq!(
-                    summary.candidates,
-                    (source.operations.len() * source.objects.len()) as u64
-                );
-                assert_eq!(
-                    actual.positions,
-                    (source.operations.len() * source.objects.len()) as u128
-                );
+                assert_eq!(summary.candidates, positions as u64);
+                assert_eq!(actual.positions, positions as u128);
                 assert_eq!(summary.enabled, !oracle.successors.is_empty());
                 assert_eq!(choices.len(), actual.edges.len());
                 for (choice, expected) in choices.into_iter().zip(&actual.edges) {
@@ -4765,6 +4781,11 @@ fn compare_borrowed_edges(source: fsl_bench::world::Model, expected_states: usiz
             queue.push_back(state);
         }
         expected.sort();
+        if source.objects.len() > 1 {
+            // The two-receiver fixture supplies c1 before c0. Their ASCII
+            // labels have the same order as the raw receiver identities.
+            assert_eq!(actual.edges, expected);
+        }
         actual.edges.sort();
         assert_eq!(actual.edges, expected);
     }

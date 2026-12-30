@@ -120,12 +120,12 @@ impl<'m> ModelSystem<'m> {
 
 struct Label<'a, 's, 'm> {
     relation: &'a BorrowedRelation<'s, 'm>,
-    action: usize,
+    action: &'a bind::Action,
 }
 
 impl TransitionLabel for Label<'_, '_, '_> {
     fn encode(&self, ctx: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
-        let action = &self.relation.plan.actions[self.action];
+        let action = self.action;
         Ok(self
             .relation
             .system
@@ -148,7 +148,7 @@ impl BorrowedRelation<'_, '_> {
         }
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
-            if !invariant.holds(&self.plan, row, &mut stack)? {
+            if !invariant.holds(&self.plan, row, &mut stack, &[])? {
                 return Ok(false);
             }
         }
@@ -193,7 +193,7 @@ impl ActionKernel for BorrowedRelation<'_, '_> {
 }
 
 impl BorrowedRelation<'_, '_> {
-    /// Offer enabled alternatives in canonical order without evaluating writes.
+    /// Offer legal alternatives in FR-120 order without constructing successor rows.
     /// The caller can use ChoiceSource over the applicable workload weights.
     #[implements("FR-1097-AC-9")]
     pub fn visit_choices<'a>(
@@ -214,25 +214,33 @@ impl BorrowedRelation<'_, '_> {
         eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut stack = Vec::new();
         let mut results = Vec::new();
-        for (index, action) in self.plan.actions.iter().enumerate() {
-            if index as u64 >= context.candidate_limit {
-                return Err(exhausted(
-                    ExpansionLimit::MaxCandidates,
-                    context.candidate_limit,
-                    context.candidate_limit.saturating_add(1),
-                ));
-            }
-            if action.evaluate(&self.plan, parent, &mut stack, &mut results)? {
-                let occurrence = ActionOccurrence::general(
-                    binding,
-                    parent_id,
-                    visit,
-                    NativeRowOrdinal(index as u128),
-                );
-                offer(
-                    &self.model.operations[action.operation].declaration,
-                    BoundChoice { parent, occurrence },
-                )?;
+        for (action, positions) in self.plan.runs(None)? {
+            let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
+            for index in positions {
+                if index % 1024 == 0 {
+                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                }
+                if index as u64 >= context.candidate_limit {
+                    return Err(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        context.candidate_limit,
+                        context.candidate_limit.saturating_add(1),
+                    ));
+                }
+                if enabled
+                    && action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                {
+                    let occurrence = ActionOccurrence::general(
+                        binding,
+                        parent_id,
+                        visit,
+                        NativeRowOrdinal(index as u128),
+                    );
+                    offer(
+                        &self.model.operations[action.operation].declaration,
+                        BoundChoice { parent, occurrence },
+                    )?;
+                }
             }
         }
         Ok(())
@@ -268,7 +276,7 @@ impl BorrowedRelation<'_, '_> {
         let index = occurrence
             .index_in(self.binding, parent)
             .ok_or_else(|| stop(BROKEN))?;
-        let action = self.plan.actions.get(index).ok_or_else(|| stop(BROKEN))?;
+        let action = self.plan.action(index).ok_or_else(|| stop(BROKEN))?;
         self.system
             .zero_argument_label(&self.model, action.operation, action.object, ctx)
     }
@@ -298,109 +306,119 @@ impl BorrowedRelation<'_, '_> {
         let mut results = Vec::new();
         let mut values = Vec::new();
         let out = &mut scratch.successor;
-        let range = match selection {
+        let selected = match selection {
             Some(occurrence) => {
                 if !occurrence.issued_for(visit) {
                     return Err(stop(BROKEN));
                 }
                 let index = occurrence
                     .index_in(binding, parent_id)
-                    .filter(|i| *i < self.plan.actions.len())
                     .ok_or_else(|| stop(BROKEN))?;
-                index..index + 1
+                Some(index)
             }
-            None => 0..self.plan.actions.len(),
+            None => None,
         };
-        for index in range {
-            let action = &self.plan.actions[index];
-            if summary.candidates >= context.candidate_limit {
-                return Err(exhausted(
-                    ExpansionLimit::MaxCandidates,
-                    context.candidate_limit,
-                    summary.candidates.saturating_add(1),
-                ));
-            }
-            let occurrence = ActionOccurrence::general(
-                binding,
-                parent_id,
-                visit,
-                NativeRowOrdinal(index as u128),
-            );
-            summary.candidates += 1;
-            if !action.evaluate(&self.plan, parent, &mut stack, &mut results)? {
-                sink.observe(ExpansionEvent::Disabled {
-                    occurrence: occurrence.disabled(),
+        for (action, positions) in self.plan.runs(selected)? {
+            let enabled = action.guard.holds(&self.plan, parent, &mut stack, &[])?;
+            for index in positions {
+                if index % 1024 == 0 {
+                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+                }
+                if summary.candidates >= context.candidate_limit {
+                    return Err(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        context.candidate_limit,
+                        summary.candidates.saturating_add(1),
+                    ));
+                }
+                let occurrence = ActionOccurrence::general(
+                    binding,
+                    parent_id,
+                    visit,
+                    NativeRowOrdinal(index as u128),
+                );
+                summary.candidates += 1;
+                if !enabled
+                    || !action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                {
+                    sink.observe(ExpansionEvent::Disabled {
+                        occurrence: occurrence.disabled(),
+                    })?;
+                    continue;
+                }
+                let object = &self.model.layout.objects[action.object];
+                let receiver = &self.model.layout.references[action.reference].reference;
+                values.clear();
+                values.try_reserve(results.len()).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        results
+                            .len()
+                            .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
+                    )
                 })?;
-                continue;
-            }
-            let object = &self.model.layout.objects[action.object];
-            let receiver = &self.model.layout.references[action.reference].reference;
-            values.clear();
-            values.try_reserve(results.len()).map_err(|_| {
-                ExpansionFailure::allocation(
-                    results
-                        .len()
-                        .saturating_mul(std::mem::size_of::<filament_exact::FieldValue>()),
-                )
-            })?;
-            for (assignment, &result) in action.writes.iter().zip(&results) {
-                values.push(assignment.domain.field_value(result));
-            }
-            let mut effects = Vec::new();
-            effects.try_reserve(action.writes.len()).map_err(|_| {
-                ExpansionFailure::allocation(
-                    action
-                        .writes
-                        .len()
-                        .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
-                )
-            })?;
-            for (assignment, value) in action.writes.iter().zip(&values) {
-                effects.push(RowUpdate::Field {
-                    population: &object.identity.population,
-                    object: receiver,
-                    field: &object.variants[0].fields[assignment.field].declaration,
-                    value,
-                });
-            }
-            self.layout
-                .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
-                .map_err(|error| match error.code {
-                    RowLayoutErrorCode::Allocation => {
-                        ExpansionFailure::allocation(parent.bytes().len())
-                    }
-                    _ => eval
-                        .bounds()
-                        .poll()
-                        .err()
-                        .map(ExpansionFailure::from_stop)
-                        .unwrap_or_else(|| stop(BROKEN)),
+                for (assignment, &result) in action.writes.iter().zip(&results) {
+                    values.push(assignment.domain.field_value(result));
+                }
+                let mut effects = Vec::new();
+                effects.try_reserve(action.writes.len()).map_err(|_| {
+                    ExpansionFailure::allocation(
+                        action
+                            .writes
+                            .len()
+                            .saturating_mul(std::mem::size_of::<RowUpdate<'_>>()),
+                    )
                 })?;
-            let post_state = RowRef::try_from_bytes(out.as_slice(), parent.schema())
-                .map_err(|_| stop(BROKEN))?;
-            let label = Label {
-                relation: self,
-                action: index,
-            };
-            let step = StepRef {
-                parent,
-                post_state,
-                operation: &self.model.operations[action.operation].declaration,
-                receiver: Some(receiver),
-                arguments: &[],
-                argument_ranks: &[],
-                occurrence,
-                choice: NativeRank::Absent,
-                result: None,
-                effects: &effects,
-                label: &label,
-            };
-            summary.enabled = true;
-            sink.observe(if post_state.bytes() == parent.bytes() {
-                ExpansionEvent::EnabledSelfLoop(step)
-            } else {
-                ExpansionEvent::Enabled(step)
-            })?;
+                for (assignment, value) in action.writes.iter().zip(&values) {
+                    effects.push(RowUpdate::Field {
+                        population: &object.identity.population,
+                        object: receiver,
+                        field: &object.variants[0].fields[assignment.field].declaration,
+                        value,
+                    });
+                }
+                self.layout
+                    .apply_updates(parent, &effects, out, eval.bounds(), eval.builder())
+                    .map_err(|error| match error.code {
+                        RowLayoutErrorCode::Allocation => {
+                            ExpansionFailure::allocation(parent.bytes().len())
+                        }
+                        _ => eval
+                            .bounds()
+                            .poll()
+                            .err()
+                            .map(ExpansionFailure::from_stop)
+                            .unwrap_or_else(|| stop(BROKEN)),
+                    })?;
+                let post_state = RowRef::try_from_bytes(out.as_slice(), parent.schema())
+                    .map_err(|_| stop(BROKEN))?;
+                let label = Label {
+                    relation: self,
+                    action,
+                };
+                let step = StepRef {
+                    parent,
+                    post_state,
+                    operation: &self.model.operations[action.operation].declaration,
+                    receiver: Some(receiver),
+                    arguments: &[],
+                    argument_ranks: &[],
+                    occurrence,
+                    choice: if action.positions.len() == 1 {
+                        NativeRank::Absent
+                    } else {
+                        NativeRank::Present((index - action.positions.start) as u128)
+                    },
+                    result: None,
+                    effects: &effects,
+                    label: &label,
+                };
+                summary.enabled = true;
+                sink.observe(if post_state.bytes() == parent.bytes() {
+                    ExpansionEvent::EnabledSelfLoop(step)
+                } else {
+                    ExpansionEvent::Enabled(step)
+                })?;
+            }
         }
         Ok(summary)
     }

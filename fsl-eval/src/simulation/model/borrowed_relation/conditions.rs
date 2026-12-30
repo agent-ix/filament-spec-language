@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Total checked expressions over a borrowed predecessor. Only unconditional
-//! post-field equalities can define writes. Other post reads need a residual
-//! relation, so this deterministic plan declines them at binding.
+//! Total checked expressions over the predecessor and candidate field values.
+//! Only unconditional post-field equalities define deterministic writes.
 
 use super::super::native_expansion::read_packed_bits;
 use super::super::native_ir::{
@@ -13,9 +12,10 @@ use filament_exact::{FieldValue, Integer, Value};
 use fsl_eval_kernel::row_view::{FieldId, RowRef};
 
 #[derive(Clone, Copy)]
-pub(super) enum Phase {
+pub(super) enum Phase<'a> {
     Guard,
     Relation,
+    Residual(&'a [FieldId]),
     Invariant,
 }
 
@@ -41,7 +41,14 @@ impl Domain {
         }
     }
 
-    fn decode(self, rank: u128) -> Option<i128> {
+    pub(super) fn count(self) -> Option<usize> {
+        match self {
+            Self::Boolean => Some(2),
+            Self::Integer { lower, upper } => usize::try_from(upper - lower + 1).ok(),
+        }
+    }
+
+    pub(super) fn decode(self, rank: u128) -> Option<i128> {
         match self {
             Self::Boolean => (rank <= 1).then_some(rank as i128),
             Self::Integer { lower, upper } => {
@@ -70,6 +77,7 @@ impl Domain {
 enum Op {
     Literal(i128),
     Field(FieldId),
+    Candidate(usize),
     Not,
     Modulo(i128),
     Add,
@@ -141,7 +149,7 @@ impl Expression {
     fn bind(
         clause: &NativeClause,
         root: usize,
-        phase: Phase,
+        phase: Phase<'_>,
         field: &impl Fn(u32) -> Option<FieldId>,
     ) -> Option<Self> {
         let mut pending = vec![Pending::Node(root, false)];
@@ -175,14 +183,26 @@ impl Expression {
                     receiver(clause, object)?;
                     match (phase, observation) {
                         (Phase::Invariant, NativeObservation::Current)
-                        | (Phase::Guard | Phase::Relation, NativeObservation::Pre) => {}
-                        (Phase::Relation, NativeObservation::Post) if before => {}
+                        | (
+                            Phase::Guard | Phase::Relation | Phase::Residual(_),
+                            NativeObservation::Pre,
+                        ) => {}
+                        (Phase::Relation | Phase::Residual(_), NativeObservation::Post)
+                            if before => {}
+                        (Phase::Residual(frame), NativeObservation::Post) => {
+                            let id = field(slot)?;
+                            if let Some(pos) = frame.iter().position(|f| *f == id) {
+                                code.push(Op::Candidate(pos));
+                                continue;
+                            }
+                            // An unmodified field retains its predecessor value.
+                        }
                         _ => return None,
                     }
                     code.push(Op::Field(field(slot)?));
                     continue;
                 }
-                Expr::Pre(child) if matches!(phase, Phase::Relation) => {
+                Expr::Pre(child) if matches!(phase, Phase::Relation | Phase::Residual(_)) => {
                     pending.push(Pending::Node(child, true));
                     continue;
                 }
@@ -229,6 +249,7 @@ impl Expression {
         layout: &Plan,
         parent: RowRef<'_>,
         stack: &mut Vec<i128>,
+        candidate: &[i128],
     ) -> Result<i128, ExpansionFailure> {
         stack.clear();
         stack.try_reserve(self.0.len()).map_err(|_| {
@@ -239,6 +260,7 @@ impl Expression {
             let mut pop = || stack.pop().ok_or_else(invalid);
             let value = match op {
                 Op::Literal(value) => value,
+                Op::Candidate(pos) => *candidate.get(pos).ok_or_else(invalid)?,
                 Op::Field(id) => {
                     let &(start, width, domain) = layout
                         .fields
@@ -287,9 +309,10 @@ impl Conditions {
         layout: &Plan,
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
+        candidate: &[i128],
     ) -> Result<bool, ExpansionFailure> {
         for test in &self.0 {
-            if test.evaluate(layout, row, stack)? == 0 {
+            if test.evaluate(layout, row, stack, candidate)? == 0 {
                 return Ok(false);
             }
         }
@@ -299,7 +322,7 @@ impl Conditions {
     pub(super) fn bind(
         &mut self,
         clause: &NativeClause,
-        phase: Phase,
+        phase: Phase<'_>,
         field: impl Fn(u32) -> Option<FieldId>,
         mut assign: impl FnMut(u32, Expression) -> Option<()>,
     ) -> Option<()> {

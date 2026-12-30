@@ -5,22 +5,29 @@ use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
 };
 use super::super::PackedLayout;
+use super::super::{walk::stop, ExpansionFailure, BROKEN};
 use super::conditions::{Conditions, Domain, Expression, Phase};
-use super::ExpansionFailure;
 use filament_exact::ObjectReference;
 use fsl_eval_kernel::row_view::{FieldId, RowRef};
 
 pub(super) struct Assignment {
     pub(super) field: usize,
-    pub(super) value: Expression,
+    value: Source,
     pub(super) domain: Domain,
 }
 
+enum Source {
+    Computed(Expression),
+    Dimension { stride: usize, count: usize },
+}
+
 pub(super) struct Action {
+    pub(super) positions: std::ops::Range<usize>,
+    residual: Conditions,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
-    guard: Conditions,
+    pub(super) guard: Conditions,
     pub(super) writes: Vec<Assignment>,
 }
 
@@ -35,15 +42,13 @@ impl Action {
     // its finite target has no satisfying post-state.
     pub(super) fn evaluate(
         &self,
+        index: usize,
         plan: &Plan,
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
     ) -> Result<bool, ExpansionFailure> {
         results.clear();
-        if !self.guard.holds(plan, row, stack)? {
-            return Ok(false);
-        }
         results.try_reserve(self.writes.len()).map_err(|_| {
             ExpansionFailure::allocation(
                 self.writes
@@ -52,13 +57,22 @@ impl Action {
             )
         })?;
         for write in &self.writes {
-            let value = write.value.evaluate(plan, row, stack)?;
+            let value = match &write.value {
+                Source::Computed(expr) => expr.evaluate(plan, row, stack, &[])?,
+                Source::Dimension { stride, count } => {
+                    let rank = (index - self.positions.start) / stride % count;
+                    write
+                        .domain
+                        .decode(rank as u128)
+                        .ok_or_else(|| stop(BROKEN))?
+                }
+            };
             if !write.domain.contains(value) {
                 return Ok(false);
             }
             results.push(value);
         }
-        Ok(true)
+        self.residual.holds(plan, row, stack, results)
     }
 }
 
@@ -83,6 +97,7 @@ impl Fields<'_> {
         object: usize,
         operation: &NativeOperation,
         single: bool,
+        start: usize,
     ) -> Option<Action> {
         if !operation.parameters.is_empty() {
             return None;
@@ -112,6 +127,60 @@ impl Fields<'_> {
         for clause in &operation.preconditions {
             guard.bind(clause, Phase::Guard, |slot| self.field(slot), |_, _| None)?;
         }
+        let mut residual = Conditions::default();
+        let mut width = 1usize;
+        let writes = if let Some((computed, tests)) = self.computed(operation, &frame) {
+            residual = tests;
+            computed
+        } else {
+            // The last frame dimension advances first. Keep the strides, not a
+            // materialized Cartesian product, so a retained choice is seekable.
+            let ids = frame
+                .iter()
+                .map(|&field| self.ids[field])
+                .collect::<Vec<_>>();
+            for clause in &operation.postconditions {
+                residual.bind(
+                    clause,
+                    Phase::Residual(&ids),
+                    |slot| self.field(slot),
+                    |_, _| None,
+                )?;
+            }
+            let mut writes = Vec::new();
+            for &field in frame.iter().rev() {
+                let domain = Domain::bind(&self.fields[field].domain)?;
+                let count = domain.count()?;
+                writes.push(Assignment {
+                    field,
+                    domain,
+                    value: Source::Dimension {
+                        stride: width,
+                        count,
+                    },
+                });
+                width = width.checked_mul(count)?;
+            }
+            writes.reverse();
+            writes
+        };
+        Some(Action {
+            guard,
+            residual,
+            writes,
+            positions: start..start.checked_add(width)?,
+            operation: index,
+            object,
+            reference: self.reference,
+        })
+    }
+
+    fn computed(
+        &self,
+        operation: &NativeOperation,
+        frame: &[usize],
+    ) -> Option<(Vec<Assignment>, Conditions)> {
+        let mut guard = Conditions::default();
         let mut writes = Vec::new();
         for clause in &operation.postconditions {
             guard.bind(
@@ -127,7 +196,7 @@ impl Fields<'_> {
                     }
                     writes.push(Assignment {
                         field,
-                        value,
+                        value: Source::Computed(value),
                         domain: Domain::bind(&self.fields[field].domain)?,
                     });
                     Some(())
@@ -140,17 +209,33 @@ impl Fields<'_> {
             return None;
         }
         writes.sort_by_key(|w| frame.iter().position(|slot| *slot == w.field));
-        Some(Action {
-            guard,
-            writes,
-            operation: index,
-            object,
-            reference: self.reference,
-        })
+        Some((writes, guard))
     }
 }
 
 impl Plan {
+    pub(super) fn action(&self, index: usize) -> Option<&Action> {
+        self.actions
+            .get(self.actions.partition_point(|a| a.positions.end <= index))
+    }
+
+    pub(super) fn runs(
+        &self,
+        selected: Option<usize>,
+    ) -> Result<impl Iterator<Item = (&Action, std::ops::Range<usize>)>, ExpansionFailure> {
+        let actions = match selected {
+            None => self.actions.as_slice(),
+            Some(index) => std::slice::from_ref(self.action(index).ok_or_else(|| stop(BROKEN))?),
+        };
+        Ok(actions.iter().map(move |action| {
+            let positions = match selected {
+                Some(index) => index..index + 1,
+                None => action.positions.clone(),
+            };
+            (action, positions)
+        }))
+    }
+
     pub(super) fn bind(ir: &NativeModelIr, layout: &PackedLayout, invariant: &str) -> Option<Self> {
         if !ir.homogeneous_scalar_receivers() {
             return None;
@@ -204,14 +289,23 @@ impl Plan {
             invariants.push(invariant);
             receivers.push(fields);
         }
+        // Keep physical offsets and FieldIds in the packed layout's order.
+        // FR-120 enumerates receivers by population and raw object key.
+        let mut order: Vec<_> = (0..receivers.len()).collect();
+        order.sort_by_key(|&object| &ir.layout.objects[object].identity);
         let mut actions = Vec::new();
+        let mut start = 0;
         for (index, operation) in ir.operations.iter().enumerate() {
             let variant = &ir.layout.objects[0].variants[0];
             if operation.receiver_variant != variant.declaration {
                 return None;
             }
-            for (object, fields) in receivers.iter().enumerate() {
-                actions.push(fields.action(index, object, operation, receivers.len() == 1)?);
+            for &object in &order {
+                let fields = &receivers[object];
+                let action =
+                    fields.action(index, object, operation, receivers.len() == 1, start)?;
+                start = action.positions.end;
+                actions.push(action);
             }
         }
         Some(Self {
