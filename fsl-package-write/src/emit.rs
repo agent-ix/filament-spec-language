@@ -4330,7 +4330,6 @@ fn rewrite_source_keys_in_clock_place(
 /// make a package reader interpret it as a forbidden clock-bearing value read.
 struct ClockUnionResetProjection {
     equality_keys: BTreeSet<NodeKey>,
-    reset_equalities: BTreeSet<CheckedNodeId>,
 }
 
 #[implements("FR-940-AC-29")]
@@ -4370,7 +4369,6 @@ fn project_clock_union_resets(
     if reset_regions.is_empty() {
         return Ok(ClockUnionResetProjection {
             equality_keys: BTreeSet::new(),
-            reset_equalities: BTreeSet::new(),
         });
     }
 
@@ -4542,7 +4540,6 @@ fn project_clock_union_resets(
     }
     Ok(ClockUnionResetProjection {
         equality_keys,
-        reset_equalities,
     })
 }
 
@@ -4714,7 +4711,7 @@ fn checked_term_data(
         filament_contract_model::SelectedModelEnumMemberRow,
     )],
     equality_rows: &[EqualityProducerEmissionRow],
-    excluded_reset_equalities: &BTreeSet<CheckedNodeId>,
+    excluded_reset_equality_keys: &BTreeSet<NodeKey>,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
@@ -4789,7 +4786,7 @@ fn checked_term_data(
             substitutions: timed_substitutions,
             omitted_keys: omitted_use_keys,
             source_map,
-            excluded_reset_equalities,
+            excluded_reset_equality_keys,
         },
         regions,
         meter,
@@ -9312,7 +9309,7 @@ fn emit_package_nodes_with(
         &producer_node_ids,
         &selected_row_drafts.model_enum_members,
         &equality_producer_identity_rows,
-        &clock_union_reset_projection.reset_equalities,
+        &clock_union_reset_projection.equality_keys,
         &nodes,
         &source_map,
         &source_keys,
