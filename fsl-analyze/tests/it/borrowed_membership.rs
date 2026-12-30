@@ -451,7 +451,7 @@ fn package_census_bounds_the_creatable_population_before_expansion() {
     );
     let handoff = handoff_package(&world.package, world.packages());
     let bare = handoff.bare();
-    let data = bare.package().package().checked_term_data().unwrap();
+    let data = bare.package().checked_term_data().unwrap();
     assert!(data.clause_population_domains.iter().any(|row| {
         row.domains.iter().any(|domain| {
             domain.model.as_ref() == "test/borrowed-membership"
