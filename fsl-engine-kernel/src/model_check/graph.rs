@@ -332,7 +332,7 @@ const NOT_OFFERED: CatalogCode =
     CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
 /// Every explored edge, including incoming, back, self and parallel edges.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RetainedEdge<T> {
     /// Source state handle.
     pub source: ProductStateId,
@@ -343,8 +343,20 @@ pub struct RetainedEdge<T> {
     /// The permutation `π` the target was canonicalised by: the target is
     /// `π(t(source))` (ADR-021 AQ-1). The identity under the trivial group.
     pub permutation: Option<Permutation>,
+    owner: u64,
     _transition: std::marker::PhantomData<fn() -> T>,
 }
+
+impl<T> PartialEq for RetainedEdge<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.source.index() == other.source.index()
+            && self.transition == other.transition
+            && self.target.index() == other.target.index()
+            && self.permutation == other.permutation
+    }
+}
+
+impl<T> Eq for RetainedEdge<T> {}
 
 /// A discovered state with its canonical identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -397,6 +409,7 @@ impl<S: Clone, T: Clone, F: Clone, R: Clone> Clone for RetainedGraph<S, T, F, R>
         for edge in &mut clone.edges {
             edge.source = remap(edge.source);
             edge.target = remap(edge.target);
+            edge.owner = owner;
         }
         clone
     }
@@ -449,12 +462,14 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     }
     /// The transition identity interned for a retained edge.
     pub fn transition(&self, edge: &RetainedEdge<T>) -> Option<&T> {
+        (edge.owner == self.owner).then_some(())?;
         self.index_of(edge.source)?;
         self.index_of(edge.target)?;
         self.transitions.get(edge.transition)
     }
     /// The target permutation, or identity when symmetry is trivial.
     pub fn permutation(&self, edge: &RetainedEdge<T>) -> Option<Permutation> {
+        (edge.owner == self.owner).then_some(())?;
         self.index_of(edge.source)?;
         self.index_of(edge.target)?;
         Some(
@@ -592,6 +607,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             transition,
             target,
             permutation: None,
+            owner: self.owner,
             _transition: std::marker::PhantomData,
         });
         Ok(())
@@ -1350,6 +1366,7 @@ where
                     transition: transition_id,
                     target,
                     permutation: (!group.is_trivial()).then_some(permutation),
+                    owner: graph.owner,
                     _transition: std::marker::PhantomData,
                 });
             }
@@ -1949,9 +1966,26 @@ mod frontier_payload_tests {
                 })
             );
             assert_eq!(disk.outcome, memory.outcome);
-            assert_eq!(disk.graph.edges(), memory.graph.edges());
+            assert_eq!(
+                disk.graph.edges(),
+                memory.graph.edges(),
+                "edge equality compares canonical contents, not owner tokens"
+            );
             assert_eq!(disk.graph.transitions(), memory.graph.transitions());
-            assert_eq!(disk.graph.initial, memory.graph.initial);
+            assert_eq!(
+                disk.graph
+                    .initial
+                    .iter()
+                    .map(|id| id.index())
+                    .collect::<Vec<_>>(),
+                memory
+                    .graph
+                    .initial
+                    .iter()
+                    .map(|id| id.index())
+                    .collect::<Vec<_>>(),
+                "root equality compares canonical positions, not owner tokens"
+            );
             assert_eq!(disk.fingerprint_key_inputs, memory.fingerprint_key_inputs);
             assert_eq!(disk.graph.states().len(), 2);
             for (index, state) in disk.graph.states().iter().enumerate() {
@@ -2068,11 +2102,17 @@ mod graph_id_tests {
     fn foreign_edges_and_tree_path_handles_are_rejected() {
         let mut source = RetainedGraph::<u8, u8, (), ()>::store();
         let source_id = source.push_state(1, ());
+        let source_target = source.push_state(3, ());
+        source.push_edge(source_id, source_target, 7).unwrap();
         let mut target = RetainedGraph::<u8, u8, (), ()>::store();
         let target_id = target.push_state(2, ());
-        target.push_edge(target_id, target_id, 9).unwrap();
-        let foreign_edge = target.edges()[0].clone();
+        let target_target = target.push_state(4, ());
+        target.push_edge(target_id, target_target, 9).unwrap();
+        let mut foreign_edge = target.edges()[0].clone();
+        foreign_edge.source = source_id;
+        foreign_edge.target = source_target;
 
+        assert_eq!(source.transition(&source.edges()[0]), Some(&7));
         assert!(source.transition(&foreign_edge).is_none());
         assert!(source.permutation(&foreign_edge).is_none());
         assert!(tree_path(&source, target_id).is_none());
