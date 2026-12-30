@@ -5688,13 +5688,7 @@ mod helpers {
             ));
         }
         let object = ObjectId::construct(key.to_owned(), bounds, storage)?;
-        Ok(ObjectReference::construct(
-            universe,
-            type_identity,
-            object,
-            bounds,
-            storage,
-        )?)
+        Ok(ObjectReference::construct(universe, type_identity, object))
     }
 
     /// Reconstitute an unlisted clock owner in the population's declared

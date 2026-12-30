@@ -55,7 +55,7 @@ impl<'a> Capture<'a> {
         let mut aligned = Vec::with_capacity(original.len());
         for index in original {
             if let Some(element) = self.elements.get(*index) {
-                aligned.push(element.checked_copy(bounds, storage)?);
+                aligned.push(element.checked_copy(bounds)?);
             }
         }
         self.elements = aligned;
