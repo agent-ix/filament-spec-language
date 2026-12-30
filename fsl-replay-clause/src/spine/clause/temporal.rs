@@ -2295,7 +2295,10 @@ fn evaluate_sampled(
         Ok(screened) => screened,
         Err(disposition) => return early(*disposition),
     };
-    let trace = screened.as_ref().map_or(listed, |screened| &screened.trace);
+    let trace = screened
+        .as_ref()
+        .and_then(|screened| screened.trace.as_ref())
+        .unwrap_or(listed);
     if request.ledger.is_some() && !trace.carries_progress() {
         return early(ClauseDisposition::TraceRefused(Box::new(
             site.ledger_without_progress(),
@@ -2314,9 +2317,9 @@ fn evaluate_sampled(
     let kept;
     let sampled_from = match (request.trace, screened.as_ref()) {
         (TraceInput::Timestamped { observations, .. }, Some(screened)) => {
-            let TraceInput::Timestamped {
+            let Some(TraceInput::Timestamped {
                 progress, window, ..
-            } = &screened.trace
+            }) = screened.trace.as_ref()
             else {
                 return Err(PackageSelectionNotRead::selection(
                     "clause.selection.trace",
@@ -3208,8 +3211,10 @@ fn admit_and_evaluate(
     let sampled_trace = screened
         .and_then(|screened| screened.trace.as_ref())
         .unwrap_or(listed);
-    let sampled_count =
-        timestamped_view.map_or_else(|| sampled_trace.documents().count(), TimestampedReadView::len);
+    let sampled_count = timestamped_view.map_or_else(
+        || sampled_trace.documents().count(),
+        TimestampedReadView::len,
+    );
     if let (true, ValueType::Composite(record), None) = (sampled, over_type, tape) {
         if let Err(stop) = reserve_items(&mut samples, sampled_count) {
             return early(carried_stop(ctx, stop));

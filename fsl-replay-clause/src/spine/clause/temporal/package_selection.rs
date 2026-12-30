@@ -213,7 +213,10 @@ fn evaluate_snapshots(
         Ok(screened) => screened,
         Err(disposition) => return early(*disposition),
     };
-    let trace = screened.as_ref().map_or(trace, |screened| &screened.trace);
+    let trace = screened
+        .as_ref()
+        .and_then(|screened| screened.trace.as_ref())
+        .unwrap_or(trace);
     if let Some(disposition) = ledger_progress_refusal(&site, ledger, trace) {
         return early(disposition);
     }
