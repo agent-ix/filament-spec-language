@@ -24,11 +24,15 @@ use fsl_eval::simulation::{
 use fsl_eval_kernel::row_view::{RowRef, RowSchema};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{ModelStep, TemporalCounterexample};
+use fsl_replay_base::model_check::item::CheckItem;
 
 use super::super::{ModelDiscoveryHistory, ModelWitnessError};
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
 use super::ordered_witness::{self, OrderedWitnessError};
-use super::{widen, EvalContext, ModelCheckLimit, ModelCheckLimits, RunStats};
+use super::{
+    model_expansion_outcome, model_initial_refusal, widen, EvalContext, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, RunSettlementBinding, RunStats, UndecidedCause,
+};
 
 trait RetainedKey: Borrow<[u8]> + Eq + Hash {
     fn retain(bytes: &[u8]) -> Result<Self, ExpansionFailure>
@@ -243,6 +247,68 @@ struct DiscoveryRun<K> {
     stats: RunStats,
     positions: u64,
     completed_parents: usize,
+}
+
+impl<K> DiscoveryRun<K> {
+    /// Bind the established outcome to the original checked claim. A selected
+    /// witness and its endpoint come from the same retained discovery store.
+    fn bind<'a>(
+        self,
+        claim: CheckItem<'a>,
+        system: &ModelSystem<'_>,
+        ctx: &EvalContext<'_>,
+        history_for: impl FnOnce(
+            SelectedDiscovery<K>,
+        ) -> Result<ModelDiscoveryHistory<'a>, ModelWitnessError>,
+    ) -> Result<(ModelCheckOutcome, RunSettlementBinding<'a>), ModelWitnessError> {
+        let Self { exit, stats, .. } = self;
+        let mut history = None;
+        let outcome = match exit {
+            DiscoveryExit::NoRoots => ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats,
+            },
+            DiscoveryExit::Exhausted => ModelCheckOutcome::HoldsUnchecked { stats },
+            DiscoveryExit::Stopped(stop) => ModelCheckOutcome::Stopped { stop, stats },
+            DiscoveryExit::RootAdmission(error) => match error {
+                RootStreamError::Intake(error) => {
+                    model_initial_refusal(error, ctx, system.max_candidates(), stats)?
+                }
+                RootStreamError::Projection(error) => match ModelWitnessError::from(error) {
+                    ModelWitnessError::Stopped(stop) => ModelCheckOutcome::Stopped { stop, stats },
+                    error => return Err(error),
+                },
+                RootStreamError::Publication(error) => {
+                    model_expansion_outcome(error, ctx, system.max_candidates(), stats)?
+                }
+            },
+            DiscoveryExit::Finding(selected) => {
+                let concrete = history_for(selected).and_then(|selected_history| {
+                    let witness = selected_history.selected_end()?.reconstruct()?;
+                    history = Some(selected_history);
+                    Ok(witness)
+                });
+                match concrete {
+                    Ok(witness) => ModelCheckOutcome::Violated {
+                        counterexample: Box::new(witness),
+                        stats,
+                    },
+                    Err(ModelWitnessError::Stopped(stop)) => {
+                        ModelCheckOutcome::Stopped { stop, stats }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        Ok((
+            outcome,
+            RunSettlementBinding {
+                subject: None,
+                claim,
+                history,
+            },
+        ))
+    }
 }
 
 struct RootPublisher<'a, K> {
