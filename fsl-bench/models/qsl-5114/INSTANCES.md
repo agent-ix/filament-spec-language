@@ -26,5 +26,30 @@ program. Coffee Can lists all fourteen initial documents in both
 | Paxos | `initials/paxos-00.json` | the upstream `Paxos.Init`: no messages, `maxBal=-1`, `maxVBal=-1`, and `maxVal=None` | one acceptor, one value, ballots `0..1` |
 | Raft | `initials/raft-00.json` | upstream `Init`: term 1, follower, `Nil` vote, empty logs/messages/elections, zero commit index | 1 server; empty value set/logs; terms `<=2`; commit index 0; at most one message key and one copy. This disables self `AppendEntries` and client requests; vote RPCs, timeout, restart, network drop and election remain represented. |
 
+## Scaled run inputs
+
+Run `cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-scale-corpus -- <output-dir>`
+to materialize the corresponding `native-analyze/1` request, separated model
+unit and rule program, and exact initial-state documents. The output directory
+is an input staging area and is not checked in; source modules and TLC configs
+are in `scaled/`.
+
+| Model | TLC config | FSL input case | Initial roots |
+| --- | --- | --- | ---: |
+| Hanoi, N=8 | `scaled/Hanoi-N8.cfg` | `hanoi-n8` | 1 |
+| Hanoi, N=10 | `scaled/Hanoi-N10.cfg` | `hanoi-n10` | 1 |
+| Hanoi, N=12 | `scaled/Hanoi-N12.cfg` | `hanoi-n12` | 1 |
+| Die Hard, 11/17, target 6 | `scaled/DieHard-11-17-target-6.cfg` | `die-hard-11-17-target-6` | 1 |
+| Die Hard, 89/144, target 4 | `scaled/DieHard-89-144-target-4.cfg` | `die-hard-89-144-target-4` | 1 |
+| Coffee Can, max 64 | `scaled/CoffeeCan-64.cfg` | `coffee-can-max-64` | 2,144 |
+| Coffee Can, max 128 | `scaled/CoffeeCan-128.cfg` | `coffee-can-max-128` | 8,384 |
+| EWD426 Token Ring, N=6, M=5 | `scaled/TokenRing-N6-M5.cfg` | `token-ring-n6-m5` | 15,625 |
+| Blocking Queue, 6/6, capacity 2 | `scaled/BlockingQueue-P6-C6-Cap2.cfg` | `blocking-queue-p6-c6-cap2` | 1 |
+
+The Coffee Can and Token Ring request roots cover the complete TLA+ Init
+domains, rather than one selected point. The queue scalar encodes every FIFO
+sequence up to the configured capacity, preserving the public model's
+append, head-removal, wait, and one-waiter notification transitions.
+
 `Stab` is not claimed for EWD426: round 8 allows a safety subset only for that
 family. Deadlock checks are not used as a proxy for a labelled no-op action.
