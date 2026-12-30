@@ -119,6 +119,7 @@ impl CoverageSet {
 }
 
 /// A catalog fact could not be tied to its complete outgoing rows.
+#[derive(Debug)]
 pub(super) struct CatalogInvariantError;
 
 /// Dense state identity within one validated transition catalog.
