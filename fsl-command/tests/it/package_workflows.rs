@@ -583,12 +583,7 @@ fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() 
     let directory = fixture_with_model_and_program(&model, PROGRAM);
     let mut request = model_test("Ready");
     request["model_based_test"]["max_value_bits"] = json!(8);
-    let actual = run(
-        directory.path(),
-        false,
-        request,
-        &BTreeMap::new(),
-    );
+    let actual = run(directory.path(), false, request, &BTreeMap::new());
 
     assert_eq!(actual.0, 20, "{}", actual.1);
     assert_eq!(actual.1["code"], "invalid_runtime_input", "{}", actual.1);
@@ -650,7 +645,7 @@ fn guided_catalog_is_rebuilt_when_program_source_changes() {
     );
 }
 
-#[trace("FR-1074-AC-6")]
+#[trace("FR-1074-AC-5", "FR-1074-AC-6")]
 #[test]
 fn guided_model_test_reports_suite_step_limit_separately() {
     let directory = fixture();
@@ -671,16 +666,22 @@ fn guided_model_test_reports_suite_step_limit_separately() {
         }
     });
 
-    let actual = run(root, false, request, &BTreeMap::new());
-    assert_eq!(actual.0, 0, "{actual:?}");
-    assert_eq!(
-        actual.1["model_based_test"]["guided"]["status"],
-        "incomplete"
-    );
-    assert_eq!(
-        actual.1["model_based_test"]["guided"]["cause"],
-        "suite-step-limit"
-    );
+    for checked_package in [false, true] {
+        let actual = run(root, checked_package, request.clone(), &BTreeMap::new());
+        assert_eq!(
+            actual.0,
+            fsl_semantic_value::catalog::Category::Incomplete.exit_code(),
+            "an incomplete guided qualification must fail the command: {actual:?}"
+        );
+        assert_eq!(
+            actual.1["model_based_test"]["guided"]["status"],
+            "incomplete"
+        );
+        assert_eq!(
+            actual.1["model_based_test"]["guided"]["cause"],
+            "suite-step-limit"
+        );
+    }
 }
 
 #[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]

@@ -4,20 +4,142 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{ConcreteModelEdge, ConcreteModelPair, OutgoingRows};
+use super::{
+    BoundedCoverageLimits, BoundedCoverageStop, ConcreteModelEdge, ConcreteModelPair, CoverageSet,
+    ModelFinding, ModelSimState, ModelSystem, ModelTransition, OutgoingRows,
+};
+use crate::context::EvalContext;
 use crate::simulation::StateKey;
+use crate::simulation::{order, StateKey};
 use ix_trace_rs::implements;
+
+/// The exact source row and incoming edge whose ordered expansion is appended.
+pub(super) struct CatalogBinding<'a> {
+    pub(super) source_key: &'a StateKey,
+    pub(super) incoming: Option<&'a Arc<ConcreteModelEdge>>,
+    pub(super) publish_row: bool,
+}
+
+/// Bounded storage and visit accounting for one catalog build.
+pub(super) struct CatalogBuildBudget<'a> {
+    pub(super) remaining_bytes: &'a mut usize,
+    pub(super) transition_visits: &'a mut usize,
+    pub(super) limits: BoundedCoverageLimits,
+}
+
+impl CoverageSet {
+    /// Append one already ordered model expansion to the request-local catalog.
+    ///
+    /// The binding is checked against the original model predecessor before any
+    /// row is published. Successors are consumed in the order supplied by the
+    /// shared ordered-expansion producer; this function never expands or sorts.
+    #[implements("FR-1074-AC-6")]
+    pub(super) fn append_model_expansion(
+        &mut self,
+        binding: &CatalogBinding<'_>,
+        source: &ModelSystem<'_>,
+        predecessor: &ModelSimState,
+        expansion: &order::Expanded<ModelTransition, ModelSimState, ModelFinding>,
+        ctx: &mut EvalContext<'_>,
+        budget: &mut CatalogBuildBudget<'_>,
+    ) -> Result<Vec<Arc<ConcreteModelEdge>>, BoundedCoverageStop> {
+        let (_, predecessor_key) = source
+            .state_key(predecessor, super::super::identity_limits(), ctx)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Encoding(refusal) => {
+                    BoundedCoverageStop::Ordering(refusal)
+                }
+                crate::simulation::StateKeyError::Stopped(stop) => BoundedCoverageStop::Expansion(
+                    Box::new(crate::simulation::ExpansionFailure::Stopped(stop)),
+                ),
+                crate::simulation::StateKeyError::NotAStop(stop) => BoundedCoverageStop::Expansion(
+                    Box::new(crate::simulation::ExpansionFailure::from_stop(stop.0)),
+                ),
+            })?;
+        if &predecessor_key != binding.source_key {
+            return Err(BoundedCoverageStop::Expansion(Box::new(
+                crate::simulation::ExpansionFailure::fault(
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "catalog-source-mismatch",
+                    ),
+                ),
+            )));
+        }
+
+        let successors = match expansion {
+            order::Expanded::Successors { successors, .. } => successors,
+            order::Expanded::Stopped(cause) => {
+                return Err(BoundedCoverageStop::Expansion(Box::new(cause.clone())))
+            }
+        };
+        let mut edges = Vec::with_capacity(successors.len());
+        let mut previous = None::<Arc<ConcreteModelEdge>>;
+        for successor in successors {
+            if let Some(cause) = ctx.bounds().cancel().cause() {
+                return Err(BoundedCoverageStop::Cancelled(cause));
+            }
+            if *budget.transition_visits == budget.limits.max_transition_visits {
+                return Err(BoundedCoverageStop::TransitionLimit(
+                    budget.limits.max_transition_visits,
+                ));
+            }
+            *budget.transition_visits += 1;
+            let ordinal = previous
+                .as_ref()
+                .filter(|edge| edge.transition == successor.transition)
+                .map_or(0, |edge| edge.ordinal + 1);
+            let edge = ConcreteModelEdge {
+                source: binding.source_key.clone(),
+                transition: successor.transition.clone(),
+                ordinal,
+                target: successor.key.clone(),
+            };
+            let edge = self
+                .record(edge, binding.incoming, budget.remaining_bytes)
+                .ok_or(BoundedCoverageStop::ReportBytes(
+                    budget.limits.max_report_bytes,
+                ))?;
+            if binding.publish_row {
+                self.outgoing
+                    .append(edge.clone(), budget.remaining_bytes)
+                    .ok_or(BoundedCoverageStop::ReportBytes(
+                        budget.limits.max_report_bytes,
+                    ))?;
+            }
+            previous = Some(edge.clone());
+            edges.push(edge);
+        }
+        if binding.publish_row {
+            self.outgoing.finish();
+        }
+        Ok(edges)
+    }
+}
 
 /// A catalog fact could not be tied to its complete outgoing rows.
 pub(super) struct CatalogInvariantError;
+
+/// Dense state identity within one validated transition catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct CatalogStateId(usize);
+
+/// Dense edge identity within one validated transition catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct CatalogEdgeId(usize);
+
+/// Dense adjacent-pair identity within one validated transition catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct CatalogPairId(usize);
 
 /// Dense indexes over the exact outgoing rows retained by bounded closure.
 /// The catalog borrows the closure's edge and pair storage, so it adds only
 /// index storage and cannot become a second transition source.
 pub(super) struct PreparedTransitionCatalog<'a> {
     outgoing_rows: &'a OutgoingRows,
+    edge_ids: BTreeMap<Arc<ConcreteModelEdge>, CatalogEdgeId>,
     pairs: Vec<&'a ConcreteModelPair>,
-    pair_ids: BTreeMap<(usize, usize), usize>,
+    pair_ids: BTreeMap<(CatalogEdgeId, CatalogEdgeId), CatalogPairId>,
 }
 
 impl<'a> PreparedTransitionCatalog<'a> {
@@ -59,12 +181,15 @@ impl<'a> PreparedTransitionCatalog<'a> {
                         .iter()
                         .any(|previous| previous == edge)
                     || edge_ids
-                        .insert(edge.clone(), start + relative_index)
+                        .insert(edge.clone(), CatalogEdgeId(start + relative_index))
                         .is_some()
                 {
                     return Err(CatalogInvariantError);
                 }
             }
+        }
+        if edge_ids.len() != feasible_edges.len() {
+            return Err(CatalogInvariantError);
         }
 
         let mut pairs = Vec::with_capacity(feasible_pairs.len());
@@ -81,7 +206,7 @@ impl<'a> PreparedTransitionCatalog<'a> {
                 .get(&pair.second)
                 .copied()
                 .ok_or(CatalogInvariantError)?;
-            let id = pairs.len();
+            let id = CatalogPairId(pairs.len());
             pairs.push(pair);
             if pair_ids.insert((first, second), id).is_some() {
                 return Err(CatalogInvariantError);
@@ -90,6 +215,7 @@ impl<'a> PreparedTransitionCatalog<'a> {
 
         Ok(Self {
             outgoing_rows,
+            edge_ids,
             pairs,
             pair_ids,
         })
@@ -101,7 +227,7 @@ impl<'a> PreparedTransitionCatalog<'a> {
         &self,
         source: &StateKey,
         wanted: &ConcreteModelEdge,
-    ) -> Option<usize> {
+    ) -> Option<CatalogEdgeId> {
         let source_index = self
             .outgoing_rows
             .states
@@ -109,35 +235,56 @@ impl<'a> PreparedTransitionCatalog<'a> {
             .position(|candidate| candidate == source)?;
         let start = *self.outgoing_rows.offsets.get(source_index)?;
         let end = *self.outgoing_rows.offsets.get(source_index + 1)?;
-        self.outgoing_rows
-            .edges
-            .get(start..end)?
-            .iter()
-            .position(|edge| edge.as_ref() == wanted)
-            .map(|relative| start + relative)
+        let edge_id = *self.edge_ids.get(wanted)?;
+        (edge_id.0 >= start && edge_id.0 < end).then_some(edge_id)
     }
 
     /// Whether the prepared relation contains a complete row for `source`.
     pub(super) fn contains_source(&self, source: &StateKey) -> bool {
+        self.state_id(source).is_some()
+    }
+
+    /// Resolve a canonical state key to its dense request-local identity.
+    pub(super) fn state_id(&self, state: &StateKey) -> Option<CatalogStateId> {
         self.outgoing_rows
             .states
             .iter()
-            .any(|candidate| candidate == source)
+            .position(|candidate| candidate == state)
+            .map(CatalogStateId)
+    }
+
+    /// Number of complete finite states retained by the catalog.
+    pub(super) fn state_count(&self) -> usize {
+        self.outgoing_rows.states.len()
+    }
+
+    /// Number of exact feasible edges in the finite denominator.
+    pub(super) fn edge_count(&self) -> usize {
+        self.outgoing_rows.edges.len()
+    }
+
+    /// Number of exact feasible adjacent pairs in the finite denominator.
+    pub(super) fn pair_count(&self) -> usize {
+        self.pairs.len()
     }
 
     /// Resolve a consecutive feasible pair to its dense identifier.
-    pub(super) fn pair_id(&self, first: usize, second: usize) -> Option<usize> {
+    pub(super) fn pair_id(
+        &self,
+        first: CatalogEdgeId,
+        second: CatalogEdgeId,
+    ) -> Option<CatalogPairId> {
         self.pair_ids.get(&(first, second)).copied()
     }
 
     /// Return the exact borrowed transition stored at `id`.
-    pub(super) fn edge(&self, id: usize) -> Option<&'a Arc<ConcreteModelEdge>> {
-        self.outgoing_rows.edges.get(id)
+    pub(super) fn edge(&self, id: CatalogEdgeId) -> Option<&'a Arc<ConcreteModelEdge>> {
+        self.outgoing_rows.edges.get(id.0)
     }
 
     /// Return the exact borrowed consecutive pair stored at `id`.
-    pub(super) fn pair(&self, id: usize) -> Option<&'a ConcreteModelPair> {
-        self.pairs.get(id).copied()
+    pub(super) fn pair(&self, id: CatalogPairId) -> Option<&'a ConcreteModelPair> {
+        self.pairs.get(id.0).copied()
     }
 }
 
@@ -152,29 +299,29 @@ impl CoverageIndex {
     /// Empty index sized for the request's exact bounded catalog.
     pub(super) fn empty(catalog: &PreparedTransitionCatalog<'_>) -> Self {
         Self {
-            edges: DenseBits::empty(catalog.outgoing_rows.edges.len()),
-            pairs: DenseBits::empty(catalog.pairs.len()),
+            edges: DenseBits::empty(catalog.edge_count()),
+            pairs: DenseBits::empty(catalog.pair_count()),
         }
     }
 
     /// Whether an edge has already been committed by an earlier window.
-    pub(super) fn has_edge(&self, id: usize) -> bool {
-        self.edges.contains(id)
+    pub(super) fn has_edge(&self, id: CatalogEdgeId) -> bool {
+        self.edges.contains(id.0)
     }
 
     /// Whether a pair has already been committed by an earlier window.
-    pub(super) fn has_pair(&self, id: usize) -> bool {
-        self.pairs.contains(id)
+    pub(super) fn has_pair(&self, id: CatalogPairId) -> bool {
+        self.pairs.contains(id.0)
     }
 
     /// Mark the exact catalog edge as observed.
-    pub(super) fn observe_edge(&mut self, id: usize) {
-        self.edges.insert(id);
+    pub(super) fn observe_edge(&mut self, id: CatalogEdgeId) {
+        self.edges.insert(id.0);
     }
 
     /// Mark the exact catalog pair as observed.
-    pub(super) fn observe_pair(&mut self, id: usize) {
-        self.pairs.insert(id);
+    pub(super) fn observe_pair(&mut self, id: CatalogPairId) {
+        self.pairs.insert(id.0);
     }
 }
 
@@ -217,8 +364,11 @@ fn words(items: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::DenseBits;
+    use super::super::{ConcreteModelEdge, ConcreteModelPair, OutgoingRows};
+    use super::{DenseBits, PreparedTransitionCatalog};
     use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
 
     #[trace("FR-1074-AC-4", "FR-1074-AC-6")]
     #[test]
@@ -248,5 +398,36 @@ mod tests {
         assert!(!first_window.contains(64));
         assert!(committed.contains(64));
         assert!(!committed.contains(65));
+    }
+
+    #[trace("FR-1074-AC-6")]
+    #[test]
+    fn empty_catalog_requires_the_canonical_empty_offsets() {
+        let feasible_edges = BTreeSet::<Arc<ConcreteModelEdge>>::new();
+        let feasible_pairs = BTreeSet::<ConcreteModelPair>::new();
+        let outgoing = OutgoingRows {
+            states: Vec::new(),
+            edges: Vec::new(),
+            offsets: vec![0],
+        };
+
+        let catalog =
+            PreparedTransitionCatalog::from_parts(&feasible_edges, &feasible_pairs, &outgoing)
+                .expect("empty rows use one zero offset");
+
+        assert_eq!(catalog.state_count(), 0);
+        assert_eq!(catalog.edge_count(), 0);
+        assert_eq!(catalog.pair_count(), 0);
+
+        let malformed = OutgoingRows {
+            offsets: Vec::new(),
+            ..outgoing
+        };
+        assert!(PreparedTransitionCatalog::from_parts(
+            &feasible_edges,
+            &feasible_pairs,
+            &malformed,
+        )
+        .is_err());
     }
 }

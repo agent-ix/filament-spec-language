@@ -1376,7 +1376,8 @@ pub(super) fn prepare(
         .map_err(|error| model_input_error(error, &ctx))?;
         (record, None)
     };
-    let exit_code = record.exit_code();
+    let exit_code =
+        super::package_run::model_test::guided_exit_code(record.exit_code(), guided.as_ref());
     // The record is written after the run has stopped, so it runs under the
     // published value limits, not the reached bound.
     let render_bounds = fsl_replay_spine::route::route_bounds(published.value, &cancel);
