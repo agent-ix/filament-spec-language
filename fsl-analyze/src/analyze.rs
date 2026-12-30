@@ -2438,7 +2438,7 @@ impl ItemDetail {
                 || refinement.is_some_and(|refinement| refinement.counterexample().is_some())
                 || record.finite_hyper_checked
                 || graph.is_some_and(|graph| {
-                    graph.record.independently_checked() && graph.counterexample.is_some()
+                    graph.record.replay_reproduced() && graph.counterexample.is_some()
                 })
                 || record.probabilistic_replay_completed()
                 || record.hybrid_counterexample.is_some(),

@@ -40,6 +40,7 @@ pub struct DigitalGraphHolding<'r, 'p> {
     over: Option<ObjectReference>,
     stats: RunStats,
     fingerprint: Option<(u8, [u8; 32], u64)>,
+    replay_reproduced: bool,
 }
 
 impl std::fmt::Debug for DigitalGraphHolding<'_, '_> {
@@ -68,6 +69,10 @@ impl<'r, 'p> DigitalGraphHolding<'r, 'p> {
     /// The first holding instance's genuine witness evidence.
     pub fn evidence(&self) -> Option<&graph::GraphEvidence> {
         self.evidence.as_ref()
+    }
+    /// Whether the holding run reproduced its witnesses.
+    pub fn replay_reproduced(&self) -> bool {
+        self.replay_reproduced
     }
     /// The original instance reference.
     pub fn over(&self) -> Option<&ObjectReference> {
@@ -304,6 +309,7 @@ pub fn execute_digital_graph<'r, 'p>(
         ..RunStats::default()
     };
     let mut first = None;
+    let mut replay_reproduced = false;
     let instance_count = instances.len();
     let mut stage_limits = Some(stage_limits);
     for (position, instance) in instances.into_iter().enumerate() {
@@ -469,6 +475,7 @@ pub fn execute_digital_graph<'r, 'p>(
                 ),
             ))));
         }
+        replay_reproduced = true;
         if first.is_none() {
             first = Some((Some(evidence), over));
         }
@@ -482,6 +489,7 @@ pub fn execute_digital_graph<'r, 'p>(
             evidence,
             over,
             stats,
+            replay_reproduced,
             fingerprint: fingerprint.and_then(|options| {
                 accounting
                     .as_ref()

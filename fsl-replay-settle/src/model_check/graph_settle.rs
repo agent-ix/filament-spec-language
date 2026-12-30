@@ -166,6 +166,7 @@ pub fn settle_timed_graph_completion<'a>(
             .ok_or(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             })?;
+        let replay_reproduced = replay.is_some();
         match replay {
             Some(data) => {
                 let mut data = data?;
@@ -217,6 +218,8 @@ pub fn settle_timed_graph_completion<'a>(
             None,
         );
         record.witness_samples = witness_samples;
+        record.independently_checked = true;
+        record.replay_reproduced = replay_reproduced;
         retain_graph_context(&mut record, &request.subject, claim, ctx)?;
         Ok(Some(record))
     })();
@@ -357,6 +360,8 @@ pub fn settle_graph_refutation(
         undefined,
     );
     record.witness_samples = witness_samples;
+    record.independently_checked = true;
+    record.replay_reproduced = true;
     retain_graph_context(&mut record, subject, claim, ctx)?;
     Ok((Some(record), instance.over))
 }
@@ -704,6 +709,19 @@ fn settle_graph_outcome(
     // evidence can establish custody for this decision. A supplied label is
     // still reported under its existing policy, without acquiring custody.
     let mut checked_decision = false;
+    let mut certificate_checked = false;
+    let mut replay_checked = false;
+    let mut replay_reproduced = false;
+    let replay_once = |instance: &StateGraphInstanceOutcome,
+                           output: &mut OutputAdmission,
+                           ctx: &mut EvalContext<'_>| {
+        let result = replay(instance, output, ctx);
+        if let Ok(result) = &result {
+            replay_reproduced = matches!(result.settlement, GraphReplaySettlement::Reproduced);
+            replay_checked = !matches!(result.settlement, GraphReplaySettlement::Stopped(_));
+        }
+        result
+    };
     let row = match &instance.outcome {
         // FR-168 returns one witness per initial state, in order; any other
         // shape is the engine's broken invariant, never a proof.
@@ -736,8 +754,8 @@ fn settle_graph_outcome(
             let Some(check) = check.as_ref() else {
                 return Ok((record_of(row_failed(), walks_stopped, method, None, None), false));
             };
-            check.row(certificate, output, ctx, |output, ctx| {
-                replayed(replay(instance, output, ctx), ctx, || {
+            check.row(certificate, output, ctx, &mut certificate_checked, |output, ctx| {
+                replayed(replay_once(instance, output, ctx), ctx, || {
                     checked_decision = true;
                     row_proved(
                         ProofBasis::Witness {
@@ -752,7 +770,7 @@ fn settle_graph_outcome(
             let Some(check) = check.as_ref() else {
                 return Ok((record_of(row_failed(), walks_stopped, method, None, None), false));
             };
-            check.row(certificate, output, ctx, |_, _| {
+            check.row(certificate, output, ctx, &mut certificate_checked, |_, _| {
                 checked_decision = true;
                 Ok(if method.state_constraint {
                     row_proof(
@@ -768,7 +786,7 @@ fn settle_graph_outcome(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } if check.is_some() => replayed(replay(instance, output, ctx), ctx, || {
+        } if check.is_some() => replayed(replay_once(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_proof(
                 ProofBasis::Reduced {
@@ -817,7 +835,7 @@ fn settle_graph_outcome(
                 })
             };
             if check.is_some() {
-                replayed(replay(instance, output, ctx), ctx, witnessed)?
+                replayed(replay_once(instance, output, ctx), ctx, witnessed)?
             } else {
                 let mut witnessed = witnessed;
                 witnessed()
@@ -829,17 +847,17 @@ fn settle_graph_outcome(
         }
         StateGraphOutcome::Trapped { .. } | StateGraphOutcome::PathPair { .. }
             if check.is_none() => row_refuted(SettlementBasis::EngineFinding),
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), ctx, || {
+        StateGraphOutcome::Trapped { .. } => replayed(replay_once(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output, ctx), ctx, || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay_once(instance, output, ctx), ctx, || {
             checked_decision = true;
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance, output, ctx), ctx, || {
+        } => replayed(replay_once(instance, output, ctx), ctx, || {
             checked_decision = true;
             undefined = Some(found.clone());
             row_refuted(SettlementBasis::DecisiveCounterexample)
@@ -892,10 +910,10 @@ fn settle_graph_outcome(
         StateGraphOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
         StateGraphOutcome::NoInstance => row_inconclusive(InconclusiveCause::NoInstance),
     };
-    Ok((
-        record_of(row, walks_stopped, method, end, undefined),
-        checked_decision,
-    ))
+    let mut record = record_of(row, walks_stopped, method, end, undefined);
+    record.independently_checked = certificate_checked || replay_checked;
+    record.replay_reproduced = replay_reproduced;
+    Ok((record, checked_decision))
 }
 
 /// Keep portable setup stops in the incomplete row and carry the original failures
@@ -944,6 +962,8 @@ pub(super) fn record_of(
 ) -> StateGraphRecord {
     StateGraphRecord {
         transfer_context: None,
+        independently_checked: false,
+        replay_reproduced: false,
         value: row.value,
         state_constraint: method.state_constraint,
         label: row.label,
@@ -976,12 +996,17 @@ impl Certified<'_, '_> {
         certificate: &StateGraphCertificate,
         output: &mut OutputAdmission,
         ctx: &mut EvalContext<'_>,
+        completed: &mut bool,
         accepted: impl FnOnce(
             &mut OutputAdmission,
             &mut EvalContext<'_>,
         ) -> Result<Row, ModelCheckSettlementError>,
     ) -> Result<Row, ModelCheckSettlementError> {
         let checked = check_state_graph(&self.request, certificate, self.limits, ctx);
+        *completed = matches!(
+            &checked,
+            Ok(TemporalCertificateCheck::Accepted | TemporalCertificateCheck::Rejected(_))
+        );
         match checked {
             Ok(TemporalCertificateCheck::Accepted) => accepted(output, ctx),
             checked => row_of_check(

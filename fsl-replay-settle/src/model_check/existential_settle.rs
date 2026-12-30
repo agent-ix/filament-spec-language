@@ -991,6 +991,8 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             transfer_context: None,
+            independently_checked: false,
+            replay_reproduced: false,
             value: row.value,
             state_constraint: method.state_constraint,
             label: row.label,

@@ -45,6 +45,8 @@ pub fn settle_digital_graph_completion<'r, 'p>(
     };
     let mut record = record_of(row, 0, request.method, None, None);
     record.witness_samples = request.witness_samples;
+    record.independently_checked = completion.replay_reproduced();
+    record.replay_reproduced = completion.replay_reproduced();
     if !evidence_mode.is_checked() {
         return Ok((record, completion));
     }
