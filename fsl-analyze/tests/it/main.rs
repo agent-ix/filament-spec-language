@@ -55,6 +55,7 @@ mod litmus;
     reason = "shared fixture support spans split integration test binaries"
 )]
 mod model_intake_support;
+mod model_runtime_settlement;
 mod model_settle_support;
 mod model_world;
 mod native_join_replay_limits;

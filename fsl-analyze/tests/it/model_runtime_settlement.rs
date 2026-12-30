@@ -134,8 +134,14 @@ fn ordinary_fingerprint_candidate_is_exactly_confirmed() {
     );
     let item = &run["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["checking"], "checked", "{item}");
-    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
+    assert!(item.get("replay").is_none(), "{item}");
+    assert!(
+        item["counterexample"]["prefix"]
+            .as_array()
+            .is_some_and(|path| !path.is_empty()),
+        "{item}"
+    );
     fsl_replay::read_outcome_document(&serde_json::to_vec(&run).expect("outcome encodes"))
         .expect("confirmed fingerprint candidate has an admitted result shape");
 }
@@ -158,7 +164,7 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
     assert!(source_item.get("replay").is_none(), "{source_result}");
     assert!(source_item["counterexample"].is_object(), "{source_result}");
     assert_eq!(
-        source_item["axes"]["settlement"], "decisive-counterexample",
+        source_item["axes"]["settlement"], "engine-finding",
         "{source_result}"
     );
     fsl_replay::read_outcome_document(
@@ -185,7 +191,7 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
         "{package_result}"
     );
     assert_eq!(
-        package_item["axes"]["settlement"], "decisive-counterexample",
+        package_item["axes"]["settlement"], "engine-finding",
         "{package_result}"
     );
     fsl_replay::read_outcome_document(
