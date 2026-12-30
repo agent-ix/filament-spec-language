@@ -80,11 +80,11 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 #[cfg(test)]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -2315,7 +2315,7 @@ mod native_scalar_contract_tests {
                 "\"Step\"".to_owned(),
                 None,
                 Vec::new(),
-                filament_canonical::Limits::default(),
+                filament_canonical::Limits::new(1 << 20),
             )
             .expect("canonical test transition"),
         }
@@ -2364,7 +2364,19 @@ mod native_scalar_contract_tests {
     #[test]
     fn native_scalar_scratch_growth_preserves_typed_storage_stop() {
         let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(filament_exact::ValueLimits::default(), cancel);
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            cancel,
+        );
         let mut ctx = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits {
@@ -4233,8 +4245,6 @@ type IndexedExpansion<Transition, State> = (
 #[cfg(test)]
 struct WorkerTestHook {
     delay_first_job: bool,
-    cancel_after_merged: Option<usize>,
-    cancelled: AtomicBool,
     active_workers: AtomicUsize,
     peak_workers: AtomicUsize,
     next_batch: AtomicUsize,
@@ -4244,9 +4254,6 @@ struct WorkerTestHook {
 #[cfg(test)]
 thread_local! {
     static WORKER_TEST_HOOK: RefCell<Option<Arc<WorkerTestHook>>> = const { RefCell::new(None) };
-    static WORKER_TEST_FRONTIER: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-    static WORKER_TEST_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
-    static WORKER_TEST_STOP_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "test-support")]
@@ -4262,30 +4269,6 @@ thread_local! {
 #[cfg(feature = "test-support")]
 pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
     DISCOVERY.with(|slot| slot.set(observer));
-}
-
-#[cfg(test)]
-fn cancel_at_test_merge(cancel: &filament_exact::Cancel, merged: usize) {
-    WORKER_TEST_HOOK.with(|slot| {
-        if let Some(hook) = slot.borrow().as_ref() {
-            if hook.cancel_after_merged == Some(merged)
-                && !hook.cancelled.swap(true, Ordering::Relaxed)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            }
-        }
-    });
-}
-
-#[cfg(test)]
-fn take_worker_test_frontier() -> Vec<Vec<u8>> {
-    WORKER_TEST_FRONTIER.with(|frontier| std::mem::take(&mut *frontier.borrow_mut()))
-}
-
-#[cfg(test)]
-fn take_worker_test_stop_merge() -> Option<usize> {
-    WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
 pub(super) fn parallel_map<State, Output>(
@@ -5313,22 +5296,6 @@ where
     S::State: Send,
     S::TransitionId: Send,
 {
-    #[cfg(test)]
-    fn snapshot_worker_frontier(&mut self, active: usize) {
-        let pending = (0..).map_while(|ordinal| {
-            Frontier::peek_at(&self.queue, ordinal).expect("test frontier reads successfully")
-        });
-        let frontier = std::iter::once(active)
-            .chain(pending)
-            .filter_map(|index| {
-                self.nodes
-                    .get(index)
-                    .and_then(|node| node.identity.memory().map(<[u8]>::to_vec))
-            })
-            .collect();
-        WORKER_TEST_FRONTIER.with(|slot| *slot.borrow_mut() = frontier);
-    }
-
     /// Expand a bounded BFS batch under the route context. The coordinator
     /// consumes these indexed outcomes in queue order, so expansion order
     /// cannot change a finding, refusal, or budget boundary.
@@ -6378,8 +6345,6 @@ where
     fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         self.seed_frontier(ctx)?;
         self.pack_frontier_pair();
-        #[cfg(test)]
-        let mut merged_states = 0usize;
         drive_fifo(|| {
             if self.queue.is_empty() {
                 return Ok(false);
@@ -6404,8 +6369,6 @@ where
                 Some(self.expand_batch(batch_positions, ctx)?.into_iter())
             };
             for &expected in batch_positions {
-                #[cfg(test)]
-                cancel_at_test_merge(ctx.bounds().cancel(), merged_states);
                 let (at, state, expanded) = match &mut expanded_batch {
                     Some(batch) => {
                         let (position, state, expansion) = batch
@@ -6438,12 +6401,6 @@ where
                     // other nodes retain only their on-disk identity and
                     // parent link.
                     self.reconstructions[at] = None;
-                }
-                #[cfg(test)]
-                {
-                    WORKER_TEST_MERGE.with(|merge| merge.set(Some(merged_states)));
-                    self.snapshot_worker_frontier(at);
-                    merged_states = merged_states.saturating_add(1);
                 }
                 self.poll(ctx)?;
                 if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
@@ -8007,8 +7964,6 @@ where
     }
 
     fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
-        #[cfg(test)]
-        WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {
             Ok(Some(stop)) => Finish::Stopped(Box::new(stop)).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
