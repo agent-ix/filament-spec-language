@@ -999,6 +999,40 @@ fn lower_expression(
             let reversed = builder.ins().isub(span, prior_value(*b)?);
             builder.ins().iadd(prior_value(*a)?, reversed)
         }
+        NativeExpression::IntegerMultiply(a, b) => {
+            // The checked image proves all four endpoint products fit i64.
+            // Recover each signed operand, then rebase the product into its
+            // unsigned rank. The rank itself can use all 64 bits.
+            let lower = |domain: &NativeValueDomain| -> Result<i64, CompileError> {
+                let NativeValueDomain::Integer { lower, .. } = domain else {
+                    return Err(CompileError::MalformedIr);
+                };
+                lower.parse().map_err(|_| CompileError::MalformedIr)
+            };
+            let mut operand = |index: usize| -> Result<Value, CompileError> {
+                let node = clause.nodes.get(index).ok_or(CompileError::MalformedIr)?;
+                let rank = builder.ins().ireduce(types::I64, prior_value(index)?);
+                Ok(builder.ins().iadd_imm(rank, lower(&node.domain)?))
+            };
+            let left = operand(*a)?;
+            let right = operand(*b)?;
+            let product = builder.ins().imul(left, right);
+            let base = builder.ins().iconst(types::I64, lower(domain)?);
+            let rank = builder.ins().isub(product, base);
+            builder.ins().uextend(types::I128, rank)
+        }
+        NativeExpression::IntegerQuotient(a, divisor, origin) => {
+            if *divisor == 0 {
+                return Err(CompileError::MalformedIr);
+            }
+            let rank = builder.ins().ireduce(types::I64, prior_value(*a)?);
+            let value = builder.ins().iadd_imm(rank, *origin as i64);
+            let modulus = builder.ins().iconst(types::I64, *divisor as i64);
+            let quotient = builder.ins().udiv(value, modulus);
+            let base = builder.ins().iconst(types::I64, (*origin / *divisor) as i64);
+            let result = builder.ins().isub(quotient, base);
+            builder.ins().uextend(types::I128, result)
+        }
         NativeExpression::IntegerModulo(a, divisor, origin) => {
             if *divisor == 0 {
                 return Err(CompileError::MalformedIr);

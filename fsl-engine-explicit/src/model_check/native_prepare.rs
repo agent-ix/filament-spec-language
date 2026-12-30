@@ -477,6 +477,8 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             | NativeExpression::LessEqual(_, _)
             | NativeExpression::Greater(_, _)
             | NativeExpression::GreaterEqual(_, _)
+            | NativeExpression::IntegerMultiply(_, _)
+            | NativeExpression::IntegerQuotient(_, _, _)
             | NativeExpression::IntegerAdd(_, _)
             | NativeExpression::IntegerSubtract(_, _, _)
             | NativeExpression::IntegerModulo(_, _, _) => true,
@@ -484,9 +486,6 @@ fn total_clause(clause: &NativeClause, current_only: bool) -> bool {
             NativeExpression::Present(_)
             | NativeExpression::Unwrap(_)
             | NativeExpression::Some(_)
-            | NativeExpression::IntegerAdd(_, _)
-            | NativeExpression::IntegerSubtract(_, _, _)
-            | NativeExpression::IntegerModulo(_, _, _)
             | NativeExpression::IeeeEqual(_, _) => false,
         }
     })
@@ -779,18 +778,17 @@ fn total_post_guard(clause: &NativeClause, root: usize) -> bool {
             | NativeExpression::LessEqual(left, right)
             | NativeExpression::Greater(left, right)
             | NativeExpression::GreaterEqual(left, right) => push(*left) && push(*right),
-            NativeExpression::IntegerAdd(left, right)
+            NativeExpression::IntegerMultiply(left, right)
+            | NativeExpression::IntegerAdd(left, right)
             | NativeExpression::IntegerSubtract(left, right, _) => push(*left) && push(*right),
-            NativeExpression::IntegerModulo(value, _, _) => push(*value),
+            NativeExpression::IntegerQuotient(value, _, _)
+            | NativeExpression::IntegerModulo(value, _, _) => push(*value),
             NativeExpression::Field { .. }
             | NativeExpression::Literal(_)
             | NativeExpression::Local(_)
             | NativeExpression::Present(_)
             | NativeExpression::Unwrap(_)
             | NativeExpression::Some(_)
-            | NativeExpression::IntegerAdd(_, _)
-            | NativeExpression::IntegerSubtract(_, _, _)
-            | NativeExpression::IntegerModulo(_, _, _)
             | NativeExpression::IeeeEqual(_, _) => false,
         };
         if !supported {

@@ -33,6 +33,7 @@ pub(super) fn prove<E>(
         };
         match node.expression {
             Expr::IntegerAdd(a, b)
+            | Expr::IntegerMultiply(a, b)
             | Expr::IntegerSubtract(a, b, _)
             | Expr::And(a, b)
             | Expr::Or(a, b)
@@ -54,6 +55,7 @@ pub(super) fn prove<E>(
             | Expr::Present(a)
             | Expr::Unwrap(a)
             | Expr::IntegerModulo(a, ..)
+            | Expr::IntegerQuotient(a, ..)
             | Expr::Coerce { value: a, .. }
             | Expr::Field {
                 object: Some(a), ..

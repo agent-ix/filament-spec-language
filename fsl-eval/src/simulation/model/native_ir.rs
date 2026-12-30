@@ -1304,6 +1304,10 @@ pub enum NativeExpression {
     IntegerIdentity(usize),
     /// Add two ranks. The result origin is the sum of operand origins.
     IntegerAdd(usize, usize),
+    /// Product with checked signed endpoints and rank relative to its minimum.
+    IntegerMultiply(usize, usize),
+    /// Nonnegative quotient by a positive literal, with dividend origin.
+    IntegerQuotient(usize, u64, u64),
     /// Subtract using the reversed rank of the right operand.
     IntegerSubtract(usize, usize, u64),
     /// Mathematical remainder of a nonnegative value by a positive
@@ -1747,17 +1751,24 @@ fn arithmetic_image<Child: Copy>(
                     lo.checked_sub(max)?,
                     hi.checked_sub(min)?,
                 )),
-                _ => None,
+                Arithmetic::Multiply => {
+                    let products = [
+                        lo.checked_mul(min)?, lo.checked_mul(max)?,
+                        hi.checked_mul(min)?, hi.checked_mul(max)?,
+                    ];
+                    Some((NativeExpression::IntegerMultiply(a, b),
+                        *products.iter().min()?, *products.iter().max()?))
+                }
             }
         }
         NodeKind::IntegerDivision {
-            operator: IntegerDivisionOperator::Mod,
+            operator,
             left,
             right,
-            ..
+            selection,
         } => {
             let a = child(*left);
-            let (lo, _) = endpoints(a)?;
+            let (lo, hi) = endpoints(a)?;
             let divisor = child(*right);
             if !matches!(prior.get(divisor)?.expression, NativeExpression::Literal(_)) {
                 return None;
@@ -1766,11 +1777,20 @@ fn arithmetic_image<Child: Copy>(
             if min != max || min <= 0 || lo < 0 {
                 return None;
             }
-            Some((
-                NativeExpression::IntegerModulo(a, min as u64, lo as u64),
-                0,
-                min - 1,
-            ))
+            // All three admitted division laws agree in this quadrant.
+            match operator {
+                IntegerDivisionOperator::Div if selection.is_some() => Some((
+                    NativeExpression::IntegerQuotient(a, min as u64, lo as u64),
+                    lo / min,
+                    hi / min,
+                )),
+                IntegerDivisionOperator::Mod => Some((
+                    NativeExpression::IntegerModulo(a, min as u64, lo as u64),
+                    0,
+                    min - 1,
+                )),
+                _ => None,
+            }
         }
         _ => None,
     }

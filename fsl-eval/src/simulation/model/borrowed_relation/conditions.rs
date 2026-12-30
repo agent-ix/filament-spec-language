@@ -120,6 +120,8 @@ enum Op {
     Argument(Argument),
     Not,
     Modulo(i128),
+    Quotient(i128),
+    Multiply,
     Add,
     Subtract,
     Eq,
@@ -276,6 +278,14 @@ impl Expression {
                     pending.extend([Pending::Emit(Op::Not), Pending::Node(child, before)]);
                     continue;
                 }
+                Expr::IntegerMultiply(a, b) => (a, b, Op::Multiply),
+                Expr::IntegerQuotient(child, divisor, _) if divisor != 0 => {
+                    pending.extend([
+                        Pending::Emit(Op::Quotient(i128::from(divisor))),
+                        Pending::Node(child, before),
+                    ]);
+                    continue;
+                }
                 Expr::IntegerModulo(child, modulus, _) if modulus != 0 => {
                     pending.extend([
                         Pending::Emit(Op::Modulo(i128::from(modulus))),
@@ -334,11 +344,13 @@ impl Expression {
                         .ok_or_else(invalid)?
                 }
                 Op::Not => i128::from(pop()? == 0),
+                Op::Quotient(d) => pop()?.checked_div(d).ok_or_else(invalid)?,
                 Op::Modulo(m) => pop()?.rem_euclid(m),
                 _ => {
                     let b = pop()?;
                     let a = pop()?;
                     match op {
+                        Op::Multiply => a.checked_mul(b).ok_or_else(invalid)?,
                         Op::Add => a.checked_add(b).ok_or_else(invalid)?,
                         Op::Subtract => a.checked_sub(b).ok_or_else(invalid)?,
                         Op::Eq => i128::from(a == b),
