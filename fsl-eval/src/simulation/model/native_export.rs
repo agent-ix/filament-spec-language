@@ -146,9 +146,12 @@ impl<'a> super::ModelSystem<'a> {
                         });
                     };
                     if let Some(result) = checked.result() {
-                        let copied = result.checked_copy(ctx.bounds(), ctx.builder()).map_err(|stop| {
-                            NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
-                        })?;
+                        let copied =
+                            result
+                                .checked_copy(ctx.bounds(), ctx.builder())
+                                .map_err(|stop| {
+                                    NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                                })?;
                         declared_types.insert("result".to_owned(), copied);
                     }
                     for (name, value_type) in checked.parameters() {
@@ -695,7 +698,13 @@ impl<'a> super::ModelSystem<'a> {
         let mut native_operations = Vec::new();
         for application in operations {
             meter().map_err(NativeIrExportError::Meter)?;
-            native_operations.push(self.native_operation(application, results.as_deref_mut(), &layout, ctx, meter)?);
+            native_operations.push(self.native_operation(
+                application,
+                results.as_deref_mut(),
+                &layout,
+                ctx,
+                meter,
+            )?);
         }
 
         Ok(Some(native_ir::NativeModelIr {
