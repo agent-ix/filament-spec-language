@@ -379,7 +379,7 @@ pub(crate) fn observe_state_with_budget(
             let mut slots: Vec<(&str, FieldValue)> = Vec::with_capacity(object_type.fields.len());
             for field in object_type.fields.iter() {
                 let slot = match object.fields.get(&field.key) {
-                    Some(value) => FieldValue::Present(value.checked_copy(bounds, storage)?),
+                    Some(value) => FieldValue::Present(value.checked_copy(bounds)?),
                     None if field.optional => FieldValue::Absent,
                     None => return Err(fault("state-required-field-missing").into()),
                 };

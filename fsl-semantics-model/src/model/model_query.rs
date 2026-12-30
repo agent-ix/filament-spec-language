@@ -158,9 +158,7 @@ fn to_object_reference(
         key.universe.clone(),
         key.type_identity.clone(),
         object,
-        bounds,
-        storage,
-    )?)
+    ))
 }
 
 /// `reference`'s own identity triple as a [`LookupKey`] for [`lookup`],
