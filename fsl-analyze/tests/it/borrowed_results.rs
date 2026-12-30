@@ -234,3 +234,56 @@ fn late_result_cannot_escape_the_candidate_bound() {
         })
         .unwrap();
 }
+
+#[test]
+#[trace("FR-1097-AC-9")]
+fn failed_guards_count_once_per_binding_without_entering_the_frame() {
+    use fsl_eval::simulation::ExpansionLimit;
+    let world = world(
+        "ix://filament/native/Boolean",
+        "hint and not hint",
+        "result",
+    );
+    for limit in [1, 2] {
+        let mut request = world.subject(&["x"]).simulation;
+        request.limits.expansion.max_candidates = limit;
+        let root = TestRoot::new();
+        let mut ctx = root.exec();
+        let keys = root.exec();
+        let system = ModelSystem::new(request, &mut ctx).unwrap();
+        let initial = system.initial_states(&ctx).unwrap()[0].clone();
+        let relation = system
+            .borrowed_relation(&initial, "Safe", &mut ctx)
+            .unwrap()
+            .unwrap();
+        relation
+            .root()
+            .with_row_view(|row| {
+                let context = relation.context(NativeParentOrdinal(0), row).unwrap();
+                let mut scratch = ExpansionScratch::new(&mut []);
+                let mut output = Capture {
+                    ctx: &keys,
+                    hint: 0,
+                    edges: Vec::new(),
+                };
+                let expansion = relation.expand(row, &context, &mut ctx, &mut scratch, &mut output);
+                let choices =
+                    relation.visit_choices(&context, &keys, |_, _| panic!("disabled choice"));
+                assert!(output.edges.is_empty());
+                if limit == 1 {
+                    assert_eq!(
+                        expansion.unwrap_err().limit(),
+                        Some(ExpansionLimit::MaxCandidates)
+                    );
+                    assert_eq!(
+                        choices.unwrap_err().limit(),
+                        Some(ExpansionLimit::MaxCandidates)
+                    );
+                } else {
+                    assert_eq!(expansion.unwrap().candidates, 2);
+                    choices.unwrap();
+                }
+            })
+            .unwrap();
+    }
+}

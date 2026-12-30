@@ -87,9 +87,6 @@ impl Action {
         candidates: &mut super::super::NativeCandidateMeter,
         eval: &EvalContext<'_>,
     ) -> Result<Evaluation, ExpansionFailure> {
-        // A disabled invocation never enters a frame. Count each generated
-        // candidate and each attempted (candidate, result) pair separately.
-        candidates.advance(eval)?;
         results.clear();
         let slots = self
             .writes

@@ -301,10 +301,8 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for (offset, index) in positions.take(count).enumerate() {
-                if offset != 0 && offset % 1024 == 0 {
-                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                }
+            for index in positions.take(count) {
+                candidates.advance(eval)?;
 
                 if enabled
                     && matches!(
@@ -453,10 +451,8 @@ impl BorrowedRelation<'_, '_> {
             // A failed guard emits one disabled invocation. The unentered frame
             // ranks remain reserved for stable identity, not search bounds.
             let count = if enabled { positions.len() } else { 1 };
-            for (offset, index) in positions.take(count).enumerate() {
-                if offset != 0 && offset % 1024 == 0 {
-                    eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
-                }
+            for index in positions.take(count) {
+                candidates.advance(eval)?;
                 let occurrence = ActionOccurrence::general(
                     binding,
                     parent_id,
