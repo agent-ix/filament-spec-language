@@ -644,17 +644,17 @@ outside the process intervals.
 
 Use `fsl-bench-product-runner` for a cold request through two public Driver
 executables. Each arm starts a new process, invokes `analyze <request>
---format json`, captures the complete process output and exit, and samples the
+--format json --observe-routes`, captures the complete process output and exit, and samples the
 product process RSS while it runs. It reports the sampled maximum `VmRSS` as a
 lower bound and Linux's OS-reported child `VmHWM` separately. The request is copied beside its source and
 hashed once so every arm consumes the same bytes while retaining relative
 input references. The runner records product-reported versions, executable
 paths, executable SHA-256, host OS/CPU and load before and after every observation.
-For each item it also records the public exploration method, execution class
-when explicit outcome evidence identifies it, predicate checker, discovered
-state and transition counts, and any typed route decline. A backend label by
-itself does not establish compiled or mixed execution; when the public outcome
-does not expose that class, the report records `route_not_exposed`.
+For each item it binds the actual class from the terminal
+`fsl-analyze-route-observation/1` record on stderr to the request index and
+backend in the FR-621 result on stdout. It also retains any exploration method,
+discovered state and transition counts, and typed route decline that the
+product publishes. A missing executed class is recorded as `route_not_exposed`.
 
 Run at least five counterbalanced pairs for one declared scorecard row:
 
@@ -678,8 +678,9 @@ fsl-bench-product-runner observe Hanoi-3 /path/to/fsl en-1 \
 This writes the same per-process route and count evidence as a campaign row
 but makes no A/B speed claim.
 
-The final argument is the expected process exit code. The row's request and
-expected executed backend names must come from its frozen scorecard definition.
+Declare the expected process exit code and both arms' executed backend names
+in the frozen scorecard definition. Paired requests must name their items
+explicitly so qualification can check every requested result position.
 The JSON report retains every raw stdout/stderr pair, outcome, route, exit,
 wall and sampled RSS lower bound. A malformed or missing result, aggregate
 incomplete result, unsupported item, missing backend receipt, unexpected route, refusal, timeout, unavailable RSS or product
@@ -732,6 +733,7 @@ The release declaration has format `product-release-scorecard/1` and a nonempty
 | --- | --- |
 | `row_id` | Unique row ID expected in the captured campaign |
 | `campaign` | JSON report path relative to the declaration |
+| `request` | Frozen request path relative to the declaration |
 | `request_sha256` | Digest of the frozen public request |
 | `baseline`, `candidate` | Each arm declares `executable_sha256`, `backend` and `execution_class` (`general`, `compiled` or `mixed`) |
 | `expected_exit_code` | Required exit code for every product process |
@@ -739,9 +741,10 @@ The release declaration has format `product-release-scorecard/1` and a nonempty
 | `maximum_noise_ppm` | Ceiling for the larger of the two relative median absolute deviations. Set it before the campaign using paired unchanged controls |
 | `maximum_candidate_to_baseline_ppm` | Optional hard ratio limit. For example, `1000000` requires a candidate median no greater than the baseline median |
 
-The gate checks the declared routes against the captured product output and
-verifies the exact semantic outcomes. It recalculates the timing summary from the retained
-observations. A regression greater than both 5% and measured session noise
+The gate verifies the frozen request's digest and requires both arms to return
+every explicitly requested item. It checks the captured stderr receipt against
+the corresponding stdout result and recalculates the timing summary from the
+retained observations. A regression greater than both 5% and measured session noise
 fails qualification. A declared ratio limit applies even if the comparison
 falls within the noise, and excessive noise fails the row.
 

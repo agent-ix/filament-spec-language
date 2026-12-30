@@ -2,9 +2,10 @@
 //! Release decisions from saved complete product request campaigns.
 
 use super::{
-    evaluate_campaign, has_complete_analysis_result, has_qualified_product_route, item_backends,
-    parse_product_outcome, product_route_evidence, project_outcome, ProductCampaign,
-    ProductExecutionClass, ProductObservation,
+    evaluate_campaign, has_complete_analysis_result, has_qualified_product_route,
+    has_requested_item_coverage, item_backends, parse_product_outcome, product_route_evidence,
+    project_outcome, requested_item_count, ProductCampaign, ProductExecutionClass,
+    ProductObservation,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,7 @@ struct Scorecard {
 struct RequiredRow {
     row_id: String,
     campaign: PathBuf,
+    request: PathBuf,
     request_sha256: String,
     baseline: RequiredArm,
     candidate: RequiredArm,
@@ -177,10 +179,19 @@ impl RequiredRow {
                 return decision;
             }
         };
+        let item_count = match self.frozen_item_count(directory) {
+            Ok(count) => count,
+            Err(error) => {
+                decision
+                    .failures
+                    .push(format!("invalid frozen request: {error}"));
+                return decision;
+            }
+        };
         // Qualify against the release declaration and observations, not the
         // standalone command's verdict or previously derived timing summary.
         campaign.failures.clear();
-        self.check_observations(&mut campaign);
+        self.check_observations(&mut campaign, item_count);
         evaluate_campaign(&mut campaign, |candidate, baseline, noise| {
             self.timing_failure(candidate, baseline, noise)
         });
@@ -191,7 +202,17 @@ impl RequiredRow {
         decision
     }
 
-    fn check_observations(&self, campaign: &mut ProductCampaign) {
+    fn frozen_item_count(&self, directory: &Path) -> io::Result<usize> {
+        let request = fs::read(directory.join(&self.request))?;
+        if format!("{:x}", Sha256::digest(&request)) != self.request_sha256 {
+            return Err(io::Error::other(
+                "request digest differs from the release declaration",
+            ));
+        }
+        requested_item_count(&request)
+    }
+
+    fn check_observations(&self, campaign: &mut ProductCampaign, item_count: usize) {
         if campaign.row_id != self.row_id || campaign.request_sha256 != self.request_sha256 {
             campaign
                 .failures
@@ -236,7 +257,7 @@ impl RequiredRow {
                     observation.side, observation.round
                 ));
             }
-            self.check_outcome(observation, arm, &mut campaign.failures);
+            self.check_outcome(observation, arm, item_count, &mut campaign.failures);
         }
         if observed_sides.len() != campaign.requested_pairs.saturating_mul(2) {
             campaign
@@ -249,41 +270,34 @@ impl RequiredRow {
         &self,
         observation: &mut ProductObservation,
         arm: &RequiredArm,
+        item_count: usize,
         failures: &mut Vec<String>,
     ) {
-        let outcome = parse_product_outcome(observation.stdout.as_bytes())
-            .or_else(|| parse_product_outcome(observation.stderr.as_bytes()));
+        let outcome = parse_product_outcome(observation.stdout.as_bytes());
         let expected_class = Some(arm.execution_class);
         observation.outcome_present = outcome.is_some();
-        observation.complete_result = outcome.as_ref().is_some_and(has_complete_analysis_result);
+        let item_coverage = outcome
+            .as_ref()
+            .is_some_and(|outcome| has_requested_item_coverage(outcome, item_count));
+        observation.complete_result =
+            item_coverage && outcome.as_ref().is_some_and(has_complete_analysis_result);
         observation.semantic_outcome = outcome.as_ref().map(project_outcome);
         observation.expected_exit = observation.exit_code == Some(self.expected_exit_code);
         let mut fallback = false;
         observation.route_qualified = outcome.as_ref().is_some_and(|outcome| {
             let backends = item_backends(outcome);
-            let published = product_route_evidence(outcome, &arm.backend, expected_class);
+            let published =
+                product_route_evidence(outcome, &observation.stderr, &arm.backend, expected_class);
             fallback = backends.iter().any(|backend| backend != &arm.backend)
                 || published
                     .iter()
-                    .chain(&observation.route_evidence)
-                    .any(|item| {
-                        item.backend
-                            .as_deref()
-                            .is_some_and(|backend| backend != arm.backend)
-                            || arm.is_different_class(item.execution_class)
-                    });
+                    .any(|item| arm.is_different_class(item.execution_class));
             !fallback
+                && item_coverage
                 && has_qualified_product_route(
                     outcome,
                     &backends,
                     &published,
-                    &arm.backend,
-                    expected_class,
-                )
-                && has_qualified_product_route(
-                    outcome,
-                    &backends,
-                    &observation.route_evidence,
                     &arm.backend,
                     expected_class,
                 )
@@ -293,6 +307,8 @@ impl RequiredRow {
                 "required route fell back to a different executed route"
             } else if !observation.outcome_present {
                 "required public outcome is missing"
+            } else if !item_coverage {
+                "public outcome does not cover all frozen request items"
             } else {
                 "required route receipt is missing or incomplete"
             };
