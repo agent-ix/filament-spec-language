@@ -10,6 +10,22 @@ use crate::read::{read_checked_package_v2, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
+#[trace("TC-3321")]
+#[test]
+fn canonical_writer_skips_sort_for_ordered_groups_and_keeps_ties_stable() {
+    #[derive(Debug, Eq, PartialEq)]
+    struct Row(u8, char);
+
+    let compare = |left: &Row, right: &Row| left.0.cmp(&right.0);
+    let mut ordered = [Row(1, 'a'), Row(1, 'b'), Row(2, 'c')];
+    assert!(!super::super::sort_by_if_needed(&mut ordered, compare));
+    assert_eq!(ordered, [Row(1, 'a'), Row(1, 'b'), Row(2, 'c')]);
+
+    let mut unordered = [Row(2, 'a'), Row(1, 'b'), Row(2, 'c')];
+    assert!(super::super::sort_by_if_needed(&mut unordered, compare));
+    assert_eq!(unordered, [Row(1, 'b'), Row(2, 'a'), Row(2, 'c')]);
+}
+
 /// ConfigVersion with the clock `x: Clock` and the clock collection `s:
 /// Sequence<Clock>[0, 3]`.
 fn clocked_document() -> Vec<u8> {

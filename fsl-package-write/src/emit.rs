@@ -12,6 +12,7 @@
 use ix_trace_rs::implements;
 
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     marker::PhantomData,
     rc::Rc,
@@ -4552,7 +4553,7 @@ fn project_clock_union_resets(
         sort_work,
         fsl_semantics::check::SourceUseLocus::Root(0),
     )?;
-    use_regions.sort_by(|left, right| {
+    sort_by_if_needed(&mut use_regions, |left, right| {
         left.source
             .cmp(&right.source)
             .then(left.start.cmp(&right.start))
@@ -4575,6 +4576,21 @@ fn project_clock_union_resets(
         equality_keys,
         use_regions: merged_regions,
     })
+}
+
+/// Keep the existing canonical sort order while avoiding sort scratch for a
+/// producer group that is already in order. The caller still admits its
+/// original logical sort work before this physical fast path.
+#[implements("FR-940-AC-29")]
+fn sort_by_if_needed<T>(items: &mut [T], mut compare: impl FnMut(&T, &T) -> Ordering) -> bool {
+    if items
+        .windows(2)
+        .all(|pair| compare(&pair[0], &pair[1]) != Ordering::Greater)
+    {
+        return false;
+    }
+    items.sort_by(compare);
+    true
 }
 
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
