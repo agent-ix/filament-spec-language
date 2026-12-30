@@ -560,6 +560,44 @@ fn finite_model_test_defaults_to_guided_through_the_ordinary_run_route() {
         .is_some());
 }
 
+#[trace("FR-1074-AC-6")]
+#[test]
+fn guided_model_test_refuses_optional_state_fields_before_candidate_execution() {
+    let model = MODEL.replace("  n: Int[0, 5];", "  n: Int[0, 5];\n  note?: Boolean;");
+    let directory = fixture_with_model_and_program(&model, PROGRAM);
+    let actual = run(
+        directory.path(),
+        false,
+        model_test("Ready"),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(actual.0, 20, "{}", actual.1);
+    assert_eq!(actual.1["code"], "invalid_runtime_input", "{}", actual.1);
+    assert_eq!(actual.1["cause"], "unsupported-subject", "{}", actual.1);
+    assert_eq!(
+        actual.1["details"]["path"], "/model_based_test/guided",
+        "{}",
+        actual.1
+    );
+    assert!(
+        actual.1.get("model_based_test").is_none(),
+        "unsupported guided subject reached ordinary candidate execution: {}",
+        actual.1
+    );
+
+    let mut explicit_request = model_test("Ready");
+    explicit_request["model_based_test"]["guided"] = json!({});
+    let explicit = run(directory.path(), false, explicit_request, &BTreeMap::new());
+    assert_eq!(explicit.0, 20, "{}", explicit.1);
+    assert_eq!(explicit.1["cause"], "unsupported-subject", "{}", explicit.1);
+    assert_eq!(
+        explicit.1["details"]["path"], "/model_based_test/guided",
+        "{}",
+        explicit.1
+    );
+}
+
 #[trace("FR-1074-AC-8")]
 #[test]
 fn guided_catalog_is_rebuilt_when_program_source_changes() {

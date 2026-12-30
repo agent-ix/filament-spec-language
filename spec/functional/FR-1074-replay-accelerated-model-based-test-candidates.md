@@ -20,6 +20,9 @@ member on a request without a finite state subject is refused. The guided
 tester SHALL use the request's existing seeded sampler and a request-local
 prepared transition catalog. It SHALL not require another draw source, a
 serialized catalog, or independent checking in the ordinary request.
+Before candidate draws or effects, the route SHALL refuse a finite state
+subject outside the supported explicit scalar snapshot profile with the typed
+`unsupported-subject` request cause.
 
 ## Behavior
 
@@ -126,6 +129,6 @@ validation/replay from its timed campaign.
 | FR-1074-AC-3 | The selected walk's resulting trace and outcome match ordinary native execution, including required effects and its first finding or failure. | Test |
 | FR-1074-AC-4 | A selected failing case shrinks with the existing CPU shrinker and satisfies its existing admissibility and causality conditions; shrinking is measured outside the timed campaign. | Test |
 | FR-1074-AC-5 | A closure or selected walk stopped by its declared semantic search bound reports the actual bounded or incomplete disposition and makes no global unreachability claim. | Test |
-| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer when a finite state model-based request omits `guided`, supplies an empty `guided` object, or supplies complete guided limits; an unknown, ill-typed, or unsupported explicit guided request is refused before model execution. | Test: `guided_model_test_writes_its_result_through_the_ordinary_run_route`, `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`, `finite_model_test_defaults_to_guided_through_the_ordinary_run_route`, `explicit_guided_defaults_without_a_state_subject_are_refused` |
+| FR-1074-AC-6 | `fsl run` writes a valid guided result through the ordinary result writer when a finite state model-based request omits `guided`, supplies an empty `guided` object, or supplies complete guided limits; an unknown or ill-typed member is refused, and a request with no finite state subject or a subject outside the supported explicit scalar snapshot profile is refused with `unsupported-subject` before candidate draws or effects. | Test: `guided_model_test_writes_its_result_through_the_ordinary_run_route`, `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`, `finite_model_test_defaults_to_guided_through_the_ordinary_run_route`, `explicit_guided_defaults_without_a_state_subject_are_refused`, `guided_model_test_refuses_optional_state_fields_before_candidate_execution` |
 | FR-1074-AC-7 | Ordinary simulation, Possible/state-graph witness search and guided selection use the same prepared transition facts for a shared request-local relation. | Test: `finite_model_test_uses_guided_defaults_through_the_ordinary_run_route`; Possible/state-graph shared-consumer coverage remains pending its integration. |
 | FR-1074-AC-8 | A prepared transition fact is not reused when its request source or semantic context changes. | Test: `guided_catalog_is_rebuilt_when_program_source_changes` |

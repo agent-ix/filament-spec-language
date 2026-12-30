@@ -44,6 +44,33 @@ pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
     covered
 }
 
+/// Whether this prepared model fits the finite scalar guided-coverage route.
+///
+/// The model-test runner uses this before ordinary candidate execution so a
+/// guided request outside the supported subject shape is refused at request
+/// admission, rather than serialized later as a native-expansion failure.
+pub(super) fn supports_guided_subject(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<bool, NotSimulated> {
+    let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
+    if !supports_explicit_snapshots(system)
+        || system.max_value_bits.load(Ordering::Relaxed) != 0
+        || system
+            .fields
+            .values()
+            .flat_map(|fields| fields.iter())
+            .any(|field| field.optional || !scalar(&field.value_type))
+    {
+        return Ok(false);
+    }
+    Ok(!system
+        .generation_domains(ctx)
+        .map_err(NotSimulated::from)?
+        .iter()
+        .any(|(_, path, ty)| matches!(path.first(), Some(1 | 2)) && !scalar(ty)))
+}
+
 pub use guided::{
     run_guided_model_suite, run_guided_model_suite_with_timings,
     run_guided_model_suite_with_walk_backend, GuidedCoverageCase, GuidedModelSuite,
@@ -340,20 +367,7 @@ fn assess_with_remaining(
     limits: BoundedCoverageLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
-    let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
-    if !supports_explicit_snapshots(system)
-        || system.max_value_bits.load(Ordering::Relaxed) != 0
-        || system
-            .fields
-            .values()
-            .flat_map(|fields| fields.iter())
-            .any(|field| field.optional || !scalar(&field.value_type))
-        || system
-            .generation_domains(ctx)
-            .map_err(NotSimulated::from)?
-            .iter()
-            .any(|(_, path, ty)| matches!(path.first(), Some(1 | 2)) && !scalar(ty))
-    {
+    if !supports_guided_subject(system, ctx).map_err(BoundedCoverageError::Admission)? {
         return Err(BoundedCoverageError::UnsupportedSubject);
     }
     check_model_bounds(system, limits.position_limit, ctx)?;

@@ -1282,6 +1282,12 @@ fn run_model_subject(
     if let Some(cause) = ctx.bounds().cancel().cause() {
         return Err(request_error(cancelled(cause)));
     }
+    if guided.is_some()
+        && !concrete_coverage::supports_guided_subject(&system, ctx)
+            .map_err(ModelBasedTestError::from)?
+    {
+        return Err(request_error(refuse("guided", "unsupported-subject")));
+    }
     // A `frame` clause with no implementation binding has no contract-level
     // reading; a bound one is not selectable. A bound `postcondition` has no
     // implementation engine. Both settle before any case.
