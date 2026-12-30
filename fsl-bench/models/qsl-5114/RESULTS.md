@@ -52,9 +52,10 @@ message says a package identity must be `<owner>/<name>`. Each public
 diagnostic has `details: null` and `locus: null`; the FCD pointers and owners
 are in its message. For Hanoi, the population and type diagnostic owners are
 `ix://example/qsl-5114/hanoi/towers` and
-`ix://example/qsl-5114/hanoi/Hanoi`. The current `agent-ix-semantic-ir` dependency, pinned from
-`filament-core-data` rev `6a87bfe5bfe3f1f3a483ec8f05bb6f137b4dd7a6`, restricts
-`packageIdentity` to exactly two segments. No FSL admission, execution result
+`ix://example/qsl-5114/hanoi/Hanoi`. The Driver binary used for these
+observations resolved `agent-ix-semantic-ir` from `filament-core-data` rev
+`6a87bfe5bfe3f1f3a483ec8f05bb6f137b4dd7a6`, which restricted `packageIdentity`
+to exactly two segments. No FSL admission, execution result
 or state count is claimed. The other nine families remain as combined `.native`
 domain and rule sources with snapshot sidecars and have no prepared request in
 the accepted model-source form. The public CLI is available, but those
