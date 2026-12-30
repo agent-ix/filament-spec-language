@@ -4653,307 +4653,7 @@ impl PackedLayout {
     }
 }
 
-impl super::super::runtime_contract::RowLayout for PackedLayout {
-    type Input<'a> = ModelSystem<'a>;
-    type State<'a> = ModelSimState;
-
-    fn try_new(
-        input: &Self::Input<'_>,
-        bounds: &Bounds,
-    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
-        Self::from_model_system(input, bounds)
-    }
-
-    fn schema(&self) -> RowSchema {
-        self.schema.row
-    }
-
-    fn encode_fields(
-        &self,
-        state: &Self::State<'_>,
-        out: &mut RowBuffer,
-        bounds: &Bounds,
-    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let fail = |code| RowLayoutError::new(code);
-        out.clear();
-        let mut pending_output = ClearRowBufferOnDrop {
-            buffer: out,
-            committed: false,
-        };
-        let out = &mut *pending_output.buffer;
-        if !state.state().extents.is_empty() {
-            // Relationship extents remain on the canonical key fallback until
-            // their complete encode-and-restore shape is part of this layout.
-            return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
-        }
-        let mut writer = BitWriter::with_capacity(self.schema.bit_len)
-            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-        for key in state.state().populations.keys() {
-            bounds
-                .poll()
-                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-            if !self
-                .schema
-                .populations
-                .iter()
-                .any(|population| population.key == *key)
-            {
-                return Err(fail(RowLayoutErrorCode::UnknownTarget));
-            }
-        }
-        for population in &self.schema.populations {
-            bounds
-                .poll()
-                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-            let Some(objects) = state.state().populations.get(&population.key) else {
-                // This schema has no presence bit for the population itself.
-                // Publishing an omitted population as an empty present one
-                // would collapse two distinct semantic keys.
-                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
-            };
-            for key in objects.keys() {
-                bounds
-                    .poll()
-                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                if !population
-                    .objects
-                    .iter()
-                    .any(|object| object.key == key.as_ref())
-                {
-                    return Err(fail(RowLayoutErrorCode::UnknownTarget));
-                }
-            }
-            for object in &population.objects {
-                bounds
-                    .poll()
-                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                let Some(value) = objects.get(object.key.as_str()) else {
-                    writer.write_bit(false);
-                    writer.write(0, object.type_bits);
-                    writer.write_zeroes(object.payload_bits);
-                    if writer.failed {
-                        return Err(fail(RowLayoutErrorCode::InvalidLength));
-                    }
-                    continue;
-                };
-                let variant_index = object
-                    .variants
-                    .iter()
-                    .position(|variant| variant.identity == value.type_identity)
-                    .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
-                writer.write_bit(true);
-                writer.write(
-                    u64::try_from(variant_index)
-                        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?,
-                    object.type_bits,
-                );
-                let variant = object
-                    .variants
-                    .get(variant_index)
-                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-                for key in value.fields.keys() {
-                    bounds
-                        .poll()
-                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                    if !variant.fields.iter().any(|field| field.key == *key) {
-                        return Err(fail(RowLayoutErrorCode::UnknownField));
-                    }
-                }
-                for (field_index, field) in variant.fields.iter().enumerate() {
-                    bounds
-                        .poll()
-                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
-                    let field_value = value.fields.get(&field.key);
-                    if field.optional {
-                        writer.write_bit(field_value.is_some());
-                    } else if field_value.is_none() {
-                        return Err(fail(RowLayoutErrorCode::InvalidPath));
-                    }
-                    let Some(field_value) = field_value else {
-                        writer.write_zeroes(
-                            field
-                                .value
-                                .bit_len()
-                                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?,
-                        );
-                        continue;
-                    };
-                    let field_value = &**field_value;
-                    match (&field.value, field_value) {
-                        (PackedValueType::Dynamic(value_type), value) => {
-                            let ordinal = u32::try_from(field_index)
-                                .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-                            let payload = self.payload_for_value(value, ordinal, bounds)?;
-                            let decoded = self.payload_value(&payload, value_type)?;
-                            self.validate_payload_tree(decoded, value_type)?;
-                            let location = out
-                                .try_push_payload(&payload)
-                                .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-                            writer.write(location.segment().index(), 64);
-                        }
-                        (value_type, value) => {
-                            if value_type
-                                .pack_no_storage(value, &mut writer, bounds)?
-                                .is_none()
-                            {
-                                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
-                            }
-                        }
-                    }
-                }
-                let used = variant.bit_len;
-                let padding = object
-                    .payload_bits
-                    .checked_sub(used)
-                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-                writer.write_zeroes(padding);
-            }
-        }
-        if writer.failed || writer.bit_len != self.schema.bit_len {
-            return Err(fail(RowLayoutErrorCode::InvalidLength));
-        }
-        out.try_extend_from_slice(&writer.bytes)
-            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
-        self.schema
-            .payload_issuer
-            .finish(out)
-            .map_err(Self::row_error)?;
-        pending_output.committed = true;
-        Ok(())
-    }
-
-    #[implements("FR-1097-AC-7")]
-    fn field(
-        &self,
-        field: FieldId,
-    ) -> Result<fsl_eval_kernel::row_view::RowField, super::super::runtime_contract::RowLayoutError>
-    {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        if field.schema_id() != self.schema.row.id() {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
-        }
-        let Some((descriptor, _)) = self.field_slot(field) else {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
-        };
-        let end = descriptor
-            .bit_offset
-            .checked_add(descriptor.bit_len)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        let start = descriptor.bit_offset / 8;
-        let end = end.div_ceil(8);
-        self.schema
-            .payload_issuer
-            .field(field, start, end)
-            .map_err(Self::row_error)
-    }
-
-    fn object(
-        &self,
-        object: fsl_eval_kernel::row_view::RowObjectId,
-    ) -> Result<fsl_eval_kernel::row_view::RowObject, super::super::runtime_contract::RowLayoutError>
-    {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        if self.object_descriptor(object).is_none() {
-            return Err(RowLayoutError::new(
-                if object.schema_id() != self.schema.row.id() {
-                    RowLayoutErrorCode::WrongSchema
-                } else {
-                    RowLayoutErrorCode::UnknownTarget
-                },
-            ));
-        }
-        self.schema
-            .payload_issuer
-            .object(object)
-            .map_err(Self::row_error)
-    }
-
-    #[implements("FR-1097-AC-7")]
-    fn contains(
-        &self,
-        row: RowRef<'_>,
-        object: &fsl_eval_kernel::row_view::RowObject,
-    ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
-        }
-        let descriptor = self
-            .object_descriptor(object.id())
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-        let present = read_row_bit(row.bytes(), descriptor.bit_offset)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        if present {
-            return Ok(true);
-        }
-        let packed_object = self
-            .schema
-            .populations
-            .get(descriptor.population)
-            .and_then(|population| population.objects.get(descriptor.object))
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-        let vacant_start = descriptor
-            .bit_offset
-            .checked_add(1)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        let vacant_width = usize::from(packed_object.type_bits)
-            .checked_add(packed_object.payload_bits)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
-        if !row_bits_are_zero(row.bytes(), vacant_start, vacant_width)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
-        {
-            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
-        }
-        Ok(false)
-    }
-
-    #[implements("FR-1097-AC-7")]
-    fn variant<'a>(
-        &'a self,
-        row: RowRef<'_>,
-        object: &fsl_eval_kernel::row_view::RowObject,
-    ) -> Result<
-        Option<fsl_eval_kernel::row_view::RowVariant<'a>>,
-        super::super::runtime_contract::RowLayoutError,
-    > {
-        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        let fail = |code| RowLayoutError::new(code);
-        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
-            return Err(fail(RowLayoutErrorCode::WrongSchema));
-        }
-        let descriptor = self
-            .object_descriptor(object.id())
-            .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
-        if !self.contains(row, object)? {
-            return Ok(None);
-        }
-        let packed_object = self
-            .schema
-            .populations
-            .get(descriptor.population)
-            .and_then(|population| population.objects.get(descriptor.object))
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
-        let variant_offset = descriptor
-            .bit_offset
-            .checked_add(1)
-            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
-        let ordinal = u32::try_from(
-            read_row_bits(row.bytes(), variant_offset, packed_object.type_bits)
-                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
-        )
-        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
-        let variant = packed_object
-            .variants
-            .get(usize::try_from(ordinal).map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?)
-            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
-        self.schema
-            .payload_issuer
-            .variant(object.id(), &variant.identity, ordinal)
-            .map(Some)
-            .map_err(Self::row_error)
-    }
-
+impl PackedLayout {
     fn read_fixed_value<'a>(
         &'a self,
         row: RowRef<'a>,
@@ -5345,6 +5045,308 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             _ if path.is_empty() => Ok(()),
             _ => Err(invalid()),
         }
+    }
+}
+
+impl super::super::runtime_contract::RowLayout for PackedLayout {
+    type Input<'a> = ModelSystem<'a>;
+    type State<'a> = ModelSimState;
+
+    fn try_new(
+        input: &Self::Input<'_>,
+        bounds: &Bounds,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        Self::from_model_system(input, bounds)
+    }
+
+    fn schema(&self) -> RowSchema {
+        self.schema.row
+    }
+
+    fn encode_fields(
+        &self,
+        state: &Self::State<'_>,
+        out: &mut RowBuffer,
+        bounds: &Bounds,
+    ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = |code| RowLayoutError::new(code);
+        out.clear();
+        let mut pending_output = ClearRowBufferOnDrop {
+            buffer: out,
+            committed: false,
+        };
+        let out = &mut *pending_output.buffer;
+        if !state.state().extents.is_empty() {
+            // Relationship extents remain on the canonical key fallback until
+            // their complete encode-and-restore shape is part of this layout.
+            return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+        }
+        let mut writer = BitWriter::with_capacity(self.schema.bit_len)
+            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        for key in state.state().populations.keys() {
+            bounds
+                .poll()
+                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            if !self
+                .schema
+                .populations
+                .iter()
+                .any(|population| population.key == *key)
+            {
+                return Err(fail(RowLayoutErrorCode::UnknownTarget));
+            }
+        }
+        for population in &self.schema.populations {
+            bounds
+                .poll()
+                .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+            let Some(objects) = state.state().populations.get(&population.key) else {
+                // This schema has no presence bit for the population itself.
+                // Publishing an omitted population as an empty present one
+                // would collapse two distinct semantic keys.
+                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+            };
+            for key in objects.keys() {
+                bounds
+                    .poll()
+                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                if !population
+                    .objects
+                    .iter()
+                    .any(|object| object.key == key.as_ref())
+                {
+                    return Err(fail(RowLayoutErrorCode::UnknownTarget));
+                }
+            }
+            for object in &population.objects {
+                bounds
+                    .poll()
+                    .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                let Some(value) = objects.get(object.key.as_str()) else {
+                    writer.write_bit(false);
+                    writer.write(0, object.type_bits);
+                    writer.write_zeroes(object.payload_bits);
+                    if writer.failed {
+                        return Err(fail(RowLayoutErrorCode::InvalidLength));
+                    }
+                    continue;
+                };
+                let variant_index = object
+                    .variants
+                    .iter()
+                    .position(|variant| variant.identity == value.type_identity)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
+                writer.write_bit(true);
+                writer.write(
+                    u64::try_from(variant_index)
+                        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?,
+                    object.type_bits,
+                );
+                let variant = object
+                    .variants
+                    .get(variant_index)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                for key in value.fields.keys() {
+                    bounds
+                        .poll()
+                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    if !variant.fields.iter().any(|field| field.key == *key) {
+                        return Err(fail(RowLayoutErrorCode::UnknownField));
+                    }
+                }
+                for (field_index, field) in variant.fields.iter().enumerate() {
+                    bounds
+                        .poll()
+                        .map_err(|_| fail(RowLayoutErrorCode::Stopped))?;
+                    let field_value = value.fields.get(&field.key);
+                    if field.optional {
+                        writer.write_bit(field_value.is_some());
+                    } else if field_value.is_none() {
+                        return Err(fail(RowLayoutErrorCode::InvalidPath));
+                    }
+                    let Some(field_value) = field_value else {
+                        writer.write_zeroes(
+                            field
+                                .value
+                                .bit_len()
+                                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?,
+                        );
+                        continue;
+                    };
+                    let field_value = &**field_value;
+                    match (&field.value, field_value) {
+                        (PackedValueType::Dynamic(value_type), value) => {
+                            let ordinal = u32::try_from(field_index)
+                                .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+                            let payload = self.payload_for_value(value, ordinal, bounds)?;
+                            let decoded = self.payload_value(&payload, value_type)?;
+                            self.validate_payload_tree(decoded, value_type)?;
+                            let location = out
+                                .try_push_payload(&payload)
+                                .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+                            writer.write(location.segment().index(), 64);
+                        }
+                        (value_type, value) => {
+                            if value_type
+                                .pack_no_storage(value, &mut writer, bounds)?
+                                .is_none()
+                            {
+                                return Err(fail(RowLayoutErrorCode::UnsupportedDomain));
+                            }
+                        }
+                    }
+                }
+                let used = variant.bit_len;
+                let padding = object
+                    .payload_bits
+                    .checked_sub(used)
+                    .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+                writer.write_zeroes(padding);
+            }
+        }
+        if writer.failed || writer.bit_len != self.schema.bit_len {
+            return Err(fail(RowLayoutErrorCode::InvalidLength));
+        }
+        out.try_extend_from_slice(&writer.bytes)
+            .map_err(|_| fail(RowLayoutErrorCode::Allocation))?;
+        self.schema
+            .payload_issuer
+            .finish(out)
+            .map_err(Self::row_error)?;
+        pending_output.committed = true;
+        Ok(())
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn field(
+        &self,
+        field: FieldId,
+    ) -> Result<fsl_eval_kernel::row_view::RowField, super::super::runtime_contract::RowLayoutError>
+    {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if field.schema_id() != self.schema.row.id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        let Some((descriptor, _)) = self.field_slot(field) else {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
+        };
+        let end = descriptor
+            .bit_offset
+            .checked_add(descriptor.bit_len)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        let start = descriptor.bit_offset / 8;
+        let end = end.div_ceil(8);
+        self.schema
+            .payload_issuer
+            .field(field, start, end)
+            .map_err(Self::row_error)
+    }
+
+    fn object(
+        &self,
+        object: fsl_eval_kernel::row_view::RowObjectId,
+    ) -> Result<fsl_eval_kernel::row_view::RowObject, super::super::runtime_contract::RowLayoutError>
+    {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if self.object_descriptor(object).is_none() {
+            return Err(RowLayoutError::new(
+                if object.schema_id() != self.schema.row.id() {
+                    RowLayoutErrorCode::WrongSchema
+                } else {
+                    RowLayoutErrorCode::UnknownTarget
+                },
+            ));
+        }
+        self.schema
+            .payload_issuer
+            .object(object)
+            .map_err(Self::row_error)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn contains(
+        &self,
+        row: RowRef<'_>,
+        object: &fsl_eval_kernel::row_view::RowObject,
+    ) -> Result<bool, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
+        }
+        let descriptor = self
+            .object_descriptor(object.id())
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        let present = read_row_bit(row.bytes(), descriptor.bit_offset)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        if present {
+            return Ok(true);
+        }
+        let packed_object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        let vacant_start = descriptor
+            .bit_offset
+            .checked_add(1)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        let vacant_width = usize::from(packed_object.type_bits)
+            .checked_add(packed_object.payload_bits)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        if !row_bits_are_zero(row.bytes(), vacant_start, vacant_width)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+        }
+        Ok(false)
+    }
+
+    #[implements("FR-1097-AC-7")]
+    fn variant<'a>(
+        &'a self,
+        row: RowRef<'_>,
+        object: &fsl_eval_kernel::row_view::RowObject,
+    ) -> Result<
+        Option<fsl_eval_kernel::row_view::RowVariant<'a>>,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let fail = |code| RowLayoutError::new(code);
+        if row.schema() != self.schema.row || object.schema_id() != self.schema.row.id() {
+            return Err(fail(RowLayoutErrorCode::WrongSchema));
+        }
+        let descriptor = self
+            .object_descriptor(object.id())
+            .ok_or_else(|| fail(RowLayoutErrorCode::UnknownTarget))?;
+        if !self.contains(row, object)? {
+            return Ok(None);
+        }
+        let packed_object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let variant_offset = descriptor
+            .bit_offset
+            .checked_add(1)
+            .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?;
+        let ordinal = u32::try_from(
+            read_row_bits(row.bytes(), variant_offset, packed_object.type_bits)
+                .ok_or_else(|| fail(RowLayoutErrorCode::InvalidLength))?,
+        )
+        .map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?;
+        let variant = packed_object
+            .variants
+            .get(usize::try_from(ordinal).map_err(|_| fail(RowLayoutErrorCode::InvalidSchema))?)
+            .ok_or_else(|| fail(RowLayoutErrorCode::NonCanonicalPadding))?;
+        self.schema
+            .payload_issuer
+            .variant(object.id(), &variant.identity, ordinal)
+            .map(Some)
+            .map_err(Self::row_error)
     }
 
     #[implements("FR-1097-AC-7")]
