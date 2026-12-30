@@ -2679,7 +2679,8 @@ impl PackedValueType {
                 for index in 0..count_usize {
                     bounds.poll()?;
                     if index > 0 {
-                        if !matches!(key, PackedValueType::Binary64) && !key.supports_exact_key() {
+                        if !matches!(&**key, PackedValueType::Binary64) && !key.supports_exact_key()
+                        {
                             return Ok(None);
                         }
                         let Some(previous_offset) = (index - 1).checked_mul(slot_bits) else {
