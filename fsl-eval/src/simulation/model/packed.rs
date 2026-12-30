@@ -146,6 +146,7 @@ impl PartialEq for CompositeDescriptors {
 struct PackedObjectSlot {
     population: usize,
     object: usize,
+    ordinal: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1278,6 +1279,8 @@ impl PackedLayout {
         let mut object_bit_offset = 0usize;
         for (population_index, population) in populations.iter().enumerate() {
             for (object_index, object) in population.objects.iter().enumerate() {
+                let object_ordinal =
+                    u32::try_from(object_descriptors.len()).map_err(|_| invalid())?;
                 object_descriptors.push(PackedObjectDescriptor {
                     population: population_index,
                     object: object_index,
@@ -1303,6 +1306,7 @@ impl PackedLayout {
                             PackedObjectSlot {
                                 population: population_index,
                                 object: object_index,
+                                ordinal: object_ordinal,
                             },
                         )
                         .is_some()
@@ -2755,7 +2759,7 @@ impl PackedLayout {
         Some((*descriptor, packed_field))
     }
 
-    fn object_slot(
+    fn object_descriptor(
         &self,
         object: fsl_eval_kernel::row_view::RowObjectId,
     ) -> Option<PackedObjectDescriptor> {
@@ -2896,6 +2900,22 @@ impl PackedLayout {
     ) -> Option<PackedObjectSlot> {
         let identity = PackedObjectIdentity::of(population, object)?;
         self.schema.object_slots.get(&identity).copied()
+    }
+
+    /// Resolve a checked model identity to a layout-issued row object handle.
+    pub(super) fn object_id(
+        &self,
+        population: &DeclarationKey,
+        object: &ObjectReference,
+    ) -> Result<
+        fsl_eval_kernel::row_view::RowObjectId,
+        super::super::runtime_contract::RowLayoutError,
+    > {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+        let slot = self
+            .object_slot(population, object)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
+        Ok(self.schema.row.object_id(slot.ordinal))
     }
 
     /// Resolve one checked population/object/field identity to its concrete
@@ -4004,6 +4024,11 @@ impl PackedLayout {
         for (population_index, population) in packed_populations.iter().enumerate() {
             let references = population_references.get(&population.key);
             for (object_index, object) in population.objects.iter().enumerate() {
+                let object_ordinal = u32::try_from(object_descriptors.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: usize::MAX,
+                    })
+                })?;
                 object_descriptors.push(PackedObjectDescriptor {
                     population: population_index,
                     object: object_index,
@@ -4030,6 +4055,7 @@ impl PackedLayout {
                         let object_slot = PackedObjectSlot {
                             population: population_index,
                             object: object_index,
+                            ordinal: object_ordinal,
                         };
                         let Some(object_identity) =
                             PackedObjectIdentity::of(&population.key, reference)
@@ -4680,7 +4706,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     ) -> Result<fsl_eval_kernel::row_view::RowObject, super::super::runtime_contract::RowLayoutError>
     {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
-        if self.object_slot(object).is_none() {
+        if self.object_descriptor(object).is_none() {
             return Err(RowLayoutError::new(
                 if object.schema_id() != self.schema.row.id() {
                     RowLayoutErrorCode::WrongSchema
@@ -4705,10 +4731,32 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
         }
         let descriptor = self
-            .object_slot(object.id())
+            .object_descriptor(object.id())
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnknownTarget))?;
-        read_row_bit(row.bytes(), descriptor.bit_offset)
-            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))
+        let present = read_row_bit(row.bytes(), descriptor.bit_offset)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        if present {
+            return Ok(true);
+        }
+        let packed_object = self
+            .schema
+            .populations
+            .get(descriptor.population)
+            .and_then(|population| population.objects.get(descriptor.object))
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+        let vacant_start = descriptor
+            .bit_offset
+            .checked_add(1)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        let vacant_width = usize::from(packed_object.type_bits)
+            .checked_add(packed_object.payload_bits)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?;
+        if !row_bits_are_zero(row.bytes(), vacant_start, vacant_width)
+            .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidLength))?
+        {
+            return Err(RowLayoutError::new(RowLayoutErrorCode::NonCanonicalPadding));
+        }
+        Ok(false)
     }
 
     fn read<'a>(
@@ -6361,6 +6409,15 @@ fn read_row_bits(bytes: &[u8], start: usize, width: u8) -> Option<u64> {
         }
     }
     Some(value)
+}
+
+fn row_bits_are_zero(bytes: &[u8], start: usize, width: usize) -> Option<bool> {
+    for offset in 0..width {
+        if read_row_bit(bytes, start.checked_add(offset)?)? {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn set_row_bit(bytes: &mut [u8], bit: usize, value: bool) -> Option<()> {
@@ -8183,6 +8240,7 @@ mod tests {
                 PackedObjectSlot {
                     population: 0,
                     object: 0,
+                    ordinal: 0,
                 },
             )]),
             object_descriptors: vec![PackedObjectDescriptor {
@@ -8317,6 +8375,7 @@ mod tests {
             PackedObjectSlot {
                 population: 0,
                 object: 0,
+                ordinal: 0,
             },
         );
         let field_lookup = HashMap::from([((identity, declaration("field")), 0)]);
@@ -8516,8 +8575,13 @@ mod tests {
     #[trace("FR-1097-AC-7")]
     #[test]
     fn row_layout_reads_fixed_integer_and_schema_bound_object_presence() {
-        let layout = layout(integer_type(-3, -1));
-        let object_id = layout.schema().object_id(0);
+        let reference = object_reference();
+        let references =
+            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+        let layout = layout_with_references(integer_type(-3, -1), &references);
+        let object_id = layout
+            .object_id(&declaration("population"), &reference)
+            .expect("declared zero-field-capable object identity resolves");
         let object = RowLayout::object(&layout, object_id).expect("layout issues object handle");
         let row_bytes = [0b0000_0101, 0, 0, 0, 0, 0, 0, 0];
         let row = RowLayout::validate(&layout, &row_bytes).expect("fixed row validates");
@@ -8536,6 +8600,16 @@ mod tests {
         let absent_bytes = [0; 8];
         let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
         assert!(!RowLayout::contains(&layout, absent, &object).expect("absence read"));
+
+        let noncanonical_vacancy = [0b0000_0010, 0, 0, 0, 0, 0, 0, 0];
+        let vacant = RowLayout::validate(&layout, &noncanonical_vacancy)
+            .expect("row schema remains structurally valid");
+        assert_eq!(
+            RowLayout::contains(&layout, vacant, &object)
+                .expect_err("vacant object must not retain payload bits")
+                .code,
+            RowLayoutErrorCode::NonCanonicalPadding
+        );
 
         let wrong_rank = [0b0000_0111, 0, 0, 0, 0, 0, 0, 0];
         let malformed = RowLayout::validate(&layout, &wrong_rank).expect("row shape validates");
@@ -8583,6 +8657,46 @@ mod tests {
             RowLayout::read(&layout, row, &field).expect("enum field reads"),
             fsl_eval_kernel::row_view::ValueRef::Enumeration { family, ordinal: 1 }
         );
+    }
+
+    #[trace("FR-1097-AC-7")]
+    #[test]
+    fn row_layout_reports_presence_for_zero_field_object() {
+        let reference = object_reference();
+        let population = StatePopulation {
+            key: declaration("population"),
+            member_types: vec![declaration("object-type")],
+            symmetric: false,
+        };
+        let fields = BTreeMap::from([(
+            declaration("object-type"),
+            Arc::new(Vec::<StateField>::new()),
+        )]);
+        let references =
+            BTreeMap::from([(reference.object_type().clone(), vec![reference.clone()])]);
+        let layout = roomy(|bounds, storage| {
+            PackedLayout::new(
+                &[population],
+                &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
+                &fields,
+                &references,
+                true,
+                bounds,
+                storage,
+            )
+            .expect("empty fixed object layout checks")
+        })
+        .expect("zero-field objects keep an owner-issued layout");
+        let object_id = layout
+            .object_id(&declaration("population"), &reference)
+            .expect("empty object has a schema-bound id");
+        let object = RowLayout::object(&layout, object_id).expect("object handle resolves");
+        let present_bytes = [1, 0, 0, 0, 0, 0, 0, 0];
+        let present = RowLayout::validate(&layout, &present_bytes).expect("present row validates");
+        assert!(RowLayout::contains(&layout, present, &object).expect("present object reads"));
+        let absent_bytes = [0; 8];
+        let absent = RowLayout::validate(&layout, &absent_bytes).expect("absent row validates");
+        assert!(!RowLayout::contains(&layout, absent, &object).expect("absent object reads"));
     }
 
     #[trace("FR-101-AC-21")]
