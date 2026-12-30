@@ -3,7 +3,6 @@
 
 use super::ModelCheckRequest;
 use filament_exact::{Bounds, Needed};
-use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::native_ir::{
     NativeClause, NativeExpression, NativeFieldLayout, NativeFrameAction, NativeFrameObject,
@@ -94,6 +93,13 @@ pub fn prepare_native_model(
 fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
     let input = system.input();
     let probability = &input.probabilistic;
+    let ModelCheckItem::Invariant { clause } = request.item else {
+        return false;
+    };
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|entry| entry.identity == *clause.node && entry.claim == *clause.claim);
     request.fingerprint.is_none()
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
@@ -109,21 +115,28 @@ fn eligible(request: &ModelCheckRequest<'_>, system: &ModelSystem<'_>) -> bool {
         && probability.workloads().is_empty()
         && probability.claims().is_empty()
         && request.workers == 1
+        && selected.is_some_and(|entry| {
+            entry.invariant
+                && entry.operation.is_none()
+                && entry.observation == filament_checked::model::observation::Observation::Current
+        })
+        && input
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .count()
+            == 1
+        && !input
+            .state_clauses
+            .iter()
+            .any(|entry| !entry.invariant && entry.operation.is_none())
         && !input.independent_evidence_requested()
         && system.native_singleton_preflight()
         // This only chooses the checked compiler. Direct packed discovery
         // additionally requires ModelSystem::native_scalar_plan to succeed.
-        && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
+        && matches!(&request.item, ModelCheckItem::Invariant { clause }
             if request.subject.simulation.input.matches_native_invariant(clause.name, clause.node, clause.claim))
-            && request.subject.simulation.input.permits_untimed_native_invariant())
-            || matches!(
-                &request.item,
-                ModelCheckItem::Clause { clause, .. }
-                    if matches!(
-                        clause.property_form(),
-                        Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
-                    )
-            ))
+            && request.subject.simulation.input.permits_untimed_native_invariant()
 }
 
 pub(super) fn prepare(
@@ -134,11 +147,11 @@ pub(super) fn prepare(
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     let Some(probe) = system.input().native_probe() else {
-        return select(request, system, meter, ctx);
+        return select(request, system, meter, retained, ctx);
     };
     let before = (meter.visits, meter.bytes);
     probe.preparing();
-    let result = select(request, system, meter, ctx);
+    let result = select(request, system, meter, retained, ctx);
     let reason = match &result {
         Ok(NativePreparationRoute::Native) => "native",
         Ok(NativePreparationRoute::Reference) if !eligible(request, system) => "excluded-request",
@@ -166,6 +179,7 @@ fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
+    retained: &fsl_foundation::budget::Budget,
     ctx: &EvalContext<'_>,
 ) -> Result<NativePreparationRoute, NativePreparationError> {
     if !eligible(request, system) || system.input().native_kernel_compiler().is_none() {

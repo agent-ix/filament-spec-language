@@ -4490,6 +4490,9 @@ impl<'a> ModelSystem<'a> {
             Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => return Ok(None),
         };
+        if strict && cache.get().is_some_and(Option::is_none) {
+            return Ok(layout);
+        }
         Ok(cache.get_or_init(|| layout).clone())
     }
 

@@ -264,6 +264,77 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
 }
 
 #[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-4")]
+fn state_constraint_uses_reference_before_native_preparation_metering() {
+    let model = Model {
+        package: "test/native-invariant-state-constraint",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![Field {
+            name: "f0",
+            range: Some((0, 1)),
+        }],
+        operations: vec![Operation {
+            name: "step",
+            modifies: &["f0"],
+        }],
+    };
+    let body = concat!(
+        "pre CanStep using v on M::Cell::step { self.f0 = 0 }\n",
+        "post Step using v on M::Cell::step { pre(self.f0) = 0 and self.f0 = 1 }\n",
+        "constraint Low using v on M::Cell at current { self.f0 <= 1 }\n",
+        "invariant Safe using v on M::Cell at current { self.f0 = 0 }\n",
+    );
+    let cell: [Object<'_>; 1] = [("x", &[("f0", 0)])];
+    let world = World::new(model, body, &[&cell]);
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("the invariant is checked");
+    let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(compiler.clone())
+        .with_independent_evidence(false);
+    let outcome = check_model_with_native_preparation_limits(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        NativePreparationLimits {
+            compile_work_units: 0,
+            code_bytes: 0,
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the reference route runs without native preparation work");
+    assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(matches!(
+        outcome,
+        fsl_replay::ModelCheckOutcome::Violated { .. }
+    ));
+}
+
+#[test]
 #[trace("FR-1070-AC-1")]
 fn compiled_small_counter_grid_matches_reference_across_workers_and_budget_stop() {
     let model = Model {
