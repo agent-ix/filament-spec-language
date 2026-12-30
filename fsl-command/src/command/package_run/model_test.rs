@@ -389,7 +389,9 @@ pub(super) fn execute(
 }
 
 #[implements("FR-1074-AC-6")]
-fn guided_result(suite: &GuidedModelSuite) -> wire::model_based_test_result::GuidedSuiteResult {
+pub(crate) fn guided_result(
+    suite: &GuidedModelSuite,
+) -> wire::model_based_test_result::GuidedSuiteResult {
     use wire::model_based_test_result::{
         GuidedCoverageResult, GuidedSuiteCause, GuidedSuiteResult, GuidedSuiteStatus,
     };
@@ -466,7 +468,7 @@ fn guided_result(suite: &GuidedModelSuite) -> wire::model_based_test_result::Gui
 }
 
 #[implements("FR-1074-AC-6")]
-fn guided_error_result(
+pub(crate) fn guided_error_result(
     error: &BoundedCoverageError,
     horizon: usize,
 ) -> wire::model_based_test_result::GuidedSuiteResult {

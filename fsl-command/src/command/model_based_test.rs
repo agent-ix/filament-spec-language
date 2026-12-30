@@ -1266,22 +1266,53 @@ pub(super) fn prepare(
     let run_bounds = fsl_replay_spine::route::route_bounds(effective.value, &cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
-    let record = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
-            fsl_eval::simulation::model::ModelCheckInput::source(package),
-        )),
-        &request,
-        &fsl_eval::simulation::model::NativeAdmission,
-        &mut ctx,
-    )
-    .map_err(|error| model_input_error(error, &ctx))?;
+    let (record, guided) = if let Some(guided) = selection.guided.as_ref() {
+        let (record, suite) = fsl_eval::simulation::model::run_model_based_test_with_guided(
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(package),
+            )),
+            &request,
+            &fsl_eval::simulation::model::NativeAdmission,
+            fsl_eval::simulation::model::GuidedSuiteRequest {
+                sampler: &request.profile,
+                seed: request.seed,
+                candidate_cases: usize::try_from(request.max_cases)
+                    .map_err(|_| refuse("max_cases", "invalid-value"))?,
+                window_cases: guided.window_cases,
+                walk_horizon: guided.walk_horizon,
+                coverage: guided.coverage,
+                proposals: None,
+            },
+            &mut ctx,
+        )
+        .map_err(|error| model_input_error(error, &ctx))?;
+        let guided = suite.map(|suite| match suite {
+            Ok(suite) => super::package_run::model_test::guided_result(&suite),
+            Err(error) => {
+                super::package_run::model_test::guided_error_result(&error, guided.coverage.horizon)
+            }
+        });
+        (record, guided)
+    } else {
+        let record = fsl_eval::simulation::model::run_model_based_test(
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
+                fsl_eval::simulation::model::ModelCheckInput::source(package),
+            )),
+            &request,
+            &fsl_eval::simulation::model::NativeAdmission,
+            &mut ctx,
+        )
+        .map_err(|error| model_input_error(error, &ctx))?;
+        (record, None)
+    };
     let exit_code = record.exit_code();
     // The record is written after the run has stopped, so it runs under the
     // published value limits, not the reached bound.
     let render_bounds = fsl_replay_spine::route::route_bounds(published.value, &cancel);
     let ctx =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
-    let record = result_record(&record, &package_name(source.source().identity()), &ctx)?;
+    let mut record = result_record(&record, &package_name(source.source().identity()), &ctx)?;
+    record.guided = guided;
     let document = wire::ModelBasedTestDocument {
         format: fsl_replay::spine::Label::new(),
         model_based_test: record,
