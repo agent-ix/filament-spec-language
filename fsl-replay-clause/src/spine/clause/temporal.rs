@@ -1969,6 +1969,7 @@ fn run_package_temporal_with_view(
         invocations: &DocumentProvision::default(),
     };
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds: ctx.bounds(),
         consequent_limits: None,
         packages: request.packages,
@@ -2512,9 +2513,10 @@ fn evaluate_finite_sampled(
     authenticated: Option<super::AuthenticatedTemporalSelection>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     use fsl_replay_engine::package_finite_subject::{
-        run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
+        run_ordinary_package_finite_subject, PackageFiniteSubjectRefusal as Refusal,
+        PackageFiniteSubjectRun,
     };
-    let native = match run_package_finite_subject(request, ctx) {
+    let native = match run_ordinary_package_finite_subject(request, ctx) {
         Ok(native) => native,
         Err(error) => {
             let disposition = match error {

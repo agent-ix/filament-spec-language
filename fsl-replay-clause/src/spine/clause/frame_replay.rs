@@ -226,6 +226,7 @@ pub(crate) fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds,
         consequent_limits: None,
         packages,

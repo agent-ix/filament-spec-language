@@ -993,6 +993,8 @@ name = "fsl-eval"
 layer = "5"
 core = true
 normal = [
+    "tl-mltl",
+    "tl-syntax",
     "fsl-eval-kernel",
     "filament-contract-model",
     "filament-eval",
@@ -1022,6 +1024,8 @@ exact_normal = [
     "fsl-semantics",
     "ix-trace-rs",
     "filament-canonical",
+    "tl-mltl",
+    "tl-syntax",
     "serde",
     "serde_json",
     "sha2",

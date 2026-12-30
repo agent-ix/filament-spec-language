@@ -750,6 +750,7 @@ impl<'a> ClauseState<'a> {
         bounds: &'b filament_exact::Bounds,
     ) -> CompiledRun<'b> {
         CompiledRun {
+            ordinary_temporal: false,
             bounds,
             consequent_limits: None,
             packages: self.open.packages,

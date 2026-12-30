@@ -4067,6 +4067,7 @@ pub fn evaluate_package_positions_with_aggregates(
     package_positions_run(
         input,
         false,
+        false,
         consuming,
         Some((aggregates.facts, aggregates.max_window_values)),
     )
@@ -4099,23 +4100,17 @@ pub fn evaluate_package_positions_for_use(
     input: PackagePositionsInput<'_, '_>,
     context: PackageUseContext<'_>,
 ) -> ObservedRun {
-    let PackagePositionsInput {
-        evaluator,
-        clause,
-        key,
-        positions,
-        trace,
-        ctx,
-    } = input;
-    evaluate_package_positions_with_context(
-        evaluator,
-        clause,
-        key,
-        positions,
-        trace,
-        ctx,
-        Some(context),
-    )
+    package_positions_run(input, false, false, Some(context), None)
+}
+
+/// Evaluate the ordinary package request using its original optional claim.
+///
+/// The selected closed sample uses TL within the same observed letter reader.
+pub fn evaluate_ordinary_package_sample(
+    input: PackagePositionsInput<'_, '_>,
+    context: Option<PackageUseContext<'_>>,
+) -> ObservedRun {
+    package_positions_run(input, false, true, context, None)
 }
 
 fn evaluate_package_positions_with_context(
@@ -4136,6 +4131,7 @@ fn evaluate_package_positions_with_context(
             trace,
             ctx,
         },
+        false,
         false,
         context,
         None,
@@ -4202,6 +4198,7 @@ fn evaluate_package_positions_decisive_with_context(
             ctx,
         },
         true,
+        false,
         context,
         None,
     )
@@ -4213,6 +4210,7 @@ fn evaluate_package_positions_decisive_with_context(
 fn package_positions_run(
     input: PackagePositionsInput<'_, '_>,
     seek: bool,
+    ordinary_temporal: bool,
     context: Option<PackageUseContext<'_>>,
     aggregates: Option<(
         &BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
@@ -4264,8 +4262,14 @@ fn package_positions_run(
         fixed: BTreeMap::new(),
         active: None,
     };
-    let (result, decisive, inactive) = match (super::observed_root_atom(clause), trace) {
-        (Some(atom), TemporalTrace::Finite { len }) => {
+    let closed_sample = if ordinary_temporal && matches!(positions, PackagePositions::Samples(_)) {
+        super::evaluate_closed_sample_origin(clause, trace, &mut letters, ctx)
+    } else {
+        None
+    };
+    let (result, decisive, inactive) = match (closed_sample, super::observed_root_atom(clause), trace) {
+        (Some(result), _, _) => (result, None, false),
+        (None, Some(atom), TemporalTrace::Finite { len }) => {
             let (result, false_at) = super::evaluate_observed_root(clause, len, &mut letters, ctx);
             let decisive = false_at.map(|index| {
                 Ok(Some(super::engine::DecisiveAtom {
