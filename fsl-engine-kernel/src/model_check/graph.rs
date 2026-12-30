@@ -127,9 +127,7 @@ impl<'step, T, S> RetainedSuccessor<'step, T, S> {
         self.occurrence
     }
 
-    pub(in crate::model_check) const fn choice(
-        &self,
-    ) -> Option<u128> {
+    pub(in crate::model_check) const fn choice(&self) -> Option<u128> {
         self.choice
     }
 }
@@ -507,24 +505,22 @@ impl<S: PartialEq, T: PartialEq, F: PartialEq, R: PartialEq> PartialEq
                     (self.identity(left), other.identity(right)),
                     (Ok(a), Ok(b)) if a == b
                 );
-                let predecessors_equal = match (
-                    self.identity_store.as_ref(),
-                    other.identity_store.as_ref(),
-                ) {
-                    (None, None) => true,
-                    (Some(_), Some(_)) => {
-                        match (self.first_predecessor(left), other.first_predecessor(right)) {
-                            (Ok(None), Ok(None)) => true,
-                            (Ok(Some(a)), Ok(Some(b))) => {
-                                a.parent.index() == b.parent.index()
-                                    && a.occurrence == b.occurrence
-                                    && a.choice == b.choice
+                let predecessors_equal =
+                    match (self.identity_store.as_ref(), other.identity_store.as_ref()) {
+                        (None, None) => true,
+                        (Some(_), Some(_)) => {
+                            match (self.first_predecessor(left), other.first_predecessor(right)) {
+                                (Ok(None), Ok(None)) => true,
+                                (Ok(Some(a)), Ok(Some(b))) => {
+                                    a.parent.index() == b.parent.index()
+                                        && a.occurrence == b.occurrence
+                                        && a.choice == b.choice
+                                }
+                                _ => false,
                             }
-                            _ => false,
                         }
-                    }
-                    _ => false,
-                };
+                        _ => false,
+                    };
                 keys_equal && predecessors_equal
             });
         self.states == other.states
@@ -1577,14 +1573,13 @@ where
                 graph.outgoing[source_index].try_reserve(1).map_err(|_| {
                     identity_store_failure(StoreError::allocation(std::mem::size_of::<usize>()))
                 })?;
-                let prepared_transition =
-                    prepare_transition(
-                        &mut graph,
-                        &mut transition_ids,
-                        &transition_for_edge,
-                        order,
-                    )
-                        .map_err(identity_store_failure)?;
+                let prepared_transition = prepare_transition(
+                    &mut graph,
+                    &mut transition_ids,
+                    &transition_for_edge,
+                    order,
+                )
+                .map_err(identity_store_failure)?;
                 let discovery = known.discover_retained(&retained_step, identity, |_, child| {
                     let raw = key(child).map_err(RetainedPreparationError::Key)?;
                     admit(child, raw.len()).map_err(RetainedPreparationError::Admission)?;
@@ -2416,6 +2411,65 @@ mod frontier_payload_tests {
         }
     }
 
+    struct Diamond;
+
+    impl TransitionSystem for Diamond {
+        type State = u8;
+        type TransitionId = u8;
+        type Key = u8;
+        type Finding = ();
+        type InitialError = std::convert::Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
+            Plain([0_u8, 1].into_iter().map(Ok))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
+        {
+            let successors = match state {
+                0 => vec![(4, 2), (4, 2), (5, 1)],
+                1 => vec![(6, 2), (7, 0)],
+                2 => vec![(8, 0), (9, 2)],
+                _ => Vec::new(),
+            };
+            Ok(Expansion {
+                successors,
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    impl RetainedTransitionSystem for Diamond {
+        type Reconstruction = u8;
+
+        fn reconstruction(
+            &self,
+            state: &u8,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<u8, ReconstructionError> {
+            Ok(*state)
+        }
+
+        fn restore(
+            &self,
+            reconstruction: &u8,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Self::State, StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
+
     #[test]
     #[trace("TC-3245", "FR-126-AC-34")]
     fn spill_preserves_retained_discovery_and_transition_order() {
@@ -2590,6 +2644,112 @@ mod frontier_payload_tests {
         assert_eq!(signature(&dense), expected);
         assert_eq!(signature(&collision), expected);
         assert_eq!(signature(&spilled), expected);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8", "FR-126-AC-34", "FR-126-AC-35")]
+    fn finite_graph_matrix_preserves_duplicate_hits_first_predecessor_and_edge_order() {
+        let bounds = crate::test_route::bounds();
+        let mut ctx = crate::test_route::root(&bounds);
+
+        let run = |seen: SeenSet, ceiling, ctx: &mut EvalContext<'_>| {
+            retain_reduced_with_key_with_seen_set(
+                &Diamond,
+                Reduction {
+                    group: &SymmetryGroup::default(),
+                    ample: None,
+                },
+                RetainConfig {
+                    limits: ExplorationLimits::default(),
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: admit_spill(ceiling, None, None).unwrap(),
+                },
+                1,
+                RetainHooks::<Diamond, _, _, _, _>::new(
+                    |_: &Diamond, _: &[u8], _: usize| {},
+                    || false,
+                    |state: &u8| encode(state, IdentityLimits::default()),
+                    |_: &u8, _: usize| Ok(()),
+                ),
+                None,
+                seen,
+                ctx,
+            )
+            .unwrap()
+        };
+        let signature = |exploration: &GraphExploration<u8, u8, (), u8>| {
+            let graph = &exploration.graph;
+            let keys = (0..graph.states().len())
+                .map(|index| {
+                    graph
+                        .identity(graph.id_at(index).unwrap())
+                        .unwrap()
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            let predecessors = (0..graph.states().len())
+                .map(|index| {
+                    graph
+                        .first_predecessor(graph.id_at(index).unwrap())
+                        .unwrap()
+                        .map(|step| (step.parent.index(), step.occurrence, step.choice))
+                })
+                .collect::<Vec<_>>();
+            let edges = graph
+                .edges()
+                .iter()
+                .map(|edge| {
+                    (
+                        edge.source.index(),
+                        graph.transition(edge).copied(),
+                        edge.target.index(),
+                        edge.occurrence,
+                        edge.choice,
+                        graph.permutation(edge),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let roots = graph
+                .initial()
+                .iter()
+                .map(|id| id.index())
+                .collect::<Vec<_>>();
+            (
+                exploration.outcome.clone(),
+                keys,
+                predecessors,
+                graph.transitions().to_vec(),
+                roots,
+                edges,
+            )
+        };
+
+        let sparse = run(SeenSet::new(), None, &mut ctx);
+        let dense = run(SeenSet::with_dense_index(64).unwrap(), None, &mut ctx);
+        let collision = run(SeenSet::with_dense_index(1).unwrap(), None, &mut ctx);
+        let spilled = run(SeenSet::new(), Some(1024), &mut ctx);
+        let expected = signature(&sparse);
+        assert_eq!(signature(&dense), expected);
+        assert_eq!(signature(&collision), expected);
+        assert_eq!(signature(&spilled), expected);
+        assert_eq!(sparse.graph.states().len(), 3);
+        assert_eq!(sparse.graph.edges().len(), 7);
+        let child = sparse.graph.id_at(2).unwrap();
+        let predecessor = sparse.graph.first_predecessor(child).unwrap().unwrap();
+        assert_eq!(predecessor.parent.index(), 0);
+        assert_eq!(predecessor.occurrence, 0);
+        assert_eq!(
+            sparse
+                .graph
+                .edges()
+                .iter()
+                .take(2)
+                .map(|edge| (edge.source.index(), edge.target.index(), edge.occurrence))
+                .collect::<Vec<_>>(),
+            [(0, 2, Some(0)), (0, 2, Some(1))]
+        );
     }
 
     /// Expanded state payloads are released while graph keys and edges remain
