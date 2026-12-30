@@ -92,9 +92,9 @@ fn choose(domain: &Domain, builder_bytes: u64) -> Result<Option<Value>, ModelKey
 
 /// A copy of the source literal for a support list.
 fn copied(source: &Value) -> Value {
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
     source
-        .checked_copy(&bounds, &storage)
+        .checked_copy(&bounds)
         .expect("a fixture literal copies")
 }
 

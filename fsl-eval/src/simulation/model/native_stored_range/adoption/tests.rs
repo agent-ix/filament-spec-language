@@ -24,7 +24,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let mut meter = || Ok::<_, std::convert::Infallible>(());
         let source = NativeStoredParentRow::from_model_state(
             NativeParentOrdinal(7),
-            &arena,
+            &mut arena,
             &system,
             &generated,
             &ctx,

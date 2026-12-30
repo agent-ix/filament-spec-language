@@ -8284,7 +8284,7 @@ mod tests {
                 storage,
             ))
             .expect("set of maps is admitted");
-            let layout = layout(ValueType::Collection(admitted(
+            let layout = self::layout(ValueType::Collection(admitted(
                 set_type
                     .checked_copy(bounds, storage)
                     .expect("set type copy"),
@@ -8380,7 +8380,7 @@ mod tests {
                 ((identity.clone(), declaration("first")), 0),
                 ((identity, declaration("second")), 1),
             ]),
-            composites: Vec::new(),
+            composites: CompositeDescriptors::Empty,
             composite_node_bytes: Vec::new(),
             enum_family_bytes: Vec::new(),
             reference_universes: Vec::new(),
@@ -8726,7 +8726,7 @@ mod tests {
             RowLayoutErrorCode::NonCanonicalPadding
         );
 
-        let sibling = layout(integer_type(-3, -1));
+        let sibling = self::layout(integer_type(-3, -1));
         assert_eq!(
             RowLayout::object(&sibling, object_id)
                 .expect_err("foreign object handle is rejected")
@@ -9002,7 +9002,7 @@ mod tests {
             malformed.push(0);
             assert_eq!(
                 layout.payload_value(&malformed, &ValueType::Boolean),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::InvalidSchema
                 ))
             );
@@ -9225,12 +9225,21 @@ mod tests {
         use fsl_eval_kernel::row_view::ValueRef;
 
         let layout = layout(ValueType::Boolean);
+        let (bounds, storage) = crate::test_support::context();
         let values = [
-            (Value::String("a string".to_owned()), ValueType::String, 8u8),
-            (Value::Bytes(vec![0, 1, 255]), ValueType::Bytes, 18),
+            (
+                Value::string("a string", &bounds, &storage).unwrap(),
+                ValueType::String,
+                8u8,
+            ),
+            (
+                Value::bytes(&[0, 1, 255], &bounds, &storage).unwrap(),
+                ValueType::Bytes,
+                18,
+            ),
             (
                 Value::JsonObject(
-                    filament_exact::JsonObject::from_json_text("{\"a\":1}")
+                    filament_exact::JsonObject::from_json_text("{\"a\":1}", &bounds, &storage)
                         .expect("canonical JSON value"),
                 ),
                 ValueType::JsonObject,
@@ -9338,7 +9347,7 @@ mod tests {
                 .expect("absent row validates");
             assert_eq!(
                 layout.read(absent, &field),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::UnknownTarget,
                 )),
                 "a field read cannot project an absent object",
@@ -9362,20 +9371,20 @@ mod tests {
                 .expect("sibling field descriptor");
             assert_eq!(
                 sibling.read(valid_row, &sibling_field),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 ))
             );
             assert_eq!(
                 layout.read(valid_row, &sibling_field),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 )),
                 "a field handle cannot cross its layout owner",
             );
             assert_eq!(
                 layout.field(sibling.schema().field_id(0)),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 )),
                 "field metadata resolves only owner-issued handles",
@@ -9510,7 +9519,7 @@ mod tests {
                         population: &declaration("population"),
                         object: &reference,
                         field: &declaration("field"),
-                        value: &FieldValue::Present(Value::Integer(Integer::from(3))),
+                        value: &FieldValue::Present(Value::Integer(Integer::from(3_i64))),
                     }],
                     &mut output,
                     bounds,
@@ -9873,28 +9882,23 @@ mod tests {
                 ValueType::Boolean,
                 Presence::Required,
             )]);
-            let record_value = filament_exact::from_admitted_slots(
+            let record_value = crate::test_support::composite(
                 record_key.clone(),
                 vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
             );
             let tuple_key = crate::test_ids::node_key("row-tuple");
             let tuple_shape = CompositeShape::Tuple(vec![ValueType::Boolean]);
-            let tuple_value = filament_exact::from_admitted_slots(
+            let tuple_value = crate::test_support::composite(
                 tuple_key.clone(),
                 vec![FieldValue::Present(Value::Boolean(false))].into_boxed_slice(),
             );
             let union_key = crate::test_ids::node_key("row-union");
-            let union_member =
-                filament_exact::UnionMember::from_admitted(union_key.clone(), "enabled")
-                    .expect("union member identity");
+            let union_member = crate::test_support::union_member(union_key.clone(), "enabled");
             let union_shape = CompositeShape::Union(vec![UnionMemberDeclaration::from_verified(
                 union_member.clone(),
                 vec![ValueType::Boolean],
             )]);
-            let union_value = Value::Union(filament_exact::UnionValue::from_admitted(
-                union_member,
-                vec![Value::Boolean(true)],
-            ));
+            let union_value = crate::test_support::union(union_member, vec![Value::Boolean(true)]);
 
             for (key, shape, value, shape_kind, expected_bool) in [
                 (record_key, record_shape, record_value, 0, true),
@@ -9961,7 +9965,7 @@ mod tests {
                 Vec::new(),
                 bounds,
             );
-            let value = filament_exact::from_admitted_slots(
+            let value = crate::test_support::composite(
                 encoded_key,
                 vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
             );
@@ -9970,7 +9974,7 @@ mod tests {
                 .expect("source record payload encodes");
             assert_eq!(
                 layout.payload_value(&encoded, &ValueType::Composite(expected_key)),
-                Err(super::super::runtime_contract::RowLayoutError::new(
+                Err(crate::simulation::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::InvalidSchema
                 )),
                 "a structurally similar but different checked declaration cannot read the row"

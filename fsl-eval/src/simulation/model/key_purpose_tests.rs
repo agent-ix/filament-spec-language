@@ -248,7 +248,7 @@ fn source_and_strict_bare_share_original_key_bytes_and_restore() {
 #[trace("FR-1097-AC-7")]
 #[test]
 fn packed_row_layout_round_trips_a_reader_owned_integer_field() {
-    use super::runtime_contract::RowLayout;
+    use crate::simulation::runtime_contract::{RowLayout, RowLayoutErrorCode};
     use fsl_eval_kernel::row_view::ValueRef;
 
     fixture(|source, bare| {
@@ -270,17 +270,20 @@ fn packed_row_layout_round_trips_a_reader_owned_integer_field() {
             let row = output
                 .try_row(layout.schema())
                 .expect("encoded row matches the prepared schema");
-            let field = layout.schema().field_id(0);
+            let field = layout.field(layout.schema().field_id(0)).unwrap();
+            let other = independently_admitted
+                .field(independently_admitted.schema().field_id(0))
+                .unwrap();
             assert!(matches!(
                 <PackedLayout as RowLayout>::read(
                     &independently_admitted,
                     row,
-                    independently_admitted.schema().field_id(0),
+                    &other,
                 ),
-                Err(error) if error.code == super::runtime_contract::RowLayoutErrorCode::WrongSchema
+                Err(error) if error.code == RowLayoutErrorCode::WrongSchema
             ));
             assert!(matches!(
-                <PackedLayout as RowLayout>::read(&layout, row, field)
+                <PackedLayout as RowLayout>::read(&layout, row, &field)
                     .expect("checked integer field reads"),
                 ValueRef::Integer(bytes) if bytes == b"1"
             ));
