@@ -87,7 +87,7 @@ impl ExactKeyIndex {
     }
 
     /// Look up a generic borrowed projection using exact caller comparison.
-    pub fn get_by<'a, K, Q: Hash + ?Sized>(
+    pub fn get_by<'a, K: 'a, Q: Hash + ?Sized>(
         &self,
         query: &Q,
         key_at: impl Fn(usize) -> Option<&'a K>,
@@ -117,7 +117,7 @@ impl ExactKeyIndex {
     /// Look up a projection with its caller-supplied finite-domain slot.
     /// Exact comparison remains authoritative when a slot already contains a
     /// different key. Equal keys must be assigned the same slot.
-    pub fn get_dense_by<'a, K, Q: Hash + ?Sized>(
+    pub fn get_dense_by<'a, K: 'a, Q: Hash + ?Sized>(
         &self,
         slot: usize,
         query: &Q,
@@ -145,7 +145,7 @@ impl ExactKeyIndex {
     }
 
     /// Insert a borrowed query and its stable external handle.
-    pub fn try_insert_by<'a, K, Q: Hash + ?Sized>(
+    pub fn try_insert_by<'a, K: 'a, Q: Hash + ?Sized>(
         &mut self,
         query: &Q,
         handle: usize,
@@ -176,7 +176,7 @@ impl ExactKeyIndex {
 
     /// Insert a query at its finite-domain slot, preserving distinct colliding
     /// exact keys in the overflow sequence.
-    pub fn try_insert_dense_by<'a, K, Q: Hash + ?Sized>(
+    pub fn try_insert_dense_by<'a, K: 'a, Q: Hash + ?Sized>(
         &mut self,
         slot: usize,
         query: &Q,
@@ -300,7 +300,7 @@ impl<K> ExactStateStore<K> {
                     .capacity()
                     .saturating_mul(std::mem::size_of::<(usize, PredecessorDetails)>()),
             )
-            .saturating_add(self.index.resident_capacity_bytes())
+            .saturating_add(self.index.retained_capacity_bytes())
     }
 
     /// Allocated bytes per retained state, including spare capacity.
