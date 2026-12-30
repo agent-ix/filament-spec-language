@@ -154,11 +154,11 @@ pub trait RowLayout: Send + Sync {
     fn contains(&self, row: RowRef<'_>, object: &RowObject) -> Result<bool, RowLayoutError>;
 
     /// Read the owner-issued active variant of a present object.
-    fn variant(
-        &self,
+    fn variant<'a>(
+        &'a self,
         row: RowRef<'_>,
         object: &RowObject,
-    ) -> Result<Option<RowVariant>, RowLayoutError>;
+    ) -> Result<Option<RowVariant<'a>>, RowLayoutError>;
 
     /// Validate schema, exact row length, and canonical padding.
     fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
@@ -874,11 +874,11 @@ mod compile_controls {
             Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
-        fn variant(
-            &self,
+        fn variant<'a>(
+            &'a self,
             _row: RowRef<'_>,
             _object: &RowObject,
-        ) -> Result<Option<RowVariant>, RowLayoutError> {
+        ) -> Result<Option<RowVariant<'a>>, RowLayoutError> {
             Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 
