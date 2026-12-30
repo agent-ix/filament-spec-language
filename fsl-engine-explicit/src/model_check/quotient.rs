@@ -1204,18 +1204,14 @@ mod tests {
         let (_, mut left) = configs();
         let (_, right) = configs();
         left.acceptance = vec![BTreeSet::from([right.id_at(0).unwrap()])];
-        let local = left.id_at(0).unwrap();
-        let foreign = right.id_at(0).unwrap();
-        let constraints = [];
         let bounds = test_bounds();
         let route = test_exec(&bounds);
-        let mut analyzer = filter(&left, &constraints, &route, 1 << 30);
+        let rename = |identity: &String, _: &Permutation| Ok(identity.clone());
 
         assert!(matches!(
-            analyzer.classify(vec![local]),
+            Analyzer::new(&left, &[], &rename, &route, 1 << 30),
             Err(QuotientStop::Fault("a-state-is-a-quotient-state"))
         ));
-        assert_ne!(local, foreign);
     }
 
     #[test]
