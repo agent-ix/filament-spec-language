@@ -604,7 +604,7 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
         panic!("the record completes");
     };
     assert_eq!(
-        built(value.occ(&bounds(), &storage())),
+        built(value.occ(&bounds())),
         Integer::from(2_i64)
     );
     let held = roomy.live();

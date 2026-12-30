@@ -9114,7 +9114,7 @@ mod tests {
             ),
             (
                 Value::Timestamp(
-                    filament_exact::Timestamp::from_canonical_text("-17")
+                    roomy(|bounds, _| filament_exact::Timestamp::from_canonical_text("-17", bounds))
                         .expect("canonical timestamp"),
                 ),
                 ValueType::Timestamp,

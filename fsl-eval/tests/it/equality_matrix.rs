@@ -1599,7 +1599,7 @@ fn e21_duplicated_and_shared_lists_compare_equal_and_stop_on_their_bounds() {
     let list = ValueType::Composite(key("List"));
     let checked = check(&env, &list, &list).unwrap();
     for (left, right) in e21_operands(&env) {
-        assert_eq!(built(left.occ(&bounds(), &storage())), integer(16));
+        assert_eq!(built(left.occ(&bounds())), integer(16));
         assert_eq!(
             evaluate(&checked, &env, &left, &right),
             Outcome::Completed(true)
@@ -1762,7 +1762,7 @@ fn native_uuid(text: &str) -> Value {
 
 fn native_timestamp(text: &str) -> Value {
     Value::Timestamp(
-        filament_exact::Timestamp::from_canonical_text(text, &bounds(), &storage())
+        filament_exact::Timestamp::from_canonical_text(text, &bounds())
             .expect("a canonical Timestamp"),
     )
 }
