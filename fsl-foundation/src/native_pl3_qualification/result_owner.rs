@@ -846,10 +846,7 @@ impl<L: NativeResultLeafAuthorities>
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_eval::result_wire::ResultWireError> {
         let limits = WireLimits::new(self.family.bounds, self.family.storage);
-        let projected = value.try_wire(|location| project_stop_location(location, &limits))?;
-        let json = serde_json::to_string(&projected)
-            .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
-        write_json_text(&json, self.family.bounds, writer)
+        write_stop_record(value, &limits, writer)
     }
 
     fn read(
@@ -868,6 +865,145 @@ impl<L: NativeResultLeafAuthorities>
         .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
         record.try_into_native(|location| resolve_stop_location(location, scope))
     }
+}
+
+#[implements("FR-1059-AC-3", "FR-1059-AC-4")]
+fn write_stop_record<S: Sink + ?Sized>(
+    record: &filament_exact::StopRecord,
+    limits: &WireLimits<'_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    use filament_exact::Needed;
+
+    limits.bounds.poll()?;
+    writer.begin_object()?;
+    writer.name("bound")?;
+    write_optional_u64(record.bound, writer)?;
+    writer.name("call_stack")?;
+    if record.call_stack.is_empty() {
+        writer.null()?;
+    } else {
+        writer.begin_array()?;
+        for frame in &record.call_stack {
+            limits.bounds.poll()?;
+            writer.begin_object()?;
+            writer.name("callee")?;
+            writer.string(&frame.callee)?;
+            writer.name("location")?;
+            match &frame.location {
+                Some(location) => write_stop_location(location, limits, writer)?,
+                None => writer.null()?,
+            }
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+    }
+    writer.name("cause")?;
+    writer.string(record.cause.as_str())?;
+    writer.name("location")?;
+    match &record.location {
+        Some(location) => write_stop_location(location, limits, writer)?,
+        None => writer.null()?,
+    }
+    writer.name("needed")?;
+    match record.needed {
+        Some(needed) => {
+            writer.begin_object()?;
+            let (kind, amount) = match needed.amount {
+                Needed::Exact(amount) => ("exact", Some(amount)),
+                Needed::AtLeast(amount) => ("at-least", Some(amount)),
+                Needed::Unrepresentable => ("unrepresentable", None),
+            };
+            writer.name("amount")?;
+            write_optional_u64(amount, writer)?;
+            writer.name("kind")?;
+            writer.string(kind)?;
+            writer.name("unit")?;
+            writer.string(needed.unit.as_str())?;
+            writer.end_object()?;
+        }
+        None => writer.null()?,
+    }
+    writer.name("position")?;
+    match record.position {
+        Some(position) => {
+            writer.begin_object()?;
+            writer.name("index")?;
+            write_u64_string(position.index, writer)?;
+            writer.name("kind")?;
+            writer.string(position.kind)?;
+            writer.end_object()?;
+        }
+        None => writer.null()?,
+    }
+    writer.name("setting")?;
+    match record.setting {
+        Some(setting) => writer.string(setting)?,
+        None => writer.null()?,
+    }
+    if let Some(steps) = record.steps {
+        writer.name("steps")?;
+        write_u64_string(steps, writer)?;
+    }
+    writer.end_object()?;
+    Ok(())
+}
+
+fn write_stop_location<S: Sink + ?Sized>(
+    location: &filament_exact::Location,
+    limits: &WireLimits<'_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    limits.bounds.poll()?;
+    let node = filament_exact::node_wire::node_key_to_text(
+        location.node(),
+        limits.bounds,
+        limits.storage,
+    )
+        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
+    writer.begin_object()?;
+    writer.name("node")?;
+    writer.string(node.as_str())?;
+    writer.name("ordinal")?;
+    write_u64_string(location.occurrence().ordinal(), writer)?;
+    writer.name("role")?;
+    writer.string(location.occurrence().role().as_str())?;
+    writer.end_object()?;
+    Ok(())
+}
+
+fn write_optional_u64<S: Sink + ?Sized>(
+    value: Option<u64>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    match value {
+        Some(value) => write_u64_string(value, writer),
+        None => {
+            writer.null()?;
+            Ok(())
+        }
+    }
+}
+
+fn write_u64_string<S: Sink + ?Sized>(
+    value: u64,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    let mut bytes = [0_u8; 20];
+    let mut index = bytes.len();
+    let mut remaining = value;
+    loop {
+        index -= 1;
+        bytes[index] = b'0' + (remaining % 10) as u8;
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    let text = core::str::from_utf8(&bytes[index..])
+        .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)?;
+    writer.string(text)?;
+    Ok(())
 }
 
 fn stop_record_metadata_bytes(
@@ -898,19 +1034,6 @@ fn stop_record_metadata_bytes(
             .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
     }
     Ok(bytes)
-}
-
-fn project_stop_location(
-    location: &filament_exact::Location,
-    limits: &WireLimits<'_>,
-) -> Result<StopLocationWire, filament_eval::result_wire::ResultWireError> {
-    let node = crate::identity_text::node_text(location.node(), limits)
-        .map_err(filament_eval::result_wire::ResultWireError::Stopped)?;
-    Ok(StopLocationWire {
-        node,
-        role: location.occurrence().role().as_str().to_owned(),
-        ordinal: location.occurrence().ordinal().to_string(),
-    })
 }
 
 fn resolve_stop_location(
@@ -3150,4 +3273,49 @@ fn retain_box<T>(
             filament_exact::PhysicalStop::Allocation { requested_bytes },
         ))
     })
+}
+
+#[cfg(test)]
+mod stop_record_writer_tests {
+    use super::{write_stop_record, WireLimits};
+    use filament_canonical::{Limits, Writer};
+    use filament_exact::{Bounds, Cancel, CancelCause, StopRecord, StorageBudget, StorageClass};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1059-AC-3", "FR-1059-AC-4")]
+    #[test]
+    fn direct_writer_matches_exact_stop_wire_shape() {
+        let bounds = Bounds::new(crate::setting::default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1024);
+        let record = StopRecord::search_limit("search.max_states", 7, 8);
+        let mut bytes = Vec::new();
+        let mut writer = Writer::new(&mut bytes, Limits::new(1024));
+
+        write_stop_record(&record, &WireLimits::new(&bounds, &storage), &mut writer).unwrap();
+        writer.finish().unwrap();
+
+        assert_eq!(
+            bytes,
+            br#"{"bound":"7","call_stack":null,"cause":"search-limit","location":null,"needed":{"amount":"8","kind":"exact","unit":"count"},"position":null,"setting":"search.max_states"}"#
+        );
+    }
+
+    #[trace("FR-1059-AC-3", "FR-1059-AC-4")]
+    #[test]
+    fn location_free_record_polls_before_writing() {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = Bounds::new(crate::setting::default_value_limits(), cancel);
+        let storage = StorageBudget::new(StorageClass::Workspace, 1024);
+        let record = StopRecord::search_limit("search.max_states", 7, 8);
+        let mut bytes = Vec::new();
+        let mut writer = Writer::new(&mut bytes, Limits::new(1024));
+
+        assert!(matches!(
+            write_stop_record(&record, &WireLimits::new(&bounds, &storage), &mut writer),
+            Err(filament_eval::result_wire::ResultWireError::Stopped(_))
+        ));
+        drop(writer);
+        assert!(bytes.is_empty());
+    }
 }
