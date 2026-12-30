@@ -70,3 +70,46 @@ impl RuntimeSettlement for FiniteInductionSettlement<'_> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_replay_base::proof_result::TerminalValue;
+    use ix_trace_rs::trace;
+
+    /// A positive induction depth remains internal to the method result and
+    /// does not become an exploration horizon or independent evidence.
+    #[trace("FR-951-AC-6")]
+    #[test]
+    fn finite_induction_keeps_its_distinct_basis_without_search_evidence() {
+        let limits = ModelCheckLimits::default();
+        let mut settlement = FiniteInductionSettlement(&limits);
+        let record = settlement
+            .settle(
+                RuntimeOutcome::FiniteInduction {
+                    depth: std::num::NonZeroU64::new(3).expect("positive induction depth"),
+                },
+                VerificationOptions::default(),
+            )
+            .expect("finite induction settles as a proof");
+
+        assert_eq!(record.method(), FINITE_INDUCTION);
+        assert_eq!(record.depth(), None);
+        assert_eq!(record.exploration(), None);
+        assert!(!record.evidence_checked());
+        assert!(record.checker.is_none());
+        assert!(record.load_buffering_diagnostics().is_none());
+
+        let TerminalValue::Proved {
+            basis,
+            certification: Certification::Uncertified,
+        } = record.value()
+        else {
+            panic!("finite induction is an uncertified proof without independent evidence");
+        };
+        assert_eq!(
+            serde_json::to_value(basis).expect("proof basis serializes"),
+            serde_json::json!({ "type": "finite-induction" })
+        );
+    }
+}
