@@ -282,6 +282,14 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
         exec: &'q Exec<'q>,
         max_visits: u64,
     ) -> Result<Self, QuotientStop> {
+        if quotient
+            .acceptance
+            .iter()
+            .flat_map(BTreeSet::iter)
+            .any(|state| quotient.index_of(*state).is_none())
+        {
+            return Err(QuotientStop::Fault("a-state-is-a-quotient-state"));
+        }
         let mut graph = Graph::new();
         let vertices: Vec<Vertex> = quotient
             .enabled
@@ -428,12 +436,6 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
         if states
             .iter()
             .any(|state| self.quotient.index_of(*state).is_none())
-            || self
-                .quotient
-                .acceptance
-                .iter()
-                .flat_map(BTreeSet::iter)
-                .any(|state| self.quotient.index_of(*state).is_none())
         {
             return Err(QuotientStop::Fault("a-state-is-a-quotient-state"));
         }
@@ -1214,6 +1216,28 @@ mod tests {
             Err(QuotientStop::Fault("a-state-is-a-quotient-state"))
         ));
         assert_ne!(local, foreign);
+    }
+
+    #[test]
+    #[trace("FR-1097-AC-8")]
+    fn analyzer_constructor_rejects_foreign_acceptance_on_empty_and_trivial_graphs() {
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
+        let foreign = QuotientStateIds::new().issue(0);
+        let rename = |identity: &String, _: &Permutation| Ok(identity.clone());
+
+        for enabled in [Vec::new(), vec![BTreeSet::new()]] {
+            let quotient = Quotient {
+                ids: QuotientStateIds::new(),
+                edges: vec![Vec::new(); enabled.len()],
+                enabled,
+                acceptance: vec![BTreeSet::from([foreign])],
+            };
+            assert!(matches!(
+                Analyzer::new(&quotient, &[], &rename, &route, 1),
+                Err(QuotientStop::Fault("a-state-is-a-quotient-state"))
+            ));
+        }
     }
 
     fn population() -> DeclarationKey {
