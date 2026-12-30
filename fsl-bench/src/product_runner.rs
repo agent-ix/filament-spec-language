@@ -646,7 +646,21 @@ fn run_product(
     let route_evidence = parsed
         .as_ref()
         .map(|value| product_route_evidence(value, &product.expected_backend))
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            vec![not_run_route_evidence(
+                &product.expected_backend,
+                if timed_out {
+                    "product_request_timeout"
+                } else {
+                    "product_outcome_missing"
+                },
+                if timed_out {
+                    "timeout"
+                } else {
+                    "missing-public-outcome"
+                },
+            )]
+        });
     let route_qualified = parsed
         .as_ref()
         .is_some_and(|value| has_complete_route_evidence(value, observed_backends.len()))
@@ -837,7 +851,14 @@ fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<Produc
             predicate_method: None,
             discovered_states: None,
             transitions: None,
-            typed_decline: diagnostic.map(route_decline_from_diagnostic),
+            typed_decline: Some(diagnostic.map_or_else(
+                || ProductRouteDecline {
+                    code: Some("route_not_run".to_owned()),
+                    cause: Some("no-item-result".to_owned()),
+                    message: Some("public outcome contains no requested route result".to_owned()),
+                },
+                route_decline_from_diagnostic,
+            )),
         });
     }
     for row in &mut evidence {
@@ -853,6 +874,25 @@ fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<Produc
         }
     }
     evidence
+}
+
+fn not_run_route_evidence(expected_backend: &str, code: &str, cause: &str) -> ProductRouteEvidence {
+    ProductRouteEvidence {
+        request_index: None,
+        requested_backend: expected_backend.to_owned(),
+        claim_name: None,
+        backend: None,
+        exploration_method: None,
+        execution_class: ProductExecutionClass::NotRun,
+        predicate_method: None,
+        discovered_states: None,
+        transitions: None,
+        typed_decline: Some(ProductRouteDecline {
+            code: Some(code.to_owned()),
+            cause: Some(cause.to_owned()),
+            message: None,
+        }),
+    }
 }
 
 fn explicit_execution_class(item: &Value) -> Option<ProductExecutionClass> {
@@ -1086,6 +1126,24 @@ mod tests {
             Some("route_not_exposed")
         );
         assert!(!route_evidence_is_qualified(&evidence, "native"));
+    }
+
+    #[test]
+    fn a_missing_product_outcome_records_a_typed_not_run_route() {
+        let timeout = not_run_route_evidence("en-1", "product_request_timeout", "timeout");
+        assert_eq!(timeout.execution_class, ProductExecutionClass::NotRun);
+        assert_eq!(timeout.requested_backend, "en-1");
+        let decline = timeout.typed_decline.as_ref().unwrap();
+        assert_eq!(decline.code.as_deref(), Some("product_request_timeout"));
+        assert_eq!(decline.cause.as_deref(), Some("timeout"));
+        assert!(!route_evidence_is_qualified(&[timeout], "en-1"));
+
+        let missing =
+            not_run_route_evidence("en-1", "product_outcome_missing", "missing-public-outcome");
+        let decline = missing.typed_decline.as_ref().unwrap();
+        assert_eq!(decline.code.as_deref(), Some("product_outcome_missing"));
+        assert_eq!(decline.cause.as_deref(), Some("missing-public-outcome"));
+        assert!(!route_evidence_is_qualified(&[missing], "en-1"));
     }
 
     #[test]
