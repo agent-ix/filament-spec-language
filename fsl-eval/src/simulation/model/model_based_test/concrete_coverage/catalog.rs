@@ -37,6 +37,11 @@ impl<'a> PreparedTransitionCatalog<'a> {
             .find(|edge| edge.as_ref() == wanted)
     }
 
+    /// Whether the bounded relation contains a complete outgoing row for a state.
+    pub(super) fn contains_source(&self, source: &crate::simulation::StateKey) -> bool {
+        self.report.outgoing.choices(source).is_some()
+    }
+
     /// Check whether two adjacent facts belong to the closed denominator.
     #[implements("FR-1074-AC-6")]
     pub(super) fn contains_pair(

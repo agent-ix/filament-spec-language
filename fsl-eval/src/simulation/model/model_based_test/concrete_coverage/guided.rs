@@ -596,6 +596,11 @@ impl CandidateScore {
                     known.clone()
                 }
                 None => {
+                    if matches!(&snapshot.closure, BoundedCoverageClosure::ClosedWithinBound)
+                        && catalog.contains_source(&edge.source)
+                    {
+                        return Err(GuidedSuiteStop::InconsistentCase(ordinal));
+                    }
                     extra_edge_bytes = extra_edge_bytes
                         .checked_add(size_of::<ConcreteModelEdge>())
                         .and_then(|bytes| bytes.checked_add(edge.source.as_bytes().len()))
