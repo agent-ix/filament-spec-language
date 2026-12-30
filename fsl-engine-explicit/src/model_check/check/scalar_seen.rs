@@ -10,6 +10,22 @@ use std::hash::{BuildHasher, RandomState};
 // even a full 64-bit row has at most 63 variable bits.
 const EMPTY: u64 = u64::MAX;
 
+// Both the early IR profile and FIFO use this decision. Count the old
+// half-sized table during sparse growth, even though its lease is temporary.
+fn dense_words(bits: u32, max_states: usize) -> Option<usize> {
+    let count = 1_u64.checked_shl(bits)?.div_ceil(64);
+    (bits <= u32::BITS && count <= (max_states as u64).saturating_mul(2)).then_some(count as usize)
+}
+
+pub(in crate::model_check) fn membership_bytes(bits: u32, max_states: usize) -> Option<u64> {
+    if let Some(words) = dense_words(bits, max_states) {
+        return (words as u64).checked_mul(8);
+    }
+    let states = 1_u64.checked_shl(bits)?.min(max_states as u64);
+    let slots = states.checked_mul(2)?.max(4).checked_next_power_of_two()?;
+    slots.checked_mul(if slots == 4 { 8 } else { 12 })
+}
+
 pub(super) struct ScalarSeen {
     bits: u32,
     words: Vec<u64>,
@@ -55,18 +71,13 @@ impl ScalarSeen {
         if bits >= u64::BITS {
             return Err(fault("native-scalar-key-width-out-of-range"));
         }
-        let count = (1_u64 << bits).div_ceil(64);
-        // Don't allocate a dense universe larger than a half-full sparse
-        // table at the search bound, or consume the entire working budget.
-        let dense = bits <= u32::BITS
-            && count <= (max_states as u64).saturating_mul(2)
-            && count * 8 <= budget.bound().saturating_sub(budget.live()) / 2;
-        let (words, lease) = if dense {
-            allocate(budget, count as usize, 0)?
+        let dense = dense_words(bits, max_states);
+        let (words, lease) = if let Some(count) = dense {
+            allocate(budget, count, 0)?
         } else {
             allocate(budget, 0, EMPTY)?
         };
-        let sparse = (!dense).then(|| Sparse {
+        let sparse = dense.is_none().then(|| Sparse {
             budget: budget.clone(),
             hash: RandomState::new(),
             len: 0,
@@ -177,7 +188,11 @@ mod tests {
     #[trace("FR-1070-AC-1")]
     fn sparse_growth_reserves_old_and_new_tables_together() {
         let budget = StorageBudget::new(StorageClass::Builder, 64);
-        let mut seen = ScalarSeen::new(32, usize::MAX, &budget).unwrap();
+        let mut seen = ScalarSeen::new(32, 3, &budget).unwrap();
+        assert_eq!(membership_bytes(32, 3), Some(96));
+        assert_eq!(membership_bytes(34, 10_000_000), Some(402_653_184));
+        assert_eq!(membership_bytes(30, 10_000_000), Some(134_217_728));
+        assert_eq!(membership_bytes(64, 3), None);
         seen.mark(0).unwrap();
         seen.mark(1).unwrap();
         assert!(seen.mark(2).is_err());

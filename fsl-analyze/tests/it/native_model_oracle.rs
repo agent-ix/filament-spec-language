@@ -3416,6 +3416,7 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
     let probe = std::sync::Arc::new(AdmissionProbe::default());
     let run = |compiled: bool| {
         let mut subject = world.subject();
+        subject.simulation.input = subject.simulation.input.with_independent_evidence(false);
         if compiled {
             subject.simulation.input = subject
                 .simulation
