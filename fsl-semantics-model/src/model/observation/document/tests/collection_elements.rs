@@ -204,7 +204,7 @@ fn native_collection_numeric_equivalence_controls_duplicates_and_bags() {
         };
         assert_eq!(bag.elements().len(), 2);
         assert_eq!(
-            filament_exact::compare_keys(&bag.elements()[0], &bag.elements()[1], ctx().0, ctx().1),
+            filament_exact::compare_keys_bounded(&bag.elements()[0], &bag.elements()[1], ctx().0),
             Ok(Some(std::cmp::Ordering::Equal))
         );
     }

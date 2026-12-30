@@ -67,7 +67,7 @@ use filament_exact::{
     IeeeFlags, IeeeOperation, IeeeValue,
 };
 use filament_exact::{
-    compare_keys, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
+    compare_keys_bounded, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
     FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value, ValueArc, ValueType,
 };
 use filament_exact::{
@@ -535,7 +535,7 @@ fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
 /// The canonical key order of two values under the evaluation's bounds;
 /// `None` when the keys are not comparable.
 fn key_order(ctx: &EvalContext<'_>, left: &Value, right: &Value) -> Result<Option<Ordering>, Stop> {
-    compare_keys(left, right, ctx.bounds(), ctx.builder())
+    compare_keys_bounded(left, right, ctx.bounds())
 }
 
 /// FSpec FR-207 "Computed collections": the source position of each

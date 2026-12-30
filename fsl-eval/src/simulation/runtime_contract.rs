@@ -14,7 +14,7 @@ use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
 use fsl_eval_kernel::row_view::{
-    FieldId, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema,
+    FieldId, RowBuffer, RowBufferError, RowField, RowObject, RowObjectId, RowSchema, RowVariant,
 };
 pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
@@ -152,6 +152,13 @@ pub trait RowLayout: Send + Sync {
 
     /// Read whether the prepared object is present in this canonical row.
     fn contains(&self, row: RowRef<'_>, object: &RowObject) -> Result<bool, RowLayoutError>;
+
+    /// Read the owner-issued active variant of a present object.
+    fn variant(
+        &self,
+        row: RowRef<'_>,
+        object: &RowObject,
+    ) -> Result<Option<RowVariant>, RowLayoutError>;
 
     /// Validate schema, exact row length, and canonical padding.
     fn validate<'a>(&self, bytes: &'a [u8]) -> Result<RowRef<'a>, RowLayoutError> {
@@ -864,6 +871,14 @@ mod compile_controls {
         }
 
         fn contains(&self, _row: RowRef<'_>, _object: &RowObject) -> Result<bool, RowLayoutError> {
+            Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
+        }
+
+        fn variant(
+            &self,
+            _row: RowRef<'_>,
+            _object: &RowObject,
+        ) -> Result<Option<RowVariant>, RowLayoutError> {
             Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }
 

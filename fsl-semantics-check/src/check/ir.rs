@@ -710,7 +710,7 @@ mod tests {
                 .expect("within the fixture limits")
         };
         let no_key = |literal: &CheckedLiteral| {
-            filament_exact::compare_keys(&literal.0, &literal.0, bounds(), storage())
+            filament_exact::compare_keys_bounded(&literal.0, &literal.0, bounds())
                 .expect("within the fixture limits")
                 .is_none()
         };

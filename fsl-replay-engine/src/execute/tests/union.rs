@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{compare_keys, ValueLimits, Value, ValueType};
+use filament_exact::{compare_keys_bounded, ValueLimits, Value, ValueType};
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedFailure, SuppliedLimitKind, SuppliedPhase,
 };
@@ -77,7 +77,7 @@ fn convert(
 fn equal(left: &Value, right: &Value) -> bool {
     let context = FixtureContext::new();
     matches!(
-        compare_keys(left, right, context.bounds(), context.storage()),
+        compare_keys_bounded(left, right, context.bounds()),
         Ok(Some(Ordering::Equal))
     )
 }

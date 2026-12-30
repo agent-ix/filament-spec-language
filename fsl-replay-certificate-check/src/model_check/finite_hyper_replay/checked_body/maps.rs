@@ -11,13 +11,12 @@ fn compare_map_keys(
     left: &Value,
     right: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<std::cmp::Ordering>, Stop> {
     match (left, right) {
         (Value::Float(left), Value::Float(right)) => {
             Ok(Some(left.total_order_key().cmp(&right.total_order_key())))
         }
-        _ => filament_exact::compare_keys(left, right, bounds, storage),
+        _ => filament_exact::compare_keys_bounded(left, right, bounds),
     }
 }
 
@@ -31,10 +30,9 @@ pub(super) fn entry<'m>(
     map: &'m MapValue,
     key: &Value,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Option<&'m Value>, Stop> {
     for (held, value) in map.entries() {
-        if compare_map_keys(held, key, bounds, storage)? == Some(std::cmp::Ordering::Equal) {
+        if compare_map_keys(held, key, bounds)? == Some(std::cmp::Ordering::Equal) {
             return Ok(Some(value));
         }
     }
@@ -72,7 +70,7 @@ pub(super) fn ordered_entries<'m>(
         if stopped.is_some() {
             return Ordering::Equal;
         }
-        match compare_map_keys(left, right, bounds, storage) {
+        match compare_map_keys(left, right, bounds) {
             Ok(Some(ordering)) => ordering,
             Ok(None) => {
                 incomparable = true;

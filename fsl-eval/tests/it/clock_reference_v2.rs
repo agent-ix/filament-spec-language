@@ -660,7 +660,7 @@ fn capture(
 
 fn assert_value(actual: &Value, expected: &Value) {
     assert_eq!(
-        filament_exact::compare_keys(
+        filament_exact::compare_keys_bounded(
             actual,
             expected,
             &route::bounds(),
@@ -726,7 +726,6 @@ fn assert_producer_clause(
             },
             ObservationLimits::default(),
             &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
         )
         .expect("raw clause admission retains explicit owner population");
         assert!(
