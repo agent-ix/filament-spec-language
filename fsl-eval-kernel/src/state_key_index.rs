@@ -165,6 +165,13 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         self.len == 0
     }
 
+    /// Minimum power-of-two slot count required for this index to hold
+    /// `additional` more exact keys at its maximum one-half load factor.
+    pub fn planned_capacity_for(&self, additional: usize) -> Result<usize, StateKeyIndexError> {
+        let target_len = self.len.checked_add(additional).ok_or(StateKeyIndexError)?;
+        Self::capacity_for_len(target_len)
+    }
+
     /// Slot capacity available before the next table growth.
     #[must_use]
     pub fn capacity(&self) -> usize {
@@ -177,6 +184,14 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         self.slots
             .capacity()
             .saturating_mul(std::mem::size_of::<Option<Entry>>())
+    }
+
+    /// Slot-array bytes required for a planned capacity.
+    #[must_use]
+    pub fn resident_bytes_for_capacity(capacity: usize) -> Result<usize, StateKeyIndexError> {
+        capacity
+            .checked_mul(std::mem::size_of::<Option<Entry>>())
+            .ok_or(StateKeyIndexError)
     }
 
     /// Fallibly reserve slots for `additional` exact keys.
@@ -193,12 +208,10 @@ impl<S: BuildHasher> StateKeyIndex<S> {
     }
 
     fn ensure_capacity_for(&mut self, target_len: usize) -> Result<(), StateKeyIndexError> {
-        let next_capacity = target_len
-            .checked_mul(2)
-            .ok_or(StateKeyIndexError)?
-            .max(4)
-            .checked_next_power_of_two()
-            .ok_or(StateKeyIndexError)?;
+        let next_capacity = Self::capacity_for_len(target_len)?;
+        if next_capacity == 0 {
+            return Ok(());
+        }
         if self.slots.len() >= next_capacity {
             return Ok(());
         }
@@ -211,6 +224,18 @@ impl<S: BuildHasher> StateKeyIndex<S> {
         }
         self.slots = next;
         Ok(())
+    }
+
+    fn capacity_for_len(target_len: usize) -> Result<usize, StateKeyIndexError> {
+        if target_len == 0 {
+            return Ok(0);
+        }
+        target_len
+            .checked_mul(2)
+            .ok_or(StateKeyIndexError)?
+            .max(4)
+            .checked_next_power_of_two()
+            .ok_or(StateKeyIndexError)
     }
 
     fn hash<Q: Hash + ?Sized>(&self, key: &Q) -> u64 {

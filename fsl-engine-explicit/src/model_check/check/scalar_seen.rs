@@ -3,15 +3,16 @@
 
 use super::{fault, stopped_refusal, ExpansionFailure, ModelCheckRefusal};
 use filament_exact::{StorageBudget, StorageLease};
+use fsl_eval_kernel::state_key_index::StateKeyIndex;
 use ix_trace_rs::implements;
-use std::hash::{BuildHasher, RandomState};
+use std::collections::hash_map::RandomState;
 
 // The sole permanently live object's presence bit is always omitted, so
 // even a full 64-bit row has at most 63 variable bits.
 const EMPTY: u64 = u64::MAX;
 
-// Both the early IR profile and FIFO use this decision. Count the old
-// half-sized table during sparse growth, even though its lease is temporary.
+// Both the early IR profile and FIFO use this decision. Sparse membership
+// retains a compact key vector and the shared exact-handle index.
 fn dense_words(bits: u32, max_states: usize) -> Option<usize> {
     let count = 1_u64.checked_shl(bits)?.div_ceil(64);
     (bits <= u32::BITS && count <= (max_states as u64).saturating_mul(2)).then_some(count as usize)
@@ -21,9 +22,14 @@ pub(in crate::model_check) fn membership_bytes(bits: u32, max_states: usize) -> 
     if let Some(words) = dense_words(bits, max_states) {
         return (words as u64).checked_mul(8);
     }
-    let states = 1_u64.checked_shl(bits)?.min(max_states as u64);
-    let slots = states.checked_mul(2)?.max(4).checked_next_power_of_two()?;
-    slots.checked_mul(if slots == 4 { 8 } else { 12 })
+    let states = usize::try_from(1_u64.checked_shl(bits)?.min(max_states as u64)).ok()?;
+    let key_capacity = key_capacity_for(states)?;
+    let mut index = StateKeyIndex::default();
+    let index_capacity = index.planned_capacity_for(states).ok()?;
+    let key_bytes = key_capacity.checked_mul(size_of::<u64>())?;
+    let index_bytes =
+        StateKeyIndex::<RandomState>::resident_bytes_for_capacity(index_capacity).ok()?;
+    u64::try_from(key_bytes.checked_add(index_bytes)?).ok()
 }
 
 pub(super) struct ScalarSeen {
@@ -35,8 +41,16 @@ pub(super) struct ScalarSeen {
 
 struct Sparse {
     budget: StorageBudget,
-    hash: RandomState,
-    len: usize,
+    keys: Vec<u64>,
+    index: StateKeyIndex,
+    lease: StorageLease,
+}
+
+fn key_capacity_for(states: usize) -> Option<usize> {
+    if states == 0 {
+        return Some(0);
+    }
+    states.max(4).checked_next_power_of_two()
 }
 
 fn allocate(
@@ -77,11 +91,17 @@ impl ScalarSeen {
         } else {
             allocate(budget, 0, EMPTY)?
         };
-        let sparse = dense.is_none().then(|| Sparse {
-            budget: budget.clone(),
-            hash: RandomState::new(),
-            len: 0,
-        });
+        let sparse = if dense.is_none() {
+            let (_, sparse_lease) = allocate(budget, 0, EMPTY)?;
+            Some(Sparse {
+                budget: budget.clone(),
+                keys: Vec::new(),
+                index: StateKeyIndex::default(),
+                lease: sparse_lease,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             bits,
             words,
@@ -96,9 +116,7 @@ impl ScalarSeen {
         }
         Ok(match &self.sparse {
             None => self.words[(key / 64) as usize] & (1 << (key % 64)) == 0,
-            Some(table) => {
-                self.words.is_empty() || self.words[table.slot(&self.words, key)] == EMPTY
-            }
+            Some(table) => table.index.get(&key, |index| &table.keys[index]).is_none(),
         })
     }
 
@@ -111,44 +129,121 @@ impl ScalarSeen {
             self.words[(key / 64) as usize] |= 1 << (key % 64);
             return Ok(());
         };
-        if table.len >= self.words.len() / 2 {
-            let count = self
-                .words
-                .len()
-                .checked_mul(2)
-                .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?
-                .max(4);
-            // Both arrays are live during rehash. A denied growth leaves
-            // membership and the old lease intact.
-            let (mut next, lease) = allocate(&table.budget, count, EMPTY)?;
-            for &old in &self.words {
-                if old != EMPTY {
-                    let i = table.slot(&next, old);
-                    next[i] = old;
-                }
-            }
-            self.words = next;
-            self.lease = lease;
+        if table.index.contains_key(&key, |index| &table.keys[index]) {
+            return Ok(());
         }
-        let i = table.slot(&self.words, key);
-        if self.words[i] == EMPTY {
-            self.words[i] = key;
-            table.len += 1;
+        let next_len = table
+            .keys
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
+        let next_index_capacity = table
+            .index
+            .planned_capacity_for(1)
+            .map_err(|_| fault("native-scalar-seen-size-overflow"))?;
+        let needs_growth =
+            next_len > table.keys.capacity() || next_index_capacity > table.index.capacity();
+        if needs_growth {
+            let next_key_capacity = if next_len > table.keys.capacity() {
+                table
+                    .keys
+                    .capacity()
+                    .checked_mul(2)
+                    .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?
+                    .max(4)
+                    .max(next_len)
+            } else {
+                table.keys.capacity()
+            };
+            let key_bytes = next_key_capacity
+                .checked_mul(size_of::<u64>())
+                .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
+            let index_bytes =
+                StateKeyIndex::<RandomState>::resident_bytes_for_capacity(next_index_capacity)
+                    .map_err(|_| fault("native-scalar-seen-size-overflow"))?;
+            let requested = key_bytes
+                .checked_add(index_bytes)
+                .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
+            // Admit the complete replacement before allocating. The current
+            // lease stays live until the replacement is complete, accounting
+            // for old and new arrays together during growth.
+            let mut next_lease = table
+                .budget
+                .reserve(
+                    u64::try_from(requested)
+                        .map_err(|_| fault("native-scalar-seen-size-overflow"))?,
+                )
+                .map_err(stopped_refusal)?;
+            let mut next_keys = Vec::new();
+            next_keys
+                .try_reserve_exact(next_key_capacity)
+                .map_err(|_| {
+                    ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(requested))
+                })?;
+            next_keys.extend_from_slice(&table.keys);
+            next_lease
+                .resize(
+                    u64::try_from(
+                        next_keys
+                            .capacity()
+                            .checked_mul(size_of::<u64>())
+                            .and_then(|bytes| bytes.checked_add(index_bytes))
+                            .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?,
+                    )
+                    .map_err(|_| fault("native-scalar-seen-size-overflow"))?,
+                )
+                .map_err(stopped_refusal)?;
+
+            let mut next_index = StateKeyIndex::default();
+            next_index.try_reserve(next_len).map_err(|_| {
+                ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(requested))
+            })?;
+            for (index, old) in next_keys.iter().enumerate().take(table.keys.len()) {
+                let inserted = next_index
+                    .try_insert(old, index, |existing| &next_keys[existing])
+                    .map_err(|_| {
+                        ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(
+                            requested,
+                        ))
+                    })?;
+                debug_assert!(inserted);
+            }
+            next_keys.try_reserve(1).map_err(|_| {
+                ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(requested))
+            })?;
+            next_keys.push(key);
+            let inserted = next_index
+                .try_insert(&key, next_len - 1, |index| &next_keys[index])
+                .map_err(|_| {
+                    ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(requested))
+                })?;
+            debug_assert!(inserted);
+            let actual_bytes = next_keys
+                .capacity()
+                .checked_mul(size_of::<u64>())
+                .and_then(|bytes| bytes.checked_add(next_index.resident_capacity_bytes()))
+                .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
+            next_lease
+                .resize(
+                    u64::try_from(actual_bytes)
+                        .map_err(|_| fault("native-scalar-seen-size-overflow"))?,
+                )
+                .map_err(stopped_refusal)?;
+            table.keys = next_keys;
+            table.index = next_index;
+            table.lease = next_lease;
+        } else {
+            let inserted = table
+                .index
+                .try_insert(&key, table.keys.len(), |index| &table.keys[index])
+                .map_err(|_| {
+                    ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(0))
+                })?;
+            if inserted {
+                table.keys.push(key);
+            }
         }
         Ok(())
-    }
-}
-
-impl Sparse {
-    fn slot(&self, words: &[u64], key: u64) -> usize {
-        // Power-of-two capacity, at most half occupied. Never settle a
-        // collision by hash alone or traverse slots to choose a winner.
-        let mask = words.len() - 1;
-        let mut i = self.hash.hash_one(key) as usize & mask;
-        while words[i] != EMPTY && words[i] != key {
-            i = (i + 1) & mask;
-        }
-        i
     }
 }
 
@@ -187,16 +282,29 @@ mod tests {
     #[test]
     #[trace("FR-1070-AC-1")]
     fn sparse_growth_reserves_old_and_new_tables_together() {
-        let budget = StorageBudget::new(StorageClass::Builder, 64);
+        let old_bytes = 4 * size_of::<u64>()
+            + StateKeyIndex::<RandomState>::resident_bytes_for_capacity(4).unwrap();
+        let new_bytes = 4 * size_of::<u64>()
+            + StateKeyIndex::<RandomState>::resident_bytes_for_capacity(8).unwrap();
+        let budget = StorageBudget::new(StorageClass::Builder, (old_bytes + new_bytes - 1) as u64);
         let mut seen = ScalarSeen::new(32, 3, &budget).unwrap();
-        assert_eq!(membership_bytes(32, 3), Some(96));
-        assert_eq!(membership_bytes(34, 10_000_000), Some(402_653_184));
-        assert_eq!(membership_bytes(30, 10_000_000), Some(134_217_728));
+        assert_eq!(
+            membership_bytes(32, 3),
+            Some(
+                (4 * size_of::<u64>()
+                    + StateKeyIndex::<RandomState>::resident_bytes_for_capacity(8).unwrap())
+                    as u64
+            )
+        );
+        assert_eq!(
+            membership_bytes(34, 10_000_000),
+            membership_bytes(30, 10_000_000)
+        );
         assert_eq!(membership_bytes(64, 3), None);
         seen.mark(0).unwrap();
         seen.mark(1).unwrap();
         assert!(seen.mark(2).is_err());
-        assert_eq!(budget.live(), 32);
+        assert_eq!(budget.live(), old_bytes as u64);
         assert!(!seen.fresh(0).unwrap());
         assert!(!seen.fresh(1).unwrap());
         assert!(seen.fresh(2).unwrap());

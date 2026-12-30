@@ -1543,6 +1543,7 @@ dependencies = [
  "fsl-cst",
  "fsl-engine-kernel",
  "fsl-eval",
+ "fsl-eval-kernel",
  "fsl-forms",
  "fsl-foundation",
  "fsl-model-intake",
