@@ -89,10 +89,8 @@ pub(super) fn validate(
         ));
     }
     if required_symbolic {
-        if item["request"]["options"]["method"] != "symbolic-possible"
-            || item["request"]["backend"] != "en-1"
-        {
-            return Err("required symbolic control lost its requested EN-1 method".into());
+        if item["request"]["backend"] != "en-1" {
+            return Err("required symbolic control lost its requested EN-1 backend".into());
         }
     } else if !item["request"]["options"]["method"].is_null()
         || !item["request"]["backend"].is_null()

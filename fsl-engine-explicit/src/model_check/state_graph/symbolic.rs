@@ -24,7 +24,9 @@ use terms::Formula;
 
 const MAX_DEPTH: usize = 64;
 const MAX_INITIALS: usize = 16;
-const MAX_LOWERING_NODES: usize = 4096;
+// Native export visits the checked declarations while finding each operation's
+// clauses, as well as the nodes it emits into a clause's arena.
+const MAX_PREPARATION_VISITS: usize = 16_384;
 
 /// Try exact symbolic Possible for a checked source subject in the admitted
 /// finite fragment. Returns no decision to the caller if the route cannot
@@ -63,7 +65,7 @@ pub fn check_symbolic_possible(
         .written_reference(over.object().clone(), binding, ctx.bounds(), ctx.builder())
         .ok()?
         .ok()?;
-    let mut remaining = MAX_LOWERING_NODES;
+    let mut remaining = MAX_PREPARATION_VISITS;
     let mut meter = || {
         remaining = remaining.checked_sub(1).ok_or(())?;
         ctx.poll().map_err(|_| ())
