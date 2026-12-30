@@ -4,6 +4,7 @@
 //! a88fa27c050a69e27dda12e359ed1c0dd6556755, under the included MIT license.
 //! The three examples are claims, engines and robot-routes respectively.
 
+mod constraint;
 mod partial;
 
 use std::collections::{BTreeSet, VecDeque};
