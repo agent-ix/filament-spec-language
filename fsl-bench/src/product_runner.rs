@@ -1046,11 +1046,19 @@ fn valid_concrete_counterexample(item: &Value) -> bool {
             .is_some_and(|prefix| prefix.iter().all(Value::is_object))
         && counterexample["loop"].is_array()
         && match kind {
-            Some("deadlock" | "time-lock") => counterexample["trace_position"].is_null(),
-            Some(_) => counterexample["trace_position"].as_u64().is_some(),
+            Some("deadlock" | "time-lock") => counterexample
+                .get("trace_position")
+                .is_some_and(Value::is_null),
+            Some(_) => counterexample
+                .get("trace_position")
+                .and_then(Value::as_u64)
+                .is_some(),
             None => false,
         }
-        && counterexample.get("initial_state").is_some()
+        && counterexample
+            .get("initial_state")
+            .and_then(Value::as_u64)
+            .is_some()
 }
 
 fn product_route_evidence(
@@ -1786,6 +1794,28 @@ mod tests {
             }]
         });
         assert!(!valid_core_outcome(&malformed_identity));
+        let deadlock_without_root_or_position = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "category":"violation",
+            "aggregate":{"status":"incomplete","gaps":[{"request_index":0,"reason":"not-proved"}]},
+            "items":[{
+                "request_index":0,"category":"violation",
+                "record":{"settled_by":"result","backend":"en-1","result":"refuted"},
+                "counterexample":{"kind":"deadlock","trace":"model","prefix":[],"loop":[],"initial_state":null,"trace_position":null}
+            }]
+        });
+        assert!(!valid_core_outcome(&deadlock_without_root_or_position));
+        let deadlock_without_explicit_position = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "category":"violation",
+            "aggregate":{"status":"incomplete","gaps":[{"request_index":0,"reason":"not-proved"}]},
+            "items":[{
+                "request_index":0,"category":"violation",
+                "record":{"settled_by":"result","backend":"en-1","result":"refuted"},
+                "counterexample":{"kind":"deadlock","trace":"model","prefix":[],"loop":[],"initial_state":0}
+            }]
+        });
+        assert!(!valid_core_outcome(&deadlock_without_explicit_position));
     }
 
     #[test]
