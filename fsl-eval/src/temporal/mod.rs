@@ -36,6 +36,7 @@
 //! the one clause evaluator (FR-107).
 
 mod covered;
+mod closed_sample;
 mod engine;
 pub mod evidence;
 mod facts;
@@ -73,6 +74,9 @@ mod window;
 pub(crate) use visit::refusal as stop_refusal;
 
 pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
+pub use closed_sample::{evaluate_closed_sample_origin, lower_bounded_unary};
+#[cfg(feature = "test-support")]
+pub use closed_sample::with_closed_sample_tl_disconnected;
 
 pub use covered::CoveredList;
 pub use engine::{unrolling, DecisiveAtom, DecisiveSearch, DecisiveStop, Unrolling};

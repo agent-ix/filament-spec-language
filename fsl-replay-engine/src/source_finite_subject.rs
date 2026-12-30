@@ -979,6 +979,7 @@ pub fn run_source_subject<'a>(
     subject: &ValueType,
     input: SubjectInput<'_>,
     max_window_values: u64,
+    ordinary_temporal: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
     if let Some(cause) = ctx.bounds().cancel().cause() {
@@ -1039,6 +1040,13 @@ pub fn run_source_subject<'a>(
             let (result, at) =
                 fsl_eval::temporal::evaluate_observed_root(node.clause(), len, &mut letters, ctx);
             (result, false, at)
+        } else if let Some(result) = ordinary_temporal
+            .then(|| fsl_eval::temporal::evaluate_closed_sample_origin(
+                node.clause(), TemporalTrace::Finite { len }, &mut letters, ctx,
+            ))
+            .flatten()
+        {
+            (result, false, None)
         } else {
             let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
                 node.clause(), TemporalTrace::Finite { len }, &mut letters, ctx,
@@ -1077,6 +1085,7 @@ pub fn run_source_finite_subject<'a>(
         subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         max_window_values,
+        false,
         ctx,
     )
 }

@@ -307,6 +307,7 @@ pub fn admit_package_samples(
 pub fn run_package_finite_subject<'request, 'package>(
     request: &'request PackageSampledRequest<'package>,
     ctx: &mut EvalContext<'_>,
+    ordinary_temporal: bool,
 ) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
     use crate::trace_refusal::{PackageClauseSite, TraceSite};
     use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
@@ -411,6 +412,7 @@ pub fn run_package_finite_subject<'request, 'package>(
                 claim: &context.claim,
                 package: context.package.package(),
             },
+            ordinary_temporal,
         )
     } else {
         fsl_eval::temporal::evaluate_package_positions(

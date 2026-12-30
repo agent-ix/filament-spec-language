@@ -97,7 +97,7 @@ pub(super) fn package_requirement(
         native_join_budget: budget,
     };
     let mut retained_counterexample = None;
-    let candidate = match run_package_finite_subject(&request, ctx) {
+    let candidate = match run_package_finite_subject(&request, ctx, false) {
         Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
         Err(Refusal::Stopped(stop)) => return Err(super::recorded_stop(Box::new(stop))),
         Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(

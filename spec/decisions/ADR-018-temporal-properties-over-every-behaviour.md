@@ -968,6 +968,21 @@ discrete residuals and automata, and finally obsolete shadow switches
 and exceptions. Executable clearance requires the relevant production
 and explicit-mode controls.
 
+### Ordinary closed sampled origin
+
+For a one-sample closed record trace, the ordinary source and admitted-package
+requests use the shared TL producer for an origin-activated event-position
+false-extension clause whose complete checked formula is
+`eventually[0,0] holds`. The clause has no capture, guard, aggregate or fairness
+premise. Select from the original checked request and formula before reading a
+letter. The existing `TemporalLetters` owner reads its unique original atom and
+retains typed non-value outcomes. TL settles the Boolean value for the only
+admitted anchor. The FSL report retains its original basis, selection, source
+attribution and sample. If the selected TL evaluator cannot run, the request
+refuses without executing the native frame evaluator for that selection.
+Other admitted shapes and the separately requested FR-932 comparison retain
+their existing evaluators.
+
 ### Sampled origin safety cutover
 
 The first ordinary monitor transfer is a sampled finite feed into an open

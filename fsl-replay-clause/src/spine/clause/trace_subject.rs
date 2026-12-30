@@ -175,6 +175,7 @@ pub fn run_trace_subject_clause(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds: &bounds,
         consequent_limits: None,
         packages: &request.packages,
@@ -240,6 +241,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds: &bounds,
         consequent_limits: None,
         packages: request.packages,
@@ -279,7 +281,9 @@ pub(super) fn run_subject_observing(
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
     use fsl_replay_engine::source_finite_subject::{run_source_subject, SourceSubjectRefusal};
-    let native = match run_source_subject(run.package, name, subject, input, max_window_values, ctx)
+    let native = match run_source_subject(
+        run.package, name, subject, input, max_window_values, run.ordinary_temporal, ctx,
+    )
     {
         Ok(native) => native,
         Err(SourceSubjectRefusal::MissingName) => {

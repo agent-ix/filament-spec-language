@@ -1332,6 +1332,56 @@ fn from_source_then_package(
     (from_source, from_package)
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+fn ordinary_closed_sample_uses_tl_from_source_and_package() {
+    use fsl_eval::temporal::with_closed_sample_tl_disconnected;
+
+    let directory = tempfile::tempdir().unwrap();
+    let unit = r#"
+language "ix:native" edition "1-draft";
+profile ep = "filament.temporal.event-position.false-extension/v1";
+profile v = "filament.value.complete/v1";
+record Level { valueLevel: Int[0, 9]; }
+temporal Sample using ep over (r: Level) clock "events" on origin {
+    eventually[0,0] holds(10 div r.valueLevel >= 3)
+}
+"#;
+    compile(directory.path(), unit);
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+
+    for (owner, program) in [
+        ("program", json!({"source": source("unit.native")})),
+        ("package", json!({"directory": "handoff"})),
+    ] {
+        let request = |sample: &str| {
+            let mut request = json!({
+                "models": [],
+                "clause": {"selection": {"temporal": {
+                    "name": "Sample",
+                    "trace": {"finite": [{"sample": {"valueLevel": {"integer": sample}}}]}
+                }}, "observations": {}}
+            });
+            request[owner] = program.clone();
+            request
+        };
+        for (sample, code) in [("1", 0), ("5", 10), ("0", 10)] {
+            let (actual, evidence) = run(directory.path(), request(sample));
+            assert_eq!(actual, code, "{owner} {sample}: {evidence}");
+            let truth = &evidence["items"][0]["axes"]["truth"];
+            if sample != "0" {
+                assert_eq!(truth, if sample == "1" { "true" } else { "false" });
+            } else {
+                assert!(evidence.to_string().contains("undefined"), "{owner}: {evidence}");
+            }
+        }
+        let (code, output) =
+            with_closed_sample_tl_disconnected(|| run(directory.path(), request("1")));
+        assert_eq!(code, 30, "{owner}: {output}");
+        assert!(output.to_string().contains("closed-sample-tl-unavailable"), "{output}");
+    }
+}
+
 pub(super) fn graph_clause(name: &str, key: &str) -> Value {
     json!({"selection": {"clause": {"name": name, "observation": "current",
         "self": {"population": "ix://example/graph/nodes", "key": key},

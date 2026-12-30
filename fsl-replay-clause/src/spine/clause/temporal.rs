@@ -1351,6 +1351,7 @@ pub(super) fn run_package_temporal_with_readers(
         invocations: &DocumentProvision::default(),
     };
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds: ctx.bounds(),
         consequent_limits: None,
         packages: request.packages,
@@ -1843,6 +1844,7 @@ fn evaluate_sampled(
                     claim: &context.claim,
                     package: context.package.package(),
                 },
+                false,
             )
         }
     } else {
@@ -1889,7 +1891,7 @@ fn evaluate_finite_sampled(
     use fsl_replay_engine::package_finite_subject::{
         run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
     };
-    let native = match run_package_finite_subject(request, ctx) {
+    let native = match run_package_finite_subject(request, ctx, true) {
         Ok(native) => native,
         Err(error) => {
             let disposition = match error {

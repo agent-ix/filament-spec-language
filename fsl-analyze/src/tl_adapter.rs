@@ -1090,13 +1090,7 @@ impl Lower<'_, '_> {
                 }
             }
             Lowering::Unary(operator, interval) => {
-                let operand = self.operand()?;
-                match operator {
-                    UnaryTemporal::Eventually => NodeKind::Future { interval, operand },
-                    UnaryTemporal::Always => NodeKind::Globally { interval, operand },
-                    UnaryTemporal::Once => NodeKind::Once { interval, operand },
-                    UnaryTemporal::Historically => NodeKind::Historically { interval, operand },
-                }
+                fsl_eval::temporal::lower_bounded_unary(operator, interval, self.operand()?)
             }
             Lowering::Binary(operator, interval) => {
                 let right = self.operand()?;
