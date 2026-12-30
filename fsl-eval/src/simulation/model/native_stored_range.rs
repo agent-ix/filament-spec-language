@@ -903,9 +903,24 @@ mod tests {
         );
     }
 
+    pub(super) fn stage_equal_reference(system: &mut super::ModelSystem<'_>) {
+        let parent = super::super::origin_custody_tests::cell(system, "parent");
+        let original = &system.initial_base[0];
+        let type_key = original.state().populations[&parent.population]["c1"]
+            .type_identity
+            .clone();
+        let value = crate::test_support::copy(original.cell(&parent).unwrap());
+        system.initial_stages.push(super::super::InitialStage {
+            type_key,
+            field: parent.field,
+            values: super::super::domain::Domain::Listed(vec![value]),
+        });
+    }
+
     #[test]
     fn stored_parent_pairs_exact_reference_custody_and_omits_it_for_bare_states() {
-        super::super::origin_custody_tests::fixture(|system, _| {
+        super::super::origin_custody_tests::fixture(|mut system, _| {
+            stage_equal_reference(&mut system);
             let bounds = test_route::bounds();
             let ctx = test_route::root(&bounds);
             let state = &system.initial_base[0];

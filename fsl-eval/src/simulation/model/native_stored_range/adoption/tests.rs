@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::simulation::model::{
-    handler_anchor, native_expansion::single_successor_page, origin_custody_tests, InitialStage,
+    handler_anchor, native_expansion::single_successor_page, origin_custody_tests,
     NativeExpansionOrdinal, NativePostKeyOutcome, StepEffect,
 };
 use crate::simulation::{
@@ -18,17 +18,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
     origin_custody_tests::fixture(|mut system, _| {
         let bounds = test_route::bounds();
         let ctx = test_route::root(&bounds);
-        let parent = origin_custody_tests::cell(&system, "parent");
-        let original = &system.initial_base[0];
-        let type_key = original.state().populations[&parent.population]["c1"]
-            .type_identity
-            .clone();
-        let value = crate::test_support::copy(original.cell(&parent).unwrap());
-        system.initial_stages.push(InitialStage {
-            type_key,
-            field: parent.field.clone(),
-            values: crate::simulation::model::domain::Domain::Listed(vec![value]),
-        });
+        super::super::tests::stage_equal_reference(&mut system);
         let generated = system.generated_initial().pull(&ctx).unwrap().unwrap();
         let arena = ModelRowArena::new();
         let mut meter = || Ok::<_, std::convert::Infallible>(());
