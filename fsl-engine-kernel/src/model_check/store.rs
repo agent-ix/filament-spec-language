@@ -211,9 +211,8 @@ impl<K> ExactStateStore<K> {
 
     /// Construct a compact predecessor for a published parent in this store.
     ///
-    /// Kept crate-private until QSL-5108 supplies checked action-occurrence,
-    /// origin-custody, and permutation capabilities from the producer.
-    pub(super) fn step_predecessor(
+    /// Use the checked action occurrence and witness sidecars from the producer.
+    pub fn step_predecessor(
         &self,
         parent: StoreProductStateId,
         occurrence: fsl_eval::simulation::runtime_contract::ActionOccurrence,
