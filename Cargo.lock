@@ -1406,6 +1406,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "stateright",
  "tempfile",
  "toml",

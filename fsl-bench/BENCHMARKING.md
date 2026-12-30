@@ -770,3 +770,41 @@ timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 [qsl5084-checker]: https://apalache-mc.org/docs/apalache/running.html
 [qsl5084-cvc5]: https://github.com/cvc5/cvc5/releases/tag/cvc5-1.4.2
 [qsl5084-tlaps]: https://github.com/tlaplus/tlapm/releases/tag/202210041448
+
+## Complete product request rows
+
+Use `fsl-bench-product-runner` for a cold request through two public Driver
+executables. Each arm starts a new process, invokes `analyze <request>
+--format json`, captures the complete process output and exit, and samples the
+product process high-water RSS. The request is copied beside its source and
+hashed once so every arm consumes the same bytes while retaining relative
+input references. The runner records product-reported versions, executable
+paths, executable SHA-256, host OS/CPU and load before and after every observation.
+
+Run at least five counterbalanced pairs for one declared scorecard row:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
+  commit-12-safety /path/to/baseline/fsl en-1 \
+  /path/to/candidate/fsl packed-native \
+  /path/to/commit-12.native-analyze.json 5 900000 0 \
+  > target/commit-12-safety-scorecard.json
+```
+
+The final argument is the expected process exit code. The row's request and
+expected executed backend names must come from its frozen scorecard definition.
+The JSON report retains every raw stdout/stderr pair, outcome, route, exit,
+wall and RSS observation. A malformed or missing result, missing backend
+receipt, unexpected route, refusal, timeout, unavailable RSS or product
+version, semantic difference, fewer than five pairs, or candidate median
+above baseline makes the command exit nonzero. Keep failed reports as
+qualification evidence; do not retry them under a new row identity.
+
+The semantic comparison preserves result values, errors, verdicts, findings
+and ordered items while ignoring route labels and diagnostic-only accounting.
+It does not compare another route's charges, dispatch count, poll position or
+stop position. A row may be called faster only when the median improvement is
+greater than the larger relative MAD measured on the two sides in that same
+session. This tool measures fresh-process cold requests; preparation-separated
+warm measurements are labeled independently and cannot replace complete
+product rows.

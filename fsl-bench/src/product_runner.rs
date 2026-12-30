@@ -1,0 +1,613 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Qualification-only external measurements through the public Driver CLI.
+
+use ix_trace_rs::implements;
+use serde::Serialize;
+use serde_json::Value;
+use sha2::Digest;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+/// One public `fsl analyze` executable and its expected executed route.
+#[derive(Clone, Debug)]
+pub struct ProductCommand {
+    /// Product executable, normally the installed Driver `fsl` binary.
+    pub executable: PathBuf,
+    /// Backend that every returned item must name as its execution route.
+    pub expected_backend: String,
+    /// Expected process exit code for a completed workload.
+    pub expected_exit_code: i32,
+}
+
+/// One full-request observation from a fresh product process.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProductObservation {
+    /// Side label in the paired campaign.
+    pub side: String,
+    /// Counterbalanced round, starting at zero.
+    pub round: usize,
+    /// Product executable path supplied by the caller.
+    pub executable: PathBuf,
+    /// Product-reported build identity collected outside the timed interval.
+    pub product_version: Option<String>,
+    /// SHA-256 of the exact executable file collected outside the timed interval.
+    pub executable_sha256: Option<String>,
+    /// Host operating-system identity.
+    pub host_os: String,
+    /// Host processor model when the host exposes it.
+    pub host_cpu: Option<String>,
+    /// One-minute load before the product process.
+    pub load_before: Option<String>,
+    /// One-minute load after the product process.
+    pub load_after: Option<String>,
+    /// Complete process wall from spawn through captured output and exit.
+    pub wall_ns: u128,
+    /// Product process high-water RSS in bytes, when the host exposes it.
+    pub peak_rss_bytes: Option<u64>,
+    /// Process exit status, including timeout termination.
+    pub exit_code: Option<i32>,
+    /// Exit code required by this scorecard row.
+    pub expected_exit_code: i32,
+    /// Actual backend labels read from each result item.
+    pub observed_backends: Vec<String>,
+    /// Whether all expected item routes executed without a fallback.
+    pub route_qualified: bool,
+    /// Whether the product emitted a parseable analysis outcome.
+    pub outcome_present: bool,
+    /// Whether the process returned the expected exit code.
+    pub expected_exit: bool,
+    /// Complete captured standard output.
+    pub stdout: String,
+    /// Complete captured standard error.
+    pub stderr: String,
+    /// Typed reason the row cannot qualify, if any.
+    pub refusal: Option<String>,
+    #[serde(skip)]
+    semantic_outcome: Option<Value>,
+}
+
+/// One matched baseline/candidate scorecard row.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProductCampaign {
+    /// Stable workload identity supplied by the scorecard caller.
+    pub row_id: String,
+    /// Original request path named by the scorecard row.
+    pub request_path: PathBuf,
+    /// SHA-256 of the immutable request bytes used by both arms.
+    pub request_sha256: String,
+    /// Number of complete counterbalanced pairs requested.
+    pub requested_pairs: usize,
+    /// Every process observation, including route, result and timeout negatives.
+    pub observations: Vec<ProductObservation>,
+    /// Baseline median complete-request wall in nanoseconds.
+    pub baseline_median_ns: Option<u128>,
+    /// Candidate median complete-request wall in nanoseconds.
+    pub candidate_median_ns: Option<u128>,
+    /// Baseline interquartile range in nanoseconds.
+    pub baseline_iqr_ns: Option<u128>,
+    /// Candidate interquartile range in nanoseconds.
+    pub candidate_iqr_ns: Option<u128>,
+    /// Largest side's relative median absolute deviation in parts per million.
+    pub session_noise_ppm: Option<u32>,
+    /// Whether the candidate's median improvement exceeds same-session noise.
+    pub faster_beyond_noise: bool,
+    /// Candidate divided by baseline median, as a decimal string.
+    pub candidate_to_baseline: Option<String>,
+    /// Whether every process completed, all routes were qualified, and outcomes match.
+    pub qualified: bool,
+    /// Reasons this row failed qualification.
+    pub failures: Vec<String>,
+}
+
+/// Run one matched complete-request row through two product executables.
+///
+/// Each arm is a fresh process. Arms alternate order to reduce drift. The
+/// returned row retains all failed and incomplete observations. A row
+/// qualifies only when every process completed at its declared exit code,
+/// every item names its expected executed backend, both sides returned a
+/// complete analysis outcome, and all semantic results agree.
+#[allow(clippy::too_many_arguments)]
+#[implements("NFR-147-AC-2", "NFR-147-AC-4", "NFR-147-AC-5", "NFR-147-AC-6")]
+pub fn compare_product_requests(
+    row_id: impl Into<String>,
+    baseline: &ProductCommand,
+    candidate: &ProductCommand,
+    request: &Path,
+    pairs: usize,
+    timeout: Duration,
+) -> io::Result<ProductCampaign> {
+    let request_bytes = fs::read(request)?;
+    let request_sha256 = format!("{:x}", sha2::Sha256::digest(&request_bytes));
+    let request_parent = request
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut frozen_request = tempfile::NamedTempFile::new_in(request_parent)?;
+    frozen_request.write_all(&request_bytes)?;
+    let mut observations = Vec::with_capacity(pairs.saturating_mul(2));
+    for round in 0..pairs {
+        let order = if round % 2 == 0 {
+            [("baseline", baseline), ("candidate", candidate)]
+        } else {
+            [("candidate", candidate), ("baseline", baseline)]
+        };
+        for (side, product) in order {
+            observations.push(run_product(
+                side,
+                round,
+                product,
+                frozen_request.path(),
+                timeout,
+            )?);
+        }
+    }
+
+    let baseline_times = eligible_times(&observations, "baseline");
+    let candidate_times = eligible_times(&observations, "candidate");
+    let baseline_median_ns = median(&baseline_times);
+    let candidate_median_ns = median(&candidate_times);
+    let baseline_iqr_ns = interquartile_range(&baseline_times);
+    let candidate_iqr_ns = interquartile_range(&candidate_times);
+    let session_noise_ppm = baseline_median_ns
+        .zip(candidate_median_ns)
+        .map(|(base, cand)| {
+            relative_mad_ppm(&baseline_times, base).max(relative_mad_ppm(&candidate_times, cand))
+        });
+    let faster_beyond_noise = baseline_median_ns
+        .zip(candidate_median_ns)
+        .zip(session_noise_ppm)
+        .is_some_and(|((base, cand), noise)| {
+            cand < base
+                && (base - cand).saturating_mul(1_000_000) > base.saturating_mul(u128::from(noise))
+        });
+    let candidate_to_baseline = baseline_median_ns
+        .zip(candidate_median_ns)
+        .map(|(base, cand)| {
+            if base == 0 {
+                "undefined-zero-baseline".to_owned()
+            } else {
+                format!("{:.9}", cand as f64 / base as f64)
+            }
+        });
+
+    let mut failures = Vec::new();
+    if pairs < 5 {
+        failures.push("fewer than five counterbalanced pairs".to_owned());
+    }
+    if observations.len() != pairs.saturating_mul(2) {
+        failures.push("one or more process observations could not be collected".to_owned());
+    }
+    for observation in &observations {
+        if let Some(reason) = &observation.refusal {
+            failures.push(format!(
+                "{} round {}: {reason}",
+                observation.side, observation.round
+            ));
+        }
+    }
+    if observations
+        .iter()
+        .any(|observation| !observation.route_qualified)
+    {
+        failures.push("missing route evidence or fallback execution".to_owned());
+    }
+    if observations
+        .iter()
+        .any(|observation| !observation.outcome_present)
+    {
+        failures.push("missing complete product outcome".to_owned());
+    }
+    if observations
+        .iter()
+        .any(|observation| observation.peak_rss_bytes.is_none())
+    {
+        failures.push("peak RSS is unavailable for one or more product processes".to_owned());
+    }
+    if observations
+        .iter()
+        .any(|observation| observation.product_version.is_none())
+    {
+        failures.push("product build identity is unavailable".to_owned());
+    }
+    if observations
+        .iter()
+        .any(|observation| observation.executable_sha256.is_none())
+    {
+        failures.push("product executable digest is unavailable".to_owned());
+    }
+    if outcomes_differ(&observations) {
+        failures.push("baseline and candidate semantic outcomes differ".to_owned());
+    }
+    if candidate_median_ns
+        .zip(baseline_median_ns)
+        .is_some_and(|(cand, base)| !meets_median_target(cand, base))
+    {
+        failures.push("candidate median exceeds the live baseline median".to_owned());
+    }
+    if baseline_median_ns == Some(0)
+        || candidate_median_ns.is_none()
+        || baseline_median_ns.is_none()
+    {
+        failures.push("no valid positive paired wall distribution".to_owned());
+    }
+
+    Ok(ProductCampaign {
+        row_id: row_id.into(),
+        request_path: request.to_owned(),
+        request_sha256,
+        requested_pairs: pairs,
+        observations,
+        baseline_median_ns,
+        candidate_median_ns,
+        baseline_iqr_ns,
+        candidate_iqr_ns,
+        session_noise_ppm,
+        faster_beyond_noise,
+        candidate_to_baseline,
+        qualified: failures.is_empty(),
+        failures,
+    })
+}
+
+#[implements("NFR-147-AC-4", "NFR-147-AC-5")]
+fn eligible_times(observations: &[ProductObservation], side: &str) -> Vec<u128> {
+    observations
+        .iter()
+        .filter(|observation| {
+            observation.side == side
+                && observation.route_qualified
+                && observation.outcome_present
+                && observation.expected_exit
+        })
+        .map(|observation| observation.wall_ns)
+        .collect()
+}
+
+#[implements("NFR-147-AC-4", "NFR-147-AC-5")]
+fn median(values: &[u128]) -> Option<u128> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    Some(sorted[sorted.len() / 2])
+}
+
+#[implements("NFR-147-AC-4")]
+fn interquartile_range(values: &[u128]) -> Option<u128> {
+    if values.len() < 2 {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    let lower = sorted[(sorted.len() - 1) / 4];
+    let upper = sorted[(3 * (sorted.len() - 1)) / 4];
+    Some(upper - lower)
+}
+
+#[implements("NFR-147-AC-5", "NFR-147-AC-6")]
+fn meets_median_target(candidate: u128, baseline: u128) -> bool {
+    candidate <= baseline
+}
+
+#[implements("NFR-147-AC-4", "NFR-147-AC-5")]
+fn relative_mad_ppm(values: &[u128], median_value: u128) -> u32 {
+    if median_value == 0 || values.is_empty() {
+        return u32::MAX;
+    }
+    let deviations: Vec<_> = values
+        .iter()
+        .map(|value| value.abs_diff(median_value))
+        .collect();
+    let mad = median(&deviations).unwrap_or(u128::MAX);
+    u32::try_from(mad.saturating_mul(1_000_000) / median_value).unwrap_or(u32::MAX)
+}
+
+#[implements("NFR-147-AC-3")]
+fn outcomes_differ(observations: &[ProductObservation]) -> bool {
+    let mut expected = None;
+    for observation in observations {
+        let Some(outcome) = &observation.semantic_outcome else {
+            return true;
+        };
+        match &expected {
+            Some(first) if *first != outcome => return true,
+            None => expected = Some(outcome),
+            _ => {}
+        }
+    }
+    expected.is_none()
+}
+
+#[implements("NFR-147-AC-1", "NFR-147-AC-2", "NFR-147-AC-6")]
+fn run_product(
+    side: &str,
+    round: usize,
+    product: &ProductCommand,
+    request: &Path,
+    timeout: Duration,
+) -> io::Result<ProductObservation> {
+    let output_dir = tempfile::tempdir()?;
+    let stdout_path = output_dir.path().join("stdout");
+    let stderr_path = output_dir.path().join("stderr");
+    let stdout_file = File::create(&stdout_path)?;
+    let stderr_file = File::create(&stderr_path)?;
+    let mut command = Command::new(&product.executable);
+    command
+        .arg("analyze")
+        .arg(request)
+        .args(["--format", "json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file));
+
+    let load_before = load_average();
+    let product_version = product_version(&product.executable);
+    let executable_sha256 = executable_sha256(&product.executable).ok();
+    let start = Instant::now();
+    let mut child = command.spawn()?;
+    let child_id = child.id();
+    let deadline = start + timeout;
+    let mut peak_rss_bytes = None;
+    let mut timed_out = false;
+    let status: ExitStatus = loop {
+        if let Some(rss) = process_peak_rss(child_id) {
+            peak_rss_bytes = Some(peak_rss_bytes.unwrap_or(0).max(rss));
+        }
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let wall_ns = start.elapsed().as_nanos();
+    let load_after = load_average();
+    let stdout = fs::read_to_string(&stdout_path)?;
+    let stderr = fs::read_to_string(&stderr_path)?;
+    let exit_code = status.code();
+    let expected_exit = exit_code == Some(product.expected_exit_code);
+
+    let mut refusal = if timed_out {
+        Some("product request timed out".to_owned())
+    } else if !expected_exit {
+        Some(format!(
+            "expected exit {}, observed {:?}",
+            product.expected_exit_code, exit_code
+        ))
+    } else {
+        None
+    };
+    let parsed = serde_json::from_str::<Value>(&stdout).ok();
+    let outcome_present = parsed.as_ref().is_some_and(|value| {
+        value["format"] == "filament-outcome/1" && value["operation"] == "analyze"
+    });
+    let observed_backends = parsed.as_ref().map(item_backends).unwrap_or_default();
+    let route_qualified = parsed
+        .as_ref()
+        .is_some_and(|value| has_complete_route_evidence(value, observed_backends.len()))
+        && !observed_backends.is_empty()
+        && observed_backends
+            .iter()
+            .all(|backend| backend == &product.expected_backend);
+    if !outcome_present && refusal.is_none() {
+        refusal = Some("stdout lacks a complete filament-outcome/1 analysis document".to_owned());
+    }
+    if !route_qualified && refusal.is_none() {
+        refusal = Some(format!(
+            "expected executed backend {}; observed {:?}",
+            product.expected_backend, observed_backends
+        ));
+    }
+    let semantic_outcome = parsed
+        .as_ref()
+        .filter(|_| outcome_present)
+        .map(project_outcome);
+
+    Ok(ProductObservation {
+        side: side.to_owned(),
+        round,
+        executable: product.executable.clone(),
+        product_version,
+        executable_sha256,
+        host_os: std::env::consts::OS.to_owned(),
+        host_cpu: host_cpu(),
+        load_before,
+        load_after,
+        wall_ns,
+        peak_rss_bytes,
+        exit_code,
+        expected_exit_code: product.expected_exit_code,
+        observed_backends,
+        route_qualified,
+        outcome_present,
+        expected_exit,
+        stdout,
+        stderr,
+        refusal,
+        semantic_outcome,
+    })
+}
+
+#[implements("NFR-147-AC-1")]
+fn product_version(executable: &Path) -> Option<String> {
+    let output = Command::new(executable).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = String::from_utf8(output.stdout).ok()?;
+    let version = version.trim();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
+#[implements("NFR-147-AC-1")]
+fn executable_sha256(executable: &Path) -> io::Result<String> {
+    let mut file = File::open(executable)?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+#[implements("NFR-147-AC-1")]
+fn load_average() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        return fs::read_to_string("/proc/loadavg")
+            .ok()?
+            .split_whitespace()
+            .next()
+            .map(str::to_owned);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[implements("NFR-147-AC-1")]
+fn host_cpu() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        return fs::read_to_string("/proc/cpuinfo")
+            .ok()?
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                matches!(key.trim(), "model name" | "Hardware").then(|| value.trim().to_owned())
+            });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[implements("NFR-147-AC-2")]
+fn item_backends(outcome: &Value) -> Vec<String> {
+    outcome["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["record"]["backend"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[implements("NFR-147-AC-2")]
+fn has_complete_route_evidence(outcome: &Value, backend_count: usize) -> bool {
+    outcome["items"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty() && items.len() == backend_count)
+}
+
+#[implements("NFR-147-AC-3")]
+fn project_outcome(outcome: &Value) -> Value {
+    let mut projected = outcome.clone();
+    projected
+        .as_object_mut()
+        .map(|object| object.remove("registry"));
+    if let Some(items) = projected["items"].as_array_mut() {
+        for item in items {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("accounting");
+            }
+            if let Some(record) = item["record"].as_object_mut() {
+                record.remove("backend");
+                record.remove("settled_by");
+            }
+        }
+    }
+    projected
+}
+
+#[implements("NFR-147-AC-1")]
+fn process_peak_rss(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let kib = status.lines().find_map(|line| {
+            line.strip_prefix("VmHWM:")?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })?;
+        return kib.checked_mul(1024);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    #[ix_trace_rs::trace("NFR-147-AC-3")]
+    fn semantic_projection_preserves_results_and_order_but_ignores_route_metadata() {
+        let left = json!({
+            "format":"filament-outcome/1", "operation":"analyze", "registry":[{"backend":"en-1"}],
+            "items":[{"request_index":0,"record":{"backend":"en-1","settled_by":"result","verdict":"holds"},"result":"same"}]
+        });
+        let right = json!({
+            "format":"filament-outcome/1", "operation":"analyze", "registry":[{"backend":"native"}],
+            "items":[{"request_index":0,"record":{"backend":"native","settled_by":"result","verdict":"holds"},"result":"same"}]
+        });
+        assert_eq!(project_outcome(&left), project_outcome(&right));
+
+        let reordered = json!({
+            "format":"filament-outcome/1", "operation":"analyze", "registry":[],
+            "items":[{"request_index":1,"record":{"backend":"native","verdict":"holds"},"result":"same"}]
+        });
+        assert_ne!(project_outcome(&left), project_outcome(&reordered));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("NFR-147-AC-2", "NFR-147-AC-6")]
+    fn backend_readback_rejects_missing_and_fallback_records() {
+        let missing = json!({"items":[{"request_index":0,"record":{"verdict":"holds"}}]});
+        let fallback = json!({"items":[{"request_index":0,"record":{"backend":"en-1"}}]});
+        assert!(item_backends(&missing).is_empty());
+        assert_eq!(item_backends(&fallback), ["en-1"]);
+        assert!(!has_complete_route_evidence(
+            &missing,
+            item_backends(&missing).len()
+        ));
+        assert!(has_complete_route_evidence(
+            &fallback,
+            item_backends(&fallback).len()
+        ));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("NFR-147-AC-4", "NFR-147-AC-5")]
+    fn median_uses_the_live_odd_middle_sample() {
+        assert_eq!(median(&[9, 1, 4, 2, 7]), Some(4));
+        assert_eq!(median(&[]), None);
+        assert_eq!(interquartile_range(&[9, 1, 4, 2, 7]), Some(5));
+        assert_eq!(relative_mad_ppm(&[9, 1, 4, 2, 7], 4), 750_000);
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("NFR-147-AC-5", "NFR-147-AC-6")]
+    fn planted_slowdown_fails_the_per_row_target() {
+        assert!(meets_median_target(100, 100));
+        assert!(!meets_median_target(101, 100));
+    }
+}
