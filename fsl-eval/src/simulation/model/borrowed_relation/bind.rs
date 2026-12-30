@@ -5,10 +5,15 @@ use super::super::native_ir::{
     NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation,
 };
 use super::super::PackedLayout;
-use super::super::{walk::stop, ExpansionFailure, BROKEN};
+use super::super::{
+    frames::RESULT_ORDER_LIMIT, native_export::ResultDomains, walk::stop, ExpansionFailure, BROKEN,
+    EXHAUSTED,
+};
 use super::conditions::{Argument, Conditions, Domain, Expression, Phase};
+use crate::context::EvalContext;
 use filament_exact::ObjectReference;
-use fsl_eval_kernel::row_view::{FieldId, RowRef};
+use fsl_eval_kernel::row_view::{FieldId, RowRef, ValueRef};
+use ix_trace_rs::implements;
 
 pub(super) struct Assignment {
     pub(super) field: usize,
@@ -26,6 +31,7 @@ pub(super) struct Action {
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
+    result: Option<Domain>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
@@ -46,6 +52,11 @@ pub(super) struct Plan {
     pub(super) actions: Vec<Action>,
 }
 
+pub(super) enum Evaluation {
+    Disabled,
+    Enabled(Option<ValueRef<'static>>),
+}
+
 impl Action {
     pub(super) fn binding(&self, index: usize) -> usize {
         (index - self.positions.start) / self.width
@@ -53,6 +64,7 @@ impl Action {
 
     // Compute all right-hand sides from one immutable row. A result outside
     // its finite target has no satisfying post-state.
+    #[implements("FSpec-FR-804-AC-7", "FR-226-AC-9", "FR-1097-AC-9")]
     pub(super) fn evaluate(
         &self,
         index: usize,
@@ -60,14 +72,15 @@ impl Action {
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
-    ) -> Result<bool, ExpansionFailure> {
+        eval: &EvalContext<'_>,
+    ) -> Result<Evaluation, ExpansionFailure> {
         results.clear();
-        results.try_reserve(self.writes.len()).map_err(|_| {
-            ExpansionFailure::allocation(
-                self.writes
-                    .len()
-                    .saturating_mul(std::mem::size_of::<i128>()),
-            )
+        let slots = self
+            .writes
+            .len()
+            .saturating_add(usize::from(self.result.is_some()));
+        results.try_reserve(slots).map_err(|_| {
+            ExpansionFailure::allocation(slots.saturating_mul(std::mem::size_of::<i128>()))
         })?;
         for write in &self.writes {
             let value = match &write.value {
@@ -83,12 +96,47 @@ impl Action {
                 }
             };
             if !write.domain.contains(value) {
-                return Ok(false);
+                return Ok(Evaluation::Disabled);
             }
             results.push(value);
         }
-        self.residual
-            .holds(plan, row, stack, results, self.binding(index))
+        let binding = self.binding(index);
+        let Some(domain) = self.result else {
+            return Ok(
+                if self.residual.holds(plan, row, stack, results, binding)? {
+                    Evaluation::Enabled(None)
+                } else {
+                    Evaluation::Disabled
+                },
+            );
+        };
+
+        // The scalar domains are injective and their rank order is precisely
+        // Exact's Boolean/integer order. A result selects one value per frame,
+        // never an extra successor or an argument in the transition label.
+        let count = domain.count().ok_or_else(|| stop(EXHAUSTED))?;
+        if count as u128 > RESULT_ORDER_LIMIT {
+            return Err(stop(EXHAUSTED));
+        }
+        for rank in 0..count {
+            if rank % 256 == 0 {
+                eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            }
+            let value = domain.decode(rank as u128).ok_or_else(|| stop(BROKEN))?;
+            results.push(value);
+            let holds = self.residual.holds(plan, row, stack, results, binding)?;
+            results.pop();
+            if holds {
+                let typed = match domain {
+                    Domain::Boolean => ValueRef::Bool(value != 0),
+                    Domain::Integer { .. } => {
+                        ValueRef::Unsigned(u128::try_from(value).map_err(|_| stop(BROKEN))?)
+                    }
+                };
+                return Ok(Evaluation::Enabled(Some(typed)));
+            }
+        }
+        Ok(Evaluation::Disabled)
     }
 }
 
@@ -112,6 +160,7 @@ impl Fields<'_> {
         index: usize,
         object: usize,
         operation: &NativeOperation,
+        domains: &ResultDomains,
         single: bool,
         start: usize,
     ) -> Option<Action> {
@@ -153,9 +202,25 @@ impl Fields<'_> {
                 |_, _| None,
             )?;
         }
+        let declared = domains.get(&operation.declaration);
+        let result = if let Some(domain) = declared {
+            let domain = Domain::bind(domain)?;
+            // Signed ValueRef encodings remain with the general layout owner.
+            if matches!(domain, Domain::Integer { lower, .. } if lower < 0) {
+                return None;
+            }
+            Some(domain)
+        } else {
+            None
+        };
         let mut residual = Conditions::default();
         let mut width = 1usize;
-        let writes = if let Some((computed, tests)) = self.computed(operation, &frame) {
+        let computed = if result.is_some() {
+            None
+        } else {
+            self.computed(operation, &frame)
+        };
+        let writes = if let Some((computed, tests)) = computed {
             residual = tests;
             computed
         } else {
@@ -168,7 +233,7 @@ impl Fields<'_> {
             for clause in &operation.postconditions {
                 residual.bind(
                     clause,
-                    Phase::Residual(&ids, None),
+                    Phase::Residual(&ids, declared),
                     &operation.parameters,
                     |slot| self.field(slot),
                     |_, _| None,
@@ -194,6 +259,7 @@ impl Fields<'_> {
         Some(Action {
             guard,
             residual,
+            result,
             writes,
             positions: start..start.checked_add(bindings.checked_mul(width)?)?,
             arguments,
@@ -273,7 +339,12 @@ impl Plan {
         }))
     }
 
-    pub(super) fn bind(ir: &NativeModelIr, layout: &PackedLayout, invariant: &str) -> Option<Self> {
+    pub(super) fn bind(
+        ir: &NativeModelIr,
+        layout: &PackedLayout,
+        invariant: &str,
+        domains: &ResultDomains,
+    ) -> Option<Self> {
         if !ir.homogeneous_scalar_receivers() {
             return None;
         }
@@ -349,8 +420,14 @@ impl Plan {
             }
             for &object in &order {
                 let fields = &receivers[object];
-                let action =
-                    fields.action(index, object, operation, receivers.len() == 1, start)?;
+                let action = fields.action(
+                    index,
+                    object,
+                    operation,
+                    domains,
+                    receivers.len() == 1,
+                    start,
+                )?;
                 start = action.positions.end;
                 actions.push(action);
             }

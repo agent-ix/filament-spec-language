@@ -78,19 +78,22 @@ impl<'m> ModelSystem<'m> {
         else {
             return Ok(None);
         };
-        let model = match self.native_model_ir(ctx, &mut || {
-            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)
-        }) {
+        let mut domains = super::native_export::ResultDomains::new();
+        let model = match self.export_relation(
+            ctx,
+            &mut || ctx.bounds().poll().map_err(ExpansionFailure::from_stop),
+            Some(&mut domains),
+        ) {
             Ok(Some(model)) => model,
             Ok(None) | Err(NativeIrExportError::Unsupported { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Some(plan) = bind::Plan::bind(&model, &layout, invariant) else {
+        let Some(plan) = bind::Plan::bind(&model, &layout, invariant, &domains) else {
             return Ok(None);
         };
         // All receivers have the same effective type and clause table.
         let effective = model.layout.objects[0].variants[0].effective.as_ref();
-        if !self.native_actions_match(&model)
+        if !self.native_actions_match(&model, Some(&domains))
             || !effective.is_some_and(|receiver| {
                 self.bound_invariants(receiver)
                     .map(|entry| (&entry.identity, &entry.name))
@@ -311,7 +314,17 @@ impl BorrowedRelation<'_, '_> {
                 }
                 visited += 1;
                 if enabled
-                    && action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
+                    && matches!(
+                        action.evaluate(
+                            index,
+                            &self.plan,
+                            parent,
+                            &mut stack,
+                            &mut results,
+                            eval
+                        )?,
+                        bind::Evaluation::Enabled(_)
+                    )
                 {
                     let occurrence = ActionOccurrence::general(
                         binding,
@@ -460,14 +473,17 @@ impl BorrowedRelation<'_, '_> {
                     NativeRowOrdinal(index as u128),
                 );
                 summary.candidates += 1;
-                if !enabled
-                    || !action.evaluate(index, &self.plan, parent, &mut stack, &mut results)?
-                {
+                let outcome = if enabled {
+                    action.evaluate(index, &self.plan, parent, &mut stack, &mut results, eval)?
+                } else {
+                    bind::Evaluation::Disabled
+                };
+                let bind::Evaluation::Enabled(result) = outcome else {
                     sink.observe(ExpansionEvent::Disabled {
                         occurrence: occurrence.disabled(),
                     })?;
                     continue;
-                }
+                };
                 let object = &self.model.layout.objects[action.object];
                 let receiver = &self.model.layout.references[action.reference].reference;
                 values.clear();
@@ -556,7 +572,7 @@ impl BorrowedRelation<'_, '_> {
                             ((index - action.positions.start) % action.width) as u128,
                         )
                     },
-                    result: None,
+                    result,
                     effects: &effects,
                     label: &label,
                 };
