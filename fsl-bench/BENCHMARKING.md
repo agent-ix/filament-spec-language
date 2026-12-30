@@ -604,6 +604,37 @@ process wall separately.
 Publish the target disposition separately from correctness. A refusal,
 timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 
+Run the additional bounded Possible counterparts through the same pinned
+tools and paired process limits:
+
+```text
+fsl-bench-possible-compare counterparts <Driver-fsl> <cvc5> <address-space-bytes>
+```
+
+| Model | Initial state | Goal | Pre-hit and first-hit horizons |
+| --- | --- | --- | --- |
+| Die Hard | Both 3- and 5-unit jugs empty | 4 units in the larger jug | 5, 6 |
+| Die Hard with larger jugs | Both 7- and 11-unit jugs empty | 6 units in the larger jug | 11, 12 |
+| Dining Philosophers | Nine thinking philosophers, all forks free | All nine holding their left forks in circular wait | 8, 9 |
+
+Jug operations fill, empty, or transfer until the source empties or the
+destination fills. A dining step takes the left fork, takes the right fork
+while holding the left, or releases both after eating. Each updates all
+affected fields atomically. The models contain only these actions. An
+independent finite Rust relation computes each first-hit bound, confirms a
+live frontier at both horizons, and checks the Apalache trace edge by edge.
+The Driver result must report the completed bound or retain the shortest
+production-replayed witness in canonical operation order, as appropriate.
+
+The JSON lines retain the inputs, tool identity, raw process outputs, actual
+Driver route, and per-process wall time and peak RSS in KiB. The model and
+snapshot texts use the relative file names from the retained native request.
+Automatic exploration below the depth-8 symbolic cutoff is expected. An
+exploration result at depth 8 or above records `symbolic_fallback: true`,
+keeps its correctness and resource observations, and receives neither
+symbolic qualification nor timing credit. Oracle and receipt checks run
+outside the process intervals.
+
 [qsl5084-apalache]: https://github.com/apalache-mc/apalache/releases/tag/v0.63.0
 [qsl5084-checker]: https://apalache-mc.org/docs/apalache/running.html
 [qsl5084-cvc5]: https://github.com/cvc5/cvc5/releases/tag/cvc5-1.4.2
