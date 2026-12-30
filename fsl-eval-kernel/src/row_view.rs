@@ -30,7 +30,7 @@ pub struct SegmentId {
 impl SegmentId {
     /// Construct an owner-scoped segment identity.
     #[must_use]
-    pub const fn new(owner: u64, index: u64) -> Self {
+    pub(crate) const fn new(owner: u64, index: u64) -> Self {
         Self { owner, index }
     }
 
@@ -51,11 +51,86 @@ impl SegmentId {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SegmentSlice {
     /// Owner-local segment identity.
-    pub segment: SegmentId,
+    pub(crate) segment: SegmentId,
     /// Checked byte offset within the segment.
-    pub offset: u64,
+    pub(crate) offset: u64,
     /// Checked byte length.
-    pub length: u64,
+    pub(crate) length: u64,
+}
+
+impl SegmentSlice {
+    /// Identity of the segment that owns this range.
+    #[must_use]
+    pub const fn segment(self) -> SegmentId {
+        self.segment
+    }
+
+    /// Byte offset issued by the segment owner.
+    #[must_use]
+    pub const fn offset(self) -> u64 {
+        self.offset
+    }
+
+    /// Number of bytes in this complete value.
+    #[must_use]
+    pub const fn length(self) -> u64 {
+        self.length
+    }
+
+    pub(crate) fn resolve(self, owner: u64, segments: &[Vec<u8>]) -> Result<&[u8], RowReadError> {
+        if self.segment.owner != owner {
+            return Err(RowReadError::InvalidSchema);
+        }
+        let segment = usize::try_from(self.segment.index)
+            .ok()
+            .and_then(|index| segments.get(index))
+            .ok_or(RowReadError::InvalidSchema)?;
+        let start = usize::try_from(self.offset).map_err(|_| RowReadError::InvalidSchema)?;
+        let end = self
+            .offset
+            .checked_add(self.length)
+            .and_then(|end| usize::try_from(end).ok())
+            .ok_or(RowReadError::InvalidSchema)?;
+        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+    }
+}
+
+/// Storage view of a complete layout-issued payload. Equality here means the
+/// same encoding under the same schema. Only the layout can interpret that
+/// encoding in its containing object, variant and field.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedSegment<'a> {
+    schema: RowSchemaId,
+    location: SegmentSlice,
+    bytes: &'a [u8],
+}
+
+impl PartialEq for ResolvedSegment<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema && self.bytes == other.bytes
+    }
+}
+
+impl Eq for ResolvedSegment<'_> {}
+
+impl<'a> ResolvedSegment<'a> {
+    /// Schema that defines the payload encoding.
+    #[must_use]
+    pub const fn schema(self) -> RowSchemaId {
+        self.schema
+    }
+
+    /// Exact source location, valid only in its issuing owner.
+    #[must_use]
+    pub const fn location(self) -> SegmentSlice {
+        self.location
+    }
+
+    /// Complete canonical payload, including its layout-owned type information.
+    #[must_use]
+    pub const fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
 }
 
 /// Canonical row shape used to reject wrong lengths and non-zero padding.
@@ -67,11 +142,99 @@ pub struct RowSchema {
     byte_len: usize,
     /// Logical bits before the unused high bits and any trailing word padding.
     bit_len: usize,
+    components: u32,
+}
+
+/// Schema-bound identity of a layout-level payload outside the field directory.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowComponentId {
+    schema: RowSchemaId,
+    ordinal: u32,
+}
+
+/// Publication capability held privately by the layout that prepared a schema.
+/// Knowing the public schema alone never confers authority to publish payloads.
+#[derive(Debug)]
+pub struct PayloadIssuer(RowSchema);
+
+impl PayloadIssuer {
+    /// Prepare a fresh schema and its unique payload issuer together.
+    pub fn try_new(byte_len: usize, bit_len: usize) -> Result<(RowSchema, Self), RowSchemaError> {
+        Self::try_with_components(byte_len, bit_len, 0)
+    }
+
+    /// Prepare a schema with a fixed ordered suffix of row-level payloads.
+    pub fn try_with_components(
+        byte_len: usize,
+        bit_len: usize,
+        count: u32,
+    ) -> Result<(RowSchema, Self), RowSchemaError> {
+        let mut schema = RowSchema::try_new(byte_len, bit_len)?;
+        schema.components = count;
+        Ok((schema, Self(schema)))
+    }
+
+    /// Resolve a component once during layout preparation.
+    pub fn component(&self, ordinal: u32) -> Result<RowComponentId, RowReadError> {
+        if ordinal >= self.0.components {
+            return Err(RowReadError::OutOfBounds);
+        }
+        Ok(RowComponentId {
+            schema: self.0.id(),
+            ordinal,
+        })
+    }
+
+    /// Append the next semantically validated component after all field payloads.
+    /// Even an empty component occupies its declared slot.
+    pub fn push_component(
+        &self,
+        buffer: &mut RowBuffer,
+        id: RowComponentId,
+        bytes: &[u8],
+    ) -> Result<(), RowBufferError> {
+        if id.schema != self.0.id()
+            || buffer
+                .last_component
+                .is_some_and(|last| last.schema != id.schema)
+            || buffer.issued_for.is_some_and(|schema| schema != id.schema)
+        {
+            return Err(RowBufferError::WrongSchema);
+        }
+        if id.ordinal != buffer.last_component.map_or(0, |last| last.ordinal + 1) {
+            return Err(RowBufferError::InvalidOrder);
+        }
+        buffer.append_payload(bytes)?;
+        buffer.last_component = Some(id);
+        Ok(())
+    }
+
+    /// Mark a completed, semantically validated encoding for publication.
+    /// Any subsequent buffer mutation invalidates this assertion.
+    pub fn finish(&self, buffer: &mut RowBuffer) -> Result<(), RowReadError> {
+        if buffer
+            .issued_for
+            .is_some_and(|schema| schema != self.0.id())
+            || buffer
+                .last_component
+                .is_some_and(|id| id.schema != self.0.id())
+        {
+            return Err(RowReadError::WrongSchema);
+        }
+        if buffer.last_component.map_or(0, |id| id.ordinal + 1) != self.0.components {
+            return Err(RowReadError::InvalidSchema);
+        }
+        self.0.validate(&buffer.bytes)?;
+        buffer.issued_for = Some(self.0.id());
+        Ok(())
+    }
 }
 
 /// Caller-owned row encoding buffer.
 #[derive(Debug)]
 pub struct RowBuffer {
+    issued_for: Option<RowSchemaId>,
+    last_component: Option<RowComponentId>,
     owner: Option<u64>,
     bytes: Vec<u8>,
     payloads: Vec<Vec<u8>>,
@@ -89,6 +252,8 @@ impl RowBuffer {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            issued_for: None,
+            last_component: None,
             owner: try_next_owner(),
             bytes: Vec::new(),
             payloads: Vec::new(),
@@ -98,6 +263,8 @@ impl RowBuffer {
 
     /// Clear bytes from a prior encoding before reuse.
     pub fn clear(&mut self) {
+        self.issued_for = None;
+        self.last_component = None;
         self.owner = try_next_owner();
         self.bytes.clear();
         self.payloads.clear();
@@ -109,6 +276,7 @@ impl RowBuffer {
         self.bytes
             .try_reserve(bytes.len())
             .map_err(|_| RowBufferError::Allocation)?;
+        self.issued_for = None;
         self.bytes.extend_from_slice(bytes);
         Ok(())
     }
@@ -116,6 +284,13 @@ impl RowBuffer {
     /// Retain one ordered variable payload and return its pending row-local
     /// locator. The arena remaps this locator atomically when the row is interned.
     pub fn try_push_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
+        if self.last_component.is_some() {
+            return Err(RowBufferError::InvalidOrder);
+        }
+        self.append_payload(payload)
+    }
+
+    fn append_payload(&mut self, payload: &[u8]) -> Result<SegmentSlice, RowBufferError> {
         let owner = self.owner.ok_or(RowBufferError::Allocation)?;
         let ordinal = u64::try_from(self.payloads.len()).map_err(|_| RowBufferError::Allocation)?;
         let length = u64::try_from(payload.len()).map_err(|_| RowBufferError::Allocation)?;
@@ -135,6 +310,7 @@ impl RowBuffer {
             offset: 0,
             length,
         };
+        self.issued_for = None;
         self.payloads.push(retained);
         self.payload_locations.push(location);
         Ok(location)
@@ -143,6 +319,9 @@ impl RowBuffer {
     /// Validate the pending row schema and payload locators, then lend it
     /// without copying any bytes. The returned view expires with this buffer borrow.
     pub fn try_row(&self, schema: RowSchema) -> Result<RowRef<'_>, RowReadError> {
+        if self.issued_for.is_some_and(|issued| issued != schema.id()) {
+            return Err(RowReadError::WrongSchema);
+        }
         match self.owner {
             Some(owner) => RowRef::try_from_parts(
                 &self.bytes,
@@ -150,6 +329,7 @@ impl RowBuffer {
                 owner,
                 &self.payloads,
                 &self.payload_locations,
+                self.issued_for == Some(schema.id()),
             ),
             None if self.payload_locations.is_empty() => {
                 RowRef::try_from_bytes(&self.bytes, schema)
@@ -171,11 +351,15 @@ impl RowBuffer {
     }
 }
 
-/// A row-buffer growth failure.
+/// A row-buffer allocation or component binding failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RowBufferError {
     /// The requested row bytes could not be reserved.
     Allocation,
+    /// Component and buffer must belong to the preparing layout.
+    WrongSchema,
+    /// Append field payloads first, followed by each component in order.
+    InvalidOrder,
 }
 
 impl RowSchema {
@@ -194,6 +378,7 @@ impl RowSchema {
             id,
             byte_len,
             bit_len,
+            components: 0,
         })
     }
 
@@ -302,6 +487,7 @@ impl RowField {
 /// A read-only view of canonical row bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RowRef<'a> {
+    issued: bool,
     bytes: &'a [u8],
     schema: RowSchema,
     owner: Option<u64>,
@@ -317,6 +503,7 @@ impl<'a> RowRef<'a> {
         Ok(Self {
             bytes,
             schema,
+            issued: false,
             owner: None,
             segments: &[],
             payloads: &[],
@@ -330,29 +517,16 @@ impl<'a> RowRef<'a> {
         owner: u64,
         segments: &'a [Vec<u8>],
         payloads: &'a [SegmentSlice],
+        issued: bool,
     ) -> Result<Self, RowReadError> {
         schema.validate(bytes)?;
         for payload in payloads {
-            if payload.segment.owner != owner {
-                return Err(RowReadError::InvalidSchema);
-            }
-            let segment = usize::try_from(payload.segment.index)
-                .ok()
-                .and_then(|index| segments.get(index))
-                .ok_or(RowReadError::InvalidSchema)?;
-            let start = usize::try_from(payload.offset).map_err(|_| RowReadError::InvalidSchema)?;
-            let length =
-                usize::try_from(payload.length).map_err(|_| RowReadError::InvalidSchema)?;
-            let end = start
-                .checked_add(length)
-                .ok_or(RowReadError::InvalidSchema)?;
-            if segment.get(start..end).is_none() {
-                return Err(RowReadError::InvalidSchema);
-            }
+            payload.resolve(owner, segments)?;
         }
         Ok(Self {
             bytes,
             schema,
+            issued,
             owner: Some(owner),
             segments,
             payloads,
@@ -387,8 +561,7 @@ impl<'a> RowRef<'a> {
             .offset
             .checked_add(location.length)
             .ok_or(RowReadError::InvalidSchema)?;
-        let payload = self
-            .payloads
+        self.payloads
             .iter()
             .find(|payload| {
                 payload.segment == location.segment
@@ -396,27 +569,53 @@ impl<'a> RowRef<'a> {
                     && requested_end <= payload.offset.saturating_add(payload.length)
             })
             .ok_or(RowReadError::InvalidSchema)?;
-        let segment = usize::try_from(payload.segment.index)
-            .ok()
-            .and_then(|index| self.segments.get(index))
-            .ok_or(RowReadError::InvalidSchema)?;
-        let start = usize::try_from(location.offset).map_err(|_| RowReadError::InvalidSchema)?;
-        let end = usize::try_from(requested_end).map_err(|_| RowReadError::InvalidSchema)?;
-        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+        location.resolve(
+            self.owner.ok_or(RowReadError::InvalidSchema)?,
+            self.segments,
+        )
     }
 
-    fn resolve_payload(self, payload: SegmentSlice) -> Result<&'a [u8], RowReadError> {
-        let segment = usize::try_from(payload.segment.index)
-            .ok()
-            .and_then(|index| self.segments.get(index))
+    /// Raw pending buffers may be inspected for validation. Only a completed
+    /// layout encoding or a retained row can publish variable payloads.
+    pub fn check_publication(self) -> Result<(), RowReadError> {
+        if self.issued || (self.payloads.is_empty() && self.schema.components == 0) {
+            Ok(())
+        } else {
+            Err(RowReadError::InvalidSchema)
+        }
+    }
+
+    /// Resolve a prepared row component without consulting a field offset.
+    pub fn component(self, id: RowComponentId) -> Result<ResolvedSegment<'a>, RowReadError> {
+        if id.schema != self.schema_id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        let from_end = self
+            .schema
+            .components
+            .checked_sub(id.ordinal)
+            .and_then(|distance| usize::try_from(distance).ok())
             .ok_or(RowReadError::InvalidSchema)?;
-        let start = usize::try_from(payload.offset).map_err(|_| RowReadError::InvalidSchema)?;
-        let end = payload
-            .offset
-            .checked_add(payload.length)
-            .and_then(|end| usize::try_from(end).ok())
+        let index = self
+            .payload_count()
+            .checked_sub(from_end)
             .ok_or(RowReadError::InvalidSchema)?;
-        segment.get(start..end).ok_or(RowReadError::InvalidSchema)
+        self.resolved_segment(index)
+    }
+
+    /// Borrow a complete value for retention through CanonicalSegments.
+    pub fn payload_value(self, ordinal: usize) -> Result<ValueRef<'a>, RowReadError> {
+        self.resolved_segment(ordinal).map(ValueRef::Variable)
+    }
+
+    fn resolved_segment(self, ordinal: usize) -> Result<ResolvedSegment<'a>, RowReadError> {
+        self.check_publication()?;
+        let location = self.payload_locator(ordinal)?;
+        Ok(ResolvedSegment {
+            schema: self.schema_id(),
+            location,
+            bytes: self.payload_at(ordinal)?,
+        })
     }
 
     /// Number of ordered variable payloads retained with this row.
@@ -431,7 +630,10 @@ impl<'a> RowRef<'a> {
             .payloads
             .get(ordinal)
             .ok_or(RowReadError::InvalidSchema)?;
-        self.resolve_payload(*payload)
+        payload.resolve(
+            self.owner.ok_or(RowReadError::InvalidSchema)?,
+            self.segments,
+        )
     }
 
     /// Return the owner-scoped locator for one ordered payload.
@@ -543,12 +745,7 @@ pub enum ValueRef<'a> {
     /// A canonical map value.
     Map(&'a [u8]),
     /// A value retained in an immutable owner-held segment.
-    Variable {
-        /// Checked location within the immutable owner.
-        location: SegmentSlice,
-        /// Resolved bytes borrowed for this visit only.
-        payload: &'a [u8],
-    },
+    Variable(ResolvedSegment<'a>),
     /// A selected variant and its canonical payload.
     Variant {
         /// Checked variant ordinal.
