@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The explicit explorer's owner-bound handoff to C6 settlement.
 
+use std::borrow::Borrow;
+
 use fsl_engine_kernel::model_check::runtime_contract::{
     StateStore, StoreError, StoreProductStateId,
 };
@@ -43,17 +45,17 @@ pub type ModelWitnessEnd<'end, 'history> = WitnessEnd<'end, ModelDiscoveryHistor
 
 impl<'h> ModelDiscoveryHistory<'h> {
     pub(super) fn for_selected_state<K, S>(
-        store: &'h S,
+        store: impl Borrow<S> + 'h,
         selected: StoreProductStateId,
         lift: impl Fn(&S, StoreProductStateId) -> Result<TemporalCounterexample, ModelWitnessError> + 'h,
     ) -> Result<Self, ModelWitnessError>
     where
-        S: StateStore<K>,
+        S: StateStore<K> + 'h,
     {
-        store.with_predecessor(selected, |_| ())?;
+        store.borrow().with_predecessor(selected, |_| ())?;
         Ok(Self {
             selected,
-            lift: Box::new(move || lift(store, selected)),
+            lift: Box::new(move || lift(store.borrow(), selected)),
         })
     }
 
@@ -86,13 +88,14 @@ impl DiscoveryHistory for ModelDiscoveryHistory<'_> {
 }
 
 /// An explicit result issued for the original subject, checked claim and
-/// admitted runtime. Concrete findings carry an owned witness reconstructed
-/// from the issuing history before that history is released.
+/// admitted runtime. Concrete findings can retain the issuing history along
+/// with the owned witness reconstructed from it.
 pub struct ModelBoundOutcome<'a> {
     subject: ModelSubject<'a>,
     claim: Option<CheckItem<'a>>,
     system: ModelSystem<'a>,
     outcome: RuntimeOutcome,
+    history: Option<ModelDiscoveryHistory<'a>>,
 }
 
 impl<'a> ModelBoundOutcome<'a> {
@@ -101,12 +104,14 @@ impl<'a> ModelBoundOutcome<'a> {
         claim: Option<CheckItem<'a>>,
         system: ModelSystem<'a>,
         outcome: RuntimeOutcome,
+        history: Option<ModelDiscoveryHistory<'a>>,
     ) -> Self {
         Self {
             subject,
             claim,
             system,
             outcome,
+            history,
         }
     }
 
@@ -115,7 +120,13 @@ impl<'a> ModelBoundOutcome<'a> {
         &self.system
     }
 
+    /// Borrow the explorer's selected history, when the result carries one.
+    pub fn history(&self) -> Option<&ModelDiscoveryHistory<'a>> {
+        self.history.as_ref()
+    }
+
     /// Consume the result with its original subject, claim and runtime.
+    /// Use [`Self::with_parts`] when settlement needs the issuing history.
     pub fn into_parts(
         self,
     ) -> (
@@ -125,6 +136,28 @@ impl<'a> ModelBoundOutcome<'a> {
         RuntimeOutcome,
     ) {
         (self.subject, self.claim, self.system, self.outcome)
+    }
+
+    /// Settle while the issuing history remains alive. The loan cannot
+    /// escape the callback or be attached to a different result.
+    #[implements("FR-127-AC-22")]
+    pub fn with_parts<R>(
+        self,
+        settle: impl FnOnce(
+            ModelSubject<'a>,
+            Option<CheckItem<'a>>,
+            ModelSystem<'a>,
+            RuntimeOutcome,
+            Option<&ModelDiscoveryHistory<'a>>,
+        ) -> R,
+    ) -> R {
+        settle(
+            self.subject,
+            self.claim,
+            self.system,
+            self.outcome,
+            self.history.as_ref(),
+        )
     }
 }
 
@@ -155,7 +188,7 @@ mod tests {
 
     #[test]
     #[trace("FR-127-AC-22", "FR-1097-AC-8")]
-    fn selected_end_reconstructs_only_through_its_issuing_store() {
+    fn bound_model_outcome_selected_end_reconstructs_only_through_its_issuing_store() {
         let mut owner = ExactStateStore::new(1);
         let mut foreign = ExactStateStore::new(1);
         let Insertion::New(selected) = owner
@@ -170,29 +203,37 @@ mod tests {
         else {
             panic!("the foreign root must publish");
         };
-        let history = ModelDiscoveryHistory::for_selected_state(&owner, selected, |store, id| {
-            let ordinal =
-                store.with_predecessor(id, |predecessor| predecessor.root_ordinal().unwrap())?;
-            Ok(TemporalCounterexample {
-                initial_state: usize::try_from(ordinal.0).unwrap(),
-                prefix: Vec::new(),
-                over_binding: None,
-                fairness: Vec::new(),
-                kind: CounterexampleKind::Formula,
-                lasso: None,
-                blocked: Vec::new(),
-                refinement: None,
-                final_delay: None,
-                closure_stutters: Vec::new(),
-            })
-        })
+        let history = ModelDiscoveryHistory::for_selected_state::<String, ExactStateStore<String>>(
+            owner,
+            selected,
+            |store, id| {
+                let ordinal = store
+                    .with_predecessor(id, |predecessor| predecessor.root_ordinal().unwrap())?;
+                Ok(TemporalCounterexample {
+                    initial_state: usize::try_from(ordinal.0).unwrap(),
+                    prefix: Vec::new(),
+                    over_binding: None,
+                    fairness: Vec::new(),
+                    kind: CounterexampleKind::Formula,
+                    lasso: None,
+                    blocked: Vec::new(),
+                    refinement: None,
+                    final_delay: None,
+                    closure_stutters: Vec::new(),
+                })
+            },
+        )
         .unwrap();
         assert!(matches!(
             history.select(WitnessSelection::State(other)),
             Err(ModelWitnessError::ForeignSelection)
         ));
         assert!(matches!(
-            ModelDiscoveryHistory::for_selected_state(&owner, other, |_, _| unreachable!()),
+            ModelDiscoveryHistory::for_selected_state::<String, ExactStateStore<String>>(
+                &foreign,
+                selected,
+                |_, _| unreachable!()
+            ),
             Err(ModelWitnessError::Store(_))
         ));
         let witness = history.selected_end().unwrap().reconstruct().unwrap();

@@ -62,7 +62,8 @@ pub use check::check_protocol_finalizing;
 pub use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_model_with_native_preparation_limits, check_protocol,
-    check_protocol_constrained, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_protocol_constrained, ModelCheckRequest, ModelCheckRequestIdentity, ModelCheckRun,
+    ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
