@@ -59,9 +59,12 @@ family's kind").
   `reduced` (FR-623), or `finite-induction`, with
   `certification` `uncertified` unless requested evidence is accepted, and
   `backend` `en-1`.
-- For this item, EN-1's `finite-induction` result settles through FR-127 as
-  `Proved{Inductive{depth: k}, certification}`. FR-127's ordinary rules for
-  certification, categories, stops and optional evidence continue to apply.
+- For this item, an established finite-induction proof settles `proved`,
+  `closed-scope`, with proof basis `ProofBasis::FiniteInduction` and
+  certification `uncertified` unless a requested check accepts its evidence.
+  This rule extends FR-127's settlement map for invariant items. The result carries no
+  induction depth or exploration statistics; FR-127 continues to govern typed
+  stops and requested evidence outcomes.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
   present only when requested. The backend is `en-1`.
 
@@ -80,7 +83,9 @@ family's kind").
   the `finite-induction` basis; a finite prefix without transition closure does
   not. When the request selects an explicit exploration ceiling, EN-1 SHALL use
   reachable-state exploration and preserve its typed stop if that ceiling is
-  reached.
+  reached. A typed stop already returned by a route remains that route's typed
+  incomplete result; failed mathematical inference alone selects fallback
+  exploration.
 - Reachable-state exploration evaluates `I` at each stored state and reports
   `Violated` at the first state in canonical search order where `I` is false
   or undefined. A finite-induction result SHALL report its `finite-induction`
