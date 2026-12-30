@@ -75,6 +75,142 @@ fn new_stored_parent_range<'rows, 'model>(
     .expect("stored parent rows retain their ordered packed-layout contract")
 }
 
+/// The projected key crosses a fragment boundary; SeenSet must compare it
+/// directly in resident and spill storage, including a same-prefix tail miss.
+#[test]
+#[trace("FR-1097-AC-9")]
+fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
+    use fsl_eval::simulation::{
+        NativeExpansionCandidateDisposition, NativeExpansionPageEvent,
+        NativeExpansionPageState, NativeParentOrdinal, NativePostKeyOutcome,
+        NativeStoredParentSessionStart,
+    };
+    use fsl_replay_base::model_check::spill::{Scratch, SeenSet};
+
+    let names = (0..256)
+        .map(|index| {
+            Box::leak(format!("field_{index:03}").into_boxed_str()) as &'static str
+        })
+        .collect::<Vec<_>>();
+    let field_names = Box::leak(vec![names[0]].into_boxed_slice());
+    let model = Model {
+        package: "test/native-projection-seen-set",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: names
+            .iter()
+            .map(|name| Field {
+                name,
+                range: Some((0, 1)),
+            })
+            .collect(),
+        operations: vec![Operation {
+            name: "step",
+            modifies: field_names,
+        }],
+    };
+    let values = names.iter().map(|name| (*name, 0)).collect::<Vec<_>>();
+    let cell = [("x", values.as_slice())];
+    let world = World::new(model, "", &[&cell]);
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .clone()
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut ctx)
+        .expect("the checked finite model admits");
+    assert!(system
+        .prepare_native_successors(&ctx, &mut PreparationMeter)
+        .expect("the JIT provider prepares"));
+    let initial = system.try_initial(&mut ctx).expect("the initial state admits");
+
+    let arena = fsl_eval::simulation::ModelRowArena::try_new()
+        .expect("the projection fixture arena allocates");
+    let mut meter = || Ok::<(), std::convert::Infallible>(());
+    let parent = NativeStoredParentRow::from_model_state(
+        NativeParentOrdinal(0),
+        &arena,
+        &system,
+        &initial[0],
+        &ctx,
+        &mut meter,
+    )
+    .expect("the parent row retains its owner");
+    let parents = [parent];
+    let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
+        &system,
+        &arena,
+        &parents,
+        &ctx,
+        &mut meter,
+        NativeRowOrdinal(0),
+    )
+    .expect("the range binds this model's checked layout");
+    let fsl_eval::simulation::NativeStoredParentSessionStart::Ready(mut session) = range
+        .start_next_parent(&mut ctx, 1 << 20, 1 << 20)
+        .expect("native parent preflight completes")
+    else {
+        panic!("the provider-backed parent session opens");
+    };
+    let page = session.next_page(512, 1 << 20, 1 << 20);
+    drop(session);
+    assert!(matches!(&page.state, NativeExpansionPageState::Complete));
+    let candidate = page
+        .events
+        .iter()
+        .find_map(|event| match event {
+            NativeExpansionPageEvent::Candidate(candidate)
+                if candidate.disposition == NativeExpansionCandidateDisposition::Successor =>
+            {
+                Some(candidate)
+            }
+            _ => None,
+        })
+        .expect("the no-postcondition operation has an accepted successor");
+    let key = match page
+        .post_key(&system, candidate, &ctx)
+        .expect("the page validates and projects the packed successor")
+    {
+        NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
+        other => panic!("the fixture key is exact and bounded: {other:?}"),
+    };
+    assert!(key.chunks().count() > 1, "the key crosses a projection fragment");
+    let bytes: Vec<u8> = key.bytes().collect();
+    let mut unequal_tail = bytes.clone();
+    *unequal_tail.last_mut().expect("canonical key is nonempty") ^= 1;
+
+    let mut resident = SeenSet::new();
+    let mut no_scratch = None;
+    resident
+        .insert(&bytes, 41, None, &mut no_scratch)
+        .expect("the resident key is retained");
+    assert_eq!(resident.get_projection(&key).unwrap(), Some(41));
+    let mut resident_miss = SeenSet::new();
+    resident_miss
+        .insert(&unequal_tail, 42, None, &mut no_scratch)
+        .expect("the unequal-tail key is retained");
+    assert_eq!(resident_miss.get_projection(&key).unwrap(), None);
+
+    let mut spilled = SeenSet::new();
+    let mut scratch = Some(Scratch::create("seen-set").unwrap());
+    spilled
+        .insert(&bytes, 73, Some(1), &mut scratch)
+        .expect("the key is retained in spill storage");
+    assert_eq!(spilled.get_projection(&key).unwrap(), Some(73));
+    let mut spilled_miss = SeenSet::new();
+    spilled_miss
+        .insert(&unequal_tail, 74, Some(1), &mut scratch)
+        .expect("the unequal-tail key is retained in spill storage");
+    assert_eq!(spilled_miss.get_projection(&key).unwrap(), None);
+    spilled.close().unwrap();
+    spilled_miss.close().unwrap();
+}
+
 struct CounterZeroLetters<'a> {
     world: &'a crate::graph_world::World,
 }

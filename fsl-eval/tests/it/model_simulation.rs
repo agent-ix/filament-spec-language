@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{CancelCause, IntegerInterval, ObjectReference, Stop, Value};
+use filament_exact::{CancelCause, IntegerInterval, ObjectReference, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::selection::DefinitionRef;
@@ -501,92 +501,6 @@ fn system<'w>(world: &'w World, initial: Vec<DocumentRef>, keys: &[&str]) -> Mod
         &mut route::root(&route::bounds()),
     )
     .expect("the system admits")
-}
-
-/// Projection lookup in `SeenSet` uses the exported evaluator key type and
-/// avoids joining its fragments before probing resident or spill storage.
-#[trace("FR-1097-AC-9", "FR-126-AC-34")]
-#[test]
-fn stored_parent_projection_queries_memory_and_spill_seen_sets() {
-    use fsl_eval::simulation::model::{
-        ModelRowArena, NativeExpansionCandidateDisposition, NativeExpansionPageEvent,
-        NativeExpansionPageState, NativeParentOrdinal, NativePostKeyOutcome, NativeRowOrdinal,
-        NativeStoredParentRange, NativeStoredParentRow, NativeStoredParentSessionStart,
-    };
-    use fsl_replay_base::model_check::spill::{Scratch, SeenSet};
-
-    let mut world = world(vec![increment()], "");
-    let initial_ref = world.start("projection", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![initial_ref], &["c1", "c2"]);
-    let bounds = route::bounds();
-    let mut ctx = route::root(&bounds);
-    let initial = system
-        .try_initial(&mut ctx)
-        .expect("initial state is admitted");
-    let arena = ModelRowArena::new();
-    let mut meter = || Ok::<(), std::convert::Infallible>(());
-    let parent = NativeStoredParentRow::from_model_state(
-        NativeParentOrdinal(0),
-        &arena,
-        &system,
-        &initial[0],
-        &ctx,
-        &mut meter,
-    )
-    .expect("the parent row and owner are admitted");
-    let parents = [parent];
-    let mut range = NativeStoredParentRange::new(
-        &system,
-        &arena,
-        &parents,
-        &ctx,
-        &mut meter,
-        NativeRowOrdinal(0),
-    )
-    .expect("the range binds this model's checked layout");
-    let NativeStoredParentSessionStart::Ready(mut session) = range
-        .start_next_parent(&mut ctx, 1 << 20, 1 << 20)
-        .expect("the native parent preflight completes")
-    else {
-        panic!("the one-parent range opens its native cursor");
-    };
-    let page = session.next_page(128, 1 << 20, 1 << 20);
-    drop(session);
-    assert!(matches!(&page.state, NativeExpansionPageState::Complete));
-    let candidate = page
-        .events
-        .iter()
-        .find_map(|event| match event {
-            NativeExpansionPageEvent::Candidate(candidate)
-                if candidate.disposition == NativeExpansionCandidateDisposition::Successor =>
-            {
-                Some(candidate)
-            }
-            _ => None,
-        })
-        .expect("the increment has a successor");
-    let key = match page
-        .post_key(&system, candidate, &ctx)
-        .expect("the page validates the candidate and projects its key")
-    {
-        NativePostKeyOutcome::Encoded(key) | NativePostKeyOutcome::Projected(key) => key,
-        other => panic!("the fixture state key is exact and bounded: {other:?}"),
-    };
-    let bytes: Vec<u8> = key.bytes().collect();
-
-    let mut seen = SeenSet::new();
-    let mut scratch = None;
-    seen.insert(&bytes, 41, None, &mut scratch)
-        .expect("the in-memory key is retained");
-    assert_eq!(seen.get_projection(&key).unwrap(), Some(41));
-
-    let mut spilled = SeenSet::new();
-    let mut scratch = Some(Scratch::create("seen-set").unwrap());
-    spilled
-        .insert(&bytes, 73, Some(1), &mut scratch)
-        .expect("the key is retained in spill storage");
-    assert_eq!(spilled.get_projection(&key).unwrap(), Some(73));
-    spilled.close().unwrap();
 }
 
 #[trace("FR-126-AC-26")]
