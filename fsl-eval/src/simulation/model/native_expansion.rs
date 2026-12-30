@@ -99,7 +99,8 @@ pub struct NativeExpansionCandidate {
     pub post_state: Option<Vec<u8>>,
     /// Explicit writes in frame order, including equal writes.
     pub writes: Vec<NativeCandidateWrite>,
-    /// Invariant outcomes in checked clause and receiver order.
+    /// Must be empty. Invariants belong to the parent preflight only.
+    /// A successor is checked when it becomes a parent.
     pub invariants: Vec<NativeInvariantOutcome>,
     /// Canonical identity bytes from this already enumerated transition, or
     /// its deferred encoding refusal. `None` is reserved for test fixtures.
@@ -839,6 +840,30 @@ impl<'a> NativeExpansionCursor<'a> {
         }
     }
 
+    // Never publish a post-state finding as a finding of this parent. Both
+    // traversal modes use the same rule as materialize_native_expansion.
+    fn bind_candidate(
+        &mut self,
+        candidate: &mut NativeExpansionCandidate,
+    ) -> Result<(), NativeExpansionRangeStop> {
+        let global = global_candidate_ordinal(self.global_base.0, candidate.ordinal)
+            .filter(|_| candidate.invariants.is_empty())
+            .ok_or_else(|| {
+                self.done = true;
+                range_stop(
+                    self.parent,
+                    self.global_base.0,
+                    NativeExpansionError::Provider(NativeExpansionProviderStop {
+                        ordinal: candidate.ordinal,
+                        failure: NativeKernelProviderFailure::MalformedOutput,
+                    }),
+                )
+            })?;
+        candidate.parent = self.parent;
+        candidate.global_ordinal = global;
+        Ok(())
+    }
+
     /// Return the next ordered charged candidate, preserving its parent-local
     /// ordinal and assigning the range-global ordinal exactly once.
     pub fn next_candidate(
@@ -855,19 +880,7 @@ impl<'a> NativeExpansionCursor<'a> {
             self.done = true;
             return Ok(None);
         };
-        let Some(global) = global_candidate_ordinal(self.global_base.0, candidate.ordinal) else {
-            self.done = true;
-            return Err(range_stop(
-                self.parent,
-                self.global_base.0,
-                NativeExpansionError::Provider(NativeExpansionProviderStop {
-                    ordinal: candidate.ordinal,
-                    failure: NativeKernelProviderFailure::MalformedOutput,
-                }),
-            ));
-        };
-        candidate.parent = self.parent;
-        candidate.global_ordinal = global;
+        self.bind_candidate(&mut candidate)?;
         Ok(Some(candidate))
     }
 
@@ -876,6 +889,9 @@ impl<'a> NativeExpansionCursor<'a> {
         &mut self,
         allowance: NativeCandidateAdvanceAllowance,
     ) -> Result<NativeCandidateAdvance, NativeExpansionRangeStop> {
+        if self.done {
+            return Ok(NativeCandidateAdvance::Complete);
+        }
         match self.provider.advance_bounded(allowance).map_err(|error| {
             self.done = true;
             range_stop(self.parent, self.global_base.0, error)
@@ -885,20 +901,7 @@ impl<'a> NativeExpansionCursor<'a> {
                 output_bytes,
                 scratch_bytes,
             } => {
-                let Some(global) = global_candidate_ordinal(self.global_base.0, candidate.ordinal)
-                else {
-                    self.done = true;
-                    return Err(range_stop(
-                        self.parent,
-                        self.global_base.0,
-                        NativeExpansionError::Provider(NativeExpansionProviderStop {
-                            ordinal: candidate.ordinal,
-                            failure: NativeKernelProviderFailure::MalformedOutput,
-                        }),
-                    ));
-                };
-                candidate.parent = self.parent;
-                candidate.global_ordinal = global;
+                self.bind_candidate(&mut candidate)?;
                 Ok(NativeCandidateAdvance::Candidate {
                     candidate,
                     output_bytes,
@@ -1655,51 +1658,61 @@ impl ModelSystem<'_> {
         );
         let mut operational = None;
         let mut last_ordinal = None;
-        let result = self.native_expand_live(
-            NativeExpansionParent::Packed(&packed_bytes),
-            ctx,
-            &mut |candidate, ctx| {
-                let ordinal = candidate.ordinal;
-                if !std::ptr::eq(candidate.model.as_ref(), model)
-                    || candidate.predecessor.as_ref() != packed_bytes.as_slice()
-                    || last_ordinal.is_some_and(|last| last >= ordinal)
-                {
-                    operational
-                        .get_or_insert((ordinal, NativeKernelProviderFailure::MalformedOutput));
-                    return Err(ExpansionFailure::fault(BROKEN));
-                }
-                last_ordinal = Some(ordinal);
-                if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
-                    return Ok(());
-                }
-                let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
-                match staged {
-                    Ok(successor) => {
-                        if expansion.successors.try_reserve(1).is_err() {
-                            operational
-                                .get_or_insert((ordinal, NativeKernelProviderFailure::Allocation));
-                            return Err(ExpansionFailure::fault(BROKEN));
+        let result = self
+            .native_successors
+            .get()
+            .ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))?
+            .expand_successors(
+                self,
+                NativeExpansionParent::Packed(&packed_bytes),
+                ctx,
+                &mut |candidate, ctx| {
+                    let ordinal = candidate.ordinal;
+                    if !std::ptr::eq(candidate.model.as_ref(), model)
+                        || candidate.predecessor.as_ref() != packed_bytes.as_slice()
+                        || last_ordinal.is_some_and(|last| last >= ordinal)
+                    {
+                        operational
+                            .get_or_insert((ordinal, NativeKernelProviderFailure::MalformedOutput));
+                        return Err(ExpansionFailure::fault(BROKEN));
+                    }
+                    last_ordinal = Some(ordinal);
+                    if candidate.disposition != NativeExpansionCandidateDisposition::Successor {
+                        return Ok(());
+                    }
+                    let staged = self.materialize_native_candidate(predecessor, candidate, ctx);
+                    match staged {
+                        Ok(successor) => {
+                            if expansion.successors.try_reserve(1).is_err() {
+                                operational.get_or_insert((
+                                    ordinal,
+                                    NativeKernelProviderFailure::Allocation,
+                                ));
+                                return Err(ExpansionFailure::fault(BROKEN));
+                            }
+                            expansion.successors.push(successor);
+                            Ok(())
                         }
-                        expansion.successors.push(successor);
-                        Ok(())
+                        Err(MaterializeError::Semantic(stop)) => Err(stop),
+                        Err(MaterializeError::Provider(failure)) => {
+                            operational.get_or_insert((ordinal, failure));
+                            Err(ExpansionFailure::fault(BROKEN))
+                        }
                     }
-                    Err(MaterializeError::Semantic(stop)) => Err(stop),
-                    Err(MaterializeError::Provider(failure)) => {
-                        operational.get_or_insert((ordinal, failure));
-                        Err(ExpansionFailure::fault(BROKEN))
-                    }
-                }
-            },
-        );
+                },
+            );
         // The visitor's failure value stops enumeration synchronously. The
         // actual operational cause remains with this adapter.
         if let Some((ordinal, failure)) = operational {
             return Err(provider(ordinal, failure));
         }
-        let charged =
+        let steps =
             result.ok_or_else(|| provider(root, NativeKernelProviderFailure::Backend))??;
-        if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(charged)) {
+        if let Some(last) = last_ordinal.filter(|last| last.0 >= u128::from(steps)) {
             return Err(malformed().at(last));
+        }
+        if let Some(probe) = self.input().native_probe() {
+            probe.expanded(steps, expansion.successors.len());
         }
         Ok(expansion)
     }
@@ -2545,6 +2558,54 @@ mod range_tests {
             writes: Vec::new(),
             invariants: Vec::new(),
             transition_key: None,
+        }
+    }
+
+    #[test]
+    fn prepared_range_rejects_successor_findings_in_both_cursor_modes() {
+        for bounded in [false, true] {
+            let mut row = candidate(2, NativeExpansionCandidateDisposition::Successor);
+            row.invariants.push(NativeInvariantOutcome {
+                invariant: 0,
+                object: Some(0),
+                violated: true,
+            });
+            let mut cursor = NativeExpansionCursor::new(
+                Box::new(CandidateSequence {
+                    rows: vec![
+                        row,
+                        candidate(3, NativeExpansionCandidateDisposition::Successor),
+                    ],
+                    position: 0,
+                }),
+                NativeParentOrdinal(7),
+                NativeRowOrdinal(41),
+                0,
+                0,
+            );
+            let allowance = || NativeCandidateAdvanceAllowance {
+                output_bytes: u64::MAX,
+                scratch_bytes: u64::MAX,
+            };
+            let stop = if bounded {
+                cursor.advance_bounded(allowance()).unwrap_err()
+            } else {
+                cursor.next_candidate().unwrap_err()
+            };
+            assert_eq!(stop.parent, NativeParentOrdinal(7));
+            assert_eq!(stop.global_ordinal, Some(NativeRowOrdinal(43)));
+            assert!(matches!(
+                stop.error,
+                NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    ordinal: NativeExpansionOrdinal(2),
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                })
+            ));
+            assert!(matches!(
+                cursor.advance_bounded(allowance()),
+                Ok(NativeCandidateAdvance::Complete)
+            ));
+            assert!(cursor.next_candidate().unwrap().is_none());
         }
     }
 

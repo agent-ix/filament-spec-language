@@ -56,6 +56,8 @@ mod frames;
 mod initial_domain;
 mod input;
 mod native_expansion;
+mod native_scalar;
+pub use native_scalar::{NativeScalarAction, NativeScalarPlan};
 mod native_export;
 pub mod native_ir;
 mod native_stored_range;
@@ -87,9 +89,9 @@ pub mod plan_zone;
 mod relation_input;
 pub use input::{
     BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
-    PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, PreparedTimedSource,
-    ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError, ReferenceBudget,
-    ReferenceExecution, StateClauseEntry, TaskProductSelection, TerminalWhen,
+    NativeExecutionProbe, PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm,
+    PreparedTimedSource, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
+    ReferenceBudget, ReferenceExecution, StateClauseEntry, TaskProductSelection, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -1741,6 +1743,17 @@ impl std::ops::Deref for AdmittedModel {
 /// replay. Implementations must return provider failures separately from
 /// semantic expansion stops.
 pub trait NativeSuccessorKernel: Send + Sync {
+    /// Specialize a validated initial state for a pure invariant request.
+    fn scalar_plan<'a>(
+        &'a self,
+        _system: &ModelSystem<'_>,
+        _root: u64,
+        _invariant: &str,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<Box<dyn NativeScalarPlan + 'a>>, ModelKeyExpansionError> {
+        Ok(None)
+    }
+
     /// Evaluate the model's ordered state invariants for one packed parent,
     /// before any operation candidate is enumerated.
     fn invariant_outcomes<'a>(
@@ -1775,6 +1788,18 @@ pub trait NativeSuccessorKernel: Send + Sync {
         _visit: &mut NativeExpansionVisitor<'_>,
     ) -> Option<Result<u64, NativeExpansionError>> {
         None
+    }
+
+    /// The live consumer only requires successful rows. Providers may
+    /// solve the relation directly while preserving canonical successor order.
+    fn expand_successors(
+        &self,
+        system: &ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionError>> {
+        self.expand_live(system, parent, ctx, visit)
     }
 
     /// Start a retained candidate walk for one packed parent. The returned
@@ -1919,23 +1944,38 @@ pub enum NativeModelPreparationError {
     Compile(NativeKernelCompileError),
 }
 
-/// One native expansion's candidate meter, backed by the reference walk's
-/// exact dispatch and cancellation accounting.
+/// Physical cursor position for one native expansion.
 pub struct NativeCandidateMeter {
-    inner: walk::CandidateCount,
+    position: u64,
+    limit: u64,
 }
 
 impl NativeCandidateMeter {
-    /// Charge one invocation or frame candidate through the original route
-    /// counter and cancellation handle.
-    pub fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        self.inner.charge(ctx)
+    /// Per-expansion semantic search bound.
+    pub fn limit(&self) -> u64 {
+        self.limit
     }
 
-    /// Candidate positions charged in this expansion so far.
+    /// Advance the cursor. Amortize cancellation checks during long walks.
+    pub fn advance(&mut self, ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        if self.position & 255 == 0 {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        }
+        if self.position == self.limit {
+            return Err(walk::exhausted(
+                ExpansionLimit::MaxCandidates,
+                self.limit,
+                self.limit.saturating_add(1),
+            ));
+        }
+        self.position += 1;
+        Ok(())
+    }
+
+    /// Physical positions visited so far.
     #[must_use]
     pub const fn used(&self) -> u64 {
-        self.inner.used()
+        self.position
     }
 }
 
@@ -3191,11 +3231,11 @@ impl<'a> ModelSystem<'a> {
         )))
     }
 
-    /// Create the native provider's per-parent candidate meter using the
-    /// same limits and route accounting as the reference frame walker.
+    /// Start the native provider's per-parent cursor.
     pub fn native_candidate_meter(&self) -> NativeCandidateMeter {
         NativeCandidateMeter {
-            inner: walk::CandidateCount::scoped(self.limits.max_candidates, self),
+            position: 0,
+            limit: self.limits.max_candidates,
         }
     }
 
@@ -4366,10 +4406,13 @@ impl<'a> ModelSystem<'a> {
             ctx.builder(),
         );
         let layout = match layout {
-            Ok(Some(layout)) => match triomphe::Arc::try_new(layout) {
-                Ok(layout) => Some(layout),
-                Err(_) => return Ok(None),
-            },
+            Ok(Some(mut layout)) => {
+                layout.probe = self.input().row_probe();
+                match triomphe::Arc::try_new(layout) {
+                    Ok(layout) => Some(layout),
+                    Err(_) => return Ok(None),
+                }
+            }
             Ok(None) => None,
             Err(stop @ Stop::Cancelled { .. }) => {
                 return Err(ExpansionFailure::from_stop(stop));
@@ -5315,6 +5358,9 @@ impl<'a> ModelSystem<'a> {
         if let Some(key) = keys.entries.get(transition) {
             let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
             if actual > u128::from(self.identity_limits().input_bytes) {
+                if let Some(probe) = self.input().native_probe() {
+                    probe.transition_serialized();
+                }
                 return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
                     .map(|_| key.clone());
             }
@@ -5322,6 +5368,9 @@ impl<'a> ModelSystem<'a> {
         }
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
+        if let Some(probe) = self.input().native_probe() {
+            probe.transition_serialized();
+        }
         let bytes: std::sync::Arc<[u8]> =
             crate::simulation::key::canonical_bytes(transition, self.identity_limits())?.into();
         let units = length_amount(bytes.len())

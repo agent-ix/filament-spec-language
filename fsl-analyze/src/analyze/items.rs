@@ -190,8 +190,8 @@ pub(super) fn run_model_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, _engine, claim, _diagnostic, owner, phases| {
-            settle_model_item_inner(index, item, owner, cancel, Some(claim), phases)
+        move |cancel, engine, claim, _diagnostic, owner, phases| {
+            settle_model_item_inner(index, item, engine, owner, cancel, Some(claim), phases)
         },
     )
 }
@@ -273,16 +273,28 @@ pub(crate) fn kernel_stop_refusal(stop: impl KernelStopRefusal) -> Refusal {
     stop.into_refusal()
 }
 
+impl super::Engine {
+    pub(super) fn bind_model_request(&self, request: &mut ModelCheckRequest<'_>) {
+        if let Some(compiler) = &self.native_compiler {
+            let input = &mut request.subject.simulation.input;
+            if input.native_kernel_compiler().is_none() {
+                *input = input.clone().with_native_kernel_compiler(compiler.clone());
+            }
+        }
+    }
+}
+
 /// The EN-1 run of `item` and its layer-6 settlement (FR-127).
 #[implements("FR-621-AC-37")]
 pub(super) fn settle_model_item(
     index: RequestIndex,
     item: ModelItem<'_>,
+    engine: &super::Engine,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, owner, cancel, None, phases)
+    settle_model_item_inner(index, item, engine, owner, cancel, None, phases)
 }
 
 #[implements("FR-940-AC-61")]
@@ -293,6 +305,7 @@ pub(super) fn settle_model_item(
 fn settle_model_item_inner(
     index: RequestIndex,
     item: ModelItem<'_>,
+    engine: &super::Engine,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
@@ -300,13 +313,16 @@ fn settle_model_item_inner(
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
         clocks,
-        request,
+        mut request,
         stutter_closure,
         certificate,
         replay,
         engines,
         value,
     } = item;
+    // Only the producer receives executable code. Replay and certificate
+    // requests were bound independently before selecting this engine.
+    engine.bind_model_request(&mut request);
     let retained = engines.item_budget(cancel);
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();

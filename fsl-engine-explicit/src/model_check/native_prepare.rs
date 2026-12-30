@@ -18,8 +18,6 @@ use ix_trace_rs::implements;
 /// Independent limits for compiling an admitted native transition relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativePreparationLimits {
-    /// Checked model nodes visited during export and lowering.
-    pub compile_work_units: u64,
     /// Executable and immutable generated table bytes retained.
     pub code_bytes: u64,
 }
@@ -27,9 +25,6 @@ pub struct NativePreparationLimits {
 impl Default for NativePreparationLimits {
     fn default() -> Self {
         Self {
-            compile_work_units: Setting::ModelCheckNativePrepareWorkUnits
-                .default_bound()
-                .unwrap_or(16_777_216),
             code_bytes: Setting::ModelCheckNativePrepareCodeBytes
                 .default_bound()
                 .unwrap_or(67_108_864),
@@ -95,17 +90,57 @@ fn eligible(request: &ModelCheckRequest<'_>) -> bool {
         && request.spill_memory_ceiling_bytes.is_none()
         && request.reductions.is_empty()
         && request.temporal_clock_selections.is_empty()
-        && matches!(
-            &request.item,
-            ModelCheckItem::Clause { clause, .. }
-                if matches!(
-                    clause.property_form(),
-                    Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
-                )
-        )
+        // This only chooses the checked compiler. Direct packed discovery
+        // additionally requires ModelSystem::native_scalar_plan to succeed.
+        && ((matches!(&request.item, ModelCheckItem::Invariant { clause }
+            if request.subject.simulation.input.matches_native_invariant(clause.name, clause.node, clause.claim))
+            && request.subject.simulation.input.permits_untimed_native_invariant())
+            || matches!(
+                &request.item,
+                ModelCheckItem::Clause { clause, .. }
+                    if matches!(
+                        clause.property_form(),
+                        Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
+                    )
+            ))
 }
 
 pub(super) fn prepare(
+    request: &ModelCheckRequest<'_>,
+    system: &ModelSystem<'_>,
+    meter: &mut PreparationMeter<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<NativePreparationRoute, NativePreparationError> {
+    let Some(probe) = system.input().native_probe() else {
+        return select(request, system, meter, ctx);
+    };
+    let before = (meter.visits, meter.bytes);
+    probe.preparing();
+    let result = select(request, system, meter, ctx);
+    let reason = match &result {
+        Ok(NativePreparationRoute::Native) => "native",
+        Ok(NativePreparationRoute::Reference) if !eligible(request) => "excluded-request",
+        Ok(NativePreparationRoute::Reference)
+            if system.input().native_kernel_compiler().is_none() =>
+        {
+            "no-compiler"
+        }
+        Ok(NativePreparationRoute::Reference) => "no-layout",
+        Ok(NativePreparationRoute::Unsupported { kind, locus }) => {
+            probe.prepared(
+                &format!("unsupported {kind:?} at {locus:?}"),
+                meter.visits - before.0,
+                meter.bytes - before.1,
+            );
+            return result;
+        }
+        Err(_) => "preparation-failed",
+    };
+    probe.prepared(reason, meter.visits - before.0, meter.bytes - before.1);
+    result
+}
+
+fn select(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'_>,
     meter: &mut PreparationMeter<'_>,
@@ -170,36 +205,12 @@ impl<'a> PreparationMeter<'a> {
             ))
     }
 
-    fn charge(
-        &mut self,
-        amount: u64,
-        charge: PreparationCharge,
-    ) -> Result<(), NativeKernelPreparationStopped> {
-        if self.failure.is_some() {
-            return Err(NativeKernelPreparationStopped);
-        }
-        if let Err(stop) = self.bounds.poll() {
-            self.failure = Some(NativePreparationError::Model(ExpansionFailure::from_stop(
-                stop,
-            )));
-            return Err(NativeKernelPreparationStopped);
-        }
-        let (used, bound, cause, unit, setting) = match charge {
-            PreparationCharge::Visit => (
-                &mut self.visits,
-                self.limits.compile_work_units,
-                StopCause::SearchLimit,
-                StopUnit::Count,
-                Setting::ModelCheckNativePrepareWorkUnits,
-            ),
-            PreparationCharge::Code => (
-                &mut self.bytes,
-                self.limits.code_bytes,
-                StopCause::StorageLimit,
-                StopUnit::Bytes,
-                Setting::ModelCheckNativePrepareCodeBytes,
-            ),
-        };
+    fn check_code_size(&mut self, amount: u64) -> Result<(), NativeKernelPreparationStopped> {
+        let bound = self.limits.code_bytes;
+        let used = &mut self.bytes;
+        let cause = StopCause::StorageLimit;
+        let unit = StopUnit::Bytes;
+        let setting = Setting::ModelCheckNativePrepareCodeBytes;
         let needed = match used.checked_add(amount) {
             Some(next) if next <= bound => {
                 *used = next;
@@ -217,26 +228,25 @@ impl<'a> PreparationMeter<'a> {
                 unit,
             },
         )
-        .expect("preparation charges use registered limit settings");
+        .expect("generated code has a registered size setting");
         self.failure = Some(NativePreparationError::Stopped(stop));
         Err(NativeKernelPreparationStopped)
     }
 }
 
-enum PreparationCharge {
-    Visit,
-    Code,
-}
-
 impl NativeKernelPreparationMeter for PreparationMeter<'_> {
-    #[implements("FR-1070-AC-6", "FR-1070-AC-8")]
+    #[implements("FR-1070-AC-8")]
     fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        self.charge(1, PreparationCharge::Visit)
+        if self.visits & 255 == 0 {
+            self.check_reuse()?;
+        }
+        self.visits = self.visits.saturating_add(1);
+        Ok(())
     }
 
     #[implements("FR-1070-AC-7", "FR-1070-AC-8")]
     fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        self.charge(bytes, PreparationCharge::Code)
+        self.check_code_size(bytes)
     }
 
     #[implements("FR-1070-AC-16")]

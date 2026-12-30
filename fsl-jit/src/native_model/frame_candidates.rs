@@ -9,6 +9,7 @@ use fsl_eval::simulation::{
     NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
     NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity, NativeValueDomain,
 };
+use ix_trace_rs::implements;
 
 #[derive(Clone)]
 struct Dimension {
@@ -21,6 +22,41 @@ struct Dimension {
 struct FieldDimension {
     position: Dimension,
     write: NativeCandidateWrite,
+}
+
+/// Conservative finite fanout before considering guards. Unsupported frame
+/// shapes and unrepresentable products keep the ordinary cursor.
+#[implements("FR-1070-AC-1")]
+pub(super) fn candidate_ceiling(ir: &NativeModelIr) -> Option<u64> {
+    let mut total = 0u128;
+    for operation in &ir.operations {
+        let mut invocations = ir.layout.objects.len() as u128;
+        for parameter in &operation.parameters {
+            invocations = invocations.checked_mul(cardinality(&parameter.domain)?)?;
+        }
+        let mut product = 1u128;
+        for action in &operation.frame {
+            let NativeFrameAction::WriteField {
+                field,
+                object: NativeFrameObject::Receiver(0) | NativeFrameObject::Fixed(_),
+                ..
+            } = action
+            else {
+                return None;
+            };
+            let mut widest = 1;
+            for layout in &ir.layout.objects {
+                for variant in &layout.variants {
+                    if let Some(item) = variant.fields.iter().find(|item| item.index == *field) {
+                        widest = widest.max(field_cardinality(&item.domain, item.optional)?);
+                    }
+                }
+            }
+            product = product.checked_mul(widest)?;
+        }
+        total = total.checked_add(invocations.checked_mul(product.checked_add(1)?)?)?;
+    }
+    u64::try_from(total).ok()
 }
 
 pub(super) struct FrameTrial<'a> {
@@ -64,6 +100,15 @@ impl FrameCursor {
         arguments: &[u128],
         ctx: &mut EvalContext<'_>,
     ) -> Result<Self, RunError> {
+        Self::prepare(input, arguments, ctx, false).map(|(cursor, _)| cursor)
+    }
+
+    fn prepare(
+        input: &FrameInputs<'_>,
+        arguments: &[u128],
+        ctx: &mut EvalContext<'_>,
+        successors_only: bool,
+    ) -> Result<(Self, Option<super::relation::Solutions>), RunError> {
         let local_count = input
             .operation
             .frame
@@ -85,7 +130,7 @@ impl FrameCursor {
             .get_mut(..arguments.len())
             .ok_or_else(broken)?
             .copy_from_slice(arguments);
-        let ranges = application_ranges(
+        let (ranges, solutions) = application_ranges(
             input.clauses,
             input.clauses.relation(input.operation_index),
             input.ir,
@@ -94,6 +139,7 @@ impl FrameCursor {
             arguments,
             input.receiver,
             ctx,
+            successors_only,
         )?;
         let selection_dimensions = selection_dimensions(
             input.ir,
@@ -104,14 +150,17 @@ impl FrameCursor {
         )?;
         let selections =
             Odometer::new(selection_dimensions.iter().map(|item| item.radix).collect());
-        Ok(Self {
-            locals,
-            ranges,
-            selection_dimensions,
-            selections,
-            fields: Vec::new(),
-            values: None,
-        })
+        Ok((
+            Self {
+                locals,
+                ranges,
+                selection_dimensions,
+                selections,
+                fields: Vec::new(),
+                values: None,
+            },
+            solutions,
+        ))
     }
 
     pub(super) fn advance(&mut self, input: &FrameInputs<'_>) -> Result<bool, RunError> {
@@ -130,23 +179,37 @@ impl FrameCursor {
             for (dimension, digit) in self.selection_dimensions.iter().zip(digits) {
                 self.locals[dimension.slot as usize] = dimension.first + *digit;
             }
-            let Some(intermediate) = input
-                .frames
-                .apply(
-                    input.operation_index,
-                    input.predecessor,
-                    &self.locals,
-                    input.receiver,
-                )
-                .map_err(compile_failure)?
-            else {
-                continue;
+            // Value writes cannot change membership or variant. The original
+            // row already has the final shape, even with overlapping writes.
+            let changed;
+            let intermediate = if input
+                .operation
+                .frame
+                .iter()
+                .all(|action| matches!(action, NativeFrameAction::WriteField { .. }))
+            {
+                input.predecessor
+            } else {
+                let Some(row) = input
+                    .frames
+                    .apply(
+                        input.operation_index,
+                        input.predecessor,
+                        &self.locals,
+                        input.receiver,
+                    )
+                    .map_err(compile_failure)?
+                else {
+                    continue;
+                };
+                changed = row;
+                &changed
             };
             self.fields = field_dimensions(
                 input.ir,
                 input.operation,
                 input.predecessor,
-                &intermediate,
+                intermediate,
                 input.receiver,
                 &self.locals,
                 &self.ranges,
@@ -186,7 +249,8 @@ pub(super) fn for_each_candidate(
     input: FrameInputs<'_>,
     arguments: &[u128],
     meter: &mut NativeCandidateMeter,
-    next_charge: &mut NativeExpansionOrdinal,
+    ordinal: &mut NativeExpansionOrdinal,
+    successors_only: bool,
     ctx: &mut EvalContext<'_>,
     mut visit: impl FnMut(
         Option<FrameTrial<'_>>,
@@ -194,13 +258,75 @@ pub(super) fn for_each_candidate(
         &mut EvalContext<'_>,
     ) -> Result<(), RunError>,
 ) -> Result<(), RunError> {
-    let mut frame = FrameCursor::new(&input, arguments, ctx)?;
-    while frame.advance(&input)? {
-        *next_charge = NativeExpansionOrdinal(u128::from(meter.used()));
-        meter.charge(ctx)?;
-        visit(frame.apply(&input)?, *next_charge, ctx)?;
+    let (mut frame, solved) = FrameCursor::prepare(&input, arguments, ctx, successors_only)?;
+    if solved.as_ref().is_some_and(|rows| rows.0.is_empty()) || !frame.advance(&input)? {
+        return Ok(());
     }
-    Ok(())
+    // Only value writes can have a solved plan. A fully assigned arm names
+    // one tuple in physical field order. Overlapping arms in this operation
+    // describe the same tuple, while distinct invocations remain distinct.
+    if let Some(rows) = &solved {
+        if let Some(tuples) = complete_tuples(rows, &frame.fields)? {
+            for tuple in tuples {
+                for (field, rank) in frame.fields.iter().zip(tuple) {
+                    frame.locals[field.position.slot as usize] = rank;
+                }
+                *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
+                meter.advance(ctx)?;
+                visit(frame.apply(&input)?, *ordinal, ctx)?;
+            }
+            return Ok(());
+        }
+    }
+    loop {
+        *ordinal = NativeExpansionOrdinal(u128::from(meter.used()));
+        meter.advance(ctx)?;
+        if solved
+            .as_ref()
+            .is_none_or(|rows| rows.contains(&frame.locals))
+        {
+            visit(frame.apply(&input)?, *ordinal, ctx)?;
+        }
+        if !frame.advance(&input)? {
+            return Ok(());
+        }
+    }
+}
+
+fn complete_tuples(
+    rows: &super::relation::Solutions,
+    fields: &[FieldDimension],
+) -> Result<Option<Vec<Vec<u128>>>, RunError> {
+    let mut tuples = Vec::new();
+    tuples
+        .try_reserve_exact(rows.0.len())
+        .map_err(|_| allocation_failed())?;
+    'arm: for row in &rows.0 {
+        if row.len() != fields.len() {
+            return Ok(None);
+        }
+        let mut tuple = Vec::new();
+        tuple
+            .try_reserve_exact(fields.len())
+            .map_err(|_| allocation_failed())?;
+        for field in fields {
+            let dim = &field.position;
+            let Some(&(_, rank)) = row.iter().find(|(slot, _)| *slot == dim.slot as usize) else {
+                return Ok(None);
+            };
+            let Some(offset) = rank.checked_sub(dim.first) else {
+                continue 'arm;
+            };
+            if offset % dim.stride != 0 || offset / dim.stride >= dim.radix {
+                continue 'arm;
+            }
+            tuple.push(rank);
+        }
+        tuples.push(tuple);
+    }
+    tuples.sort_unstable();
+    tuples.dedup();
+    Ok(Some(tuples))
 }
 
 fn action_last_slot(action: &NativeFrameAction) -> u32 {

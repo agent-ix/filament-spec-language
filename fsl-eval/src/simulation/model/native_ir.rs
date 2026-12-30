@@ -4,6 +4,7 @@
 //! model owners.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::{Arithmetic, IntegerDivisionOperator};
 use filament_checked::{CheckedBody, NodeKind};
 use filament_exact::{IeeeWidth, Integer, NodeKey, OrderingOperator, Value, ValueType, VariantId};
 use filament_semantic_value::declaration::EqualityOperator;
@@ -11,6 +12,8 @@ use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::SourceCoordinates;
 use ix_trace_rs::implements;
 use std::sync::Arc;
+
+mod checked_narrowing;
 
 /// One immutable object identity in the finite model universe.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -1299,6 +1302,13 @@ pub enum NativeExpression {
     Local(u32),
     /// Exact integer widening that leaves the operand's packed rank unchanged.
     IntegerIdentity(usize),
+    /// Add two ranks. The result origin is the sum of operand origins.
+    IntegerAdd(usize, usize),
+    /// Subtract using the reversed rank of the right operand.
+    IntegerSubtract(usize, usize, u64),
+    /// Mathematical remainder of a nonnegative value by a positive
+    /// singleton divisor. The third operand is the dividend origin.
+    IntegerModulo(usize, u64, u64),
     /// Checked narrowing to an admitted bounded-integer interval.
     Coerce {
         /// Operand node.
@@ -1445,6 +1455,7 @@ impl NativeClause {
             Ok(())
         })?;
         let mut nodes = Vec::with_capacity(checked_nodes.len());
+        let mut narrowings = Vec::new();
         for (index, node) in checked_nodes.into_iter().enumerate() {
             let Ok(index_u32) = u32::try_from(index) else {
                 return Err(NativeIrExportError::UnrepresentableLayout);
@@ -1475,6 +1486,7 @@ impl NativeClause {
                 node.kind(),
                 |id| id.index(),
                 &domain,
+                &nodes,
                 observation,
                 locus.clone(),
                 &mut field_index,
@@ -1482,7 +1494,14 @@ impl NativeClause {
                 &mut reference_value_index,
                 integer_ordinal,
             )?;
-            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
+            if let Err(error) =
+                validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
+            {
+                if !matches!(expression, NativeExpression::Coerce { .. }) {
+                    return Err(error);
+                }
+                narrowings.push(index);
+            }
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -1490,6 +1509,7 @@ impl NativeClause {
             });
         }
         let root = body.root().id().index();
+        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
         Ok(Self {
             name,
             identity: identity.clone(),
@@ -1548,6 +1568,7 @@ impl NativeClause {
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Self, NativeIrExportError<E>> {
         let mut nodes = Vec::with_capacity(projection.nodes.len());
+        let mut narrowings = Vec::new();
         for (index, projected) in projection.nodes.iter().enumerate() {
             meter().map_err(NativeIrExportError::Meter)?;
             let Ok(index_u32) = u32::try_from(index) else {
@@ -1582,6 +1603,7 @@ impl NativeClause {
                 &projected.kind,
                 |child| child,
                 &domain,
+                &nodes,
                 observation,
                 locus.clone(),
                 &mut field_index,
@@ -1589,7 +1611,14 @@ impl NativeClause {
                 &mut reference_value_index,
                 integer_ordinal,
             )?;
-            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
+            if let Err(error) =
+                validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)
+            {
+                if !matches!(expression, NativeExpression::Coerce { .. }) {
+                    return Err(error);
+                }
+                narrowings.push(index);
+            }
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -1597,6 +1626,7 @@ impl NativeClause {
             });
         }
         let root = projection.root();
+        checked_narrowing::prove(&mut nodes, root, &narrowings, meter)?;
         let Ok(root_index) = u32::try_from(root) else {
             return Err(NativeIrExportError::UnrepresentableLayout);
         };
@@ -1685,6 +1715,65 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Prove a finite image before lowering mathematical integer arithmetic.
+/// An endpoint that cannot be represented keeps the original refusal. In
+/// particular an overflow never wraps around to a representable rank.
+fn arithmetic_image<Child: Copy>(
+    kind: &NodeKind<Child>,
+    child: impl Fn(Child) -> usize,
+    prior: &[NativeExpressionNode],
+) -> Option<(NativeExpression, i64, i64)> {
+    let endpoints = |i: usize| -> Option<(i64, i64)> {
+        let NativeValueDomain::Integer { lower, upper, .. } = &prior.get(i)?.domain else {
+            return None;
+        };
+        Some((lower.parse().ok()?, upper.parse().ok()?))
+    };
+    match kind {
+        NodeKind::Arithmetic(operator, left, right) => {
+            let (a, b) = (child(*left), child(*right));
+            let (lo, hi) = endpoints(a)?;
+            let (min, max) = endpoints(b)?;
+            match operator {
+                Arithmetic::Add => Some((
+                    NativeExpression::IntegerAdd(a, b),
+                    lo.checked_add(min)?,
+                    hi.checked_add(max)?,
+                )),
+                Arithmetic::Subtract => Some((
+                    NativeExpression::IntegerSubtract(a, b, max.abs_diff(min)),
+                    lo.checked_sub(max)?,
+                    hi.checked_sub(min)?,
+                )),
+                _ => None,
+            }
+        }
+        NodeKind::IntegerDivision {
+            operator: IntegerDivisionOperator::Mod,
+            left,
+            right,
+            ..
+        } => {
+            let a = child(*left);
+            let (lo, _) = endpoints(a)?;
+            let divisor = child(*right);
+            if !matches!(prior.get(divisor)?.expression, NativeExpression::Literal(_)) {
+                return None;
+            }
+            let (min, max) = endpoints(divisor)?;
+            if min != max || min <= 0 || lo < 0 {
+                return None;
+            }
+            Some((
+                NativeExpression::IntegerModulo(a, min as u64, lo as u64),
+                0,
+                min - 1,
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn expression_domain<E, Child: Copy>(
     kind: &NodeKind<Child>,
     child: impl Fn(Child) -> usize,
@@ -1717,6 +1806,17 @@ fn expression_domain<E, Child: Copy>(
         }
     }
     if matches!(checked_type, ValueType::Integer) {
+        if let Some((_, lo, hi)) = arithmetic_image(kind, &child, prior) {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let (lower, lower_value) = integer_bound(&Integer::from(lo))?;
+            let (upper, upper_value) = integer_bound(&Integer::from(hi))?;
+            return Ok(NativeValueDomain::Integer {
+                lower,
+                upper,
+                lower_value,
+                upper_value,
+            });
+        }
         let known = match kind {
             NodeKind::Attribute { field, .. } => field_domain(field, meter)?,
             NodeKind::Local(slot) => parameters
@@ -1811,6 +1911,7 @@ fn lower_expression<E, Child: Copy>(
     kind: &NodeKind<Child>,
     child: impl Fn(Child) -> usize,
     domain: &NativeValueDomain,
+    prior: &[NativeExpressionNode],
     observation: NativeObservation,
     locus: NativeSourceLocus,
     field_index: &mut impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
@@ -1886,6 +1987,23 @@ fn lower_expression<E, Child: Copy>(
                 observation,
             }
         }
+        NodeKind::Arithmetic(..) | NodeKind::IntegerDivision { .. } => {
+            let Some((expression, lo, hi)) = arithmetic_image(kind, &child, prior) else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            };
+            if !matches!(domain, NativeValueDomain::Integer {lower_value, upper_value, ..}
+                if **lower_value == Integer::from(lo) && **upper_value == Integer::from(hi))
+            {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            }
+            expression
+        }
         NodeKind::Present(value) => NativeExpression::Present(child(*value)),
         NodeKind::Value(value) => NativeExpression::Unwrap(child(*value)),
         NodeKind::Pre(value) => NativeExpression::Pre(child(*value)),
@@ -1930,14 +2048,27 @@ fn lower_expression<E, Child: Copy>(
         NodeKind::Order(operator, kind, left, right)
             if *kind == filament_checked::node::OrderedKind::Integers =>
         {
-            match operator {
-                OrderingOperator::Less => NativeExpression::Less(child(*left), child(*right)),
-                OrderingOperator::LessOrEqual => {
-                    NativeExpression::LessEqual(child(*left), child(*right))
-                }
-                OrderingOperator::Greater => NativeExpression::Greater(child(*left), child(*right)),
-                OrderingOperator::GreaterOrEqual => {
-                    NativeExpression::GreaterEqual(child(*left), child(*right))
+            let left_index = child(*left);
+            let right_index = child(*right);
+            let folded =
+                prior
+                    .get(left_index)
+                    .zip(prior.get(right_index))
+                    .and_then(|(left, right)| {
+                        fold_integer_interval_order(*operator, &left.domain, &right.domain)
+                    });
+            if let Some(value) = folded {
+                NativeExpression::Literal(NativeLiteral::Boolean(value))
+            } else {
+                match operator {
+                    OrderingOperator::Less => NativeExpression::Less(left_index, right_index),
+                    OrderingOperator::LessOrEqual => {
+                        NativeExpression::LessEqual(left_index, right_index)
+                    }
+                    OrderingOperator::Greater => NativeExpression::Greater(left_index, right_index),
+                    OrderingOperator::GreaterOrEqual => {
+                        NativeExpression::GreaterEqual(left_index, right_index)
+                    }
                 }
             }
         }
@@ -1948,6 +2079,42 @@ fn lower_expression<E, Child: Copy>(
             });
         }
     })
+}
+
+/// Fold an integer comparison only when the two inclusive domains prove a
+/// single result for every admitted value pair.
+fn fold_integer_interval_order(
+    operator: OrderingOperator,
+    left: &NativeValueDomain,
+    right: &NativeValueDomain,
+) -> Option<bool> {
+    let (
+        NativeValueDomain::Integer {
+            lower_value: left_lower,
+            upper_value: left_upper,
+            ..
+        },
+        NativeValueDomain::Integer {
+            lower_value: right_lower,
+            upper_value: right_upper,
+            ..
+        },
+    ) = (left, right)
+    else {
+        return None;
+    };
+
+    match operator {
+        OrderingOperator::Less if left_upper < right_lower => Some(true),
+        OrderingOperator::Less if left_lower >= right_upper => Some(false),
+        OrderingOperator::LessOrEqual if left_upper <= right_lower => Some(true),
+        OrderingOperator::LessOrEqual if left_lower > right_upper => Some(false),
+        OrderingOperator::Greater if left_lower > right_upper => Some(true),
+        OrderingOperator::Greater if left_upper <= right_lower => Some(false),
+        OrderingOperator::GreaterOrEqual if left_lower >= right_upper => Some(true),
+        OrderingOperator::GreaterOrEqual if left_upper < right_lower => Some(false),
+        _ => None,
+    }
 }
 
 fn native_literal<E>(
@@ -3797,7 +3964,10 @@ mod packed_view_tests {
             .expect("present integer rank carries an integer")],
             bound_locals: Vec::new(),
             postcondition: None,
-            precondition: None,
+            precondition: Some(NativePreconditionIdentity {
+                operation: 3,
+                index: 0,
+            }),
             frame_values: vec![NativeCandidateValue::new(
                 NativeRank::Absent,
                 NativeFiniteValue::Optional(NativeOptionalValue::Absent),
@@ -3807,6 +3977,18 @@ mod packed_view_tests {
             predecessor_state: vec![0x12],
             candidate_state: None,
         };
+        let mut missing = row(0);
+        missing.precondition = None;
+        assert_eq!(
+            NativePreparedCandidateBatch::new(
+                NativeCandidatePhase::Precondition,
+                std::num::NonZeroUsize::MIN,
+                vec![missing],
+                None,
+            )
+            .err(),
+            Some(NativeCandidateBatchError::MissingPreconditionIdentity)
+        );
         let batch = NativePreparedCandidateBatch::new(
             NativeCandidatePhase::Precondition,
             std::num::NonZeroUsize::new(2).expect("non-zero batch limit"),

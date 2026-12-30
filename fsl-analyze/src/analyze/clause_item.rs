@@ -283,7 +283,7 @@ impl<'a> ClauseSubject<'a> {
             CLAUSE_FAMILY,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner, phases| {
+            move |cancel, engine, _claim, _diagnostic, output_owner, phases| {
                 let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
                 if let Some(temporal) = &subject.temporal {
                     if temporal.item_kind != fsl_route::request::ItemKind::Formula
@@ -412,6 +412,7 @@ impl<'a> ClauseSubject<'a> {
                             exec.builder(),
                         ),
                     },
+                    engine,
                     output_owner,
                     cancel,
                     phases,
@@ -1803,7 +1804,7 @@ impl<'a> PackageClauseSubject<'a> {
             CLAUSE_FAMILY,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner, phases| {
+            move |cancel, engine, _claim, _diagnostic, output_owner, phases| {
                 let subject = &self;
                 let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
                 if let Some(temporal) = &subject.temporal {
@@ -1929,6 +1930,7 @@ impl<'a> PackageClauseSubject<'a> {
                         value: subject.limits.value,
                         replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
                     },
+                    engine,
                     output_owner,
                     cancel,
                     phases,

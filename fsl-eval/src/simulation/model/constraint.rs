@@ -18,6 +18,83 @@ use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
 impl ModelSystem<'_> {
+    /// Read a named invariant during exact exploration. Other consumers,
+    /// including the independent checker, retain the source evaluation path.
+    #[implements("FR-1070-AC-1", "FR-158-AC-1")]
+    pub fn exploration_constraint_value(
+        &self,
+        state: &ModelSimState,
+        name: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ConstraintValue, ExpansionFailure> {
+        use super::{NativeExpansionError, NativeExpansionParent};
+        if self.native_successors.get().is_none() {
+            return self.constraint_value(state, name, ctx);
+        }
+        let clause = self
+            .clauses
+            .invariants
+            .iter()
+            .find(|c| c.name == name)
+            .ok_or_else(|| stop(BROKEN))?;
+        self.check_package_context_population_bound(state, clause, ctx)?;
+        let result = self
+            .native_invariant_outcomes(NativeExpansionParent::State(state), ctx)
+            .ok_or_else(|| stop(BROKEN))?
+            .map_err(|failure| match failure {
+                NativeExpansionError::Semantic(error) => error.failure,
+                NativeExpansionError::Provider(_) => stop(BROKEN),
+            })?;
+        let index = result
+            .model
+            .invariants
+            .iter()
+            .position(|item| item.identity == clause.identity && item.name == name)
+            .ok_or_else(|| stop(BROKEN))?;
+        let context = &result.model.invariants[index].locus.declaration;
+        // Missing, duplicate and foreign rows cannot establish a universal claim.
+        let mut matched = vec![false; result.model.layout.objects.len()];
+        let mut boundary = false;
+        for outcome in result
+            .outcomes
+            .iter()
+            .filter(|row| row.invariant as usize == index)
+        {
+            let slot = outcome.object.ok_or_else(|| stop(BROKEN))? as usize;
+            let seen = matched.get_mut(slot).ok_or_else(|| stop(BROKEN))?;
+            if std::mem::replace(seen, true) {
+                return Err(stop(BROKEN));
+            }
+            boundary |= outcome.violated;
+        }
+        for (object, seen) in result.model.layout.objects.iter().zip(matched) {
+            let key = std::str::from_utf8(&object.identity.key).map_err(|_| stop(BROKEN))?;
+            let instance = state
+                .state()
+                .populations
+                .get(&object.identity.population)
+                .and_then(|population| population.get(key));
+            let required = if let Some(instance) = instance {
+                let variant = object
+                    .variants
+                    .iter()
+                    .find(|v| v.declaration == instance.type_identity)
+                    .ok_or_else(|| stop(BROKEN))?;
+                &variant.declaration == context || variant.conforms_to.contains(context)
+            } else {
+                false
+            };
+            if seen != required {
+                return Err(stop(BROKEN));
+            }
+        }
+        Ok(if boundary {
+            ConstraintValue::Boundary
+        } else {
+            ConstraintValue::Holds
+        })
+    }
+
     /// Where the body of the state clause `name` is, on either route: the
     /// locus of an undefined guard or state constraint (FR-170
     /// "Undefined"). `None` for a name with no clause.
@@ -190,7 +267,7 @@ impl ModelSystem<'_> {
     /// maximum therefore has to be enforced by the package route before the
     /// condition is evaluated. The separate clause population-bound table is
     /// intentionally limited to populations the condition reads.
-    fn check_package_context_population_bound(
+    pub(super) fn check_package_context_population_bound(
         &self,
         state: &ModelSimState,
         clause: &ClauseInfo,

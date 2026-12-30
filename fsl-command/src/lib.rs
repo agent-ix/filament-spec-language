@@ -14,7 +14,7 @@ pub mod command;
 pub mod evidence_attachment;
 pub mod formal_source;
 mod linked;
-pub use linked::linked_registry;
+pub use linked::{linked_engines, linked_registry};
 pub mod outcome_format;
 #[cfg(feature = "test-support")]
 pub mod package_inputs;

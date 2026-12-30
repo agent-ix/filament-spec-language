@@ -323,6 +323,7 @@ pub struct ModelCheckInput<'a> {
     pub evaluator: &'a dyn ModelEvaluator,
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
+    native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
     /// The source package the tables were read from; `None` on the package
     /// route.
     pub source: Option<&'a CheckedPackage>,
@@ -392,7 +393,84 @@ pub type ReferenceBudget = (
     filament_semantic_value::identity_limits::IdentityLimits,
 );
 
+/// Request-local instrumentation. Observations cannot select an engine or change its result.
+pub trait NativeExecutionProbe: Send + Sync + std::fmt::Debug {
+    /// Start of the metered route selection and preparation.
+    fn preparing(&self);
+    /// Resolved route, checked work and retained code/table bytes for this attempt.
+    fn prepared(&self, route: &str, visits: u64, bytes: u64);
+    /// Physical steps and materializations for diagnostics only.
+    fn expanded(&self, steps: u64, successors: usize);
+    /// One packed parent expanded, including duplicate successors.
+    fn scalar_expanded(&self, _successors: u64) {}
+    /// One compiled pure state predicate evaluated.
+    fn scalar_observed(&self) {}
+    /// A checked scalar plan is ready, after label and key validation.
+    fn scalar_ready(&self, _actions: u32, _key_bits: u32) {}
+    /// Actual action positions tested, including disabled guards.
+    fn scalar_attempts(&self, _positions: u32) {}
+    /// Actual exact membership lookups, including initial rows and duplicates.
+    fn scalar_probes(&self, _count: u64) {}
+    /// Entered a transition identity encoder (cache hits excluded).
+    fn transition_serialized(&self) {}
+    /// Entered the packed model row decoder.
+    fn row_unpacked(&self) {}
+}
+
 impl<'a> ModelCheckInput<'a> {
+    /// Attach diagnostics to the producer request.
+    #[must_use]
+    pub fn with_native_probe(mut self, probe: std::sync::Arc<dyn NativeExecutionProbe>) -> Self {
+        self.native_probe = Some(probe);
+        self
+    }
+
+    /// Diagnostics supplied by this request's caller.
+    pub fn native_probe(&self) -> Option<&dyn NativeExecutionProbe> {
+        self.native_probe.as_deref()
+    }
+
+    pub(super) fn row_probe(&self) -> Option<std::sync::Weak<dyn NativeExecutionProbe>> {
+        self.native_probe.as_ref().map(std::sync::Arc::downgrade)
+    }
+
+    /// The ordinary invariant provider has no timed or terminal interpreter.
+    /// An empty request clock selection alone does not establish this.
+    #[must_use]
+    pub fn permits_untimed_native_invariant(&self) -> bool {
+        self.timed_models.is_empty()
+            && self.task_sets.iter().all(|sets| {
+                sets.task_sets().is_empty()
+                    && sets.claims().is_empty()
+                    && sets.releases().is_empty()
+            })
+            && self.probabilistic.random_parameters().is_empty()
+            && self.probabilistic.rewards().is_empty()
+            && self.probabilistic.read_rewards().is_empty()
+            && self.probabilistic.workloads().is_empty()
+            && self.probabilistic.delays().is_empty()
+            && self.time_sources.is_empty()
+            && self.clock_size_places().next().is_none()
+            && matches!(&self.terminals, Ok(entries) if entries.is_empty())
+    }
+
+    /// The exact occurrence must be the sole current-state invariant.
+    pub fn matches_native_invariant(
+        &self,
+        name: &str,
+        node: &NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> bool {
+        let mut entries = self.state_clauses.iter().filter(|c| c.operation.is_none());
+        entries.next().is_some_and(|c| {
+            c.invariant
+                && c.name == name
+                && &c.identity == node
+                && &c.claim == claim
+                && matches!(c.observation, Observation::Current)
+        }) && entries.next().is_none()
+    }
+
     /// Inject the compiler used to prepare this admitted model's native
     /// successor provider. The compiler receives only the system's exported
     /// checked IR and cannot replace EN-1 settlement or replay.
@@ -569,6 +647,7 @@ impl<'a> ModelCheckInput<'a> {
             read_rewards: None,
             evaluator: package,
             native_kernel_compiler: None,
+            native_probe: None,
             source: Some(package),
             admitted: None,
             source_read: None,
@@ -3027,6 +3106,7 @@ impl<'p> PackageModelInput<'p> {
             read_rewards: Some(&self.rewards),
             evaluator: self.package,
             native_kernel_compiler: None,
+            native_probe: None,
             source: None,
             admitted: Some(self.package.package()),
             source_read: None,

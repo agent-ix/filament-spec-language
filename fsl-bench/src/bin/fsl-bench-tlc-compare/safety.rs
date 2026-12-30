@@ -4,13 +4,14 @@
 
 use super::tlc_runtime::run_tlc_with_trace;
 use super::{
-    action_count, download_tlc_jar, fixture, measure_tlc_output, parse_tlc_measurement,
-    run_tlc_config, tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
+    action_count, download_tlc_jar, measure_tlc_output, parse_tlc_measurement, run_tlc_config,
+    tlc_jvm_version, tlc_options, usage, Family, TlcTier, Variant,
 };
 #[path = "tlc_witness.rs"]
 mod tlc_witness;
 use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_bench::field_fixture::fixture_with_property;
 use fsl_bench::{
     route,
     rss::peak_rss_kib,
@@ -273,6 +274,97 @@ fn qsl(family: Family, size: usize, case: Case) -> Result<Value, String> {
     })
 }
 
+#[derive(Debug, Default)]
+struct RouteProbe {
+    preparation: std::sync::Mutex<Preparation>,
+    parents: std::sync::atomic::AtomicU64,
+    candidates: std::sync::atomic::AtomicU64,
+    materialized: std::sync::atomic::AtomicU64,
+    packed_parents: std::sync::atomic::AtomicU64,
+    packed_edges: std::sync::atomic::AtomicU64,
+    packed_observations: std::sync::atomic::AtomicU64,
+    actions: std::sync::atomic::AtomicU64,
+    key_bits: std::sync::atomic::AtomicU32,
+    probes: std::sync::atomic::AtomicU64,
+    attempted: std::sync::atomic::AtomicU64,
+    serializations: std::sync::atomic::AtomicU64,
+    unpacks: std::sync::atomic::AtomicU64,
+    prepared_serializations: std::sync::atomic::AtomicU64,
+    prepared_unpacks: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Debug, Default)]
+struct Preparation {
+    start: Option<Instant>,
+    elapsed: Duration,
+    routes: Vec<String>,
+    visits: u64,
+    bytes: u64,
+}
+
+impl fsl_eval::simulation::model::NativeExecutionProbe for RouteProbe {
+    fn preparing(&self) {
+        self.preparation.lock().unwrap().start = Some(Instant::now());
+    }
+
+    fn prepared(&self, route: &str, visits: u64, bytes: u64) {
+        let mut prep = self.preparation.lock().unwrap();
+        let elapsed = prep.start.take().unwrap().elapsed();
+        prep.elapsed += elapsed;
+        prep.routes.push(route.to_owned());
+        prep.visits += visits;
+        prep.bytes += bytes;
+    }
+
+    fn expanded(&self, steps: u64, successors: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.parents.fetch_add(1, Relaxed);
+        self.candidates.fetch_add(steps, Relaxed);
+        self.materialized.fetch_add(successors as u64, Relaxed);
+    }
+
+    fn scalar_expanded(&self, successors: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.packed_parents.fetch_add(1, Relaxed);
+        self.packed_edges.fetch_add(successors, Relaxed);
+    }
+
+    fn scalar_observed(&self) {
+        self.packed_observations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_ready(&self, actions: u32, key_bits: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.key_bits.store(key_bits, Relaxed);
+        self.actions.store(actions.into(), Relaxed);
+        self.prepared_serializations
+            .store(self.serializations.load(Relaxed), Relaxed);
+        self.prepared_unpacks
+            .store(self.unpacks.load(Relaxed), Relaxed);
+    }
+
+    fn scalar_attempts(&self, positions: u32) {
+        self.attempted
+            .fetch_add(positions.into(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_probes(&self, count: u64) {
+        self.probes
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn transition_serialized(&self) {
+        self.serializations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn row_unpacked(&self) {
+        self.unpacks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn qsl_inner(
     family: Family,
     size: usize,
@@ -280,9 +372,13 @@ fn qsl_inner(
     cancel: Cancel,
     started: Instant,
 ) -> Result<Value, String> {
-    let mut model = fixture(family, size, Variant::Split);
+    let variant = match std::env::var("QSL_SAFETY_ENCODING").as_deref() {
+        Ok("split") | Err(std::env::VarError::NotPresent) => Variant::Split,
+        Ok("full-frame") if matches!(case, Case::Baseline) => Variant::FullFrame,
+        _ => return Err("expected split or full-frame (baseline only)".into()),
+    };
     let (name, predicate) = case.predicate(family, size);
-    if !predicate.is_empty() {
+    let model = if !predicate.is_empty() {
         let predicate = if matches!(case, Case::Baseline) {
             // Native intake enforces the declared integer field types. Make the
             // matching TypeOK read explicit in this invariant as well.
@@ -295,10 +391,10 @@ fn qsl_inner(
         } else {
             predicate
         };
-        model.body.push_str(&format!(
-            "invariant {name} using v on M::System at current {{ {predicate} }}\n"
-        ));
-    }
+        fixture_with_property(family, size, variant, Some((name, &predicate)))
+    } else {
+        fixture_with_property(family, size, variant, None)
+    };
     let world = World::build_with_context(&model, &ParserContext::new())
         .map_err(|error| format!("QSL safety fixture: {error}"))?;
     let invariant = world
@@ -308,55 +404,211 @@ fn qsl_inner(
         .iter()
         .find(|clause| clause.name() == name)
         .ok_or_else(|| format!("QSL fixture lacks invariant {name}"))?;
-    let limits = ModelCheckLimits {
-        witness_samples: 0,
-        ..ModelCheckLimits::default()
-    };
+    // This is a named invariant. Only a possible item uses phase-zero
+    // witness sampling, so pass the ordinary product defaults unchanged.
+    let limits = ModelCheckLimits::default();
     let bounds = Bounds::new(AMPLE, cancel);
     let mut context = route::root(&bounds);
-    let outcome = check_model(
-        ModelCheckRequest {
-            workers: 1,
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::Invariant {
-                clause: InvariantClause::of(invariant),
-            },
-            max_depth: None,
-            limits,
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            reductions: Default::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
+    let native = match std::env::var("QSL_SAFETY_ROUTE").as_deref() {
+        Ok("reference") => false,
+        Ok("native") | Err(std::env::VarError::NotPresent) => true,
+        _ => return Err("QSL_SAFETY_ROUTE must be native or reference".into()),
+    };
+    let probe = std::sync::Arc::new(RouteProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
+    let workers = match std::env::var("QSL_SAFETY_WORKERS") {
+        Ok(value) => value
+            .parse::<std::num::NonZeroUsize>()
+            .map_err(|_| "QSL_SAFETY_WORKERS must be positive")?
+            .get(),
+        Err(std::env::VarError::NotPresent) => 1,
+        Err(_) => return Err("invalid QSL_SAFETY_WORKERS".into()),
+    };
+    if !native && workers != 1 {
+        return Err("the paired reference measurement uses one worker".into());
+    }
+    let mut request = ModelCheckRequest {
+        workers,
+        temporal_clock_selections: &[],
+        subject,
+        item: ModelCheckItem::Invariant {
+            clause: InvariantClause::of(invariant),
         },
-        &mut context,
-    )
-    .map_err(|error| format!("QSL safety check: {error:?}"))?;
+        max_depth: None,
+        limits,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        reductions: Default::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let certificate_request = if std::env::var("QSL_SAFETY_CHECK_CLOSURE").as_deref() == Ok("1") {
+        Some(
+            request
+                .certificate_request(None, |subject| {
+                    fsl_replay::checked_subject(&subject.simulation, Vec::new())
+                })
+                .ok_or("safety request lacks its checked subject")?,
+        )
+    } else {
+        None
+    };
+    if native {
+        fsl_command::linked_engines()
+            .map_err(|error| format!("linked EN-1 registration: {error:?}"))?
+            .bind_model_request(&mut request);
+        if request
+            .subject
+            .simulation
+            .input
+            .native_kernel_compiler()
+            .is_none()
+        {
+            return Err("linked EN-1 lacks its native compiler".into());
+        }
+    }
+    let checking = Instant::now();
+    #[cfg(feature = "heap-probe")]
+    let (outcome, heap) = {
+        let mut outcome = None;
+        let heap = allocation_counter::measure(|| {
+            outcome = Some(check_model(request, &mut context));
+        });
+        (outcome.expect("measured check ran"), heap)
+    };
+    #[cfg(not(feature = "heap-probe"))]
+    let outcome = check_model(request, &mut context);
+    let outcome = outcome.map_err(|error| format!("QSL safety check: {error:?}"))?;
     let elapsed = started.elapsed().as_secs_f64();
+    let check_elapsed = checking.elapsed();
+    let prep = probe.preparation.lock().unwrap();
+    use std::sync::atomic::Ordering::Relaxed;
+    let parents = probe.parents.load(Relaxed);
+    let candidates = probe.candidates.load(Relaxed);
+    let packed_parents = probe.packed_parents.load(Relaxed);
+    let packed_edges = probe.packed_edges.load(Relaxed);
+    let packed_observations = probe.packed_observations.load(Relaxed);
+    let actions = probe.actions.load(Relaxed);
+    let attempted = probe.attempted.load(Relaxed);
+    let probes = probe.probes.load(Relaxed);
+    let serializations = probe.serializations.load(Relaxed);
+    let unpacks = probe.unpacks.load(Relaxed);
+    let after_prepare_serializations = serializations - probe.prepared_serializations.load(Relaxed);
+    let after_prepare_unpacks = unpacks - probe.prepared_unpacks.load(Relaxed);
+    let packed_complete = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
+        if reductions.is_empty() && packed_parents != 0 && parents == 0);
+    let complete = packed_complete || matches!(outcome, ModelCheckOutcome::Holds { .. });
+    if native
+        && (prep.routes.iter().any(|route| route != "native")
+            || (complete && packed_parents == 0 && (parents == 0 || candidates == 0)))
+    {
+        return Err(format!(
+            "native work not established: {prep:?}, parents={parents}, candidates={candidates}"
+        ));
+    }
     let stats = outcome.stats();
+    if std::env::var("QSL_SAFETY_REQUIRE_PACKED").as_deref() == Ok("1")
+        && (prep.routes.is_empty()
+            || packed_observations == 0
+            || parents != 0
+            || after_prepare_serializations != 0
+            || (complete
+                && (packed_parents != stats.product_states
+                    // Each safety fixture has one concrete initial row.
+                    || packed_edges.checked_add(1) != Some(probes)
+                    || after_prepare_unpacks != 0
+                    || actions.checked_mul(packed_parents) != Some(attempted)
+                    || packed_observations != stats.product_states
+                    || packed_edges != stats.product_edges)))
+    {
+        return Err(format!("packed execution mismatch: parents={packed_parents}, edges={packed_edges}, observations={packed_observations}, probes={probes}, generic parents={parents}, attempts={attempted}, serializations after preparation={after_prepare_serializations}, unpacks after preparation={after_prepare_unpacks}, stats={stats:?}"));
+    }
     let mut record = json!({
         "format": "qsl1907-safety/1", "tool": "qsl", "family": family.label(),
         "size": size, "case": case.label(), "workers": 1, "wall_s": elapsed,
+        "requested_workers": workers, "encoding": variant.label(),
         "peak_rss_kib": peak_rss_kib(), "wall_cap_s": WALL_SECONDS,
         "states": stats.product_states, "edges_including_explicit_noops": stats.product_edges,
         "depth": stats.depth, "limits": {
             "explore.states": limits.limits.max_states,
             "explore.transitions": limits.limits.max_transitions,
         },
+        "requested_route": if native { "native" } else { "reference" },
+        "preparation_routes": prep.routes, "prepare_s": prep.elapsed.as_secs_f64(),
+        "prepare_visits": prep.visits, "code_and_table_bytes": prep.bytes,
+        "check_excluding_prepare_s": check_elapsed.saturating_sub(prep.elapsed).as_secs_f64(),
+        "native_parents": parents, "native_candidates": candidates,
+        "native_materializations": probe.materialized.load(Relaxed),
+        "packed_parents": packed_parents, "packed_edges": packed_edges,
+        "packed_invariant_reads": packed_observations,
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
+    record["work"] = json!({
+        "prepared_actions": actions, "attempted_operations": attempted,
+        "dense_key_bits": probe.key_bits.load(Relaxed),
+        "membership_probes": probes,
+        "transition_serializations": serializations, "row_unpacks": unpacks,
+        "after_prepare_transition_serializations": after_prepare_serializations,
+        "after_prepare_row_unpacks_including_witness": after_prepare_unpacks,
+    });
+    #[cfg(feature = "heap-probe")]
+    {
+        record["check_thread_heap"] = json!({
+            "allocations": heap.count_total, "allocated_bytes": heap.bytes_total,
+            "peak_live_bytes": heap.bytes_max,
+            "scope": "check_model caller thread including preparation and result construction"
+        });
+    }
+    if complete {
+        if stats.product_states != family.expected_states(size) {
+            return Err(format!(
+                "unexpected reachable state count: {}",
+                stats.product_states
+            ));
+        }
+        record["action_edges"] = json!(stats
+            .product_edges
+            .checked_sub(stats.product_states)
+            .ok_or("completed QSL safety counts lack the explicit no-op edges")?);
+        record["states_per_second"] = json!(stats.product_states as f64 / elapsed);
+    }
     match outcome {
-        ModelCheckOutcome::Holds { .. } => {
+        ModelCheckOutcome::HoldsReduced { .. } if packed_complete => {
+            if certificate_request.is_some() {
+                return Err("packed result does not carry the requested closure".into());
+            }
             record["status"] = json!("holds");
-            record["proof_strength"] =
-                json!("exact_reachable_invariant_with_core_checked_certificate");
-            record["action_edges"] =
-                json!(stats
-                    .product_edges
-                    .checked_sub(stats.product_states)
-                    .ok_or("completed QSL safety counts lack the explicit no-op edges")?);
-            record["states_per_second"] = json!(stats.product_states as f64 / elapsed);
+            record["proof_strength"] = json!("reachable_invariant_no_evidence");
+        }
+        ModelCheckOutcome::Holds {
+            certificate: fsl_replay::ProofCertificate::Closure(closure),
+            ..
+        } => {
+            record["status"] = json!("holds");
+            record["proof_strength"] = if closure.states.is_empty() {
+                json!("reachable_invariant_no_evidence")
+            } else {
+                json!("reachable_invariant_closure_produced_unchecked")
+            };
+            if let Some(certificate_request) = certificate_request {
+                let checking = Instant::now();
+                let verdict = fsl_replay::check_closure(
+                    &certificate_request,
+                    &closure,
+                    &limits,
+                    &mut context,
+                )
+                .map_err(|error| format!("independent closure check refused: {error:?}"))?;
+                if !matches!(verdict, fsl_replay::TemporalCertificateCheck::Accepted) {
+                    return Err(format!("independent closure check failed: {verdict:?}"));
+                }
+                record["independent_check_s"] = json!(checking.elapsed().as_secs_f64());
+                record["through_evidence_s"] = json!(started.elapsed().as_secs_f64());
+                record["through_evidence_peak_rss_kib"] = json!(peak_rss_kib());
+                record["proof_strength"] =
+                    json!("exact_reachable_invariant_with_core_checked_certificate");
+            }
         }
         ModelCheckOutcome::Stopped { stop, .. } => {
             record["status"] = json!("stopped");
@@ -496,7 +748,7 @@ fn parse_family_and_size(arguments: &mut impl Iterator<Item = String>) -> Option
     let size = arguments.next()?.parse().ok()?;
     if !matches!(
         (family, size),
-        (Family::TwoPhaseCommit, 3 | 12 | 14) | (Family::Mutex, 3)
+        (Family::TwoPhaseCommit, 3 | 5 | 7 | 12 | 14) | (Family::Mutex, 3 | 5 | 7)
     ) {
         return None;
     }
@@ -572,11 +824,22 @@ pub(super) fn tlc_only(arguments: &mut impl Iterator<Item = String>) -> ExitCode
 }
 
 fn qsl_child(family: Family, size: usize, case: Case) -> Result<Value, String> {
+    qsl_arm(family, size, case, false)
+}
+
+fn qsl_arm(family: Family, size: usize, case: Case, reference: bool) -> Result<Value, String> {
     // Keep per-arm QSL RSS and give the typed deadline time to settle, even
     // if fixture construction or an inner operation fails to poll it promptly.
     let executable = std::env::current_exe().map_err(|err| err.to_string())?;
     let started = Instant::now();
-    let output = Command::new("timeout")
+    let mut command = Command::new("timeout");
+    if reference {
+        command
+            .env("QSL_SAFETY_ROUTE", "reference")
+            .env("QSL_SAFETY_WORKERS", "1")
+            .env_remove("QSL_SAFETY_REQUIRE_PACKED");
+    }
+    let output = command
         .args(["--kill-after=5s", &format!("{CHILD_WALL_SECONDS}s")])
         .arg(executable)
         .args([
@@ -686,6 +949,19 @@ pub(super) fn controls(arguments: &mut impl Iterator<Item = String>) -> ExitCode
             (Family::Mutex, Case::Planted),
         ] {
             let qsl = qsl_child(family, size, case)?;
+            // TLC can choose a different shortest trace. Use the ordinary
+            // QSL reference explorer to check every ordered label and post-key.
+            if case.violation(size).is_some() {
+                let ordinary = qsl_arm(family, size, case, true)?;
+                if ordinary["status"] != "violated" || ordinary["witness"] != qsl["witness"] {
+                    return Err(format!(
+                        "ordered witness mismatch on {} {}: {ordinary} versus {qsl}",
+                        family.label(),
+                        case.label()
+                    ));
+                }
+                println!("{ordinary}");
+            }
             let reference = tlc(family, size, case, &jar, TlcTier::Ordinary)?;
             println!("{qsl}");
             println!("{reference}");
