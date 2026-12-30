@@ -13,9 +13,7 @@ use filament_exact::Bounds;
 use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::model_rows::{ModelRowError, ModelRowId, SchemaRows};
-use fsl_eval_kernel::row_view::{
-    FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
-};
+use fsl_eval_kernel::row_view::{FieldId, RowBuffer, RowBufferError, RowField, RowSchema};
 pub use fsl_eval_kernel::row_view::{RowRef, ValueRef};
 use fsl_eval_kernel::row_view::{ValueChild, ValueSelector};
 use ix_trace_rs::implements;
@@ -154,7 +152,7 @@ pub trait RowLayout: Send + Sync {
 
     /// Read one typed scalar or nested value from a row validated against this layout.
     #[implements("FR-1097-AC-7")]
-    fn read<'a>(&'a self, row: RowRef<'a>, field: FieldId) -> Result<ValueRef<'a>, RowLayoutError>;
+    fn read<'a>(&'a self, row: RowRef<'a>, field: &RowField) -> Result<ValueRef<'a>, RowLayoutError>;
 
     /// Visit immediate children of a checked field or nested path in declared
     /// or canonical order. Empty values emit nothing. Invalid paths fail
@@ -163,7 +161,7 @@ pub trait RowLayout: Send + Sync {
     fn visit_children<'a>(
         &'a self,
         row: RowRef<'a>,
-        field: FieldId,
+        field: &RowField,
         path: &[ValueSelector],
         visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
     ) -> Result<(), RowLayoutError>;
@@ -197,12 +195,6 @@ pub enum RowUpdate<'a> {
         /// Object identity in its exact model universe.
         object: &'a ObjectReference,
     },
-}
-
-/// Construct a field range bound to one schema identity.
-#[must_use]
-pub const fn row_field(schema: RowSchemaId, field: FieldId, start: usize, end: usize) -> RowField {
-    RowField::new(schema, field, start, end)
 }
 
 /// The semantic point at which a row is observed.
@@ -761,6 +753,8 @@ impl<D: RowPredicate, C: RowPredicate, E: RowPredicate> RowPredicate
 
 #[cfg(test)]
 mod compile_controls {
+    use fsl_eval_kernel::row_view::PayloadIssuer;
+
     use super::*;
     use fsl_semantics::model::state::ModelState;
 
@@ -813,6 +807,7 @@ mod compile_controls {
 
     struct PackedLayoutBinding {
         schema: RowSchema,
+        issuer: PayloadIssuer,
     }
 
     impl RowLayout for PackedLayoutBinding {
@@ -830,10 +825,9 @@ mod compile_controls {
             _bounds: &filament_exact::Bounds,
         ) -> Result<Self, RowLayoutError> {
             let _ = input;
-            Ok(Self {
-                schema: RowSchema::try_new(8, 8)
-                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?,
-            })
+            let (schema, issuer) = PayloadIssuer::try_new(8, 8)
+                .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
+            Ok(Self { schema, issuer })
         }
 
         fn schema(&self) -> RowSchema {
@@ -850,13 +844,15 @@ mod compile_controls {
         }
 
         fn field(&self, field: FieldId) -> Result<RowField, RowLayoutError> {
-            Ok(row_field(self.schema().id(), field, 0, 0))
+            self.issuer
+                .field(field, 0, 0)
+                .map_err(Into::into)
         }
 
         fn visit_children<'a>(
             &'a self,
             _row: RowRef<'a>,
-            _field: FieldId,
+            _field: &RowField,
             _path: &[ValueSelector],
             _visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
         ) -> Result<(), RowLayoutError> {
@@ -866,7 +862,7 @@ mod compile_controls {
         fn read<'a>(
             &'a self,
             _row: RowRef<'a>,
-            _field: FieldId,
+            _field: &RowField,
         ) -> Result<ValueRef<'a>, RowLayoutError> {
             Err(RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))
         }

@@ -57,20 +57,121 @@ struct PackedSchema {
     object_slots: HashMap<PackedObjectIdentity, PackedObjectSlot>,
     field_descriptors: Vec<PackedFieldDescriptor>,
     field_lookup: HashMap<(PackedObjectIdentity, DeclarationKey), u32>,
-    composites: Vec<(
-        filament_exact::NodeKey,
-        filament_semantic_value::declaration::CompositeShape,
-    )>,
+    composites: Vec<(filament_exact::NodeKey, PackedCompositeShape)>,
     composite_node_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     enum_family_bytes: Vec<(filament_exact::NodeKey, Vec<u8>)>,
     reference_universe_bytes: Vec<(EffectiveId, Vec<u8>)>,
-    composite_record_fields: Vec<(filament_exact::NodeKey, usize)>,
+    composite_record_bases: HashMap<filament_exact::NodeKey, u32>,
     row: RowSchema,
     payload_issuer: PayloadIssuer,
     bit_len: usize,
     has_reference_fields: bool,
     semantic_row: bool,
     model_owner: Arc<()>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum PackedCompositeShape {
+    Record(Vec<PackedCompositeField>),
+    Tuple(Vec<StorageBox<ValueType>>),
+    Union(Vec<PackedUnionMember>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PackedCompositeField {
+    presence: filament_exact::Presence,
+    value_type: StorageBox<ValueType>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PackedUnionMember {
+    identifier: String,
+    positions: Vec<StorageBox<ValueType>>,
+}
+
+impl PackedCompositeShape {
+    fn from_checked(
+        shape: &filament_semantic_value::declaration::CompositeShape,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, super::super::runtime_contract::RowLayoutError> {
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
+
+        let copy_type = |value_type: &ValueType| {
+            value_type
+                .checked_copy(bounds, storage)
+                .and_then(|value_type| StorageBox::admitted(value_type, bounds, storage))
+                .map_err(|stop| match stop {
+                    Stop::Physical(PhysicalStop::Allocation { .. }) => {
+                        RowLayoutError::new(RowLayoutErrorCode::Allocation)
+                    }
+                    _ => RowLayoutError::new(RowLayoutErrorCode::Stopped),
+                })
+        };
+
+        match shape {
+            filament_semantic_value::declaration::CompositeShape::Record(fields) => {
+                let mut packed = Vec::new();
+                packed
+                    .try_reserve_exact(fields.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for field in fields {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    packed.push(PackedCompositeField {
+                        presence: field.presence(),
+                        value_type: copy_type(field.value_type())?,
+                    });
+                }
+                Ok(Self::Record(packed))
+            }
+            filament_semantic_value::declaration::CompositeShape::Tuple(fields) => {
+                let mut packed = Vec::new();
+                packed
+                    .try_reserve_exact(fields.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for field in fields {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    packed.push(copy_type(field)?);
+                }
+                Ok(Self::Tuple(packed))
+            }
+            filament_semantic_value::declaration::CompositeShape::Union(members) => {
+                let mut packed = Vec::new();
+                packed
+                    .try_reserve_exact(members.len())
+                    .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                for member in members {
+                    bounds
+                        .poll()
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                    let mut identifier = String::new();
+                    identifier
+                        .try_reserve_exact(member.identifier().len())
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    identifier.push_str(member.identifier());
+                    let mut positions = Vec::new();
+                    positions
+                        .try_reserve_exact(member.positions().len())
+                        .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
+                    for position in member.positions() {
+                        bounds
+                            .poll()
+                            .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Stopped))?;
+                        positions.push(copy_type(position)?);
+                    }
+                    packed.push(PackedUnionMember {
+                        identifier,
+                        positions,
+                    });
+                }
+                Ok(Self::Union(packed))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,7 +253,7 @@ impl PartialEq for PackedSchema {
             && self.composite_node_bytes == other.composite_node_bytes
             && self.enum_family_bytes == other.enum_family_bytes
             && self.reference_universe_bytes == other.reference_universe_bytes
-            && self.composite_record_fields == other.composite_record_fields
+            && self.composite_record_bases == other.composite_record_bases
             && self.row.byte_len() == other.row.byte_len()
             && self.row.bit_len() == other.row.bit_len()
             && self.bit_len == other.bit_len
@@ -1245,26 +1346,23 @@ impl PackedLayout {
             .try_reserve_exact(system.types.composites().count())
             .map_err(|_| allocation())?;
         for declaration in system.types.composites() {
-            composites.push((declaration.key(), (*declaration.shape()).clone()));
+            composites.push((
+                declaration.key(),
+                PackedCompositeShape::from_checked(declaration.shape(), bounds, storage)?,
+            ));
         }
-        let nested_field_count = composites.iter().try_fold(0usize, |count, (_, shape)| {
-            let fields = match shape {
-                filament_semantic_value::declaration::CompositeShape::Record(fields) => {
-                    fields.len()
-                }
-                _ => 0,
-            };
-            count.checked_add(fields).ok_or_else(invalid)
-        })?;
-        let mut composite_record_fields = Vec::new();
-        composite_record_fields
-            .try_reserve_exact(nested_field_count)
+        let mut composite_record_bases = HashMap::new();
+        composite_record_bases
+            .try_reserve(composites.len())
             .map_err(|_| allocation())?;
+        let mut next_composite_field =
+            u32::try_from(field_descriptors.len()).map_err(|_| invalid())?;
         for (declaration, shape) in &composites {
-            if let filament_semantic_value::declaration::CompositeShape::Record(fields) = shape {
-                for index in 0..fields.len() {
-                    composite_record_fields.push((declaration.clone(), index));
-                }
+            if let PackedCompositeShape::Record(fields) = shape {
+                composite_record_bases.insert(declaration.clone(), next_composite_field);
+                next_composite_field = next_composite_field
+                    .checked_add(u32::try_from(fields.len()).map_err(|_| invalid())?)
+                    .ok_or_else(invalid)?;
             }
         }
         let mut composite_node_bytes = Vec::new();
@@ -1310,7 +1408,7 @@ impl PackedLayout {
             composite_node_bytes,
             enum_family_bytes,
             reference_universe_bytes,
-            composite_record_fields,
+            composite_record_bases,
             row,
             payload_issuer,
             bit_len,
@@ -1664,12 +1762,12 @@ impl PackedLayout {
                     .map(|(_, shape)| shape)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
                 match shape {
-                    filament_semantic_value::declaration::CompositeShape::Record(fields) => {
+                    PackedCompositeShape::Record(fields) => {
                         if fields.len() != value.slots().len() {
                             return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                         }
                         for (field, slot) in fields.iter().zip(value.slots()) {
-                            if field.presence() == filament_exact::Presence::Required
+                            if field.presence == filament_exact::Presence::Required
                                 && !matches!(slot, FieldValue::Present(_))
                             {
                                 return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
@@ -1693,7 +1791,7 @@ impl PackedLayout {
                             }
                         }
                     }
-                    filament_semantic_value::declaration::CompositeShape::Tuple(fields) => {
+                    PackedCompositeShape::Tuple(fields) => {
                         if fields.len() != value.slots().len()
                             || value
                                 .slots()
@@ -1723,7 +1821,7 @@ impl PackedLayout {
                             }
                         }
                     }
-                    filament_semantic_value::declaration::CompositeShape::Union(_) => {
+                    PackedCompositeShape::Union(_) => {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                     }
                 }
@@ -1738,15 +1836,15 @@ impl PackedLayout {
                     .find(|(key, _)| key == value.declaration())
                     .map(|(_, shape)| shape)
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::UnsupportedDomain))?;
-                let filament_semantic_value::declaration::CompositeShape::Union(members) = shape
+                let PackedCompositeShape::Union(members) = shape
                 else {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 };
                 let member_ordinal = members
                     .iter()
-                    .position(|member| member.identifier() == value.member().identifier())
+                    .position(|member| member.identifier == value.member().identifier())
                     .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
-                if members[member_ordinal].positions().len() != value.payload().len() {
+                if members[member_ordinal].positions.len() != value.payload().len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
                 let member_ordinal = u64::try_from(member_ordinal)
@@ -1794,7 +1892,7 @@ impl PackedLayout {
                         return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                     }
                 }
-                let mut order = Vec::new();
+                let mut order: Vec<usize> = Vec::new();
                 order
                     .try_reserve_exact(entries.len())
                     .map_err(|_| RowLayoutError::new(RowLayoutErrorCode::Allocation))?;
@@ -1920,7 +2018,7 @@ impl PackedLayout {
     fn composite_shape(
         &self,
         key: &filament_exact::NodeKey,
-    ) -> Option<&filament_semantic_value::declaration::CompositeShape> {
+    ) -> Option<&PackedCompositeShape> {
         self.schema
             .composites
             .iter()
@@ -2128,7 +2226,7 @@ impl PackedLayout {
                 _ => Err(fail()),
             },
             (14, ValueType::Composite(key)) => {
-                let filament_semantic_value::declaration::CompositeShape::Record(_) =
+                let PackedCompositeShape::Record(_) =
                     self.composite_shape(key).ok_or_else(fail)?
                 else {
                     return Err(fail());
@@ -2137,7 +2235,7 @@ impl PackedLayout {
                 Ok(ValueRef::Record(body.get(end..).ok_or_else(fail)?))
             }
             (15, ValueType::Composite(key)) => {
-                let filament_semantic_value::declaration::CompositeShape::Union(_) =
+                let PackedCompositeShape::Union(_) =
                     self.composite_shape(key).ok_or_else(fail)?
                 else {
                     return Err(fail());
@@ -2154,7 +2252,7 @@ impl PackedLayout {
                 })
             }
             (17, ValueType::Composite(key)) => {
-                let filament_semantic_value::declaration::CompositeShape::Tuple(_) =
+                let PackedCompositeShape::Tuple(_) =
                     self.composite_shape(key).ok_or_else(fail)?
                 else {
                     return Err(fail());
@@ -2244,8 +2342,7 @@ impl PackedLayout {
                 }
             }
             (ValueRef::Record(bytes), ValueType::Composite(key)) => {
-                let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) =
-                    self.composite_shape(key)
+                let Some(PackedCompositeShape::Record(fields)) = self.composite_shape(key)
                 else {
                     return Err(invalid());
                 };
@@ -2256,32 +2353,31 @@ impl PackedLayout {
                 if count != fields.len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
-                let base = self.schema.field_descriptors.len();
+                let base = *self
+                    .schema
+                    .composite_record_bases
+                    .get(key)
+                    .ok_or_else(invalid)?;
                 for (index, field) in fields.iter().enumerate() {
                     let state = *bytes.get(cursor).ok_or_else(invalid)?;
                     cursor = cursor.checked_add(1).ok_or_else(invalid)?;
                     let child = match state {
-                        0 if field.presence() == filament_exact::Presence::Optional => {
+                        0 if field.presence == filament_exact::Presence::Optional => {
                             ValueRef::Absent
                         }
-                        1 if matches!(field.value_type(), ValueType::Option(_)) => {
+                        1 if matches!(&*field.value_type, ValueType::Option(_)) => {
                             ValueRef::Optional(&[])
                         }
                         2 => {
                             let nested =
                                 Self::read_sized(bytes, &mut cursor).ok_or_else(invalid)?;
-                            self.payload_value(nested, field.value_type())?
+                            self.payload_value(nested, &field.value_type)?
                         }
                         _ => return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema)),
                     };
-                    let nested_index = self
-                        .schema
-                        .composite_record_fields
-                        .iter()
-                        .position(|(owner, field)| owner == key && *field == index)
+                    let ordinal = base
+                        .checked_add(u32::try_from(index).map_err(|_| invalid())?)
                         .ok_or_else(invalid)?;
-                    let ordinal = base.checked_add(nested_index).ok_or_else(invalid)?;
-                    let ordinal = u32::try_from(ordinal).map_err(|_| invalid())?;
                     let selector = ValueSelector::Field(self.schema.row.field_id(ordinal));
                     if path.is_empty() {
                         visit(ValueChild {
@@ -2290,22 +2386,28 @@ impl PackedLayout {
                             multiplicity: None,
                         })?;
                     } else if path.first() == Some(&selector) {
-                        self.visit_payload_children(child, field.value_type(), &path[1..], visit)?;
+                        self.visit_payload_children(child, &field.value_type, &path[1..], visit)?;
                     }
                 }
                 if cursor != bytes.len() {
                     return Err(RowLayoutError::new(RowLayoutErrorCode::InvalidSchema));
                 }
-                if !path.is_empty()
-                    && !matches!(path.first(), Some(ValueSelector::Field(field)) if field.schema_id() == self.schema.row.id() && self.schema.composite_record_fields.get(usize::try_from(field.ordinal()).ok().and_then(|ordinal| ordinal.checked_sub(base)).unwrap_or(usize::MAX)).is_some_and(|(owner, index)| owner == key && *index < fields.len()))
-                {
-                    return Err(invalid());
+                if !path.is_empty() {
+                    let Some(ValueSelector::Field(field)) = path.first() else {
+                        return Err(invalid());
+                    };
+                    if field.schema_id() != self.schema.row.id()
+                        || usize::try_from(field.ordinal().checked_sub(base).ok_or_else(invalid)?)
+                            .ok()
+                            .map_or(true, |index| index >= fields.len())
+                    {
+                        return Err(invalid());
+                    }
                 }
                 Ok(())
             }
             (ValueRef::Tuple(bytes), ValueType::Composite(key)) => {
-                let Some(filament_semantic_value::declaration::CompositeShape::Tuple(fields)) =
-                    self.composite_shape(key)
+                let Some(PackedCompositeShape::Tuple(fields)) = self.composite_shape(key)
                 else {
                     return Err(invalid());
                 };
@@ -2351,14 +2453,13 @@ impl PackedLayout {
                 },
                 ValueType::Composite(key),
             ) => {
-                let Some(filament_semantic_value::declaration::CompositeShape::Union(members)) =
-                    self.composite_shape(key)
+                let Some(PackedCompositeShape::Union(members)) = self.composite_shape(key)
                 else {
                     return Err(invalid());
                 };
                 let member = usize::try_from(member).map_err(|_| invalid())?;
                 let declaration = members.get(member).ok_or_else(invalid)?;
-                let positions = declaration.positions();
+                let positions = &declaration.positions;
                 let mut cursor = 0usize;
                 let count =
                     usize::try_from(Self::read_u64(payload, &mut cursor).ok_or_else(invalid)?)
@@ -2541,41 +2642,40 @@ impl PackedLayout {
                 Some(option.payload())
             }
             (ValueRef::Record(_), ValueType::Composite(key), ValueSelector::Field(field)) => {
-                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
-                    self.composite_shape(key)?
+                let PackedCompositeShape::Record(fields) = self.composite_shape(key)?
                 else {
                     return None;
                 };
-                let base = self.schema.field_descriptors.len();
-                let index = usize::try_from(field.ordinal()).ok()?.checked_sub(base)?;
-                let (owner, field_index) = self.schema.composite_record_fields.get(index)?;
-                if owner != key {
+                if field.schema_id() != self.schema.row.id() {
                     return None;
                 }
-                fields.get(*field_index).map(|field| field.value_type())
+                let base = *self.schema.composite_record_bases.get(key)?;
+                let index = usize::try_from(field.ordinal().checked_sub(base)?).ok()?;
+                fields.get(index).map(|field| &*field.value_type)
             }
             (ValueRef::Tuple(_), ValueType::Composite(key), ValueSelector::Element(index)) => {
-                let filament_semantic_value::declaration::CompositeShape::Tuple(fields) =
-                    self.composite_shape(key)?
+                let PackedCompositeShape::Tuple(fields) = self.composite_shape(key)?
                 else {
                     return None;
                 };
-                fields.get(usize::try_from(index).ok()?)
+                fields
+                    .get(usize::try_from(index).ok()?)
+                    .map(|value_type| &**value_type)
             }
             (
                 ValueRef::Union { member, .. },
                 ValueType::Composite(key),
                 ValueSelector::Element(index),
             ) => {
-                let filament_semantic_value::declaration::CompositeShape::Union(members) =
-                    self.composite_shape(key)?
+                let PackedCompositeShape::Union(members) = self.composite_shape(key)?
                 else {
                     return None;
                 };
                 members
                     .get(usize::try_from(member).ok()?)?
-                    .positions()
+                    .positions
                     .get(usize::try_from(index).ok()?)
+                    .map(|value_type| &**value_type)
             }
             (
                 ValueRef::Sequence(_) | ValueRef::Set(_) | ValueRef::Bag(_),
@@ -3387,7 +3487,7 @@ impl PackedLayout {
             && self.schema.composites == other.schema.composites
             && self.schema.composite_node_bytes == other.schema.composite_node_bytes
             && self.schema.reference_universe_bytes == other.schema.reference_universe_bytes
-            && self.schema.composite_record_fields == other.schema.composite_record_fields;
+            && self.schema.composite_record_bases == other.schema.composite_record_bases;
         if !compatible || left.bytes() != right.bytes() {
             return Ok(false);
         }
@@ -3950,7 +4050,7 @@ impl PackedLayout {
             composite_node_bytes: Vec::new(),
             enum_family_bytes: Vec::new(),
             reference_universe_bytes: Vec::new(),
-            composite_record_fields: Vec::new(),
+            composite_record_bases: HashMap::new(),
             row,
             payload_issuer,
             bit_len,
@@ -4452,7 +4552,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         field: FieldId,
     ) -> Result<fsl_eval_kernel::row_view::RowField, super::super::runtime_contract::RowLayoutError>
     {
-        use super::super::runtime_contract::{row_field, RowLayoutError, RowLayoutErrorCode};
+        use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         if !self.schema.semantic_row {
             return Err(RowLayoutError::new(RowLayoutErrorCode::WrongSchema));
         }
@@ -4468,13 +4568,16 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
             .ok_or_else(|| RowLayoutError::new(RowLayoutErrorCode::InvalidSchema))?;
         let start = descriptor.bit_offset / 8;
         let end = end.div_ceil(8);
-        Ok(row_field(self.schema.row.id(), field, start, end))
+        self.schema
+            .payload_issuer
+            .field(field, start, end)
+            .map_err(Self::row_error)
     }
 
     fn read<'a>(
         &'a self,
         row: RowRef<'a>,
-        field: FieldId,
+        field: &fsl_eval_kernel::row_view::RowField,
     ) -> Result<
         fsl_eval_kernel::row_view::ValueRef<'a>,
         super::super::runtime_contract::RowLayoutError,
@@ -4491,7 +4594,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
         if field.schema_id() != self.schema.row.id() {
             return Err(fail(RowLayoutErrorCode::WrongSchema));
         }
-        let Some((descriptor, packed_field)) = self.field_slot(field) else {
+        let Some((descriptor, packed_field)) = self.field_slot(field.id()) else {
             return Err(fail(RowLayoutErrorCode::UnknownField));
         };
         let object = self
@@ -4570,7 +4673,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     fn visit_children<'a>(
         &'a self,
         row: RowRef<'a>,
-        field: FieldId,
+        field: &fsl_eval_kernel::row_view::RowField,
         path: &[fsl_eval_kernel::row_view::ValueSelector],
         mut visit: impl FnMut(
             fsl_eval_kernel::row_view::ValueChild<'a>,
@@ -4578,7 +4681,7 @@ impl super::super::runtime_contract::RowLayout for PackedLayout {
     ) -> Result<(), super::super::runtime_contract::RowLayoutError> {
         use super::super::runtime_contract::{RowLayoutError, RowLayoutErrorCode};
         let value = self.read(row, field)?;
-        let Some((_, packed_field)) = self.field_slot(field) else {
+        let Some((_, packed_field)) = self.field_slot(field.id()) else {
             return Err(RowLayoutError::new(RowLayoutErrorCode::UnknownField));
         };
         match &packed_field.value {
@@ -7856,6 +7959,19 @@ mod tests {
         enum_families: Vec<filament_exact::NodeKey>,
         bounds: &Bounds,
     ) -> PackedLayout {
+        let composite_storage =
+            StorageBudget::new(filament_exact::StorageClass::Workspace, 1024 * 1024);
+        let composites = composites
+            .iter()
+            .map(|(key, shape)| {
+                Ok((
+                    key.clone(),
+                    PackedCompositeShape::from_checked(shape, bounds, &composite_storage)
+                        .expect("test composite shape is retained"),
+                ))
+            })
+            .collect::<Result<Vec<_>, super::super::runtime_contract::RowLayoutError>>()
+            .expect("test composite schema is retained");
         let (row, payload_issuer) = PayloadIssuer::try_new(16, 65).expect("dynamic test schema");
         let field = PackedField {
             key: declaration("field"),
@@ -7879,16 +7995,15 @@ mod tests {
             type_bits: 0,
             payload_bits: 64,
         };
-        let composite_record_fields = composites
-            .iter()
-            .flat_map(|(key, shape)| match shape {
-                filament_semantic_value::declaration::CompositeShape::Record(fields) => (0..fields
-                    .len())
-                    .map(|index| (key.clone(), index))
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
-            .collect();
+        let mut composite_record_bases = HashMap::new();
+        let mut next_composite_field = 1u32;
+        for (key, shape) in &composites {
+            if let PackedCompositeShape::Record(fields) = shape {
+                composite_record_bases.insert(key.clone(), next_composite_field);
+                next_composite_field += u32::try_from(fields.len())
+                    .expect("test composite field count fits");
+            }
+        }
         let composite_node_bytes = composites
             .iter()
             .map(|(key, _)| {
@@ -7930,7 +8045,7 @@ mod tests {
             composite_node_bytes,
             enum_family_bytes,
             reference_universe_bytes: Vec::new(),
-            composite_record_fields,
+            composite_record_bases,
             row,
             payload_issuer,
             bit_len: 65,
@@ -8441,7 +8556,9 @@ mod tests {
         roomy(|bounds, _storage| {
             let layout = semantic_dynamic_layout(bounds);
             let sibling = semantic_dynamic_layout(bounds);
-            let field = layout.schema().field_id(0);
+            let field = layout
+                .field(layout.schema().field_id(0))
+                .expect("prepared field descriptor");
             let mut absent = RowBuffer::new();
             absent
                 .try_extend_from_slice(&[0; 16])
@@ -8450,7 +8567,7 @@ mod tests {
                 .try_row(layout.schema())
                 .expect("absent row validates");
             assert_eq!(
-                layout.read(absent, field),
+                layout.read(absent, &field),
                 Err(super::super::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::UnknownTarget,
                 )),
@@ -8467,17 +8584,22 @@ mod tests {
                 .expect("Boolean payload reserve");
             let valid_row = valid.try_row(layout.schema()).expect("valid test row");
             assert!(matches!(
-                layout.read(valid_row, field).expect("valid payload reads"),
+                layout
+                    .read(valid_row, &field)
+                    .expect("valid payload reads"),
                 fsl_eval_kernel::row_view::ValueRef::Bool(true)
             ));
+            let sibling_field = sibling
+                .field(sibling.schema().field_id(0))
+                .expect("sibling field descriptor");
             assert_eq!(
-                sibling.read(valid_row, sibling.schema().field_id(0)),
+                sibling.read(valid_row, &sibling_field),
                 Err(super::super::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 ))
             );
             assert_eq!(
-                layout.read(valid_row, sibling.schema().field_id(0)),
+                layout.read(valid_row, &sibling_field),
                 Err(super::super::runtime_contract::RowLayoutError::new(
                     RowLayoutErrorCode::WrongSchema
                 )),
@@ -8507,7 +8629,7 @@ mod tests {
             );
             let mut visits = 0;
             assert!(layout
-                .visit_children(malformed_tag, field, &[], |_| {
+                .visit_children(malformed_tag, &field, &[], |_| {
                     visits += 1;
                     Ok(())
                 })
@@ -8528,7 +8650,7 @@ mod tests {
                 .expect("valid owner locator table");
             let mut visits = 0;
             assert!(layout
-                .visit_children(bad_index, field, &[], |_| {
+                .visit_children(bad_index, &field, &[], |_| {
                     visits += 1;
                     Ok(())
                 })
@@ -8582,7 +8704,12 @@ mod tests {
             );
             assert!(matches!(
                 layout
-                    .read(row, schema.field_id(0))
+                    .read(
+                        row,
+                        &layout
+                            .field(schema.field_id(0))
+                            .expect("prepared field descriptor"),
+                    )
                     .expect("retained payload reads"),
                 fsl_eval_kernel::row_view::ValueRef::Bool(true)
             ));

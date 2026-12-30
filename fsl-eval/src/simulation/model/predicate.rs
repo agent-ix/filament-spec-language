@@ -82,8 +82,7 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
         };
         let Some(reads) = boolean::BooleanReads::bind(clause.body().root(), |field| {
             let id = resolve(receiver, field)?;
-            layout.field(id)?;
-            Ok(id)
+            layout.field(id)
         })?
         else {
             return Ok(None);
