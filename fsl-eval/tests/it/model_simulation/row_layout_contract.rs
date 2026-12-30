@@ -474,6 +474,7 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
     let ValueSelector::Field(foreign_nested_field) = first_children[0].selector else {
         panic!("record members use schema-bound field selectors");
     };
+    assert_eq!(foreign_nested_field.ordinal(), 0);
     let mut second_children = Vec::new();
     second_layout
         .visit_children(second_row, second_field, &[], |child| {
@@ -485,6 +486,25 @@ fn ordinary_record_model_rejects_a_foreign_nested_field_selector() {
         second_children,
         vec![ValueRef::Unsigned(1), ValueRef::Unsigned(0)]
     );
+    let ValueSelector::Field(second_nested_field) = second_children[0].selector else {
+        panic!("record members use schema-bound field selectors");
+    };
+    assert_eq!(
+        second_nested_field.ordinal(),
+        foreign_nested_field.ordinal()
+    );
+    assert_ne!(
+        second_nested_field.schema_id(),
+        foreign_nested_field.schema_id()
+    );
+    second_layout
+        .visit_children(
+            second_row,
+            second_field,
+            &[ValueSelector::Field(second_nested_field)],
+            |_| Ok(()),
+        )
+        .expect("the second layout accepts its matching nested field selector");
     let selector = [ValueSelector::Field(foreign_nested_field)];
     assert_eq!(
         second_layout
@@ -572,31 +592,44 @@ fn retained_row_ids_are_owner_scoped_and_compare_semantically() {
 
     assert_eq!(first_id.offset(), second_id.offset());
     assert_ne!(first_id, second_id);
+    let first_row = first_owner
+        .row(first_id)
+        .expect("first owner reads its retained row");
+    let second_row = second_owner
+        .row(second_id)
+        .expect("second owner reads its retained row");
+    let unequal_row = second_owner
+        .row(unequal_id)
+        .expect("second owner reads its unequal retained row");
+    let first_field = first_layout
+        .field_id(&counters(), &first_world.reference("c1"), &field("id"))
+        .expect("first layout resolves its exact integer field");
+    let second_field = second_layout
+        .field_id(&counters(), &second_world.reference("c1"), &field("id"))
+        .expect("second layout resolves its exact integer field");
     assert_eq!(
-        first_owner
-            .row(first_id)
-            .expect("first owner reads its retained row")
-            .bytes(),
-        &[7]
+        first_layout
+            .read(first_row, first_field)
+            .expect("first field reads"),
+        ValueRef::Integer(b"7")
     );
     assert_eq!(
-        second_owner
-            .row(second_id)
-            .expect("second owner reads its retained row")
-            .bytes(),
-        &[7]
+        second_layout
+            .read(second_row, second_field)
+            .expect("second field reads"),
+        ValueRef::Integer(b"7")
     );
     assert_eq!(
         first_owner.row(second_id).unwrap_err(),
         ModelRowError::WrongOwner,
         "a retained row ID cannot be read through another owner"
     );
-    assert!(first_owner
-        .structurally_eq(&first_id, &second_owner, &second_id)
-        .expect("cross-owner semantic comparison is supported"));
-    assert!(!first_owner
-        .structurally_eq(&first_id, &second_owner, &unequal_id)
-        .expect("unequal retained rows compare exactly"));
+    assert!(first_layout
+        .equivalent_rows(first_row, &second_layout, second_row)
+        .expect("cross-owner semantic comparison uses the checked layouts"));
+    assert!(!first_layout
+        .equivalent_rows(first_row, &unequal_layout, unequal_row)
+        .expect("unequal retained rows compare through the checked layouts"));
 }
 
 #[test]
@@ -789,13 +822,11 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
         .expect("the exact fixture integer parses");
     let one = filament_exact::Integer::from(1_i64);
     let arithmetic_bounds = route::bounds();
-    let arithmetic_storage = route::builder(route::STORAGE_BYTES);
     let filament_exact::Outcome::Completed(arithmetic_result) =
         filament_exact::evaluate_integer_arithmetic(
             filament_exact::IntegerArithmetic::Add(&input, &one),
             None,
             &arithmetic_bounds,
-            &arithmetic_storage,
         )
     else {
         panic!("the checked exact addition completes");
@@ -831,5 +862,5 @@ fn exact_model_arithmetic_and_row_bytes_preserve_large_integer_values() {
     else {
         panic!("the exact integer is borrowed as canonical integer bytes");
     };
-    assert_eq!(encoded, exact_integer.as_bytes());
+    assert_eq!(encoded, exact_increment.as_bytes());
 }
