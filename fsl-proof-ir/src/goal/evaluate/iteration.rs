@@ -123,7 +123,7 @@ impl<'program, 'source> State<'program, 'source> {
                     let mapped_type = ValueType::collection(
                         CollectionType::new(
                             outer.kind(),
-                            body.checked_copy(scope.0)?,
+                            body.checked_copy(scope.0, scope.1)?,
                             mapped_bound,
                         ),
                         scope.0,
