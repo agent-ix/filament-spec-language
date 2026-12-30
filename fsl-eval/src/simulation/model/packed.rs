@@ -9092,7 +9092,9 @@ mod tests {
         let reference_type = ValueType::Reference(target.clone());
         let option_type = roomy(|bounds, storage| {
             ValueType::option(
-                reference_type.checked_copy(bounds, storage)?,
+                reference_type
+                    .checked_copy(bounds, storage)
+                    .expect("the admitted reference type copies within the test bounds"),
                 bounds,
                 storage,
             )
