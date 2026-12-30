@@ -968,6 +968,52 @@ discrete residuals and automata, and finally obsolete shadow switches
 and exceptions. Executable clearance requires the relevant production
 and explicit-mode controls.
 
+### Sampled origin safety cutover
+
+The first ordinary monitor transfer is a sampled finite feed into an open
+infinite-trace property, with one origin activation and an unbounded
+`always holds` over a single checked condition. Select this class from
+the checked clause and admitted request before constructing either evaluator.
+It excludes a cutoff, lasso, reference subject, progress ledger, fairness,
+guard, capture or aggregate. The Wind BrakeAt18 request exercises the class.
+For a selected clause, only the TL residual may reduce the temporal word.
+A missing program or an unavailable compiled TL route yields the existing
+typed failure at that clause.
+
+The compiled FSL node and sample reader retain the predicate, activation,
+observation and source identities. A native read supplies one Boolean atom
+to the residual. The original typed undefined or refusal remains with FSL
+and follows the same report and disposition rules as the shipped monitor;
+these results never become a false observation or a completion unknown.
+The owner maps TL's current-visit breach key to the original staged
+sample and document. The earliest report, later breach events, their order
+and the existing empty-input, open-prefix and finish semantics remain
+observable. Ordinary caller mode retains outcome-only TL carry and requests
+ordered support only in the explicit mode.
+
+The original clause mark owns the TL inverse edit for each selected staged
+advance. The existing session journal restores rejected changes and publishes
+breaches only after all clauses commit. A restored residual uses the same
+versioned clause-state slot. The checkpoint authority must authenticate the
+exact emitted carry and continuation, including the earliest concrete breach
+after eviction, against the original package and occurrence, TL program and
+version, stream, clock, binding, activation and evidence mode. The verifier
+must establish this custody before calling TL restore. Comparing the live
+source and package identities to the fields supplied in a checkpoint does
+not establish custody of those emitted state bytes. Refuse old clause-state
+versions through the typed version refusal for the residual route.
+
+Test the ordinary source and checked-package routes against the existing
+BrakeAt18 behavior for an empty input, an all-healthy prefix, a typed
+undefined/refused input, and first and continuing breaches. Repeat with a
+discarded identity window, a rollback followed by retry at the same visit,
+and a checkpoint restored after eviction. A mismatched or unauthenticated
+payload refuses before any report or atom read. The qualification also
+disconnects the selected TL program and verifies the same ordinary request
+fails without executing the native temporal producer. Keep this selection
+inactive until the existing checkpoint owner can issue and verify the
+required custody across process restart.
+
 ## Consequences
 
 - A temporal claim over a finite model subject gets a `proved` or `refuted`

@@ -115,7 +115,9 @@ pub use outcome::{
     UndefinedEvaluation,
 };
 pub use position::{PositionRefusal, TemporalPosition};
-pub use stream::{evaluate_observed_root, observed_root_atom, ClauseStream, StreamStop};
+pub use stream::{
+    evaluate_observed_root, observed_root_atom, sampled_open_safety_atom, ClauseStream, StreamStop,
+};
 pub use tape::{
     read_object_letter, read_sample_letter, share_value, LetterTape, TapeEntry, TapeLetter,
     TapeReading,

@@ -1376,8 +1376,25 @@ impl ClauseStream {
 
 /// The direct atom of an admitted event-position observed root.
 pub fn observed_root_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
-    if clause.profile() != TemporalProfile::EventPositionFalseExtension
-        || clause.activation() != Activation::Origin
+    if clause.profile() != TemporalProfile::EventPositionFalseExtension {
+        return None;
+    }
+    sampled_origin_always_atom(clause)
+}
+
+/// The original checked atom of the open-safety sampled residual class.
+///
+/// The caller still selects the admitted sampled finite monitor route and
+/// excludes request-level progress and cutoff before using this atom.
+pub fn sampled_open_safety_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
+    if clause.profile() != TemporalProfile::InfiniteTrace || !clause.fairness().is_empty() {
+        return None;
+    }
+    sampled_origin_always_atom(clause)
+}
+
+fn sampled_origin_always_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
+    if clause.activation() != Activation::Origin
         || !clause.captures().is_empty()
         || !matches!(clause.over().1, filament_exact::ValueType::Composite(_))
     {
