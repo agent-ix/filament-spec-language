@@ -331,10 +331,9 @@ impl<'a> KeyAdmission<'a> {
         values
             .try_reserve_exact(target - values.len())
             .map_err(|_| {
-                EncodingRefusal::Allocation {
+                ModelKeyError::from(EncodingRefusal::Allocation {
                     requested: target_bytes,
-                }
-                .into()
+                })
             })?;
         let actual_bytes = values
             .capacity()
