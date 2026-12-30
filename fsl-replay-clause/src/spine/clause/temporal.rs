@@ -993,7 +993,7 @@ pub(super) fn refused(
 ) -> ClauseDisposition {
     ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(AdmissionRecord {
         catalog: CatalogCode::new(Code::InvalidRuntimeInput.as_str(), cause),
-        fields,
+        fields: fields.into(),
         path: Vec::new(),
         kernel: None,
     })))
@@ -4884,7 +4884,12 @@ mod package_admission_tests {
                 );
                 assert_eq!(
                     wire["disposition"]["refusal"]["fields"],
-                    serde_json::json!(record.fields)
+                    serde_json::Value::Object(serde_json::Map::from_iter(
+                        record
+                            .fields
+                            .iter()
+                            .map(|(name, value)| (name.to_owned(), serde_json::json!(value))),
+                    ))
                 );
                 assert!(wire["disposition"]["refusal"].get("locus").is_none());
                 fsl_replay_spine::spine::read_native_run_result(&bytes).expect("the result reads");

@@ -12,7 +12,7 @@ use filament_checked::model::scope::CheckedScopeView as Scope;
 use filament_checked::node::RecordField;
 use filament_checked::CheckedGraph;
 use filament_exact::{EffectiveId, NodeKey};
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_package_read::BareWorld;
 use ix_trace_rs::implements;
@@ -73,15 +73,7 @@ impl<'a> World<'a> {
             }
             | Self::BytesWithTypes { types, .. } => types,
         };
-        let Some(composite) = types.composite(&declaration, bounds, storage)? else {
-            return Ok(None);
-        };
-        let CompositeShape::Record(fields) = composite.shape() else {
-            return Ok(None);
-        };
-        Ok(fields
-            .iter()
-            .position(|candidate| candidate.name() == field.name()))
+        crate::value::composite::record_slot_by_name(types, &declaration, field, bounds, storage)
     }
 
     /// Whether the package selects the IEEE profile.

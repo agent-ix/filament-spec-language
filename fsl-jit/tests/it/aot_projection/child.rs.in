@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The emitted Rust entry for the checked equality qualification fixture.
+
+use std::fs;
+use std::io::{self, Write};
+use std::process::{Command, Stdio};
+
+use filament_canonical::Node;
+use filament_eval::{result_wire, SessionLimits, StorageLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_eval::execution::{CallLimits, PreparedCall};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::QualifiedName;
+use fsl_package::V2ReadLimits;
+use fsl_plan::aot::framing::{self, FrameBudget, FrameError};
+use fsl_plan::aot::{
+    with_embedded_function, EmbeddedAuthorities, EmbeddedFunction, FamilyResultOwner,
+    FamilyResultRegistry, NativeCallCodec, NativeResultOwners, StaticNativeResultLeafAuthorities,
+};
+use fsl_semantics::library::bundle::DefinitionCatalog;
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+
+mod body;
+
+const REQUEST_ID: u64 = 17;
+const PLAN_BYTES: usize = 1 << 20;
+const PACKAGE_ID: &str = "PACKAGE_DIGEST_LITERAL";
+const PLAN_ID: &str = "PLAN_DIGEST_LITERAL";
+
+fn expression_location_bytes(
+    location: &ExpressionLocation,
+) -> Result<usize, io::Error> {
+    let text_bytes = match &location.origin {
+        ExpressionOwner::Body { function, .. } | ExpressionOwner::Measure { function, .. } => {
+            function.len()
+        }
+        ExpressionOwner::Expression | ExpressionOwner::ProtocolAttempt { .. } => 0,
+        ExpressionOwner::TypeDeclaration { name } => name.len(),
+        ExpressionOwner::StateClause { clause, .. } => clause.len(),
+        ExpressionOwner::ModelOperationClause { operation, .. } => operation.len(),
+    };
+    core::mem::size_of::<ExpressionLocation>()
+        .checked_add(text_bytes)
+        .ok_or_else(|| io::Error::other("expression-location authority size overflow"))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 20,
+            text_scalars: 1 << 20,
+            normalized_scalars: 1 << 20,
+            unit_edges: 1 << 20,
+            value_occurrences: 1 << 20,
+        },
+        cancel.clone(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 25);
+    let wire = WireLimits::new(&bounds, &storage);
+    let evidence =
+        fsl_package::checked_package_evidence(&ModelPackageInput::new(), &Default::default())
+            .map_err(|failure| {
+                io::Error::other(format!("fixture package evidence: {failure:?}"))
+            })?;
+    let extensions = DefinitionCatalog::default();
+    let function = QualifiedName::unqualified("same", &bounds, &storage)
+        .map_err(|_| io::Error::other("fixture checked name"))?;
+    let environment = ObjectEnvironment::default();
+    let verify = std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--verify");
+
+    with_embedded_function(
+        EmbeddedFunction {
+            name: "same",
+            package: include_bytes!("../package.qpkg"),
+            plan: include_bytes!("../plan.json"),
+            identities: include_bytes!("../identities.json"),
+            equality: Some(include_bytes!("../equality.json")),
+            package_digest: PACKAGE_ID.parse()?,
+            plan_digest: PLAN_ID.parse()?,
+        },
+        EmbeddedAuthorities {
+            evidence: &evidence,
+            extensions: &extensions,
+            dependencies: &[],
+            read_limits: V2ReadLimits::bounded(1 << 24),
+            plan_bytes: PLAN_BYTES,
+        },
+        wire,
+        |runtime, binding| {
+            let location_count = runtime.expression_locations().len();
+            let location_bytes = runtime
+                .expression_locations()
+                .try_fold(0_usize, |total, location| {
+                    total
+                        .checked_add(expression_location_bytes(location)?)
+                        .ok_or_else(|| io::Error::other("expression-location authority overflow"))
+                })?;
+            let _location_lease = storage.reserve(
+                u64::try_from(location_bytes)
+                    .map_err(|_| io::Error::other("expression-location authority overflow"))?,
+            ).map_err(|stop| {
+                io::Error::other(format!("expression-location authority storage stop: {stop:?}"))
+            })?;
+            let mut expression_locations = Vec::new();
+            expression_locations.try_reserve_exact(location_count)?;
+            for location in runtime.expression_locations() {
+                expression_locations.push(location.try_clone()?);
+            }
+            let family = FamilyResultOwner::new(
+                FamilyResultRegistry::new(&[])
+                    .map_err(|_| io::Error::other("fixture family registry"))?,
+                &bounds,
+                &storage,
+                runtime.types(),
+            );
+            let leaves = StaticNativeResultLeafAuthorities::with_expression_locations(
+                &[],
+                &[],
+                &[],
+                &[],
+                &expression_locations,
+            )
+                .map_err(|_| io::Error::other("fixture native leaf registry"))?;
+            let owners = NativeResultOwners::new(leaves, family);
+            let codec = NativeCallCodec::new(&owners, wire);
+            if verify {
+                let case_count = fs::read_to_string("case-count")?.parse::<usize>()?;
+                for index in 0..case_count {
+                    let request = fs::read(format!("request-{index}.bin"))?;
+                    let expected = fs::read(format!("expected-{index}.json"))?;
+                    let mut child = Command::new(std::env::current_exe()?)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .spawn()?;
+                    child
+                        .stdin
+                        .take()
+                        .ok_or_else(|| io::Error::other("no child stdin"))?
+                        .write_all(&request)?;
+                    let output = child.wait_with_output()?;
+                    if !output.status.success() {
+                        return Err(io::Error::other("generated child failed").into());
+                    }
+                    let retained = codec.receive(
+                        &mut output.stdout.as_slice(),
+                        &mut FrameBudget::new(4096, 8192),
+                        REQUEST_ID + index as u64,
+                        binding,
+                    )?;
+                    let mut result = Vec::new();
+                    let mut writer = filament_canonical::Writer::new(
+                        &mut result,
+                        filament_canonical::Limits::new(1 << 20),
+                    );
+                    result_wire::write_result(retained.as_result(), &owners, &mut writer)
+                        .map_err(|_| io::Error::other("generated child result encoding"))?;
+                    writer.finish()?;
+                    if result != expected {
+                        return Err(
+                            io::Error::other("generated child differs from interpreter").into(),
+                        );
+                    }
+                }
+                println!("generated Rust child matched all complete interpreter results");
+                return Ok(());
+            }
+            codec.serve(
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+                &mut FrameBudget::new(4096, 8192),
+                binding,
+                |kind, inputs, limits, state| -> Result<_, FrameError> {
+                    if kind != framing::Kind::Call {
+                        return Err(FrameError::Identity);
+                    }
+                    let Node::Array(arguments) = inputs.node() else {
+                        return Err(FrameError::Identity);
+                    };
+                    let Node::Number(live_occurrences) = limits.node() else {
+                        return Err(FrameError::Identity);
+                    };
+                    let live_occurrences = live_occurrences
+                        .text()
+                        .parse::<u64>()
+                        .map_err(|_| FrameError::Identity)?;
+                    if !matches!(state.node(), Node::Null) {
+                        return Err(FrameError::Identity);
+                    }
+                    let values = arguments
+                        .map(|value| {
+                            let Node::String(value) = value.node() else {
+                                return Err(FrameError::Identity);
+                            };
+                            runtime
+                                .decode_value(value, wire)
+                                .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut context = EvalContext::route_root(
+                        &bounds,
+                        StorageLimits {
+                            pending_bytes: 1 << 31,
+                            builder_bytes: 1 << 31,
+                        },
+                        StorageSettings {
+                            pending: "storage.session_bytes",
+                            builder: "storage.builder_bytes",
+                        },
+                    );
+                    let mut supplied = SuppliedRun::new(
+                        SuppliedLimits::default(),
+                        bounds.clone(),
+                        StorageBudget::new(StorageClass::Builder, 1 << 31),
+                    )
+                    .map_err(|_| FrameError::UnsupportedLeaf("fixture supplied state"))?;
+                    let result = runtime.call_function(
+                        0,
+                        PreparedCall {
+                            entry: &function,
+                            arguments: &values,
+                            environment: &environment,
+                            limits: &CallLimits {
+                                session: SessionLimits {
+                                    live_occurrences,
+                                    ..SessionLimits::default()
+                                },
+                            },
+                            ctx: &mut context,
+                            run: &mut supplied,
+                            cancel: &cancel,
+                        },
+                        body::compiled_body,
+                    );
+                    let usage_diagnostics =
+                        (supplied.admission_spent(), supplied.conversion_spent());
+                    Ok((result, usage_diagnostics))
+                },
+            )?;
+            Ok(())
+        },
+    )?
+}

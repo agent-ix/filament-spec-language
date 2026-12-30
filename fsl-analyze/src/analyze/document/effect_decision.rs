@@ -85,7 +85,7 @@ impl From<ReceiptRefusal> for ReceiptError {
 fn allocation_failure(requested: usize) -> AdmissionFailure {
     AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
         catalog: fsl_foundation::diagnostic::ALLOCATION_FAILED,
-        fields: BTreeMap::from([("requested", requested.to_string())]),
+        fields: BTreeMap::from([("requested", requested.to_string())]).into(),
         path: Vec::new(),
         kernel: None,
     }))

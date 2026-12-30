@@ -711,7 +711,7 @@ impl From<ProgressContradiction> for ProgressRefusal {
         ]);
         let record = AdmissionRecord {
             catalog: CatalogCode::new(Code::InvalidRuntimeInput.as_str(), "invalid-value"),
-            fields,
+            fields: fields.into(),
             path: Vec::new(),
             kernel: None,
         };

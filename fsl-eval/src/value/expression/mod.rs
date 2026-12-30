@@ -20,6 +20,7 @@ mod application_observation;
 use application_observation::ApplicationObserver;
 pub use application_observation::{ApplicationObservation, ApplicationObservationOptions};
 mod bare;
+pub use bare::selected_parameters as reader_callable_parameters;
 mod population;
 pub(crate) use bare::call_prepared_package_function;
 pub use bare::call_prepared_package_function_with_run;
@@ -220,7 +221,7 @@ pub(crate) fn unsupported_construct_failure(
         filament_eval::CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-                fields: std::collections::BTreeMap::from([("what", what.to_owned())]),
+                fields: std::collections::BTreeMap::from([("what", what.to_owned())]).into(),
                 path: Vec::new(),
                 kernel: None,
             },

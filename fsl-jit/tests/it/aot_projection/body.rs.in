@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The minimal compiled equality used by the independent FSL qualification.
+
+use fsl_plan::aot::{ExecutionHalt, RuntimePlan, RuntimeState};
+use fsl_plan::{FunctionId, OpId};
+
+pub(super) fn compiled_body(
+    _: FunctionId,
+    runtime: &RuntimePlan<'_>,
+    state: &mut RuntimeState<'_, '_>,
+    arguments: &[i64],
+) -> Result<i64, ExecutionHalt> {
+    let [left, right] = arguments else {
+        return Err(ExecutionHalt::Fault("generated-fixture-argument-count"));
+    };
+    runtime.invoke(OpId(OPERATION_INDEX_LITERAL), state, (*left, *right))
+}

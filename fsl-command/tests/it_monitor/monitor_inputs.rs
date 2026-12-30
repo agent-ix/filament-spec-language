@@ -1348,7 +1348,11 @@ fn request_defect(
         clause,
         record.catalog.code().to_owned(),
         record.catalog.cause().to_owned(),
-        record.fields.clone(),
+        record
+            .fields
+            .iter()
+            .map(|(name, value)| (name, value.clone()))
+            .collect(),
     )
 }
 

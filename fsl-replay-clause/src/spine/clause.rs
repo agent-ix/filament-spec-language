@@ -833,7 +833,7 @@ impl ClauseDisposition {
                     },
                     record: AdmissionRecord {
                         catalog: refusal.record.catalog,
-                        fields: BTreeMap::new(),
+                        fields: BTreeMap::new().into(),
                         path: Vec::new(),
                         kernel: None,
                     },
@@ -4892,7 +4892,7 @@ fn run_function(
                                 fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str(),
                                 "wrong-role-mapping",
                             ),
-                            fields,
+                            fields: fields.into(),
                             path: Vec::new(),
                             kernel: None,
                         }),

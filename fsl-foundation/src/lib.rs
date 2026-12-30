@@ -17,6 +17,11 @@ extern crate alloc;
 
 #[cfg(test)]
 extern crate std;
+#[cfg(all(test, feature = "std"))]
+extern crate self as fsl_foundation;
+#[cfg(feature = "native-call")]
+#[path = "native_pl3_qualification.rs"]
+pub mod native_pl3;
 
 /// Version of the FSL application declared in the workspace root manifest.
 pub const APPLICATION_VERSION: &str = env!("FSL_VERSION");

@@ -7,45 +7,52 @@ use fsl_eval::value::collections::Shape;
 
 use super::*;
 
-pub(super) enum CollectionWork<'g> {
+pub(super) enum CollectionWork<'g, N: PlanNode<'g>> {
     Add {
-        owner: CheckedNode<'g>,
+        owner: N,
         builder: SlotId,
     },
     Finish {
-        owner: CheckedNode<'g>,
+        owner: N,
         builder: SlotId,
         kind: KernelOp<'g>,
     },
-    StartLoop(Iteration<'g>),
-    LoopBack(Loop<'g>),
+    StartLoop(Iteration<N>),
+    LoopBack(Loop<N>),
 }
 
-pub(super) struct Iteration<'g> {
-    owner: CheckedNode<'g>,
-    source: CheckedNode<'g>,
-    step: CheckedNode<'g>,
+pub(super) struct Iteration<N> {
+    owner: N,
+    source: N,
+    step: N,
     binder: Slot,
     accumulator: Option<Slot>,
-    identity: Option<CheckedNode<'g>>,
+    identity: Option<N>,
     shape: Shape,
 }
 
-pub(super) struct Loop<'g> {
-    iteration: Iteration<'g>,
+pub(super) struct Loop<N> {
+    iteration: Iteration<N>,
     head: BlockId,
     finish: BlockId,
     state: SlotId,
 }
 
-impl<'g> Lower<'g, '_, '_> {
-    pub(super) fn collection_node(&mut self, node: CheckedNode<'g>) -> Result<(), BodyFailure> {
+impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
+    pub(super) fn collection_node(&mut self, node: N) -> Result<(), BodyFailure> {
         match node.kind() {
             NodeKind::Record { declaration, slots } => self.construct(
                 node,
                 KernelOp::BuildRecord {
                     declaration: declaration.clone(),
-                    slots: slots.clone(),
+                    slots: slots
+                        .iter()
+                        .map(|slot| match slot {
+                            RecordSlot::Absent => RecordSlot::Absent,
+                            RecordSlot::Null => RecordSlot::Null,
+                            RecordSlot::Present(_) => RecordSlot::Present(()),
+                        })
+                        .collect(),
                 },
                 slots.iter().filter_map(|slot| match slot {
                     RecordSlot::Present(child) => Some(node.at(*child)),
@@ -149,8 +156,8 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn named_instances(
         &mut self,
-        owner: CheckedNode<'g>,
-        source: CheckedNode<'g>,
+        owner: N,
+        source: N,
         target: &'g filament_exact::EffectiveId,
         kind: CollectionKind,
         bound: Option<CardinalityBound>,
@@ -181,9 +188,9 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn construct(
         &mut self,
-        owner: CheckedNode<'g>,
+        owner: N,
         kind: KernelOp<'g>,
-        children: impl DoubleEndedIterator<Item = CheckedNode<'g>>,
+        children: impl DoubleEndedIterator<Item = N>,
     ) {
         let builder = self.kernel(owner, KernelOp::BuildStart, [None; 2], Rep::Handle);
         self.work.push(Work::Collection(CollectionWork::Finish {
@@ -198,7 +205,7 @@ impl<'g> Lower<'g, '_, '_> {
         }
     }
 
-    pub(super) fn collection(&mut self, work: CollectionWork<'g>) -> Result<(), BodyFailure> {
+    pub(super) fn collection(&mut self, work: CollectionWork<'g, N>) -> Result<(), BodyFailure> {
         match work {
             CollectionWork::Add { owner, builder } => {
                 let value = self.pop()?;
@@ -227,7 +234,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn schedule_iteration(&mut self, iteration: Iteration<'g>) -> Result<(), BodyFailure> {
+    fn schedule_iteration(&mut self, iteration: Iteration<N>) -> Result<(), BodyFailure> {
         let Iteration {
             owner,
             source,
@@ -258,7 +265,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn start_loop(&mut self, iteration: Iteration<'g>) -> Result<(), BodyFailure> {
+    fn start_loop(&mut self, iteration: Iteration<N>) -> Result<(), BodyFailure> {
         let Iteration {
             owner,
             source,
@@ -277,13 +284,14 @@ impl<'g> Lower<'g, '_, '_> {
             && matches!(source.value_type(), ValueType::Collection(ty)
                 if matches!(ty.element(), ValueType::Integer | ValueType::Int(_)))
             && matches!(owner.value_type(), ValueType::Integer | ValueType::Int(_));
+        let source_location = self.location(source);
         let identity_rep = identity_value.map(|value| self.builder.rep(value));
         let state = self.kernel(
             owner,
             KernelOp::IterationStart {
                 shape,
                 value_type: owner.value_type(),
-                source: Some(source.location().clone()),
+                source: Some(source_location.clone()),
                 direct_integer_sum,
                 reduce: accumulator.is_some() && identity.is_none(),
                 has_identity: identity.is_some(),
@@ -308,7 +316,7 @@ impl<'g> Lower<'g, '_, '_> {
             KernelOp::IterationNext {
                 element_boolean,
                 element_integer: false,
-                source: source.location().clone(),
+                source: source_location,
                 binder,
                 query_binder,
             },
@@ -349,7 +357,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn loop_back(&mut self, state: Loop<'g>) -> Result<(), BodyFailure> {
+    fn loop_back(&mut self, state: Loop<N>) -> Result<(), BodyFailure> {
         let Loop {
             iteration: Iteration {
                 owner, step, shape, ..
@@ -360,7 +368,7 @@ impl<'g> Lower<'g, '_, '_> {
         } = state;
         let value = self.pop()?;
         let rep = self.builder.rep(value);
-        let summand = matches!(shape, Shape::Query(Visit::Sum)).then(|| step.location().clone());
+        let summand = matches!(shape, Shape::Query(Visit::Sum)).then(|| self.location(step));
         self.kernel(
             owner,
             KernelOp::IterationAbsorb {

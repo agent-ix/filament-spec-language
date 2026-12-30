@@ -653,7 +653,8 @@ impl AmbiguousSourcePopulation {
             fields: BTreeMap::from([
                 ("population", self.population.to_string()),
                 ("declarations", declarations),
-            ]),
+            ])
+            .into(),
             path: Vec::new(),
             kernel: None,
         }

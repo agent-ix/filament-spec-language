@@ -80,7 +80,7 @@ pub(crate) fn foreign_reference_refused(
         CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("foreign_reference", "foreign-universe"),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },

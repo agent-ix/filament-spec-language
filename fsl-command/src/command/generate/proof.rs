@@ -3,7 +3,7 @@
 
 use ix_trace_rs::implements;
 
-use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+use filament_contract_model::{CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
@@ -28,6 +28,10 @@ impl GenerateClaimContext {
     /// The exact admitted occurrence selected by FR-290.
     pub fn occurrence(&self) -> &OccurrenceKey {
         &self.occurrence
+    }
+
+    pub(super) fn value_function_node(&self) -> Option<&CheckedNodeId> {
+        self.function.as_ref().map(|function| &function.node)
     }
 
     pub(super) fn from_occurrence(occurrence: OccurrenceKey) -> Self {

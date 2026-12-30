@@ -6,7 +6,8 @@ use crate::value_wire::{
     validate_element_shape, ValueWireContext, ValueWireError,
 };
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
-use filament_exact::{NodeKey, Origin, PathSegmentView, Role};
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
+use filament_exact::{NodeKey, Origin, PathSegmentView, Role, Stop, StorageLease};
 use filament_semantic_value::{
     provenance::OccurrenceKey,
     value_path::{
@@ -158,11 +159,61 @@ enum StepWire {
         index: u64,
     },
     MapKey {
+        #[serde(deserialize_with = "deserialize_map_key")]
         key: Box<RawValue>,
     },
     Reference {
         object: ObjectWire,
     },
+}
+
+struct CanonicalPathReservation<'a> {
+    bounds: &'a filament_exact::Bounds,
+    lease: StorageLease,
+    stop: Option<Stop>,
+}
+
+impl CanonicalPathReservation<'_> {
+    fn refused(&mut self, stop: Stop) -> filament_canonical::ReservationDenied {
+        self.stop = Some(stop);
+        filament_canonical::ReservationDenied
+    }
+}
+
+impl filament_canonical::Reservation for CanonicalPathReservation<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        let total = self
+            .lease
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| {
+                self.refused(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                }))
+            })?;
+        self.lease.resize(total).map_err(|stop| self.refused(stop))
+    }
+
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        match request {
+            filament_canonical::ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            filament_canonical::ReservationRequest::Work { .. }
+            | filament_canonical::ReservationRequest::Initialized { .. } => {
+                self.bounds.poll().map_err(|stop| self.refused(stop))
+            }
+            _ => self.bounds.poll().map_err(|stop| self.refused(stop)),
+        }
+    }
+}
+
+fn deserialize_map_key<'de, D>(decoder: D) -> Result<Box<RawValue>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Box::<RawValue>::deserialize(decoder)
 }
 
 // Wire equality compares the retained canonical element text; native semantic
@@ -192,7 +243,100 @@ struct ObjectWire {
     object_identity: String,
 }
 
+#[derive(Serialize)]
+struct RuntimeIndexWire(#[serde(with = "crate::scalar_wire::runtime_index")] u64);
+impl filament_canonical::FixedShape for RuntimeIndexWire {
+    const DEPTH: usize = 1;
+}
+
 impl RuntimeValuePathWire {
+    /// Decode a path directly from an admitted canonical node. Map keys are
+    /// handed to the iterative typed-value reader without serde buffering.
+    pub(crate) fn read_admitted_node<E>(
+        node: NodeRef<'_>,
+        keys: ValueWireContext<'_>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<RuntimeValuePath, PathProjectionError<E>> {
+        let limits = keys.limits();
+        limits
+            .bounds
+            .poll()
+            .map_err(ValueWireError::from)
+            .map_err(PathProjectionError::Wire)?;
+        let [kind, root, steps] = path_object_fields(node, ["kind", "root", "steps"])?;
+        if path_node_text(kind)? != "runtime_value" {
+            return Err(ValueWireError::Shape("path kind").into());
+        }
+        let [observation, subject] = path_object_fields(root, ["observation", "subject"])?;
+        let [authority, identity] = path_object_fields(observation, ["authority", "identity"])?;
+        let authority = path_owned_text(authority, limits, before)?;
+        let identity = path_owned_text(identity, limits, before)?;
+        let subject = path_read_subject(subject, keys, before)?;
+        let Node::Array(mut step_nodes) = steps.node() else {
+            return Err(ValueWireError::Shape("path steps").into());
+        };
+        let mut decoded_steps = Vec::new();
+        let step_bytes = step_nodes
+            .len()
+            .checked_mul(core::mem::size_of::<ValuePathStep>())
+            .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
+        before(step_bytes).map_err(PathProjectionError::Admission)?;
+        decoded_steps
+            .try_reserve_exact(step_nodes.len())
+            .map_err(|_| {
+                ValueWireError::Stopped(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: step_bytes,
+                    },
+                ))
+            })?;
+        for step in &mut step_nodes {
+            limits.bounds.poll().map_err(ValueWireError::from)?;
+            decoded_steps.push(path_read_step(step, keys, before)?);
+        }
+        Ok(RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority,
+                identity,
+            },
+            subject,
+            steps: decoded_steps,
+        })
+    }
+
+    /// Write the canonical path while treating map-key JSON as a canonical
+    /// value tree. `serde_json::RawValue`'s private marker is not part of the
+    /// canonical wire protocol and must never cross this boundary.
+    pub(crate) fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        writer.name("kind")?;
+        writer.string("runtime_value")?;
+        writer.name("root")?;
+        writer.begin_object()?;
+        writer.name("observation")?;
+        writer.begin_object()?;
+        writer.name("authority")?;
+        writer.string(&self.root.observation.authority)?;
+        writer.name("identity")?;
+        writer.string(&self.root.observation.identity)?;
+        writer.end_object()?;
+        writer.name("subject")?;
+        self.root.subject.write_canonical(writer)?;
+        writer.end_object()?;
+        writer.name("steps")?;
+        writer.begin_array()?;
+        for step in &self.steps {
+            step.write_canonical(writer, bounds, storage)?;
+        }
+        writer.end_array()?;
+        Ok(writer.end_object()?)
+    }
+
     /// Borrow the root fields when this path names an object without steps.
     #[implements("FSpec-FR-207-AC-13")]
     pub fn object_root(&self) -> Option<RuntimeValuePathObjectRoot<'_>> {
@@ -585,6 +729,406 @@ impl RuntimeValuePathWire {
                 })
                 .collect::<Result<_, ValueWireError>>()?,
         })
+    }
+}
+
+fn path_object_fields<'a, const N: usize>(
+    node: NodeRef<'a>,
+    expected: [&str; N],
+) -> Result<[NodeRef<'a>; N], ValueWireError> {
+    let Node::Object(mut members) = node.node() else {
+        return Err(ValueWireError::Shape("path object"));
+    };
+    if members.len() != N {
+        return Err(ValueWireError::Shape("path object field count"));
+    }
+    let mut fields = [node; N];
+    for ((field, expected), (name, value)) in fields.iter_mut().zip(expected).zip(&mut members) {
+        if name != expected {
+            return Err(ValueWireError::Shape("path object member"));
+        }
+        *field = value;
+    }
+    Ok(fields)
+}
+
+fn path_node_text(node: NodeRef<'_>) -> Result<&str, ValueWireError> {
+    match node.node() {
+        Node::String(value) => Ok(value),
+        _ => Err(ValueWireError::Shape("path text")),
+    }
+}
+
+fn path_field<'a>(node: NodeRef<'a>, name: &str) -> Result<NodeRef<'a>, ValueWireError> {
+    node.get(name)
+        .ok_or(ValueWireError::Shape("missing path field"))
+}
+
+fn path_owned_text<E>(
+    node: NodeRef<'_>,
+    limits: WireLimits<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<String, PathProjectionError<E>> {
+    let text = path_node_text(node)?;
+    limits
+        .bounds
+        .check(
+            filament_exact::LimitKind::TextInputBytes,
+            filament_exact::length_amount(text.len()),
+        )
+        .map_err(ValueWireError::from)?;
+    before(text.len()).map_err(PathProjectionError::Admission)?;
+    let mut retained = String::new();
+    retained.try_reserve_exact(text.len()).map_err(|_| {
+        ValueWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: text.len(),
+            },
+        ))
+    })?;
+    retained.push_str(text);
+    Ok(retained)
+}
+
+fn path_read_subject<E>(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<ValuePathSubject, PathProjectionError<E>> {
+    let tag = path_node_text(path_field(node, "tag")?)?;
+    let w = keys.limits();
+    match tag {
+        "object" => {
+            path_validate_fields(node, &["object_identity", "tag", "type", "universe"])?;
+            let reference = reference_of(
+                keys,
+                path_node_text(path_field(node, "universe")?)?,
+                path_node_text(path_field(node, "type")?)?,
+                path_owned_text(path_field(node, "object_identity")?, w, before)?,
+            )?;
+            Ok(ValuePathSubject::Object(reference))
+        }
+        "population" => {
+            path_validate_fields(node, &["tag", "universe"])?;
+            Ok(ValuePathSubject::Population(spelled(
+                crate::identity_text::universe_from_text(
+                    path_node_text(path_field(node, "universe")?)?,
+                    &w,
+                ),
+                "universe",
+            )?))
+        }
+        "built" => {
+            path_validate_fields(node, &["occurrence", "tag"])?;
+            let occurrence = path_field(node, "occurrence")?;
+            path_validate_fields(occurrence, &["node_id", "ordinal", "role"])?;
+            let occurrence = OccurrenceWire {
+                node_id: path_owned_text(path_field(occurrence, "node_id")?, w, before)?,
+                role: path_owned_text(path_field(occurrence, "role")?, w, before)?,
+                ordinal: path_runtime_index(path_field(occurrence, "ordinal")?)?,
+            };
+            Ok(ValuePathSubject::Built(occurrence.read(&w)?))
+        }
+        "invocation" => {
+            let has_parameter = node.get("parameter").is_some();
+            if has_parameter {
+                path_validate_fields(node, &["binding", "invocation", "parameter", "tag"])?;
+            } else {
+                path_validate_fields(node, &["binding", "invocation", "tag"])?;
+            }
+            let binding = match (
+                path_node_text(path_field(node, "binding")?)?,
+                node.get("parameter"),
+            ) {
+                ("parameter", Some(parameter)) => {
+                    InvocationBinding::Parameter(path_owned_text(parameter, w, before)?)
+                }
+                ("result", None) => InvocationBinding::Result,
+                ("receiver", None) => InvocationBinding::Receiver,
+                _ => return Err(ValueWireError::Shape("invocation binding").into()),
+            };
+            let invocation = path_field(node, "invocation")?;
+            let invocation = if let Some(namespace) = invocation.get("revision_namespace") {
+                path_validate_fields(
+                    invocation,
+                    &["authority", "identity", "revision", "revision_namespace"],
+                )?;
+                InvocationIdentity::Document(InvocationDocumentRef {
+                    authority: path_owned_text(path_field(invocation, "authority")?, w, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, w, before)?,
+                    revision_namespace: path_owned_text(namespace, w, before)?,
+                    revision: path_owned_text(path_field(invocation, "revision")?, w, before)?,
+                })
+            } else {
+                path_validate_fields(invocation, &["authority", "identity"])?;
+                InvocationIdentity::Observation(ObservationIdentity {
+                    authority: path_owned_text(path_field(invocation, "authority")?, w, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, w, before)?,
+                })
+            };
+            Ok(ValuePathSubject::Invocation {
+                invocation,
+                binding,
+            })
+        }
+        _ => Err(ValueWireError::Shape("path subject tag").into()),
+    }
+}
+
+fn path_read_step<E>(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<ValuePathStep, PathProjectionError<E>> {
+    let w = keys.limits();
+    let tag = path_node_text(path_field(node, "tag")?)?;
+    match tag {
+        "field" => {
+            path_validate_fields(node, &["name", "tag"])?;
+            Ok(ValuePathStep::Field(path_owned_text(
+                path_field(node, "name")?,
+                w,
+                before,
+            )?))
+        }
+        "member" => {
+            path_validate_fields(node, &["name", "tag"])?;
+            Ok(ValuePathStep::Member(path_owned_text(
+                path_field(node, "name")?,
+                w,
+                before,
+            )?))
+        }
+        "option_value" => {
+            path_validate_fields(node, &["tag"])?;
+            Ok(ValuePathStep::OptionValue)
+        }
+        "index" => {
+            path_validate_fields(node, &["index", "tag"])?;
+            Ok(ValuePathStep::Index(path_runtime_index(path_field(
+                node, "index",
+            )?)?))
+        }
+        "map_key" => {
+            path_validate_fields(node, &["key", "tag"])?;
+            Ok(ValuePathStep::MapKey(crate::value_wire::decode_element(
+                path_field(node, "key")?,
+                keys,
+            )?))
+        }
+        "reference" => {
+            path_validate_fields(node, &["object", "tag"])?;
+            let object = path_field(node, "object")?;
+            path_validate_fields(object, &["object_identity", "type", "universe"])?;
+            Ok(ValuePathStep::Reference(reference_of(
+                keys,
+                path_node_text(path_field(object, "universe")?)?,
+                path_node_text(path_field(object, "type")?)?,
+                path_owned_text(path_field(object, "object_identity")?, w, before)?,
+            )?))
+        }
+        _ => Err(ValueWireError::Shape("path step tag").into()),
+    }
+}
+
+fn path_validate_fields(node: NodeRef<'_>, expected: &[&str]) -> Result<(), ValueWireError> {
+    let Node::Object(mut members) = node.node() else {
+        return Err(ValueWireError::Shape("path object"));
+    };
+    if members.len() != expected.len() {
+        return Err(ValueWireError::Shape("path object field count"));
+    }
+    for expected in expected {
+        let Some((name, _)) = members.next() else {
+            return Err(ValueWireError::Shape("path object member"));
+        };
+        if name != *expected {
+            return Err(ValueWireError::Shape("path object member"));
+        }
+    }
+    Ok(())
+}
+
+fn path_runtime_index(node: NodeRef<'_>) -> Result<u64, ValueWireError> {
+    match node.node() {
+        Node::Number(number) => number
+            .text()
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value <= 9_007_199_254_740_991)
+            .ok_or(ValueWireError::Integer("path index")),
+        Node::String(text) => text
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 9_007_199_254_740_991 && value.to_string() == text)
+            .ok_or(ValueWireError::Integer("path index")),
+        _ => Err(ValueWireError::Shape("path index")),
+    }
+}
+
+impl SubjectWire {
+    fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        match self {
+            Self::Object {
+                universe,
+                object_type,
+                object_identity,
+            } => {
+                writer.name("object_identity")?;
+                writer.string(object_identity)?;
+                writer.name("tag")?;
+                writer.string("object")?;
+                writer.name("type")?;
+                writer.string(object_type)?;
+                writer.name("universe")?;
+                writer.string(universe)?;
+            }
+            Self::Invocation {
+                invocation,
+                binding,
+                parameter,
+            } => {
+                writer.name("binding")?;
+                writer.string(match binding {
+                    InvocationBindingWire::Parameter => "parameter",
+                    InvocationBindingWire::Result => "result",
+                    InvocationBindingWire::Receiver => "receiver",
+                })?;
+                writer.name("invocation")?;
+                match invocation {
+                    InvocationWire::Snapshot(snapshot) => {
+                        writer.begin_object()?;
+                        writer.name("authority")?;
+                        writer.string(&snapshot.authority)?;
+                        writer.name("identity")?;
+                        writer.string(&snapshot.identity)?;
+                        writer.end_object()?;
+                    }
+                    InvocationWire::Function(function) => {
+                        writer.begin_object()?;
+                        writer.name("authority")?;
+                        writer.string(&function.authority)?;
+                        writer.name("identity")?;
+                        writer.string(&function.identity)?;
+                        writer.name("revision")?;
+                        writer.string(&function.revision)?;
+                        writer.name("revision_namespace")?;
+                        writer.string(&function.revision_namespace)?;
+                        writer.end_object()?;
+                    }
+                }
+                writer.name("tag")?;
+                writer.string("invocation")?;
+                if let Some(parameter) = parameter {
+                    writer.name("parameter")?;
+                    writer.string(parameter)?;
+                }
+            }
+            Self::Population { universe } => {
+                writer.name("tag")?;
+                writer.string("population")?;
+                writer.name("universe")?;
+                writer.string(universe)?;
+            }
+            Self::Built { occurrence } => {
+                writer.name("occurrence")?;
+                writer.begin_object()?;
+                writer.name("node_id")?;
+                writer.string(&occurrence.node_id)?;
+                writer.name("ordinal")?;
+                writer.serialize(&RuntimeIndexWire(occurrence.ordinal))?;
+                writer.name("role")?;
+                writer.string(&occurrence.role)?;
+                writer.end_object()?;
+                writer.name("tag")?;
+                writer.string("built")?;
+            }
+        }
+        Ok(writer.end_object()?)
+    }
+}
+
+impl StepWire {
+    fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        match self {
+            Self::Field { name } => {
+                writer.name("name")?;
+                writer.string(name)?;
+                writer.name("tag")?;
+                writer.string("field")?;
+            }
+            Self::OptionValue => {
+                writer.name("tag")?;
+                writer.string("option_value")?;
+            }
+            Self::Member { name } => {
+                writer.name("name")?;
+                writer.string(name)?;
+                writer.name("tag")?;
+                writer.string("member")?;
+            }
+            Self::Index { index } => {
+                writer.name("index")?;
+                writer.serialize(&RuntimeIndexWire(*index))?;
+                writer.name("tag")?;
+                writer.string("index")?;
+            }
+            Self::MapKey { key } => {
+                writer.name("key")?;
+                let mut reservation = CanonicalPathReservation {
+                    bounds,
+                    lease: storage.reserve(0)?,
+                    stop: None,
+                };
+                let document = filament_canonical::read_exact_with_reservation(
+                    key.get().as_bytes(),
+                    u64::MAX,
+                    &mut reservation,
+                )
+                .map_err(|error| {
+                    if let Some(stop) = reservation.stop.take() {
+                        return ValueWireError::Stopped(stop);
+                    }
+                    match error {
+                        filament_canonical::ReadError::Allocation { requested } => {
+                            ValueWireError::Stopped(Stop::Physical(
+                                filament_exact::PhysicalStop::Allocation {
+                                    requested_bytes: requested,
+                                },
+                            ))
+                        }
+                        other => ValueWireError::Read(other),
+                    }
+                })?;
+                document.root().encode_into(writer)?;
+                writer.name("tag")?;
+                writer.string("map_key")?;
+            }
+            Self::Reference { object } => {
+                writer.name("object")?;
+                writer.begin_object()?;
+                writer.name("object_identity")?;
+                writer.string(&object.object_identity)?;
+                writer.name("type")?;
+                writer.string(&object.object_type)?;
+                writer.name("universe")?;
+                writer.string(&object.universe)?;
+                writer.end_object()?;
+                writer.name("tag")?;
+                writer.string("reference")?;
+            }
+        }
+        Ok(writer.end_object()?)
     }
 }
 

@@ -146,7 +146,7 @@ impl CatalogCoded for PlanRefusal {
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-                    Some(record.fields.clone())
+                    Some(record.fields.clone().into_iter().collect())
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
                     Some(BTreeMap::from([

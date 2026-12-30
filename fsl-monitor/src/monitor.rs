@@ -1197,7 +1197,7 @@ pub(crate) fn refused(
 ) -> AdmissionFailure {
     AdmissionFailure::Refused(Box::new(AdmissionRecord {
         catalog: CatalogCode::new(code.as_str(), cause),
-        fields,
+        fields: fields.into(),
         path: Vec::new(),
         kernel: None,
     }))
@@ -1239,7 +1239,7 @@ fn defect(code: Code, cause: &'static str, field: Option<&str>, pointer: &str) -
     Box::new(TraceDefect {
         record: AdmissionRecord {
             catalog: CatalogCode::new(code.as_str(), cause),
-            fields,
+            fields: fields.into(),
             path: Vec::new(),
             kernel: None,
         },

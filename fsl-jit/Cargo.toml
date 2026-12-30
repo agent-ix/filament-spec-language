@@ -32,6 +32,8 @@ cranelift-native = "0.137.1"
 test-support = ["fsl-plan/test-support"]
 
 [dev-dependencies]
+toml = "0.8.23"
+filament-canonical = { workspace = true }
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-engine = { workspace = true, features = ["test-support"] }

@@ -2,6 +2,7 @@
 //! Target-independent decisions for lowering checked FSL functions.
 
 pub mod analysis;
+pub mod aot;
 mod blocks;
 mod body;
 mod builder;

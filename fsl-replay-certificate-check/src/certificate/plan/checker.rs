@@ -541,7 +541,8 @@ fn check_package_plan<'a>(
                         ("population", population.field().to_owned()),
                         ("count", count.to_string()),
                         ("maximum", maximum.to_string()),
-                    ]),
+                    ])
+                    .into(),
                     path: Vec::new(),
                     kernel: None,
                 })),
@@ -599,7 +600,7 @@ fn check_package_plan<'a>(
                         "incomplete_population",
                         "missing-required-artifact",
                     ),
-                    fields: std::collections::BTreeMap::from([("population", identity)]),
+                    fields: std::collections::BTreeMap::from([("population", identity)]).into(),
                     path: Vec::new(),
                     kernel: None,
                 })),

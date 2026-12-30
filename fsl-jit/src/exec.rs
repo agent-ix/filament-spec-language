@@ -813,9 +813,9 @@ typed_shim!(
 );
 typed_shim!(
     build_record_shim,
-    crate::shim::BuildRecordData,
+    crate::shim::BuildRecordData<()>,
     |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<crate::shim::BuildRecordData>,
+     record: &OperandRecord<crate::shim::BuildRecordData<()>>,
      a,
      _| state.run_build_record(&record.data, a)
 );

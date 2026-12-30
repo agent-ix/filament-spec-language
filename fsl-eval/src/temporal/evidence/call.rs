@@ -69,7 +69,7 @@ pub(super) fn refusal(
         CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                fields: named,
+                fields: named.into(),
                 path: Vec::new(),
                 kernel: None,
             },

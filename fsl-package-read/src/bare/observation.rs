@@ -1218,7 +1218,7 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
 fn refused(catalog: CatalogCode, fields: BTreeMap<&'static str, String>) -> AdmissionRecord {
     AdmissionRecord {
         catalog,
-        fields,
+        fields: fields.into(),
         path: Vec::new(),
         kernel: None,
     }

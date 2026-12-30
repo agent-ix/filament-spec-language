@@ -3,14 +3,16 @@
 
 use std::collections::HashMap;
 
-use filament_checked::node::{Arithmetic, CaseArm, Connective, NodeId, NodeKind, Slot};
+use filament_checked::node::{Arithmetic, CaseArm, Connective, NodeKind, Slot};
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::{
     NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
 };
+use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::coverage::{CoverageLocation, OutsideCoverage};
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
+use fsl_eval::value::plan_nodes::PlanNode;
 use ix_trace_rs::implements;
 
 use crate::analysis::analysis;
@@ -74,6 +76,27 @@ pub(crate) fn lower_body_with_order_literals<'g>(
     meter: &mut PrepareSteps<'_>,
     signed_order_literals: bool,
 ) -> Result<Function, BodyFailure> {
+    lower_admitted_body(
+        body,
+        params,
+        result,
+        call_target,
+        ops,
+        meter,
+        signed_order_literals,
+    )
+}
+
+pub(crate) fn lower_admitted_body<'g, N: PlanNode<'g>>(
+    body: N,
+    params: &[Option<Rep>],
+    result: Rep,
+    call_target: &dyn Fn(usize) -> Option<CallTarget>,
+    ops: &mut Vec<Operation<KernelOp<'g>>>,
+    meter: &mut PrepareSteps<'_>,
+    signed_order_literals: bool,
+) -> Result<Function, BodyFailure> {
+    let root_location = body.location().ok_or_else(|| fault("plan-body-location"))?;
     let mut builder = Builder::new();
     let params = params
         .iter()
@@ -94,6 +117,8 @@ pub(crate) fn lower_body_with_order_literals<'g>(
         signed_order_literals,
         work: Vec::new(),
         values: Vec::new(),
+        root_location,
+        missing_location: false,
     }
     .run(body, params, result);
     if lowered.is_err() {
@@ -102,82 +127,82 @@ pub(crate) fn lower_body_with_order_literals<'g>(
     lowered
 }
 
-enum Work<'g> {
-    Visit(CheckedNode<'g>),
-    VisitOrderOperand(CheckedNode<'g>),
+enum Work<'g, N: PlanNode<'g>> {
+    Visit(N),
+    VisitOrderOperand(N),
     Bind {
         local: Slot,
-        body: CheckedNode<'g>,
+        body: N,
     },
     Restore {
         local: Slot,
         old: Option<SlotId>,
     },
     Select {
-        owner: CheckedNode<'g>,
-        yes: CheckedNode<'g>,
-        no: CheckedNode<'g>,
+        owner: N,
+        yes: N,
+        no: N,
         order_operand: bool,
     },
     SelectOtherwise {
-        owner: CheckedNode<'g>,
-        body: CheckedNode<'g>,
+        owner: N,
+        body: N,
         block: BlockId,
         order_operand: bool,
     },
     SelectJoin {
-        owner: CheckedNode<'g>,
+        owner: N,
         first_block: BlockId,
         first_value: SlotId,
     },
     ShortCircuit {
-        owner: CheckedNode<'g>,
+        owner: N,
         connective: Connective,
-        right: CheckedNode<'g>,
+        right: N,
         decision: Option<filament_semantic_value::location::ExpressionLocation>,
     },
     ShortCircuitJoin {
-        owner: CheckedNode<'g>,
+        owner: N,
         connective: Connective,
         left: SlotId,
         merge: BlockId,
         output: SlotId,
     },
     Apply {
-        owner: CheckedNode<'g>,
+        owner: N,
         kind: KernelOp<'g>,
-        operands: [Option<CheckedNode<'g>>; 2],
+        operands: [Option<N>; 2],
         result: Rep,
     },
     Call {
-        owner: CheckedNode<'g>,
+        owner: N,
         target: CallTarget,
         arity: usize,
     },
     Compute {
-        node: CheckedNode<'g>,
-        operands: [Option<CheckedNode<'g>>; 2],
+        node: N,
+        operands: [Option<N>; 2],
     },
-    Collection(CollectionWork<'g>),
+    Collection(CollectionWork<'g, N>),
     CaseStart {
-        owner: CheckedNode<'g>,
+        owner: N,
         declaration: &'g filament_exact::NodeKey,
-        arms: &'g [CaseArm<NodeId>],
+        arms: &'g [CaseArm<N::Child>],
     },
     CaseCheck {
-        owner: CheckedNode<'g>,
+        owner: N,
         scrutinee: SlotId,
         declaration: &'g filament_exact::NodeKey,
-        arms: &'g [CaseArm<NodeId>],
+        arms: &'g [CaseArm<N::Child>],
         index: usize,
         join: BlockId,
     },
     CaseArmFinish {
-        owner: CheckedNode<'g>,
+        owner: N,
         scrutinee: SlotId,
         declaration: &'g filament_exact::NodeKey,
         next: Option<BlockId>,
-        arms: &'g [CaseArm<NodeId>],
+        arms: &'g [CaseArm<N::Child>],
         index: usize,
         join: BlockId,
     },
@@ -186,50 +211,52 @@ enum Work<'g> {
         output: SlotId,
     },
     SequenceLow {
-        owner: CheckedNode<'g>,
-        low: CheckedNode<'g>,
-        high: CheckedNode<'g>,
-        body: CheckedNode<'g>,
+        owner: N,
+        low: N,
+        high: N,
+        body: N,
         binder: Slot,
     },
     SequenceHigh {
-        owner: CheckedNode<'g>,
-        high: CheckedNode<'g>,
-        body: CheckedNode<'g>,
+        owner: N,
+        high: N,
+        body: N,
         binder: Slot,
         low_value: SlotId,
     },
     SequenceStart {
-        owner: CheckedNode<'g>,
-        high: CheckedNode<'g>,
-        body: CheckedNode<'g>,
+        owner: N,
+        high: N,
+        body: N,
         binder: Slot,
         low_value: SlotId,
     },
     SequenceBack {
-        owner: CheckedNode<'g>,
+        owner: N,
         state: SlotId,
         head: BlockId,
         finish: BlockId,
-        body: CheckedNode<'g>,
+        body: N,
     },
 }
 
-struct Lower<'g, 'm, 'limits> {
+struct Lower<'g, 'm, 'limits, N: PlanNode<'g>> {
     builder: Builder,
     locals: HashMap<Slot, SlotId>,
     ops: &'m mut Vec<Operation<KernelOp<'g>>>,
     meter: &'m mut PrepareSteps<'limits>,
     call_target: &'m dyn Fn(usize) -> Option<CallTarget>,
     signed_order_literals: bool,
-    work: Vec<Work<'g>>,
+    work: Vec<Work<'g, N>>,
     values: Vec<SlotId>,
+    root_location: &'g ExpressionLocation,
+    missing_location: bool,
 }
 
-impl<'g> Lower<'g, '_, '_> {
+impl<'g, N: PlanNode<'g>> Lower<'g, '_, '_, N> {
     fn run(
         mut self,
-        body: CheckedNode<'g>,
+        body: N,
         params: Vec<Option<SlotId>>,
         result: Rep,
     ) -> Result<Function, BodyFailure> {
@@ -242,10 +269,21 @@ impl<'g> Lower<'g, '_, '_> {
             return Err(fault("plan-body-has-one-result").into());
         }
         let value = self.convert(body, value, result)?;
+        if self.missing_location {
+            return Err(outside(body, "checked expression location"));
+        }
         self.builder.end(Terminator::Return(value))?;
         Ok(self
             .builder
-            .finish(params, result, body.location().clone())?)
+            .finish(params, result, self.root_location.clone())?)
+    }
+
+    fn location(&mut self, node: N) -> ExpressionLocation {
+        if let Some(location) = node.location() {
+            return location.clone();
+        }
+        self.missing_location = true;
+        self.root_location.clone()
     }
 
     fn pop(&mut self) -> Result<SlotId, BodyFailure> {
@@ -254,7 +292,7 @@ impl<'g> Lower<'g, '_, '_> {
             .ok_or_else(|| fault("plan-value-stack").into())
     }
 
-    fn step(&mut self, work: Work<'g>) -> Result<(), BodyFailure> {
+    fn step(&mut self, work: Work<'g, N>) -> Result<(), BodyFailure> {
         match work {
             Work::Visit(node) => self.visit(node, false)?,
             Work::VisitOrderOperand(node) => self.visit(node, true)?,
@@ -281,7 +319,8 @@ impl<'g> Lower<'g, '_, '_> {
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
                 let otherwise = self.builder.block();
-                self.branch(on, then, otherwise, Some(owner.location().clone()))?;
+                let decision = Some(self.location(owner));
+                self.branch(on, then, otherwise, decision)?;
                 self.builder.switch(then);
                 self.work.push(Work::SelectOtherwise {
                     owner,
@@ -392,12 +431,13 @@ impl<'g> Lower<'g, '_, '_> {
                 let args = self.values.split_off(first);
                 let resume = self.builder.block();
                 let result = self.builder.param(resume, target.result);
+                let location = self.location(owner);
                 self.builder.end(Terminator::Call {
                     callee: target.function,
                     args,
                     resume,
                     kind: target.kind,
-                    location: owner.location().clone(),
+                    location,
                 })?;
                 self.builder.switch(resume);
                 self.values.push(result);
@@ -532,12 +572,13 @@ impl<'g> Lower<'g, '_, '_> {
                 body,
             } => {
                 let value = self.pop()?;
+                let source = body.location().ok_or_else(|| outside(owner, "sequence"))?;
                 self.kernel(
                     owner,
                     KernelOp::SequencePush {
                         boolean: self.builder.rep(value) == Rep::Boolean,
                         integer: matches!(self.builder.rep(value), Rep::Int { .. }),
-                        source: body.location(),
+                        source,
                     },
                     [Some(state), Some(value)],
                     Rep::Handle,
@@ -561,7 +602,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn visit(&mut self, node: CheckedNode<'g>, order_operand: bool) -> Result<(), BodyFailure> {
+    fn visit(&mut self, node: N, order_operand: bool) -> Result<(), BodyFailure> {
         self.meter.visit_node()?;
         match node.kind() {
             NodeKind::Literal(literal) => {
@@ -645,12 +686,13 @@ impl<'g> Lower<'g, '_, '_> {
                 self.work.push(Work::Visit(node.at(*low)));
             }
             NodeKind::Connective(connective, origin, left, right) => {
+                let decision = matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
+                    .then(|| self.location(node));
                 self.work.push(Work::ShortCircuit {
                     owner: node,
                     connective: *connective,
                     right: node.at(*right),
-                    decision: matches!(origin, filament_checked::node::ConnectiveOrigin::Authored)
-                        .then(|| node.location().clone()),
+                    decision,
                 });
                 self.work.push(Work::Visit(node.at(*left)));
             }
@@ -774,10 +816,10 @@ impl<'g> Lower<'g, '_, '_> {
     #[implements("FR-560-AC-5", "FR-560-AC-8")]
     fn case_check(
         &mut self,
-        owner: CheckedNode<'g>,
+        owner: N,
         scrutinee: SlotId,
         declaration: &'g filament_exact::NodeKey,
-        arms: &'g [CaseArm<NodeId>],
+        arms: &'g [CaseArm<N::Child>],
         index: usize,
         join: BlockId,
     ) -> Result<(), BodyFailure> {
@@ -839,7 +881,7 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn binder_types(
         &mut self,
-        root: CheckedNode<'g>,
+        root: N,
         binders: &[Slot],
     ) -> Result<HashMap<Slot, &'g ValueType>, BodyFailure> {
         let wanted = binders
@@ -855,7 +897,7 @@ impl<'g> Lower<'g, '_, '_> {
                     found.entry(*slot).or_insert(node.value_type());
                 }
             }
-            for child in node.children_iter().rev() {
+            for child in node.children().rev() {
                 pending.push(child);
             }
         }
@@ -865,10 +907,10 @@ impl<'g> Lower<'g, '_, '_> {
     #[implements("FR-560-AC-5")]
     fn sequence_start(
         &mut self,
-        owner: CheckedNode<'g>,
+        owner: N,
         low_value: SlotId,
         high_value: SlotId,
-        body: CheckedNode<'g>,
+        body: N,
         binder: Slot,
     ) -> Result<(), BodyFailure> {
         let state = self.kernel(
@@ -909,7 +951,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn computation(&mut self, node: CheckedNode<'g>, operands: [Option<CheckedNode<'g>>; 2]) {
+    fn computation(&mut self, node: N, operands: [Option<N>; 2]) {
         let order_operand = self.signed_order_literals
             && matches!(
                 node.kind(),
@@ -921,7 +963,7 @@ impl<'g> Lower<'g, '_, '_> {
         }
     }
 
-    fn visit_operand(&mut self, operand: CheckedNode<'g>, order_operand: bool) {
+    fn visit_operand(&mut self, operand: N, order_operand: bool) {
         self.work.push(if order_operand {
             Work::VisitOrderOperand(operand)
         } else {
@@ -932,9 +974,9 @@ impl<'g> Lower<'g, '_, '_> {
     #[implements("FR-560-AC-5")]
     fn compute(
         &mut self,
-        node: CheckedNode<'g>,
+        node: N,
         args: [Option<SlotId>; 2],
-        readings: [Option<CheckedNode<'g>>; 2],
+        readings: [Option<N>; 2],
     ) -> Result<SlotId, BodyFailure> {
         let [a, b] = args.map(|argument| argument.map(|slot| self.builder.rep(slot)));
         let integer = |rep| matches!(rep, Some(Rep::Int { .. }));
@@ -1012,7 +1054,7 @@ impl<'g> Lower<'g, '_, '_> {
                 optional,
             } => KernelOp::Field {
                 field: field.clone(),
-                operand: node.at(*operand).location().clone(),
+                operand: self.location(node.at(*operand)),
                 optional: *optional,
                 value_type: node.value_type(),
             },
@@ -1030,7 +1072,7 @@ impl<'g> Lower<'g, '_, '_> {
                 ..
             } => KernelOp::Attribute {
                 field,
-                operand: node.at(*operand).location().clone(),
+                operand: self.location(node.at(*operand)),
                 optional: *optional,
                 value_type: node.value_type(),
             },
@@ -1072,13 +1114,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(self.located_kernel(node, operation, args, readings, carried))
     }
 
-    fn apply(
-        &mut self,
-        owner: CheckedNode<'g>,
-        kind: KernelOp<'g>,
-        operands: [Option<CheckedNode<'g>>; 2],
-        result: Rep,
-    ) {
+    fn apply(&mut self, owner: N, kind: KernelOp<'g>, operands: [Option<N>; 2], result: Rep) {
         self.work.push(Work::Apply {
             owner,
             kind,
@@ -1092,9 +1128,9 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn short_circuit(
         &mut self,
-        owner: CheckedNode<'g>,
+        owner: N,
         connective: Connective,
-        right: CheckedNode<'g>,
+        right: N,
         decision: Option<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), BodyFailure> {
         let left = self.pop()?;
@@ -1126,7 +1162,7 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn merge(
         &mut self,
-        owner: CheckedNode<'g>,
+        owner: N,
         first: (BlockId, SlotId),
         second: (BlockId, SlotId),
     ) -> Result<(), BodyFailure> {
@@ -1151,12 +1187,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn convert(
-        &mut self,
-        node: CheckedNode<'g>,
-        value: SlotId,
-        target: Rep,
-    ) -> Result<SlotId, BodyFailure> {
+    fn convert(&mut self, node: N, value: SlotId, target: Rep) -> Result<SlotId, BodyFailure> {
         let operation = match (self.builder.rep(value), target) {
             (Rep::Boolean, Rep::Boolean)
             | (Rep::Int { .. }, Rep::Int { .. })
@@ -1168,7 +1199,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(self.kernel(node, operation, [Some(value), None], target))
     }
 
-    fn require_boolean(&self, node: CheckedNode<'g>, value: SlotId) -> Result<(), BodyFailure> {
+    fn require_boolean(&self, node: N, value: SlotId) -> Result<(), BodyFailure> {
         if self.builder.rep(value) == Rep::Boolean {
             Ok(())
         } else {
@@ -1184,7 +1215,7 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn kernel(
         &mut self,
-        node: CheckedNode<'g>,
+        node: N,
         kind: KernelOp<'g>,
         args: [Option<SlotId>; 2],
         rep: Rep,
@@ -1194,10 +1225,10 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn located_kernel(
         &mut self,
-        node: CheckedNode<'g>,
+        node: N,
         kind: KernelOp<'g>,
         args: [Option<SlotId>; 2],
-        readings: [Option<CheckedNode<'g>>; 2],
+        readings: [Option<N>; 2],
         rep: Rep,
     ) -> SlotId {
         let op = self.operation(node, kind, args, readings);
@@ -1208,10 +1239,10 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn operation(
         &mut self,
-        node: CheckedNode<'g>,
+        node: N,
         kind: KernelOp<'g>,
         args: [Option<SlotId>; 2],
-        readings: [Option<CheckedNode<'g>>; 2],
+        readings: [Option<N>; 2],
     ) -> OpId {
         let op = OpId(self.ops.len());
         let operands = args.map(|slot| match slot.map(|slot| self.builder.rep(slot)) {
@@ -1222,12 +1253,13 @@ impl<'g> Lower<'g, '_, '_> {
             let reading = readings[i]?;
             (matches!(self.builder.rep(args[i]?), Rep::Int { .. })
                 && matches!(reading.kind(), NodeKind::Local(_) | NodeKind::Literal(_)))
-            .then(|| reading.location().clone())
+            .then(|| self.location(reading))
         });
+        let location = self.location(node);
         self.ops.push(Operation {
             kind,
             operands,
-            location: node.location().clone(),
+            location,
             sites,
         });
         op
@@ -1259,7 +1291,7 @@ impl<'g> Lower<'g, '_, '_> {
     }
 }
 
-fn native_arithmetic(
+pub(crate) fn native_arithmetic(
     operator: Arithmetic,
     left: Rep,
     right: Rep,
@@ -1301,9 +1333,12 @@ fn native_arithmetic(
     Some((machine, plan, rep))
 }
 
-fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {
+fn outside<'g, N: PlanNode<'g>>(node: N, form: &str) -> BodyFailure {
+    let Some(location) = node.location() else {
+        return fault("plan-unsupported-node-location").into();
+    };
     BodyFailure::Outside(OutsideCoverage {
         construct: UntranslatableConstruct::ExpressionForm(form.to_owned()),
-        location: CoverageLocation::expression(node.location().clone()),
+        location: CoverageLocation::expression(location.clone()),
     })
 }

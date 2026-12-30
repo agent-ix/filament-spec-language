@@ -3450,7 +3450,7 @@ impl CatalogCoded for ConformanceReplayRefusal {
                 fsl_replay::ReplayRefusal::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                     | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
-                ) => return Some(record.fields.clone()),
+                ) => return Some(record.fields.clone().into_iter().collect()),
                 fsl_replay::ReplayRefusal::Request(
                     fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
                 ) => return bound.catalog_fields(),

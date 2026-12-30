@@ -656,7 +656,7 @@ fn owner_limit(
         CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new("stage_limit_exceeded", cause),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },

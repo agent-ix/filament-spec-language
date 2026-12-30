@@ -46,7 +46,7 @@ pub(in super::super) fn evaluate(
                         "invalid_runtime_input",
                         "foreign-checked-expression",
                     ),
-                    fields: BTreeMap::new(),
+                    fields: BTreeMap::new().into(),
                     path: Vec::new(),
                     kernel: None,
                 },

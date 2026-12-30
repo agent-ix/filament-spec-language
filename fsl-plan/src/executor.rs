@@ -46,11 +46,12 @@ use crate::executor_data::{
 };
 use crate::executor_report::ExecutorObserver;
 use crate::{NativeArithmetic, Repr};
-use filament_checked::node::{Arithmetic, OrderedKind};
+use filament_checked::node::{Arithmetic, OrderedKind, RecordField};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
-    construct_record, construct_tuple, CompositeFault, CompositeHalt,
+    construct_record, construct_tuple, record_slot_by_name, CompositeFault, CompositeHalt,
 };
+use fsl_package_read::BareWorld;
 use fsl_semantics::model::key::PopulationKey;
 
 /// Select a named population's members that conform to `target` in canonical
@@ -568,7 +569,7 @@ pub struct Executor<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
     observer: Option<&'a mut dyn ExecutorObserver>,
     types: &'a TypeEnvironment,
-    graph: &'a SourceCheckedGraph,
+    source: Option<&'a SourceCheckedGraph>,
     environment: Option<&'a ObjectEnvironment>,
     /// The exact values register handles index, each holding its storage.
     values: Vec<StorageBox<Value>>,
@@ -580,6 +581,7 @@ pub struct Executor<'a, 'e> {
     /// when the count is beyond `u64`.
     call_argument_occurrences: Vec<Vec<Option<u64>>>,
     call_slots: Vec<Vec<i64>>,
+    call_frame_open: Vec<bool>,
     /// The calls entered and not yet left: the frame and its occurrences.
     call_frames: Vec<(usize, u64)>,
     continuations: Vec<ContinuationRecord>,
@@ -634,11 +636,46 @@ impl<'a, 'e> Executor<'a, 'e> {
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
+        Self::begin(
+            exec,
+            graph.scope().types(),
+            Some(graph),
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        )
+    }
+
+    pub(crate) fn new_reader(
+        exec: &'a mut EvalContext<'e>,
+        world: &'a BareWorld,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+    ) -> Self {
+        Self::begin(
+            exec,
+            world.types(),
+            None,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        )
+    }
+
+    fn begin(
+        exec: &'a mut EvalContext<'e>,
+        types: &'a TypeEnvironment,
+        source: Option<&'a SourceCheckedGraph>,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+    ) -> Self {
         Self {
             exec,
             observer: None,
-            types: graph.scope().types(),
-            graph,
+            types,
+            source,
             environment,
             values: Vec::new(),
             builders: Vec::new(),
@@ -646,6 +683,7 @@ impl<'a, 'e> Executor<'a, 'e> {
             call_callees: Vec::new(),
             call_argument_occurrences: Vec::new(),
             call_slots: Vec::new(),
+            call_frame_open: Vec::new(),
             call_frames: Vec::new(),
             continuations: Vec::new(),
             live_occurrences: initial_live_occurrences,
@@ -770,6 +808,9 @@ impl<'a, 'e> Executor<'a, 'e> {
     #[implements("FR-560-AC-2", "NFR-130-AC-5")]
     pub fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
         let index = usize::try_from(frame).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+        if self.call_frame_open.get(index) != Some(&true) {
+            return Err(Halt::Fault("executor-call-frame-index"));
+        }
         let occurrences = self
             .call_argument_occurrences
             .get(index)
@@ -816,6 +857,10 @@ impl<'a, 'e> Executor<'a, 'e> {
             .get_mut(index)
             .ok_or(ExecutorInvariant::CallFrameIndex)?
             .clear();
+        *self
+            .call_frame_open
+            .get_mut(index)
+            .ok_or(ExecutorInvariant::CallFrameIndex)? = false;
         Ok(())
     }
 
@@ -1687,7 +1732,11 @@ impl Executor<'_, '_> {
         Ok(handle)
     }
 
-    pub fn run_build_record(&mut self, data: &BuildRecordData, handle: i64) -> Result<i64, Halt> {
+    pub fn run_build_record<C>(
+        &mut self,
+        data: &BuildRecordData<C>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
@@ -1820,7 +1869,7 @@ impl Executor<'_, '_> {
         let Self {
             exec,
             types,
-            graph,
+            source,
             values,
             observer,
             ..
@@ -1830,10 +1879,15 @@ impl Executor<'_, '_> {
             *types,
             record,
             &data.field,
-            |declaration, field| {
-                graph
-                    .scope()
-                    .record_slot(&declaration, field, exec.bounds(), exec.builder())
+            |declaration, field: &RecordField| match source {
+                Some(graph) => {
+                    graph
+                        .scope()
+                        .record_slot(&declaration, field, exec.bounds(), exec.builder())
+                }
+                None => {
+                    record_slot_by_name(types, &declaration, field, exec.bounds(), exec.builder())
+                }
             },
             data.optional,
             data.value_type,
@@ -2744,6 +2798,7 @@ impl Executor<'_, '_> {
         self.call_callees.push(callee.clone());
         self.call_argument_occurrences.push(Vec::new());
         self.call_slots.push(Vec::new());
+        self.call_frame_open.push(true);
         Ok(i64::try_from(index).unwrap_or(i64::MAX))
     }
 
@@ -2756,6 +2811,9 @@ impl Executor<'_, '_> {
         let OperandRecord { data, meta } = record;
         let index =
             usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+        if self.call_frame_open.get(index) != Some(&true) {
+            return Err(Halt::Fault("executor-call-frame-index"));
+        }
         let argument = scalar_operand(
             meta.operands,
             &self.values,
@@ -2801,17 +2859,14 @@ impl Executor<'_, '_> {
 
     /// Borrow the checked argument words for a call frame.
     ///
-    /// The returned slice is the frame's mutable argument storage. Backends
-    /// that need a native address must keep that conversion in their private
-    /// boundary layer.
+    /// The returned slice is the frame's mutable argument storage.
     pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
-        let index =
-            usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
-        let slots = self
-            .call_slots
-            .get_mut(index)
-            .ok_or(Halt::Fault("executor-call-frame-index"))?;
-        Ok(slots.as_mut_slice())
+        frame_slots_mut(&mut self.call_slots, &self.call_frame_open, frame_word)
+    }
+
+    pub(crate) fn frame_word(&self, frame: i64, position: usize) -> Option<i64> {
+        let index = usize::try_from(frame).ok()?;
+        self.call_slots.get(index)?.get(position).copied()
     }
 
     pub fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {
@@ -2907,6 +2962,22 @@ impl Executor<'_, '_> {
         self.continuations.pop();
         Ok(0)
     }
+}
+
+fn frame_slots_mut<'a>(
+    call_slots: &'a mut [Vec<i64>],
+    call_frame_open: &[bool],
+    frame_word: i64,
+) -> Result<&'a mut [i64], Halt> {
+    let index =
+        usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+    if call_frame_open.get(index) != Some(&true) {
+        return Err(Halt::Fault("executor-call-frame-index"));
+    }
+    call_slots
+        .get_mut(index)
+        .map(Vec::as_mut_slice)
+        .ok_or(Halt::Fault("executor-call-frame-index"))
 }
 
 #[cfg(test)]
@@ -3048,13 +3119,19 @@ mod backend_conformance {
             mid_second_row < second_row_polls,
             "stop falls inside conformance"
         );
-        let (stopped, polls) = run(&rows, Some(mid_second_row));
-        assert!(matches!(
-            stopped,
-            Err(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
-        ));
-        assert_eq!(polls, mid_second_row);
+        for lanes in [2, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(lanes)
+                .build()
+                .unwrap();
+            let (stopped, polls) = pool.install(|| run(&rows, Some(mid_second_row)));
+            assert!(matches!(
+                stopped,
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                })
+            ));
+            assert_eq!(polls, mid_second_row);
+        }
     }
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared semantic expression location, independent of a diagnostic source point.
 use alloc::{string::String, vec::Vec};
+use filament_canonical::{FixedShape, Node, NodeRef};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 /// An expression location: its declaration and child-index path.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(deny_unknown_fields)]
 pub struct ExpressionLocationWire {
     declaration: DeclarationWire,
@@ -15,7 +16,7 @@ pub struct ExpressionLocationWire {
     path: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum DeclarationWire {
     Body {
@@ -53,7 +54,7 @@ enum DeclarationWire {
 
 /// Which list of a model operation a clause belongs to, as it is spelled on
 /// the wire.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, FixedShape)]
 #[serde(rename_all = "kebab-case")]
 enum OperationClauseWire {
     Requires,
@@ -174,6 +175,143 @@ impl ExpressionLocationWire {
         }
         Ok(true)
     }
+
+    /// Match a borrowed Canonical location against a location owned by the
+    /// checked package, without building an owning wire value.
+    pub fn matches_checked_node(
+        node: NodeRef<'_>,
+        checked: &Location,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<bool, filament_exact::Stop> {
+        bounds.poll()?;
+        let Some(declaration) = node.get("declaration") else {
+            return Ok(false);
+        };
+        let Some(path) = node.get("path") else {
+            return Ok(false);
+        };
+        if !object_has_exact_fields(node, &["declaration", "path"])
+            || !declaration_matches_node(declaration, &checked.origin)
+        {
+            return Ok(false);
+        }
+        let Node::Array(indices) = path.node() else {
+            return Ok(false);
+        };
+        let path_len = indices.len();
+        if path_len != checked.depth() {
+            return Ok(false);
+        }
+        for (position, candidate) in indices.enumerate() {
+            bounds.poll()?;
+            let mut ancestry = checked.ancestry();
+            let mut expected = None;
+            for _ in 0..path_len - position {
+                bounds.poll()?;
+                expected = ancestry.next();
+            }
+            if node_usize(candidate) != expected.map(|(_, value)| value) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn declaration_matches_node(node: NodeRef<'_>, owner: &Declaration) -> bool {
+    let Some(kind) = node.get("kind").and_then(node_string) else {
+        return false;
+    };
+    use Declaration as D;
+    match (kind, owner) {
+        ("body", D::Body { function, index }) => {
+            object_has_exact_fields(node, &["kind", "function", "index"])
+                && node.get("function").and_then(node_string) == Some(function.as_str())
+                && node.get("index").and_then(node_usize) == Some(*index)
+        }
+        ("measure", D::Measure { function, index }) => {
+            object_has_exact_fields(node, &["kind", "function", "index"])
+                && node.get("function").and_then(node_string) == Some(function.as_str())
+                && node.get("index").and_then(node_usize) == Some(*index)
+        }
+        ("expression", D::Expression) => object_has_exact_fields(node, &["kind"]),
+        ("type-declaration", D::TypeDeclaration { name }) => {
+            object_has_exact_fields(node, &["kind", "name"])
+                && node.get("name").and_then(node_string) == Some(name.as_str())
+        }
+        ("state-clause", D::StateClause { clause, index }) => {
+            object_has_exact_fields(node, &["kind", "clause", "index"])
+                && node.get("clause").and_then(node_string) == Some(clause)
+                && node.get("index").and_then(node_usize) == Some(*index)
+        }
+        ("protocol-attempt", D::ProtocolAttempt { protocol, attempt }) => {
+            object_has_exact_fields(node, &["kind", "protocol", "attempt"])
+                && node.get("protocol").and_then(node_usize) == Some(*protocol)
+                && node.get("attempt").and_then(node_usize) == Some(*attempt)
+        }
+        (
+            "model-operation-clause",
+            D::ModelOperationClause {
+                operation,
+                kind,
+                position,
+            },
+        ) => {
+            let clause = match kind {
+                OperationClauseKind::Requires => "requires",
+                OperationClauseKind::Ensures => "ensures",
+            };
+            object_has_exact_fields(node, &["kind", "operation", "clause", "position"])
+                && node.get("operation").and_then(node_string) == Some(operation.as_str())
+                && node.get("clause").and_then(node_string) == Some(clause)
+                && node.get("position").and_then(node_usize) == Some(*position)
+        }
+        _ => false,
+    }
+}
+
+fn object_has_exact_fields(node: NodeRef<'_>, expected: &[&str]) -> bool {
+    let Node::Object(members) = node.node() else {
+        return false;
+    };
+    members.len() == expected.len() && expected.iter().all(|name| node.get(name).is_some())
+}
+
+fn node_string(node: NodeRef<'_>) -> Option<&str> {
+    match node.node() {
+        Node::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn node_usize(node: NodeRef<'_>) -> Option<usize> {
+    match node.node() {
+        Node::Number(number) => {
+            let value = number.text().parse::<u64>().ok()?;
+            (value <= 9_007_199_254_740_991)
+                .then_some(())
+                .and_then(|()| usize::try_from(value).ok())
+        }
+        Node::String(text) => {
+            let value = parse_canonical_usize(text)?;
+            (u64::try_from(value).ok()? > 9_007_199_254_740_991).then_some(value)
+        }
+        _ => None,
+    }
+}
+
+fn parse_canonical_usize(value: &str) -> Option<usize> {
+    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+        return None;
+    }
+    value.bytes().try_fold(0_usize, |number, digit| {
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        number
+            .checked_mul(10)?
+            .checked_add(usize::from(digit - b'0'))
+    })
 }
 
 impl DeclarationWire {
@@ -313,5 +451,40 @@ mod tests {
                 cause: CancelCause::Requested
             })
         ));
+    }
+
+    #[trace("FR-1059-AC-4")]
+    #[test]
+    fn borrowed_location_node_matches_only_a_checked_package_location() {
+        let owner = Declaration::Body {
+            function: "check".into(),
+            index: 1,
+        };
+        let checked = Location::at(owner, &[2, 5, 3]);
+        let candidate = ExpressionLocationWire::of(&checked);
+        let mut bytes = Vec::new();
+        let mut writer =
+            filament_canonical::Writer::new(&mut bytes, filament_canonical::Limits::new(4096));
+        writer.serialize(&candidate).unwrap();
+        writer.finish().unwrap();
+        let document = filament_canonical::read(&bytes, 4096).unwrap();
+        let bounds = Bounds::new(crate::setting::default_value_limits(), Cancel::new());
+
+        assert!(
+            ExpressionLocationWire::matches_checked_node(document.root(), &checked, &bounds)
+                .unwrap()
+        );
+        assert!(!ExpressionLocationWire::matches_checked_node(
+            document.root(),
+            &Location::at(
+                Declaration::Body {
+                    function: "check".into(),
+                    index: 1,
+                },
+                &[3, 5, 2]
+            ),
+            &bounds
+        )
+        .unwrap());
     }
 }
