@@ -202,6 +202,11 @@ fn proves_range(
         return None;
     }
     if let Some((value_parameters, guard_parameters)) = cross_clause {
+        // An inherited operation can have a more narrowly applicable guard.
+        // Both lowering paths record the clause's receiver context here.
+        if guard_nodes[guard].locus.declaration != nodes[target].locus.declaration {
+            return None;
+        }
         let is_self = |slot: Option<u32>, parameters: &[super::NativeParameter]| {
             slot.is_none_or(|slot| {
                 parameters
@@ -287,6 +292,19 @@ mod tests {
             ),
             node(Expr::Equal(2, 6), Domain::Boolean),
         ];
+        let mut pre = template.clone();
+        pre.push(node(Expr::Less(0, 3), Domain::Boolean));
+        assert_eq!(
+            proves_range(&template, &pre, 8, 5, 6, Some((&[], &[]))),
+            Some(true)
+        );
+        for entry in &mut pre {
+            entry.locus.declaration.node = "ix://test/guards/Derived".into();
+        }
+        assert_eq!(
+            proves_range(&template, &pre, 8, 5, 6, Some((&[], &[]))),
+            None
+        );
         for (guard, root, admitted) in [
             (Expr::Less(0, 3), Expr::And(8, 7), true),
             (Expr::Less(0, 3), Expr::And(7, 8), false),
