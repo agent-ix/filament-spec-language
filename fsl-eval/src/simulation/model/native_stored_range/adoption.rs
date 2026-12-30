@@ -201,7 +201,7 @@ impl NativeStoredParentSessionPage {
         key: &super::super::NativeKeyProjection,
         origins: Option<&NativeCandidateOriginDeltaPage>,
         next: NativeParentOrdinal,
-        arena: &ModelRowArena,
+        arena: &mut ModelRowArena,
     ) -> Result<NativeStoredParentRow, NativeAdoptionError> {
         let bytes = self.successor_bytes(candidate)?;
         if key.candidate() != self.candidate_id(candidate) {
