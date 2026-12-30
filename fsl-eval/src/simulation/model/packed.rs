@@ -9091,7 +9091,11 @@ mod tests {
         let target = reference.object_type().clone();
         let reference_type = ValueType::Reference(target.clone());
         let option_type = roomy(|bounds, storage| {
-            ValueType::option(reference_type.clone(), bounds, storage)
+            ValueType::option(
+                reference_type.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )
                 .expect("the optional reference type is admitted")
         });
         let layout = layout_with_references(
@@ -9147,7 +9151,6 @@ mod tests {
         let object = &mut schema.populations[0].objects[0];
         let variant = &mut object.variants[0];
         let field = &mut variant.fields[0];
-        field.bit_len = 1;
         field.value = PackedValueType::Reference {
             target,
             references: vec![reference.clone()],
