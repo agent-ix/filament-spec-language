@@ -115,6 +115,18 @@ pub struct PredecessorView<'a> {
 }
 
 impl PredecessorView<'_> {
+    /// Parent state in this same store for a non-root state.
+    pub fn parent(&self) -> Option<StoreProductStateId> {
+        match self.record {
+            PredecessorRecord::Root(_) => None,
+            PredecessorRecord::GeneralStep { parent, .. }
+            | PredecessorRecord::Step { parent }
+            | PredecessorRecord::RetainedStep { parent, .. } => {
+                Some(StoreProductStateId::new(self.owner, *parent))
+            }
+        }
+    }
+
     /// Root stream position when this state was an initial state.
     pub fn root_ordinal(&self) -> Option<RootOrdinal> {
         match self.record {
@@ -200,6 +212,15 @@ pub enum Insertion {
     New(StoreProductStateId),
     /// The exact state already existed; its predecessor was left unchanged.
     Existing(StoreProductStateId),
+}
+
+/// Result of checked discovery from one producer-issued successful step.
+#[derive(Debug)]
+pub enum CheckedStepDiscovery<T> {
+    /// The exact projected successor was already published by this store.
+    Existing(StoreProductStateId),
+    /// The exact projected successor and its first predecessor were published.
+    New(StoreProductStateId, T),
 }
 
 /// Stable code for one discovery-store failure.
