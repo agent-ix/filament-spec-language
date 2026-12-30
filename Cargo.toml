@@ -23,7 +23,7 @@ serde_stacker = "0.1.11"
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "26f924893746efc447c2a8ffc416e2df689c22d9", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "38f5a45bd7732330dfc033e207e8a7e99955effc", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "93ddfd357ab78c278d7f980873577b1ddb17df52", default-features = false }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7004ebeaa9344fb22b02cfce5d9224608931e" }
@@ -44,7 +44,7 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "0d7ebfb345e376
 # IR-owned staged identity, operation-member, and model-enum witness joins.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "664a41e86ba85e0e723e27b4f1b953145eb62d2e" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "915ffa35de45ef3100dc97753839f76f45ff3469" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "406ddfea73c53ab5103865338cea6cff5d024e8c" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
 # extraction frontend's lowering and the semantic IR; the integration tests lift
 # fixtures through the frontend (`tests/support/lift_document.rs`).
