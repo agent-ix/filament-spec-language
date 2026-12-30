@@ -185,6 +185,26 @@ impl PayloadIssuer {
         })
     }
 
+    /// Issue a prepared field descriptor for this exact schema.
+    ///
+    /// Field descriptors are created during layout preparation and then reused
+    /// for every row read. The schema owner validates both the field identity
+    /// and its byte range before the descriptor can be used.
+    pub fn field(
+        &self,
+        id: FieldId,
+        start: usize,
+        end: usize,
+    ) -> Result<RowField, RowReadError> {
+        if id.schema_id() != self.0.id() {
+            return Err(RowReadError::WrongSchema);
+        }
+        if start > end || end > self.0.byte_len() {
+            return Err(RowReadError::OutOfBounds);
+        }
+        Ok(RowField::new(self.0.id(), id, start, end))
+    }
+
     /// Append the next semantically validated component after all field payloads.
     /// Even an empty component occupies its declared slot.
     pub fn push_component(
@@ -467,9 +487,9 @@ pub struct RowField {
 }
 
 impl RowField {
-    /// Create a field view from a layout identity and its checked byte range.
+    /// Create a field view inside the row-view implementation.
     #[must_use]
-    pub const fn new(schema: RowSchemaId, id: FieldId, start: usize, end: usize) -> Self {
+    pub(crate) const fn new(schema: RowSchemaId, id: FieldId, start: usize, end: usize) -> Self {
         Self {
             schema,
             id,
@@ -481,6 +501,12 @@ impl RowField {
     #[must_use]
     pub const fn id(&self) -> FieldId {
         self.id
+    }
+
+    /// Return the schema identity that issued this prepared descriptor.
+    #[must_use]
+    pub const fn schema_id(&self) -> RowSchemaId {
+        self.schema
     }
 }
 
