@@ -270,9 +270,9 @@ fn integer(value: &Value) -> Integer {
     let Value::Integer(number) = value else {
         panic!("an integer, not {value:?}");
     };
-    let (bounds, storage) = crate::test_support::context();
+    let (bounds, _) = crate::test_support::context();
     number
-        .checked_copy(&bounds, &storage)
+        .checked_copy(&bounds)
         .expect("a fixture integer copies")
 }
 
