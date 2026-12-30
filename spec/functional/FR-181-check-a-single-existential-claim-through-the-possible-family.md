@@ -76,8 +76,8 @@ Under infinite-trace the outputs are as follows.
 - `GraphEvidence::Trap` with FR-170's `TrapClosure::Product`, naming the
   initial state whose part of the body-automaton product is closed and
   holds no fair accepting cycle; a state-graph trap is
-  `TrapClosure::StateGraph`. FR-170 routes a `Product` trap's replay here.
-  Each is replayed as stated below.
+  `TrapClosure::StateGraph`. FR-170 routes a `Product` trap's replay here
+  when evidence checking is requested.
 
 ## Behavior
 
@@ -124,10 +124,12 @@ Under infinite-trace the outputs are as follows.
   `WitnessedUnchecked` with the run's end and open causes otherwise, since a
   reachable undefined evaluation of the body is then not ruled out
   (ADR-022 RU-5).
-- `Witnessed` SHALL carry the product-closure certificate of the explored
-  product (FR-163); the item SHALL settle `proved` only after its witnesses
-  replay and the certificate check accepts (FR-169's `settle_existential`,
-  ADR-023 HX-7).
+- A `Witnessed` result is established by the explored product and its
+  satisfying witness. Certificate writing, independent checking and witness
+  replay are opt-in evidence work. When requested, the result carries the
+  product-closure certificate and replay evidence (FR-163, FR-169); checked
+  rejection retains its typed outcome. Omission of evidence does not change
+  the witness or the semantic result.
 - If a letter of the body evaluates `Undefined` at a reachable product
   state, the engine SHALL return `Undefined` with FR-126's canonical
   breadth-first path to the first such product state, `where` naming that
@@ -197,6 +199,10 @@ Under infinite-trace the outputs are as follows.
 
 ### Replay
 
+The following replay rules apply only when the request selects replay
+evidence. Without that selection, the semantic result is settled directly
+from the product search and no independent replay runs.
+
 Event-position witnesses and traps SHALL replay by FR-170's event-position
 single-existential rule. The following lasso and product re-exploration
 rules apply to infinite-trace clauses.
@@ -224,6 +230,10 @@ rules apply to infinite-trace clauses.
 
 ## Acceptance Criteria
 
+Evidence-specific assertions below apply when their evidence writing or
+checking selector is explicitly enabled. With selectors omitted, tests assert
+the semantic result and no independent evidence work.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-181-AC-1 | Over ADR-023 §8's secure vault, `exists trace b of V { eventually always holds(v.l @ b = 1) }` with `witness_samples` 0 returns `Witnessed` with one lasso per initial state, each ending in a loop of `step(1)` steps, source `Explored`; each replays to `reproduced-with-evaluated-witness`, and the item settles `proved`, `decisive-witness`. With the default `witness_samples` it settles `proved` too, and its record names each witness's source. | Test (TC-606) |
@@ -241,8 +251,7 @@ rules apply to infinite-trace clauses.
 | FR-181-AC-13 | Unexpanded states of a trap. Over the secure vault with `witness_samples` 0, each of these returns `Trapped` and settles `refuted`, `closed-scope`: `holds(v.l @ b = 1)` from `l = 0` with `max_states` 1, and with `max_transitions` 1; and, from `l = 0` with AC-5's `remainder`, which has no value after a step to `l = 1`, `holds(v.l @ b = 1) and always holds(remainder(1 - v.l @ b) = 0 and v.l @ b = 0)`. From `(h, l) = (0, 1)`, where `step`'s precondition has no value, `holds(v.l @ b = 0)` does not return `Trapped`, with the default limits or `max_states` 1, and `settle_existential` does not confirm a `Trapped` outcome for it (ADR-018 UE-6). | Test (TC-3219) |
 | FR-181-AC-14 | An undefined read through the source item. `Counter`'s `inc` is disabled and an operation `drop` is framed `deletes Counter`; the universe and the initial state hold one counter `c` at `value = 0`. `exists trace a of M { always holds((v.value = 0) @ a) }` for `v: M::Counter` as a `native-analyze/1` item settles `refuted`, `decisive-counterexample`, exit 10, with an `undefined` counterexample of cause `absent-key` at position 1. | Test (TC-3219) |
 | FR-181-AC-15 | Undefined guard. Over the leaky vault whose `step` has the precondition `quotient(1 - self.l + self.h) >= 0`, `function quotient using v(x: Integer): Integer pure { 1 div x }` checked under `CheckMode::Kernel` and called by the Linked precondition, so the guard has no value at `(h, l) = (0, 1)`: `exists trace b of V { eventually holds(v.l @ b = 1) }` from `(0, 0)` returns `Undefined` with the one step `step(1)`, position 1, locus `contract` `Guard`, the guarded `step` transition and cause `DivisionByZero`, with `witness_samples` 0 and by default; from `(0, 1)` it returns `Undefined` with an empty path at position 0. With `reset` keeping `l` at 1, `fair weak step` and `always holds(v.l @ b = 1)` from `(0, 1)`, the loop through that state is no witness: the item returns `Undefined` at position 0, and settles `refuted`, `decisive-counterexample`, with the path replayed. Under the event-position profile `eventually [0, 2] holds(v.l @ b = 1)` over the same vault from `(0, 0)` and from `(0, 1)` returns `Undefined` at positions 1 and 0, never `ClosedWitnessed` or `Trapped`. | Test (TC-616) |
-| FR-181-AC-16 | Over AC-1's secure vault with zero samples, a pre-cancelled request yields `NoDecision` with a shared `Requested` cancellation and no open states. Cancellation at the first graph frontier leaves `NotExpanded` open and costs one shared stop even when fairness observes it again. A cancellation first seen in fairness costs one stop after completion and one additional stop after `max_states` 2. Each preserves the caller's source and has no limit. With one byte less than required, `GraphStopRetention` returns the inline cancellation and the exact byte limit, consumed bytes and requested bytes. | Test (TC-616) |
-
+| FR-181-AC-16 | Over the secure vault of AC-1 with zero samples, a pre-cancelled request returns `NoDecision` with typed `Requested` cancellation and no open states. Cancellation observed during exploration or fairness retains the original source and has no reached limit; no shared stop count or fixed poll position is required. With one byte less than required, `GraphStopRetention` returns the inline cancellation and the actual byte limit, consumed bytes and requested bytes. | Test (TC-616) |\n
 ## Dependencies
 
 - ADR-023 §15 SE-1 to SE-5, §12 RU-3, HV-8; ADR-022 §3 GE-2, §4 GV-1, GV-2,

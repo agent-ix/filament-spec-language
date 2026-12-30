@@ -99,7 +99,15 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   toward `dependent_bytes`.
 - The content of an item's `probabilistic` member is admitted by
   [FR-741](FR-741-request-and-report-probability-items-through-analyze.md),
-  not by this closure rule.
+  not by this closure rule. For exact checking, that rule admits a supplied
+  `probabilistic.certificate` only when `options.exact_probability_check` is
+  selected; the output receipt is `certificate_check` and is separate from
+  the optional emitted `certificate` document.
+- For an exact probabilistic item, FR-741 admits the independent
+  `options.exact_probability_route`, `options.exact_probability_evidence`
+  and `options.exact_probability_check` selectors. Each is optional; route
+  defaults to `product/v1`, while omitted evidence and check selectors mean
+  no evidence write and no independent check, respectively.
 - The request object and every item SHALL be closed. An unknown member, a
   duplicate provisioned document identity, a `program` and `package` both
   absent, or a member of the wrong JSON type refuses the whole request at the
@@ -281,6 +289,7 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-19 | Before execution the boundary exposes selected admitted provider descriptors and canonical operation meaning bound to actual package/dependency content and logical identities; copying physical intake paths alone preserves that meaning, while content, logical identity, selection or effective option changes alter it. No second registry admission occurs. | Test |
 | FR-620-AC-20 | A validated typed hit finishes through the same source owner without engine execution; a miss executes once. Identity admission refusals occur before the boundary. Caller faults remain typed outside the operation result. | Test |
 | FR-620-AC-21 | Cancellation or deadline observed before admission, at boundary entry or before finishing a hit, with the request decoded, settles each open item `incomplete` with that cause and exit 22; intake, native preparation and output limits do not reset at the boundary. | Test |
+| FR-620-AC-23 | For an exact item, `probabilistic.certificate` is admitted only when `options.exact_probability_check` is selected and is required in that case; it is counted against `request_bytes` and passed as the supplied checker input. Without that selector it is rejected at the item with `invalid-request` and no engine call. Check-only produces no emitted certificate document; write-only accepts no check receipt. | Test
 
 ## Dependencies
 

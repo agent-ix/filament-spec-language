@@ -34,6 +34,10 @@ relationships:
 
 ## Description
 
+Independent SMT certificate checking and evidence writing are requested
+explicitly with FR-127's `proof_evidence` option, which is false when omitted.
+Ordinary SMT settlement uses the backend's mathematical result without
+running this checker or writing evidence. When requested,
 `fsl-replay`'s `check_smt_proof` SHALL accept an `SmtProofCertificate` that
 comes with an SMT backend's `BoundedComplete{depth}` or
 `Inductive{depth}` proof, before it settles, exactly when every query it carries is
@@ -139,9 +143,8 @@ pub enum ModelCheckLimit {
 }
 ```
 
-`ModelCheckLimit` gains `MaxCertificateBytes` and `MaxCertificateEdges`, as
-FR-166 and FR-184 extend it, so FR-127's `LimitReached { limit:
-ModelCheckLimit, value, setting }` carries a stopped SMT check's limit.
+The checker retains request-level document-size and proof-structure limits.
+FR-127's checked rejection outcomes remain in force.
 
 FR-338's `CertificateRule` gains `QueryMismatch`, `ShapeMismatch`,
 `ProofStepInvalid` and `NotRefutation`, and this checker also rejects with
@@ -266,37 +269,16 @@ and a refinement's records are `Certified` only when the checker returned
   FR-315 prints a script, never its bytes, so a query that fits the
   recorded limits rebuilds byte for byte as the solver received it,
   whatever limits a later caller would choose.
-- The checker's work stays bounded by `max_certificate_bytes`, which it
-  charges for every byte FR-315 prints ("Limits and cancellation"),
-  whatever encoding limits the request records.
+### Cancellation and local safety
 
-### Limits and cancellation
-
-- The checker SHALL charge `max_certificate_bytes` one unit per byte of
-  each carried query and proof as it reads them, and one unit per byte of
-  each expected query as FR-315 prints it; FR-315's encoding work is
-  charged to this counter and to no other.
-- The checker SHALL charge `max_certificate_edges` one unit per Alethe
-  command it reads, one unit per entry of a command's `:premises` and
-  `:discharge` lists, and, for `poly_simp` and `poly_simp_rel`, one unit per
-  monomial generated and per coefficient combination performed during
-  normalization.
-- Each charge SHALL be made before the work it pays for, in the order the
-  checker applies the rules above. When a charge would exceed its limit,
-  the checker SHALL stop and return `Stopped(IncompleteCause::LimitReached
-  {limit, value, setting})`, naming the limit (`MaxCertificateBytes`, limit
-  name `max_certificate_bytes`, or `MaxCertificateEdges`, limit name
-  `max_certificate_edges`), its configured value and its setting
-  (`certificate_check.max_certificate_bytes` or
-  `certificate_check.max_certificate_edges`, FR-255), and SHALL apply no
-  later rule. A rejection, `Unverifiable` or `Unencodable` that an earlier
-  rule finds before the denied charge is returned instead.
-- The checker SHALL poll the `Cancel` handle at each charge; when it is
-  cancelled, the checker SHALL return `Stopped(IncompleteCause::Cancelled
-  {source})` with the handle's actual Requested or Deadline source.
-- A `Stopped` result is neither a rejection nor `Unverifiable`: it shows
-  the certificate neither wrong nor unverifiable, and the item settles by
-  FR-127's stop rule.
+The checker applies `max_certificate_bytes` to the complete carried query and
+proof input and `max_certificate_edges` to the admitted proof structure as
+whole-document limits. These bounds protect actual input size and structure;
+the checker does not expose per-command charge totals or mandatory charge
+ordering. It observes cancellation during work at practical checkpoints and
+returns its actual typed cause, without requiring a reference-route poll
+position. A stopped result is neither a rejection nor `Unverifiable`; the
+item settles by FR-127's stop rule.
 
 ### Refinement certificates
 
@@ -448,16 +430,10 @@ listed instances; every other rule instance is unchecked.
   operator is checked after sign canonicalization and is accepted when the
   resulting scale is positive; it SHALL not be rejected merely because the
   source operand order gives a negative scale.
-- Both polynomial checkers SHALL charge `max_certificate_edges` for each
-  monomial generated and each coefficient combination performed during
-  normalization, before doing that work. If such a charge exceeds the limit,
-  the checker SHALL stop with `Stopped(LimitReached{limit:
-  MaxCertificateEdges, ...})`; it SHALL never accept an incomplete
-  normalization. For an equality relation difference whose sign must be
-  canonicalized, the checker SHALL also charge one edge for each coefficient
-  entry it sign-negates, before that operation; it SHALL avoid constructing
-  the second coefficient map when the existing orientation is already
-  canonical. If a term is outside the rule's fragment, the command is
+- Both polynomial checkers SHALL normalize every term needed to decide a
+  supported rule completely. For an equality relation difference whose sign
+  must be canonicalized, the checker SHALL sign-normalize its coefficient
+  entries. If a term is outside the rule's fragment, the command is
   `Unverifiable` at that command. A well-formed polynomial command whose
   normalized conclusion is false, whose conclusion has the wrong shape, or
   whose required relation/scale premise is false SHALL be rejected
@@ -483,7 +459,7 @@ The checker locally checks only these additional rule instances:
   attribute SHALL carry a list for these recognized instances. Identify
   the rewrite name after expanding argument aliases. A bare `:args` on
   an unnamed `rare_rewrite` supplies no rule name. For premises and
-  discharge, an empty list has the same meaning and edge cost as omission.
+  discharge, an empty list has the same meaning as omission.
   Compare expanded terms modulo equality orientation, preserving other
   operand positions.
 - In an empty anchor context, `bool-eq-false` verifies that
@@ -529,9 +505,8 @@ The checker locally checks only these additional rule instances:
 Each supported instance has no premises and is accepted only when its
 conclusion equals the locally computed result. A false supported instance is
 `ProofStepInvalid`; an unsupported shape, sort or expression is
-`Unverifiable`. For each recognized instance, the checker SHALL charge one
-`max_certificate_edges` unit per term node in its conclusion and `:args`
-before the local semantic computation. Unknown rewrite names are
+`Unverifiable`. Each recognized instance is decided by its local semantic
+computation. Unknown rewrite names are
 `Unverifiable` and remain unchecked. `hole`, `lia_generic` and every other
 `rare_rewrite` instance remain unchecked; `rare_rewrite` is never admitted as
 a blanket rule.
@@ -556,7 +531,7 @@ command must discharge.
 | FR-314-AC-2 | Rejected vectors: AC-1's bounded certificate with its query encoded at depth 2 is rejected `QueryMismatch` at `Unrolling`; with one step's premise replaced by a later step, `ProofStepInvalid` at that step; with its last step removed so the proof ends short of the empty clause, `NotRefutation`. AC-1's inductive certificate with an invalid step proof is rejected `ProofStepInvalid` at that `Step` step, and a `BoundedComplete` certificate offered for the `Inductive` basis is rejected `ShapeMismatch`. Each settles `inconclusive`, `CertificateRejected`. Unverifiable vector: AC-1's bounded certificate with one step's rule replaced by `hole`, or by `lia_generic`, and no other defect returns `Unverifiable` at that step and settles `proved`, `Uncertified`, the same as the bounded result with no certificate. | Test (TC-893) |
 | FR-314-AC-3 | Command numbers, over AC-1's bounded certificate with its proof replaced, `A` being the term of the first `assert` of its query. The proof `(assume a0 A)` `(anchor :step t2)` `(assume t2.a0 A)` `(step t2.t1 (cl) :rule resolution :premises (t2.t2))` `(step t2.t2 (cl A) :rule hole)` `(step t2 (cl (not A)) :rule subproof :discharge (t2.a0))` is rejected `ProofStepInvalid` at `ProofStep { part: Unrolling, index: 3 }`, and at the same locus with its `:id`s renamed `a0` to `t9`, `t2` to `t0`, `t2.a0` to `t0.t8`, `t2.t1` to `t0.t7` and `t2.t2` to `t0.t1`. The proof `(assume a0 A)` `(anchor :step t2)` `(assume t2.a0 A)` `(step t2.t1 (cl A) :rule hole)` `(step t2 (cl (not A) A) :rule subproof :discharge (t2.a0))` is rejected `NotRefutation` at `ProofStep { part: Unrolling, index: 4 }`. The proof `(assume a0 A)` `(anchor :step t2)` `(assume t2.a0 A)` `(step t2.t1 (cl) :rule hole)` `(step t2 (cl (not A)) :rule subproof :discharge (t2.a0))` `(step t3 (cl) :rule resolution :premises (a0 t2))` returns `Unverifiable { part: Unrolling, step: 3 }` and settles `proved`, `Uncertified`. A proof of no bytes is rejected `NotRefutation` at `Query { part: Unrolling }`. The proofs `(assume a0 A`, `(assume a0 A)` `(assume a0 A)`, `(assume a0 A)` `(anchor :step t2)` `(assume t2.a0 A)`, and the single byte `0xff` are each rejected `Malformed` at `Query { part: Unrolling }`. AC-1's inductive certificate with a base proof of no bytes is rejected `NotRefutation` at `Query { part: Base }`, and with the step proof `(assume a0 A` `Malformed` at `Query { part: Step }`. Each rejection settles `inconclusive`, `CertificateRejected`. | Test (TC-893) |
 | FR-314-AC-4 | Refinement certificates, over `CasRefinesCounter` (seven step rows): the certificate with a base part and seven step parts, each refuting its FR-315 refinement query with checked rules, is `Verified`; with six step parts it is rejected `ShapeMismatch` at `Step { row: Some(6) }`, with eight at `Step { row: Some(7) }`; with a step part in the `base` position and the base part in a step position it is rejected `QueryMismatch` at `Base`; with the third step part's query replaced by the fourth's it is rejected `QueryMismatch` at `Step { row: Some(2) }`; with the fifth step part's proof (at least four commands) having its command 3 made not to follow from its premises it is rejected `ProofStepInvalid` at `ProofStep { part: Step { row: Some(4) }, index: 3 }`; with command 3 of the base proof using `hole` it returns `Unverifiable { part: Base, step: 3 }`; over `CasRefinesCounterAdd` (FR-315-AC-6), whose `bump` row has a `_` argument so FR-315 refuses its query, with a base part and eight step parts, valid for the seven rows other than `bump` and a present part at the `bump` row's position (neither compared nor checked), it returns `Unencodable { part: Step { row: Some(r) } }`, `r` the position of the `bump` row in the `steps` order. | Test (TC-893) |
-| FR-314-AC-5 | AC-1's bounded certificate, checked with `max_certificate_bytes` 1 and the default `max_certificate_edges`, returns `Stopped(LimitReached{limit: MaxCertificateBytes, value: 1, setting: certificate_check.max_certificate_bytes})` and settles `incomplete`, execution `resource-incomplete`, basis `unavailable`, never `proved`; with `max_certificate_edges` one below the proof's command count plus its premise and discharge entries it returns `Stopped` naming `MaxCertificateEdges` and `certificate_check.max_certificate_edges`; with `max_certificate_edges` exactly that count it returns `Verified`; with both at their FR-245 defaults it returns `Verified`. AC-1's bounded certificate checked with a `Cancel` handle cancelled before the call returns `Stopped(Cancelled{source: Requested})` and settles `incomplete`, `cancelled{requested}`. AC-2's `QueryMismatch` certificate, whose query differs at its first byte, checked with `max_certificate_bytes` equal to its carried query's bytes plus the printed bytes of its expected query, which leaves out its proof's bytes and so lies below what the whole check charges, is rejected `QueryMismatch`, not `Stopped`: the rejection is found before the proof's bytes are charged. AC-4's `CasRefinesCounter` certificate checked by `check_refinement_smt_proof` with `max_certificate_bytes` 1 returns `Stopped` naming `max_certificate_bytes`. Checking each certificate twice under the same limits gives equal results. | Test (TC-1165) |
+| FR-314-AC-5 | AC-1's bounded certificate whose complete byte size exceeds `max_certificate_bytes` returns `Stopped(LimitReached{limit: MaxCertificateBytes, setting: certificate_check.max_certificate_bytes})`; a proof structure exceeding `max_certificate_edges` returns the corresponding typed limit stop. A `Cancel` handle cancelled before checking returns `Stopped(Cancelled{source: Requested})`. AC-2's certificate whose query differs at its first byte is rejected `QueryMismatch`; AC-4's `CasRefinesCounter` certificate is checked by `check_refinement_smt_proof`. Checking each certificate twice returns equal semantic results. | Test (TC-1165) |
 | FR-314-AC-6 | Each entry returns `Result<SmtProofCheck, CertificateRejection>`, and its `Ok` is never empty: AC-1's accepted bounded and inductive certificates return `Ok(SmtProofCheck::Verified)`; AC-2's `QueryMismatch` certificate returns `Err(CertificateRejection{rule: QueryMismatch, at: Query { part: Unrolling }})`; AC-2's `hole` certificate returns `Ok(Unverifiable { part: Unrolling, step })` at that step; AC-4's `CasRefinesCounterAdd` certificate returns `Ok(Unencodable { part: Step { row: Some(r) } })`; AC-5's limit-stopped certificate returns `Ok(Stopped(LimitReached{..}))`. AC-1's bounded certificate checked for the TP-2 `on origin` claim `always[0,3] holds(c.value * c.value <= 9)` at `BoundedComplete{depth: 3}`, whose unrolling FR-315 refuses `out-of-fragment`, returns `Err` with `QueryMismatch` at `Query { part: Unrolling }` and settles `inconclusive`, `CertificateRejected`. | Test (TC-1199) |
 | FR-314-AC-7 | FR-314-AC-1's bounded certificate for `always[0,3] holds(c.value <= 3)` at `BoundedComplete{depth: 3}`, whose unrolling query declares eight constants, checked with a `CertificateRequest` whose `smt_encoding` has `max_constants` 8 and every other member at its default, returns `Verified`: the checker rebuilds the query under 8 and it equals the carried one byte for byte. The same certificate with `smt_encoding.max_constants` 7 is rejected `QueryMismatch` at `Query { part: Unrolling }`, FR-315 refusing the rebuild `too-large` naming `constants`, value 8, limit 7 and setting `smt_encoding.max_constants`, and settles `inconclusive`, `CertificateRejected`, never `proved`. A request recording the defaults returns `Verified`. | Test (TC-1250) |
 | FR-314-AC-8 | Over FR-314-AC-1's `Counter` under event-position false-extension, the TP-2 `on origin` claim `always[0,3] eventually[0,1] holds(c.value = 3)`, horizon 4, which FR-315-AC-35 refutes: a `BoundedComplete{depth: 0}` certificate whose carried query and proof are otherwise well formed is rejected `ShapeMismatch` at `Query { part: Unrolling }` before any query is encoded, and settles `inconclusive`, `CertificateRejected`, never `proved`; a `BoundedComplete{depth: 0}` result for it with no certificate settles the same. FR-314-AC-1's `always[0,3] holds(c.value <= 3)` with a `BoundedComplete{depth: 2}` basis, below its horizon 3, is rejected the same way, and so is a `BoundedComplete{depth: 3}` basis for the TP-1 item `always holds(c.value <= 3)`. FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate is still accepted. | Test (TC-1201) |
@@ -570,7 +545,6 @@ command must discharge.
 | FR-314-AC-16 | Over `CasRefinesCounter` (seven step rows), given AC-10's records with the row-3 record's proof absent, the adapter assembles no certificate and the records settle `Uncertified`. | Test (TC-893) |
 | FR-314-AC-17 | Over `CasRefinesCounter` (seven step rows), given AC-10's records with the `Base` record's proof present and of no bytes, the adapter assembles the certificate with that empty proof unchanged, and `check_refinement_smt_proof` rejects it `NotRefutation` at `Query { part: Base }`, settling `inconclusive`, `CertificateRejected`. | Test (TC-893) |
 | FR-314-AC-18 | On the row-1 refinement proof, a premise-free `poly_simp` equality is accepted exactly when both sides have equal normalized Int polynomials, including nonlinear monomials and zero by literal or cancellation. For `poly_simp_rel`, the sole premise must be such a polynomial equality; relation differences are normalized in source operand order, with equality-atom differences identified up to sign because equality is symmetric, and the conclusion must preserve the same relation operator at a positive exact rational scale. Thus the target row-1 equality-relation steps with swapped equality operands are accepted. The false equality `(= (* 2 x) (+ (* 2 x) 1))`, a non-equality `poly_simp` conclusion, a changed relation, a wrong relation operator, and a same-operator negative-scale order relation are rejected `ProofStepInvalid`. A negative-scale order relation with the corresponding reversed operator (for example `<` to `>`) is `Unverifiable`; a negative-scale equality relation is accepted only after canonicalizing its equality difference up to sign and confirming a positive scale. Real, division or modulo terms return `Unverifiable` at that command. | Test (TC-893) |
-| FR-314-AC-19 | Over AC-18's polynomial certificate, when `max_certificate_edges` is one less than the number of command, premise/discharge and polynomial-normalization charges required, the checker returns `Stopped(LimitReached{limit: MaxCertificateEdges, setting: certificate_check.max_certificate_edges})`, never `Verified`, and the item settles `incomplete`; with the full required budget it returns `Verified`. | Test (TC-893) |
 | FR-314-AC-20 | With otherwise well-formed proof commands, `hole`, `lia_generic` and `rare_rewrite` with an unknown or unsupported rewrite name return `Unverifiable` at their command; none returns `Verified`. | Test (TC-893) |
 | FR-314-AC-21 | The checker locally checks only the named `rare_rewrite` instances `bool-double-not-elim`, `bool-eq-false`, `bool-eq-true`, `bool-impl-false1`, `eq-symm`, `arith-elim-lt`, `arith-elim-leq`, `arith-leq-norm`, `arith-eq-elim-int` and `eq-refl`, together with `ite-then-true` as specified in AC-27, by exact equality with their stated rewrites. Boolean double negation and the stated Boolean equality and implication rewrites require Bool. For `eq-symm` require exactly two arguments with the same known sort and preserve both operands. The arithmetic rewrites require Int operands, including an independently sort-checked compound bound for `arith-leq-norm`. Require an empty anchor context for `bool-eq-false`, `bool-eq-true`, `bool-impl-false1`, `eq-symm` and `arith-leq-norm`. Check `evaluate` only for exact closed integer arithmetic and the stated Boolean cases, including closed Int equality and junctions whose operands are all Boolean literals. Check `aci_simp` only for the stated Boolean identities, and `and_simplify` and `implies_simplify` only for the stated binary false-operand cases. Check `comp_simplify` only for the stated reversal of well-sorted non-strict comparisons. For `symm` require the same expanded singleton binary equality as the earlier visible premise, modulo orientation, without a substitution context, arguments or discharge. A false supported instance is `ProofStepInvalid`, while an unsupported context, sort, expression or unknown rewrite name is `Unverifiable`. None of these checks admits `hole`, `lia_generic` or an unlisted `rare_rewrite`. | Test (TC-893) |
 | FR-314-AC-22 | The checker input contains the certificate and data needed to rebuild the expected query, and contains no solver search state or result other than the certificate. | Inspection (TC-893) |
@@ -578,7 +552,7 @@ command must discharge.
 | FR-314-AC-24 | The checker accepts an `la_generic` command only when every coefficient in its `:args` is nonzero; a zero coefficient makes the command invalid. A proof of the four commands `(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`, `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, `(step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) :rule la_generic :args (1 1))` and `(step t4 (cl) :rule resolution :premises (t1 t3 t2))`, with no `assume`, is rejected `ProofStepInvalid` at command 0, and the item settles `inconclusive`, `CertificateRejected`. An `la_generic` command with positive coefficients that satisfies the rule is still accepted. | Test (TC-893) |
 | FR-314-AC-25 | For a `subproof` whose last inner clause is empty, the checker accepts the closing clause with or without one trailing literal `false` beside the required discharged complements. A different trailing term, a missing complement or an incomplete discharge is rejected `ProofStepInvalid` at the closing command. | Test (TC-893) |
 | FR-314-AC-26 | Each premise-based equivalence rule accepts its exact ordered pair with either orientation of the premise operands. Wrong polarity, premise shape or visibility, nonempty arguments, numeric terms as Boolean literals, and incorrect literal identity, position or multiplicity are rejected `ProofStepInvalid`. A well-sorted instance in a nonempty anchor context is `Unverifiable`. | Test (TC-893) |
-| FR-314-AC-27 | The captured `ite-then-true`, `or_simplify` and `equiv_simplify` instances check as the stated exact Boolean equalities, with expanded aliases and either equality orientation. Well-formed commands in an admitted context with a wrong supported conclusion, a nonunit or nonequality conclusion, wrong premise or argument counts, or an ill-sorted Boolean formula are rejected `ProofStepInvalid`. Malformed command syntax or attribute framing is rejected `Malformed`. Well-sorted singleton equalities outside the supported rewrite shapes, nonempty substitution contexts and unsupported rewrite names are `Unverifiable`. Each rule charges expanded conclusion and argument edges before judgment. At one edge below the required total, both the valid and wrong supported conclusions stop on `certificate_check.max_certificate_edges`. At the required total, the valid refutation verifies and the wrong supported conclusion is rejected `ProofStepInvalid`. | Test (TC-893) |
+| FR-314-AC-27 | The captured `ite-then-true`, `or_simplify` and `equiv_simplify` instances check as the stated exact Boolean equalities, with expanded aliases and either equality orientation. Well-formed commands in an admitted context with a wrong supported conclusion, a nonunit or nonequality conclusion, wrong premise or argument counts, or an ill-sorted Boolean formula are rejected `ProofStepInvalid`. Malformed command syntax or attribute framing is rejected `Malformed`. Well-sorted singleton equalities outside the supported rewrite shapes, nonempty substitution contexts and unsupported rewrite names are `Unverifiable`. | Test (TC-893) |
 
 ## Dependencies
 

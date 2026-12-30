@@ -115,8 +115,7 @@ pub use not_simulated::{
 };
 pub use parallel::{
     explore_request_parallel, CheckedParallelSubject, ParallelAction, ParallelDeclaredStop,
-    ParallelDescription, ParallelEffect, ParallelExploration, ParallelRule, ParallelStopDetail,
-    ParallelStorage, ParallelSubjectRefusal, ParallelWorkspace,
+    ParallelDescription, ParallelRule, ParallelSubjectRefusal, ParallelWorkspace,
 };
 pub use reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryClass, SymmetryGroup,

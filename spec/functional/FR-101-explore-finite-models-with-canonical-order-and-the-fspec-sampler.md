@@ -92,9 +92,6 @@ AC-14).
   `Limit::States` or `Limit::Transitions` with its value),
   `Outcome::Cancelled{stats, frontier, cause}` or
   `Outcome::Stopped{stats, frontier, cause}`.
-- `ParallelExploration` carries that same outcome and findings and, for a
-  stop at a checked operation, its parallel stop detail. The serial result
-  keeps its existing shape.
 - A sampled `Trace<T, F>` with its `SampleProvenance{seed, trace, sampler,
   stopped}` and its findings.
 - `NotSimulated`, returned before any state is explored or sampled.
@@ -188,7 +185,12 @@ pub struct ParallelRule {
 pub enum ParallelAction {
     Assign { state: u32, finding: Option<u32> },
     Add { delta: i32, finding: Option<u32> },
+    Stop(ParallelDeclaredStop),
 }
+
+pub enum ParallelDeclaredStop {
+    IncompletePopulation,
+    UnavailableObservation,
 }
 impl CheckedParallelSubject {
     pub fn admit(data: ParallelDescription) -> Result<Self, ParallelSubjectRefusal>;
@@ -209,10 +211,6 @@ impl<'a> ParallelWorkspace<'a> {
     pub fn from_buffer(buffer: &'a mut [u8]) -> Self;
 }
 
-pub struct ParallelExploration {
-    pub exploration: Exploration<u32>,
-}
-
 /// Opt-in parallel exploration. The caller context and poll stay with
 /// the canonical coordinator.
 pub fn explore_request_parallel(
@@ -226,7 +224,7 @@ pub fn explore_request_parallel(
     workspace: &mut ParallelWorkspace<'_>,
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<ParallelExploration, NotSimulated>;
+) -> Result<Exploration<u32>, NotSimulated>;
 
 pub fn sample_request<S: TransitionSystem>(
     system: &S,
@@ -533,8 +531,9 @@ without growing the slot or waiting on another job.
 The coordinator SHALL refuse zero workers before examining the subject,
 the workspace or the extent. For a positive count it runs extent
 classification and existing canonical initial admission before the first
-expansion. At each canonical head it applies the serial empty-frontier
-and horizon checks first and then the caller-thread cancellation poll.
+expansion. At each canonical head it applies the serial empty-frontier and horizon
+checks first. The route observes cancellation at practical progress points;
+no fixed poll position is part of the contract.
 The coordinator SHALL leave horizon states unstarted, including in
 speculative slots.
 The coordinator SHALL check workspace capacity before any new expansion
@@ -555,8 +554,9 @@ thread. Worker execution cannot incur an allocation refusal after
 admission. Physical failures in ordinary canonical processing still
 follow that processing's existing refusal rules.
 
-The coordinator publishes results in canonical state order. Search-bound
-stops retain their specified frontier and boundary. Route-local capacity
+The coordinator publishes completed results in canonical state order. Search-bound
+stops retain their typed kind, setting and configured value; unfinished
+partial-search state is not compared across execution routes. Route-local capacity
 refusals may differ from serial execution, including their stop position.
 Cancellation eventually returns a typed cancellation outcome and discards
 uncommitted work.
@@ -702,13 +702,13 @@ repository (this repository's TC-210 is a witness-envelope case).
 | FR-101-AC-9 | Initial states are admitted in ascending state-key byte order, and equal keys coalesce into one state. A `max_states` cap reached during admission returns `Bounded` at `Limit::States` with frontier: admitted, then refused, then the rest, in canonical order; `max_states` 0 admits none and puts every initial state in the frontier. Exploring a system with no initial state returns `Exhaustive` with zero stats. | Test (TC-453) |
 | FR-101-AC-10 | `sample_request` refuses before any draw with `NotSimulated::GeneratorMismatch` when the supplied `DefinitionRef`'s identity is not `filament.simulation.sampler/v1`, and with `NotSimulated::EmptyInitial` when the system has no initial state. A run that reaches `max_steps` stops with `StopReason::StepLimit`, whether or not the current state has successors. `GeneratorMismatch`'s catalog code is `invalid_runtime_input`/`invalid-value`. | Test (TC-454) |
 | FR-101-AC-11 | A `TransitionSystem::Key` or `TransitionId` with no RFC 8785 encoding -- for example a `u64` above `2^53` -- refuses `NotSimulated::KeyEncoding` from `explore_request` and `sample_request`, and `ReplayError::KeyEncoding` from `replay`, instead of aborting the process. | Test (TC-453) |
-| FR-101-AC-12 | On a test system `0 → {1, 2}`, `1 → 3`, whose expansion of `1` returns `ExpansionStop` with `resource_exhausted`/`insufficient-next-charge`, exploration returns `Outcome::Stopped` with that cause, frontier `[<1>, <2>]` (the stopped state, then the queue), category incomplete; with `runtime_invariant`/`established-invariant-broken` it returns `Stopped`, category internal failure. | Test (TC-474) |
+| FR-101-AC-12 | On a test system `0 → {1, 2}`, `1 → 3`, whose expansion of `1` returns `ExpansionStop` with `resource_exhausted`/`insufficient-next-charge`, exploration returns `Outcome::Stopped` with that typed cause and category incomplete; with `runtime_invariant`/`established-invariant-broken` it returns `Stopped`, category internal failure. | Test (TC-474) |
 | FR-101-AC-13 | On a test system whose expansion of state `s` returns finding `f`, `Exploration.findings` holds one `StateFindings` for `s` with its key, its depth and `[f]`, in expansion order; a system whose `s` sits in a `Bounded` frontier has no entry for it; the stopped state of AC-12 has no entry. | Test (TC-474) |
 | FR-101-AC-14 | Sampling the chain `0 → 1` with `max_steps` 1 ends with `StepLimit` at 1. Replay preserves semantic transitions and findings; a trace whose recorded findings differ from the recomputed ones refuses `ReplayError::FindingMismatch` at that step. Route-local resource stops and cancellation outcomes need not be reproduced by replay. | Test (TC-474) |
 | FR-101-AC-15 | `Limits::default()` is `max_states` 10,000,000 and `max_transitions` 100,000,000, and `Limits` has no depth member; `max_depth: None` sets no horizon. A chain of 3 states explored with `Limits::default()` returns `Exhaustive`; with `max_states` set to 2 and the other members at their defaults it returns `Outcome::Bounded` at `Limit::States` with value 2. | Test (TC-536) |
-| FR-101-AC-16 | An admitted subject with at least 200 reachable states and findings preserves values, errors, verdicts, findings and canonical result order for `workers` 1, 2, 4 and 64 and the same subject interpreted serially. When the scheduler makes a later expansion complete first, the semantic result is unchanged. Search-bound stops remain at their specified boundary; route-local capacity and cancellation details may differ. | Test |
-| FR-101-AC-17 | `workers` 0 returns `NotSimulated::Workers` with `invalid_runtime_input`/`invalid-value` and starts no subject work. With `workers` 4 and `max_states` 5, the result preserves the canonical search-bound outcome and frontier; the interrupted parent has no finding. Uncommitted results are discarded on the stop. | Test |
-| FR-101-AC-18 | An admitted wide-frontier subject yields equal values, errors, verdicts, findings and canonical result order for `workers` 1, 2, 4 and 64 when stopped by the search bounds `max_states` or `max_transitions`. Route-local capacity denials may have different causes, settings, needed values and positions. Temporary storage is released. A later slot that finishes first contributes no result after the selected search boundary. | Test |
+| FR-101-AC-16 | An admitted subject with at least 200 reachable states and findings preserves values, errors, verdicts, findings and canonical result order for `workers` 1, 2, 4 and 64 and the same subject interpreted serially. When the scheduler makes a later expansion complete first, the semantic result is unchanged. Search-bound stops retain their typed kind and configured value; route-local capacity and cancellation details may differ. | Test |
+| FR-101-AC-17 | `workers` 0 returns `NotSimulated::Workers` with `invalid_runtime_input`/`invalid-value` and starts no subject work. With `workers` 4 and `max_states` 5, the result has the canonical search-bound kind and configured value; an interrupted parent is not reported as a completed finding. Uncommitted results are discarded on the stop. | Test |
+| FR-101-AC-18 | An admitted wide-frontier subject yields equal values, errors, verdicts, findings and canonical result order for `workers` 1, 2, 4 and 64 when stopped by the search bounds `max_states` or `max_transitions`. Route-local capacity denials may have different causes, settings, needed values and positions. Temporary storage is released. A later slot that finishes first cannot change completed semantic findings or canonical result order. | Test |
 | FR-101-AC-19 | With four workers and later slots outstanding, caller cancellation eventually yields `Outcome::Cancelled`; uncommitted results are discarded and all staging is reclaimed. The original handle's cause and tripped fields are unchanged, and a subsequent operation succeeds in the same context. No fixed merge or dispatch poll position is required. | Test |
 | FR-101-AC-20 | For each explorer that keeps a seen set (`explore_request`, `explore_request_parallel` with an admitted scalar subject, and the product explorers of FR-126 and FR-142), a `SeenSetProbe` whose `hash` returns one constant for every key returns a result equal to the default probe's, over a system of 100 distinct states and over two initial states whose keys differ and whose hashes are equal (both admitted): the same `Stats.states` 100, frontier, findings and, for the model checker, verdict and counterexample. Two other hash functions give the same result. Equal full key bytes still coalesce into one state. No `StateKey`, trace, frontier, finding or certificate carries the hash. | Test (TC-1417) |
 | FR-101-AC-21 | For a system whose checked types admit a `PackedLayout`, `unpack(pack(s))` is `s` and its canonical key bytes equal those of `s`, for every reachable state of a 200-state system; two reachable states have equal packed forms exactly when their canonical key bytes are equal, checked over every pair, including `float64` zero against negative zero (two states), an integer at each end of its declared range and a nested bounded option/collection value. The packed codec uses little-endian 64-bit words, zero-pads unused final bits, and rejects checked rank, fragment or offset accesses outside the layout and row. A state that holds a value outside the layout's domain is explored, and coalesces with another exactly when their canonical key bytes are equal. | Test (TC-1417) |

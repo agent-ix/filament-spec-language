@@ -28,16 +28,17 @@ relationships:
 
 ## Description
 
-When EN-5 proves a probability, expected-reward, or timed expected-elapsed claim from a dyadic
-interval
-(`ValueBounds`, FR-203), it SHALL certify the interval with two documents in
+When a request explicitly selects evidence for an EN-5 probability,
+expected-reward, or timed expected-elapsed claim from a dyadic interval
+(`ValueBounds`, FR-203), EN-5 SHALL certify the interval with two documents in
 the closed profile `"filament.probability-objective/value-bounds/v1"`: a
 `lower` document whose claim value ("Pairing, side and results") is the
 interval's lower end and an `upper` document whose claim value is its upper
-end. Each wraps, as its
-`base`, the objective of the exact profile the claim would otherwise be
-written in, and the checker SHALL check each by FSpec FR-412's `lower` or
-`upper` conditions over the product that base defines. A value whose exact
+end. Each wraps, as its `base`, the objective of the exact profile the claim
+would otherwise be written in. When supplied-evidence checking is selected,
+the checker SHALL check each by FSpec FR-412's `lower` or `upper` conditions
+over the product that base defines. Evidence writing alone does not invoke
+the checker. A value whose exact
 rational is too long to carry (§15.1's has 23,254 bits) is then still
 certified on both sides, rather than written as a rational it is not.
 
@@ -47,8 +48,9 @@ certified on both sides, rather than written as a rational it is not.
 `max_rational_bits` 1,024. EN-5 reruns backward induction over 64-bit dyadic
 intervals and settles `proved`, `ValueBounds{…, BackwardInduction{64}}`. The
 item carries a `lower` document, ranked by remaining horizon, whose initial
-value is above 0.999, and an `upper` document; `fsl-probability-check`
-accepts both, so the reported interval is certified at both ends.
+value is above 0.999, and an `upper` document. When checking is selected,
+`fsl-probability-check` accepts both, so the reported interval is certified
+at both ends.
 
 ## Inputs
 
@@ -65,7 +67,9 @@ accepts both, so the reported interval is certified at both ends.
 
 ## Outputs
 
-- Two documents, `lower` and `upper`; FR-201's check result for each.
+- When evidence is requested, two documents, `lower` and `upper`, and
+  FR-201's check result for each. Without the evidence option, EN-5 writes no
+  documents and the mathematical interval remains eligible for settlement.
 
 ## Behavior
 
@@ -268,18 +272,18 @@ that leads back to a positive state is ranked through its exit.
   meets its conditions and the threshold, and a claim-side document of the
   wrong kind is rejected `Malformed` at `kind`; the counterpart meets its
   conditions and no threshold.
-- EN-5's settlement (FR-203), not the checker, SHALL check the pairing: a
-  `ValueBounds` proof settles `proved` only with an accepted claim-side
-  document and an accepted counterpart of the other kind carrying the same
-  identity, except for a `lower` proof found on a partial product, which
-  has no counterpart. EN-5 builds both documents, so a proof that reaches
-  settlement without its counterpart is a broken invariant and SHALL settle
-  `failed` with `runtime_invariant`/`established-invariant-broken`, never
-  `proved`. A rejected counterpart SHALL settle `inconclusive`,
+- When evidence is requested, EN-5's settlement (FR-203), not the checker,
+  SHALL check the pairing: a `ValueBounds` proof settles `proved` only with an
+  accepted claim-side document and an accepted counterpart of the other kind
+  carrying the same identity, except for a `lower` proof found on a partial
+  product, which has no counterpart. Missing required requested evidence is a
+  runtime invariant failure; a rejected counterpart settles `inconclusive`,
   `CertificateRejected{rule, at}` with that document's rule and locus.
-- Both accepted SHALL settle `proved`,
+- With requested evidence, both accepted documents settle `proved`,
   `ValueBounds{lower, upper, method, reductions}`, certified, with `lower`
-  and `upper` the two documents' claim values. A `lower` proof found on a
+  and `upper` the two documents' claim values. Without requested evidence,
+  EN-5 settles from the mathematically established interval with
+  `certification: Uncertified` and no certificate members. A `lower` proof found on a
   partial product (FSpec FR-411) SHALL settle `ValueBounds` with
   `exploration: Partial`, which FSpec FR-331 writes as
   `"exploration": "partial"`, and with `upper` the base's least upper
@@ -304,6 +308,9 @@ that leads back to a positive state is ranked through its exit.
   mismatch.
 
 ## Acceptance Criteria
+
+Certificate production and checking assertions below apply only when the
+corresponding independent selectors are enabled.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|

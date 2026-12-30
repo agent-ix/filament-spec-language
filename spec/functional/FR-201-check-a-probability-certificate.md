@@ -46,33 +46,41 @@ relationships:
 
 ## Description
 
-When an EN-5 request explicitly selects probability evidence, EN-5 SHALL emit
-the requested `ProbabilityCertificate` (ADR-028 CE-1). Ordinary exact-route
+When `options.exact_probability_evidence` explicitly selects writing, EN-5
+SHALL emit the requested `ProbabilityCertificate` (ADR-028 CE-1). Ordinary exact-route
 requests do not write evidence or invoke this independent checker.
 FSpec FR-412 defines the certificate contract and the exact conditions its
 checker verifies. The layer-6 facade entry
 `fsl_replay::check_probability_certificate` SHALL apply that contract using
 FSL's recompile, product enumeration and graph code, without an engine
 present. It solves no equation and runs no iteration. The checker is part of
-the qualified core (ADR-028 CE-7). When evidence checking is explicitly
-requested, a `proved` result with emitted evidence counts only after this
-checker accepts its certificate.
+the qualified core (ADR-028 CE-7). When checking is explicitly requested, the checker validates the certificate
+supplied in `probabilistic.certificate`; an emitted document is a separate
+output and is not substituted for that input.
 
 EN-5 consumes FSpec FR-412's exact-probability request options. An omitted
 `options.exact_probability_route` selects `product/v1`; the accepted values
 are `product/v1` and `stationary-survival/v1`. An omitted
-`options.exact_probability_evidence` requests no certificate writing and no
-independent checking. The accepted explicit values are `expanded` and
-`stationary-survival/v1`; either requests evidence writing and independent
-checking. `expanded` is compatible with either route. The compact
-`stationary-survival/v1` evidence is compatible only with the
-`stationary-survival/v1` route. Unknown or non-string option values follow
-FR-741's item-option type/value refusal behavior.
+`options.exact_probability_evidence` requests no certificate writing; its
+accepted explicit values are `expanded` and `stationary-survival/v1`.
+`options.exact_probability_check` requests no independent check when omitted;
+its accepted explicit values are `expanded` and `stationary-survival/v1`,
+selecting the profile of the supplied certificate to check. The input
+member is required when this selector is selected. These selectors are independent: writing alone does not check, and checking alone
+emits no certificate.
+`expanded` is compatible with either route. Compact
+`stationary-survival/v1` writing or checking requires the matching route. The
+write and check profiles may differ, provided each is compatible with the
+selected route.
+An incompatible selected form is refused as unsupported before construction,
+without a fallback route. A non-string value, including `null`, refuses the
+request; an unknown string spelling refuses the affected item in route,
+writing, then check order, as FR-741 defines.
 
 ## Use case
 
 A reviewer receives a `proved` result for §15.4's claim at threshold 0.95
-with evidence checking explicitly requested.
+with `options.exact_probability_check` explicitly selected and a `probabilistic.certificate` supplied in the request.
 The checker recompiles the model, rebuilds the product, checks that the
 certificate's values `24/25` and `4/5` are the minimum over both actions at
 each live state, and accepts. A certificate with one value altered is
@@ -80,24 +88,30 @@ rejected, and the item stays `inconclusive`.
 
 ## Inputs
 
-EN-5 probability requests carry these item options (FR-412):
+EN-5 probability requests carry these item options (FR-412). When
+`exact_probability_check` is selected, the request also carries the supplied
+`probabilistic.certificate` document to check; the option names its profile,
+and the checker validates its identity and complete certificate contents.
 
 ```json
 {
   "options": {
     "exact_probability_route": "product/v1 | stationary-survival/v1",
-    "exact_probability_evidence": "expanded | stationary-survival/v1"
+    "exact_probability_evidence": "expanded | stationary-survival/v1",
+    "exact_probability_check": "expanded | stationary-survival/v1"
   }
 }
 ```
 
-Both members are optional. Omitted route selects `product/v1`; omitted
-evidence means no certificate is written and no independent check runs. An
-explicit evidence value requests both evidence writing and independent
-checking. `expanded` is compatible with either route; compact
-`stationary-survival/v1` evidence requires the matching route. An omitted
-evidence value is valid with either route. Unknown or non-string values are
-refused using FR-741's item-option type/value refusal behavior.
+All three members are optional. Omitted route selects `product/v1`; omitted
+evidence means no certificate is written; omitted check means no independent
+check runs. Writing and checking selectors are independent. An explicit check selector requires and checks the supplied
+`probabilistic.certificate`, even when this run does not write a certificate. The
+`expanded` profile is compatible with either route; compact
+`stationary-survival/v1` writing and checking require the matching route.
+An incompatible selected form is refused as unsupported before construction.
+Non-string values refuse the request; unknown string spellings refuse the
+affected item in selector order.
 
 ```rust
 pub struct ProbabilityCertificate {
@@ -169,21 +183,33 @@ Other profiles SHALL retain their own policy coverage and presence rules.
 
 ## Behavior
 
+### Producer source admission
+
+The producer SHALL admit and evaluate the original checked source subject
+before constructing a stationary-survival document. Source admission,
+undefined predicates and typed stops retain their own refusal or incomplete
+outcomes; they are not converted to zero, false, or an unsupported evidence
+shape. For the admitted origin-event-position `always[0,n]` profile, `n = 0`
+checks only the initial predicate: false has exact value zero and true has
+exact value one. It does not inspect operations, draws, transitions or guards.
+
 ### Emission
 
 - When `options.exact_probability_evidence` explicitly opts in, EN-5 SHALL
-  build the requested certificate for a `proved` outcome, check it with this
-  checker before writing it, and on rejection raise precision or move to its
-  exact method. With the option omitted, EN-5 writes no certificate and does
-  not invoke this independent checker.
-- For an opted-in evidence request, an exact value yields an `Exact`
+  build the requested certificate for a `proved` outcome and write it. This
+  selector alone does not invoke the checker. When
+  `options.exact_probability_check` explicitly opts in, EN-5 SHALL check the
+  supplied `probabilistic.certificate` under that profile and preserve typed
+  acceptance or rejection. This selector alone writes no certificate. With both omitted,
+  EN-5 writes no certificate and invokes no independent checker.
+- For an opted-in writing request, an exact value yields an `Exact`
   certificate; a dyadic interval yields a `Lower` and an `Upper` certificate;
   a long-run result yields a
   `LongRun` certificate with the gain–bias pairs of FR-199; for a conditioned
   reading other than a quantile over every scheduler, a `Conditional`
   certificate (see "Conditional certificates").
-- For an opted-in evidence request, EN-5 SHALL emit an accepted certificate
-  for every exact proof of every
+- For an opted-in writing request, EN-5 SHALL emit a valid certificate
+  document for every exact proof of every
   class FSpec FR-641 requires: finite-horizon forms, unbounded reachability,
   until and always, expected rewards and long-run fractions, each under a
   workload and under every scheduler with or without a fairness set, and the
@@ -1057,9 +1083,7 @@ it SHALL NOT be encoded as this profile.
 
 ### Verdict path
 
-- FSL's settlement map in `fsl-replay` SHALL run the checker on the
-  certificate that left S6c over E11 and settle `proved` only on `Accepted`; `Rejected` SHALL settle
-  `inconclusive`, `CertificateRejected`; `Stopped` SHALL settle V-7;
+- FSL's settlement map in `fsl-replay` SHALL run the checker on the supplied request certificate when checking is selected. `Accepted` settles a mathematical proof `Certified`; with checking omitted, that proof is `Uncertified`. `Rejected` SHALL settle `inconclusive`, `CertificateRejected`; `Stopped` SHALL settle V-7;
   `NoInitialState` and `NoInstance` SHALL settle `inconclusive` with the
   cause `no-initial-state` or `no-instance`.
 - The checker's arithmetic and graph algorithms SHALL be code separate from
@@ -1887,7 +1911,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-1 | §15.4 at threshold 0.95: the `Exact` certificate with values `24/25`, `4/5`, 1 at delivered states and 0 at the two-loss state is accepted with side `AtLeast`. The same certificate with `4/5` replaced by `9/10` is rejected, naming the first state in canonical order where the minimum over actions differs from the certified value; the item settles `inconclusive`, `CertificateRejected`. | Test (TC-636) |
 | FR-201-AC-2 | §15.3's `LongRun` certificate (component value `1800/1801`, reward `[up] − 1800/1801`, gain 0, bias 0 at `up` and `−2000/1801` at `down`) is accepted; with the bias at `down` changed to `−2001/1801` it is rejected. §15.1's dyadic `Lower` certificate at 64 bits, ranked by remaining horizon, is accepted with side `AtLeast`. | Test (TC-636) |
 | FR-201-AC-3 | A `Lower` certificate for §15.4 with its ranking omitted is rejected; one whose identity names a different claim is refused before any re-enumeration; §15.6's `FairTerminates` `Exact` certificate is accepted only after the checker recomputes that no fair end component exists, and the same certificate with its fairness set removed is rejected. With no authored fairness, FR-196's geometric timed policy is checked for derived TS-5 progress and its exact values5/4/3; rank3/2/1 has a positive-probability goal edge to rank0. Missing observation progress, an Observe-as-Delay policy, a finite maximum3 or a fabricated infinite-wait infinity witness is rejected. | Test (TC-636) |
-| FR-201-AC-4 | When independent evidence checking is explicitly requested, a proof whose certificate the checker accepts settles `proved`; with a checker `max_states` of 2 the check stops and the item settles `Incomplete(LimitReached{…})` naming `max_states`. The same applies while rederiving R/waiting components or checking randomized observation evidence, with the actual consumed value/setting retained. | Test (TC-636) |
+| FR-201-AC-4 | When `exact_probability_check` is selected with supplied evidence whose certificate the checker accepts, the proof settles `proved` `Certified`; with a checker `max_states` of 2 the check stops and the item settles `Incomplete(LimitReached{…})` naming `max_states`. The same applies while rederiving R/waiting components or checking randomized observation evidence, with the actual consumed value/setting retained. | Test (TC-636) |
 | FR-201-AC-5 | An `Opt` model whose initial state has the actions `go`, which activates and then sets `M` to 1 with probability `1/4` and to 3 with `3/4`, and `skip`, which never activates. For `quantile 0.5 of (M) >= 3` (`M` is a placeholder for the claim's parenthesised measure) over every scheduler, the `Upper` certificate with `y = 0` at the initial state and `−1/4` after `go` is accepted with side `AtLeast`: only `skip` is tight, and no activated state is reachable through it. The same claim over a variant whose `go` sets `M` to 1 and 3 with `1/2` each, with `y = 0` at both states, is rejected, naming the activated state after `go`, since `go` is tight. | Test (TC-636) |
 | FR-201-AC-7 | Given a `ReplayRequestWire` whose measured encoded size is `B`, when the checker receives caller-configured `ReplayLimits` with `input_bytes = B - 1`, it returns `ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(BoundExceeded { bound: B - 1, actual: B }))` before byte-provision lookup or recompile. | Test |
 | FR-201-AC-6 | Rejection rules and loci: AC-1's certificate with `4/5` replaced by `9/10` is rejected `InequalityFails` at the `ProbabilisticProductState` of that first state; AC-2's `LongRun` certificate with the changed bias, `InequalityFails` at the `down` state; AC-3's probability-profile `Lower` certificate with its ranking omitted, `Malformed` at `CertificateMember("ranking")` before any re-enumeration; expected-reward `Lower` certificates omit ranking and reject a supplied ranking as `Malformed` at that member; AC-2's `Lower` certificate with one named non-target state's rank removed, `RankMissing` at it, and with that rank raised to the rank of its only positive successor, `RankBroken` at it; AC-1's accepted certificate offered for a `>=` threshold above its initial state's value, `ThresholdMissed` at the initial state; AC-5's rejected variant, `InequalityFails` at the activated state after `go`. Each rejection is written with FSpec FR-331's rule spelling at its `{product_key}` or `{member}` form. | Test (TC-1197) |

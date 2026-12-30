@@ -138,50 +138,28 @@ and ordered admission SHALL progress without candidate spill files while
 resident resources are sufficient; this does not replace FSL FR-126-AC-34's
 caller-selected frontier and seen-set spill route. Bounded backpressure may
 suspend a producer while the consumer drains or merges retained output;
-suspension is not a semantic stop. FR-390 owns the canonical full-parent
-barrier and observable edge prefix. This consumer contract does not add or
+suspension is not a semantic stop. FR-390 owns canonical parent admission.
+This consumer contract does not add or
 change a provider method or candidate enumerator.
 
-After empty-parent and horizon checks establish the next required resource,
-the consumer SHALL reserve every tile, merge, output, and descriptor resource
-needed by the earliest unfinished canonical parent before later parents use
-the remaining capacity. Later physical completion SHALL NOT occupy that
-reservation or prevent canonical-head progress. Zero capacity SHALL NOT stop
-a request that needs no resource; the first actual use that cannot fit within
-its own bound SHALL stop before retention. A capacity stop uses FR-286's
-common `StopRecord`; it cannot become a proof, refutation, fallback, or
-permission to omit a suffix.
+Each resource limit SHALL bound the actual retained or scratch storage it
+names. Zero capacity SHALL NOT stop a request that needs no resource; an
+allocation that cannot fit SHALL stop before retention. A capacity stop uses
+FR-286's common `StopRecord`; it cannot become a proof, refutation, fallback,
+or permission to omit a suffix.
 
-Capacity and cancellation arbitration follows this canonical order at the
-consumer boundary:
+Capacity and cancellation are route-local. The native route applies each
+resource bound at its owning allocation or retention point and may observe
+cancellation at practical progress checkpoints. It does not reproduce the
+reference route's poll position, evaluator-call count, resource charge order,
+or stop position. A value-dependent refusal does not publish the value or
+finding whose retention it refused.
 
-1. Complete empty-parent and horizon handling, then poll cancellation at the
-   existing FR-101 checkpoint. If no bounded resource is needed, no capacity
-   stop is possible.
-2. Before candidate evaluation, check only fixed resources required to start
-   that work, in `NativeExecutionLimitsV1` field order:
-  `candidate_tile_rows`, `candidate_tile_bytes`, `staged_output_slots`,
-  `staged_output_bytes`, `merge_workspace_bytes`,
-  `parent_task_descriptors`. Do not reserve output for a candidate until its
-  result establishes that output is required.
-3. Evaluate the candidate under the native route's local resource limits.
-4. When a value establishes a retained size, check that size at the existing
-   resource owner's point and before retention. When a candidate first
-   requires staged output, check `staged_output_slots` before
-   `staged_output_bytes`; this order also decides when both are insufficient.
-   A value-dependent denial emits no post-state/finding, output slot, edge, or
-   discovery.
-
-The first selected stop is authoritative. Publishing it enters quiescing: no
-new candidate evaluation may begin, and in-flight work may finish only
-privately; it publishes no later finding, edge, or discovery. Physical
-completion order cannot change the selected semantic result. A preparation
-stop before the full parent expansion is validated
-discards staged edges and parent-local findings while preserving any state
-finding already settled at that parent's canonical state position. An
-admission stop after preparation retains exactly the canonical edge prefix
-already admitted and leaves the parent open. FR-390 defines the state-graph
-observation boundaries for these two cases.
+Once a route-local stop occurs, no result may be reported as complete. The
+route discards uncommitted private work and releases its resources. Exact
+semantic findings and canonical result order remain governed by FR-101;
+local refusal position and any partially admitted prefix are not compared
+with another route.
 
 The default values for these six caller limits remain
 `TBD(measurement; draft-only)` until pre-shipping calibration establishes
@@ -266,7 +244,7 @@ and a plan's own fields cannot act as the trust root for that binding.
 | FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |
 | FR-1070-AC-13 | The native route preserves FR-101 typed values, canonical keys and result order, state identity, transition identity, and provenance/origin references. Optional independent checking is disabled by default and is not an admission gate. | Test, Inspection |
 | FR-1070-AC-14 | Vary one parent's candidate fanout and the number of empty parents independently, including a single heavy parent and a reversed diamond. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits, including pinned parents, variable keys, diagnostics, and continuation bytes. A bounded producer may suspend while output drains and resumes without a duplicate result. Record physical execution work only when explicitly requested. With candidate spill unavailable and each resource's minimum tile/page/merge/descriptor capacity available, a fanout larger than both one tile and total staged-output capacity completes without exceeding any resident limit; no case requires all successors resident at once. | Test (TC-1169) |
-| FR-1070-AC-15 | Force later parents to complete physically before the canonical head while all later output slots are occupied; the earliest unfinished parent still progresses with each resource its next tile/merge/output/descriptor needs reserved. A zero bound with no demand after empty/horizon handling produces no stop; at first actual use it stops before retention. Each route reports its own typed capacity, cancellation or deadline stop. After a local stop, no new candidate begins and in-flight work publishes no effects. | Test (TC-1169) |
+| FR-1070-AC-15 | Keep candidate tiles, staged output, merge workspace and parent/task descriptors within their configured resident bounds. A zero bound with no demand after empty/horizon handling produces no stop; an allocation that cannot fit stops before retention. Capacity, cancellation and deadline stops are route-local. A stop discards uncommitted private work and publishes no partial result as complete. | Test (TC-1169) |
 | FR-1070-AC-16 | The optional phase verifier is enabled only by an explicit caller request and is disabled by default. When requested, allocation and device failures remain operational `Provider(E)` errors; they do not become CPU semantic stops. Normal route execution does not require independent checking or evidence writing. | Test, Inspection |
 
 ## Dependencies

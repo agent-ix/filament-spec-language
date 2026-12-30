@@ -32,8 +32,8 @@ fn word(input: &[u8]) -> u32 {
 }
 
 /// The slot starts with its job state, then a match count and rule/target pairs.
-/// A rule index references its checked effect list, in effect order. The worker
-/// computes the target and the coordinator never reevaluates the rule or guard.
+/// A rule index references the checked rule in the admitted subject. The
+/// worker computes the target and the coordinator never reevaluates the guard.
 fn write_slot(subject: &CheckedParallelSubject, slot: &mut [u8]) {
     let (job, result) = slot.split_at_mut(JOB_BYTES);
     let state = word(job);
@@ -234,7 +234,6 @@ mod tests {
             .map(|id| ParallelRule {
                 id,
                 from: 0..=0,
-                effects: vec![],
                 action: ParallelAction::Assign {
                     state: id,
                     finding: Some(id),
@@ -244,7 +243,6 @@ mod tests {
         rules.push(ParallelRule {
             id: 5,
             from: 1..=1,
-            effects: vec![],
             action: ParallelAction::Add {
                 delta: 4,
                 finding: Some(5),
@@ -299,7 +297,7 @@ mod tests {
             frontier,
             limit,
             stats,
-        } = result.exploration.outcome
+        } = result.outcome
         else {
             panic!("the earlier state's new successor hits the state limit");
         };
@@ -310,7 +308,7 @@ mod tests {
             ["1", "2", "3", "4", "5"]
                 .map(|key| StateKey::from_canonical_bytes(key.as_bytes().to_vec()))
         );
-        assert_eq!(result.exploration.findings.len(), 1);
+        assert_eq!(result.findings.len(), 1);
     }
 
     #[test]
@@ -322,16 +320,13 @@ mod tests {
 
     #[test]
     #[trace("TC-1417", "FR-101-AC-25")]
-    fn optional_launch_decline_keeps_the_single_slot_result_and_charges() {
-        use crate::simulation::ParallelEffect;
-
+    fn optional_launch_decline_keeps_the_single_slot_result() {
         let subject = CheckedParallelSubject::admit(ParallelDescription {
             last_state: 2,
             initial: vec![0, 1, 2],
             rules: vec![ParallelRule {
                 id: 1,
                 from: 0..=2,
-                effects: vec![ParallelEffect::Dispatch],
                 action: ParallelAction::Add {
                     delta: 0,
                     finding: Some(1),
@@ -357,13 +352,7 @@ mod tests {
                 &mut ctx,
             )
             .expect("the caller slot always runs");
-            assert!(result.stop.is_none());
-            assert_eq!(
-                ctx.begin_dispatch()
-                    .expect("three canonical dispatches settled"),
-                4
-            );
-            result.exploration
+            result
         };
         let reference = run(1);
         let observer = Arc::new(Observer {

@@ -180,6 +180,7 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
 | V-1 | `Holds{Exhaustive, certificate: None}` when `proof_evidence` is false | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
+| V-1 | `Holds{Inductive{depth}, certificate: None}` when `proof_evidence` is false | `proved` | `closed-scope` | `Proved{basis: Inductive{depth}, certification: Uncertified}` | success |
 | V-1 | `Holds{Exhaustive, certificate: Some(c)}` when `proof_evidence` is true and the core checker accepts `c` | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` | success |
 | V-6 | `Holds{Exhaustive, certificate: Some(c)}` when `proof_evidence` is true and the core checker rejects `c` | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})` | inconclusive |
 | V-4 | `Violated` when `proof_evidence` is false | `refuted` | `decisive-counterexample` | `Refuted`, with no replay evidence | violation |
@@ -359,6 +360,7 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
 | FR-127-AC-17 | FR-228-AC-10's `RefutedIgnoringConstraints` engine result settles as `inconclusive`, `unsettled`, `Inconclusive(RefutedIgnoringConstraints)`, with no basis and no standard counterexample record; it is never readable as `refuted`, `Refuted` or any proof. | Test (TC-673) |
 | FR-127-AC-18 | A `Violated` outcome whose FR-149 simulation certificate names a different refinement than its request settles `inconclusive`, `unsettled`, `Inconclusive(InvalidRequest{requested, certified})`, `requested` the refinement name in the request and `certified` the one in the certificate. | Test (TC-556) |
 | FR-127-AC-20 | A `FingerprintComplete` completion from any FR-126 exact-search route settles `inconclusive`, execution `completed`, result `inconclusive`, with FSpec FR-331 cause `fingerprint-collision-bound` and the selected fingerprint width, seed and key-input occurrence count; it carries no proof basis or certificate and never settles `proved`, `refuted` or `Holds`. The model route uses this map directly; protocol settlement uses `settle_protocol_check` with these same terminal semantics; state-graph and HP-5 outcomes use FR-169, HP-1 through HP-4 and HP-6 use FR-182, and refinement outcomes use FR-144, each delegating to the corresponding FR-127 cause semantics. | Test (TC-3244) |
+| FR-127-AC-21 | With `proof_evidence` omitted, an `Inductive{depth: 1}` temporal proof with no certificate settles `proved`, `Proved{Inductive{depth: 1}, Uncertified}`, with no checker run or certificate written. An exact `Violated` result settles `refuted`, `decisive-counterexample` without independent replay or a written counterexample. | Test |
 
 ## Dependencies
 
