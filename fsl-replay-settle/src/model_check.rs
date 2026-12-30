@@ -10,6 +10,7 @@ mod step_input;
 pub mod step_settle;
 
 pub mod existential_settle;
+pub mod finite_hyper;
 pub mod hyper_settle;
 pub mod refinement_settle;
 pub mod settle;

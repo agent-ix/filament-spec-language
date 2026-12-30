@@ -1668,6 +1668,7 @@ mod tests {
                             fsl_replay::Certification::Uncertified,
                         ),
                         counterexample: None,
+                        checked: false,
                     }))
                 },
             );

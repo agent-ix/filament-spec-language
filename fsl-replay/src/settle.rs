@@ -2,6 +2,7 @@
 //! Public settlement paths and the remaining coordinated zone adapter.
 
 pub use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
+pub use fsl_replay_settle::model_check::finite_hyper;
 pub use fsl_replay_settle::result::wire::replay::replay_result_function_json;
 pub use fsl_replay_settle::settle::closed_form::{closed_form_terminal, ClosedFormTerminalRefusal};
 pub use fsl_replay_settle::settle::zone_check;

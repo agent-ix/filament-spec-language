@@ -2409,7 +2409,7 @@ impl ItemDetail {
             })
             || record.protocol_conformance_counterexample.is_some()
             || record.task_product_counterexample.is_some()
-            || record.finite_hyper_counterexample.is_some()
+            || record.finite_hyper_checked
             || record.replayed_steps.is_some();
         Self {
             checking: if checked { "checked" } else { "not-checked" },
@@ -2419,7 +2419,8 @@ impl ItemDetail {
                 || record
                     .hyper_check
                     .as_ref()
-                    .is_some_and(|record| record.basis() == EngineFinding),
+                    .is_some_and(|record| record.basis() == EngineFinding)
+                || (record.finite_hyper_counterexample.is_some() && !record.finite_hyper_checked),
             replay_completed: model.is_some_and(|model| model.counterexample().is_some())
                 || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
                 || record
@@ -2430,7 +2431,8 @@ impl ItemDetail {
                     .zone_check
                     .as_ref()
                     .is_some_and(|zone| zone.replay_checked())
-                || refinement.is_some_and(|refinement| refinement.counterexample().is_some()),
+                || refinement.is_some_and(|refinement| refinement.counterexample().is_some())
+                || record.finite_hyper_checked,
             authored_induction: record.authored_induction.take(),
             readmission_entered: record
                 .task_product
@@ -4490,20 +4492,18 @@ pub(crate) enum EngineReport {
     Hybrid(Box<hybrid_item::HybridReport>),
     /// A process entry admitted only as a nondecisive diagnostic result.
     HybridObservation(TerminalValue),
-    /// FR-898's finite trace-set verdict and reproduced tuple witness.
+    /// FR-898's finite trace-set verdict and original tuple witness.
     FiniteHyper(Box<FiniteHyperReport>),
     /// The engine refused the item, and its settlement map gives the refusal
     /// no terminal record.
     Refused(Refusal),
 }
 
-/// A finite-hyperproperty result already checked against its request
-/// population and checked body.
+/// The finite-hyperproperty result and its original population witness.
 pub(crate) struct FiniteHyperReport {
-    /// The evidence-backed terminal result.
     pub terminal: TerminalRecord,
-    /// The FR-898 false-tuple witness, when refuted.
     pub counterexample: Option<serde_json::Value>,
+    pub checked: bool,
 }
 
 impl EngineReport {
@@ -5409,8 +5409,10 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub task_product: Option<Box<TaskProductReport>>,
     /// FR-364 task-product model trace, already replayed by the rebuilt plan.
     pub(crate) task_product_counterexample: Option<Box<serde_json::Value>>,
-    /// FR-898's reproduced false-tuple witness.
+    /// FR-898's original false-tuple witness.
     pub finite_hyper_counterexample: Option<serde_json::Value>,
+    /// Whether independent replay reproduced FR-898's false tuples.
+    pub finite_hyper_checked: bool,
     /// The number of steps of a supplied trace a `finite-replay` item
     /// replayed to its proof (FR-941).
     pub replayed_steps: Option<u64>,
@@ -5522,6 +5524,7 @@ impl<Record> AnalyzeRecord<Record> {
             task_product,
             task_product_counterexample,
             finite_hyper_counterexample,
+            finite_hyper_checked,
             replayed_steps,
             finite_replay,
             unusable_counterexample,
@@ -5581,6 +5584,7 @@ impl<Record> AnalyzeRecord<Record> {
             task_product,
             task_product_counterexample,
             finite_hyper_counterexample,
+            finite_hyper_checked,
             replayed_steps,
             finite_replay,
             unusable_counterexample,
@@ -5653,6 +5657,7 @@ impl<Record> AnalyzeRecord<Record> {
             task_product,
             task_product_counterexample,
             finite_hyper_counterexample,
+            finite_hyper_checked,
             replayed_steps,
             finite_replay,
             unusable_counterexample,
@@ -5712,6 +5717,7 @@ impl<Record> AnalyzeRecord<Record> {
                             task_product,
                             task_product_counterexample,
                             finite_hyper_counterexample,
+                            finite_hyper_checked,
                             replayed_steps,
                             finite_replay,
                             unusable_counterexample,
@@ -5771,6 +5777,7 @@ impl<Record> AnalyzeRecord<Record> {
             task_product,
             task_product_counterexample,
             finite_hyper_counterexample,
+            finite_hyper_checked,
             replayed_steps,
             finite_replay,
             unusable_counterexample,
@@ -5847,6 +5854,7 @@ impl AnalyzeRecord {
             task_product: None,
             task_product_counterexample: None,
             finite_hyper_counterexample: None,
+            finite_hyper_checked: false,
             state_graph: None,
             unusable_counterexample: None,
             item_admission_diagnostic: None,
@@ -8177,6 +8185,7 @@ fn settle(
         }),
         EngineReport::FiniteHyper(report) => boxed_arm(|| AnalyzeRecord {
             finite_hyper_counterexample: report.counterexample,
+            finite_hyper_checked: report.checked,
             ..record(terminal(report.terminal), None)
         }),
         EngineReport::Exact(exact) => fallible_arm(|| {
