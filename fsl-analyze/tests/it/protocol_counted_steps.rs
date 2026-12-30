@@ -546,13 +546,13 @@ impl Case {
         let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        item.replay = Ok(crate::model_settle_support::source_trace_data(
+        item.replay = Some(Ok(crate::model_settle_support::source_trace_data(
             &self.checked,
             &unit,
             clause_node,
             occurrence,
             &self.temporal_clock_selections,
-        ));
+        )));
         item
     }
 }
@@ -758,8 +758,11 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
         let replayed = item
             .replay
             .expect("the original replay acquisition is available")
+            .expect("the acquired replay data is valid")
             .protocol(
-                &item.certificate,
+                item.certificate
+                    .as_ref()
+                    .expect("protocol item has its certificate request"),
                 &item.request.limits,
                 &item.clocks,
                 &counterexample,

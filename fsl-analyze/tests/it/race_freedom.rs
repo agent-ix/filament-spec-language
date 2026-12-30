@@ -2456,7 +2456,12 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
         );
         // The run over ra, its certificate check over tso.
         let mut mixed = protocol_run(&case, &ra_selection, item, item);
-        mixed.certificate.subject.memory = case.subject(&tso_selection).memory;
+        mixed
+            .certificate
+            .as_mut()
+            .expect("the protocol run has a certificate request")
+            .subject
+            .memory = case.subject(&tso_selection).memory;
         assert_eq!(
             derived_protocol_item(&derived, &obligation, mixed).err(),
             mismatch,
