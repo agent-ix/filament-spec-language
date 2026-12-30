@@ -321,168 +321,6 @@ through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
 it to KiB. Compare runs on the same OS, and treat macOS measurements made with
 the earlier `vmmap` reader as a separate series.
 
-### QSL-1907: two-phase commit and mutex comparison
-
-`fsl-bench-tlc-compare matrix` runs the two-phase commit, mutex, Hanoi and
-mod-four ring fixtures at `n = 3, 5, 7`. The Rust harness checks the QSL
-graph, byte-vector breadth-first oracle, Stateright and the equivalent TLA+
-model with ordinary and C1 TLC. Each tool uses one worker. QSL, the byte
-oracle and Stateright run in separate child processes to isolate peak RSS.
-The CSV records distinct states, labeled edge counts, wall times, rates,
-RSS in KiB, worker count, tool versions, options and parity. The byte oracle
-and QSL also compare breadth-first levels and projected labeled edge
-multiplicities. QSL reports explicit no-op edges separately. TLC's generated
-count includes the initial state, which the harness subtracts for successor
-counts.
-
-For an owner-capacity sample, build this binary with the `capacity-measure`
-feature and run `safety-qsl`. Its JSON includes `frontier_capacity_bytes` and
-`seen_set_capacity_bytes`, the actual backing capacities of the Frontier and
-SeenSet Vec owners at the end of the check, alongside process peak RSS. These
-These are independent measurements taken at different points. The capacity
-figures do not partition peak RSS.
-
-Build the release binary in a separate admitted job before running any case.
-The matrix records parent-wall columns for QSL, the byte-vector oracle,
-Stateright, ordinary TLC and C1 TLC. The large graph output also reports
-parent wall for each engine. These measurements use the same Rust monotonic
-clock from before each arm's child or input preparation through receipt of
-its parsed result. Shared jar acquisition and JVM validation happen before
-timing. The QSL child wall includes fixture generation, world setup and
-checking. GNU `time` reports the TLC Java process wall, including JVM startup
-and TLC model loading. Compare the parent-wall measurements only after
-semantic parity, and keep the narrower child rates labelled with their own
-boundaries.
-
-The models use these reachable-state counts as a cross-check: two-phase commit
-has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.
-For two-phase commit, the coordinator advances from init to prepare, then either
-commits after all participants are ready or aborts; each participant then
-finishes the decision. The mutex model has idle, waiting and critical sections,
-with one shared owner. The TLA+ model inputs and the safety invariants TLC is
-configured to check are in `models/qsl-1907/`.
-
-TLC runs as a local user-space Java process. For the pinned Linux x86-64
-setup, extract the [Temurin 21.0.9+10 HotSpot JRE archive][qsl1907-jre] in a
-user-owned tools directory after verifying SHA256
-`aeab55d064a1a27a3744b0880b9b414077b4ed2b1790817eea3df60aec946431`.
-Set `QSL_TLC_JAVA` to its `bin/java`. The harness reports the Java runtime
-version during shared tool setup before timing either engine. The version
-probe has a 10-second deadline and a two-second kill grace. Without that
-variable the harness uses the Java on `PATH`.
-
-Set `QSL_TLC_JAR` to the official [TLA+ Tools v1.8.0 jar][qsl1907-tlc] for
-offline runs. Without that variable, the harness downloads the same jar
-with curl into a temporary directory. Both paths verify SHA256
-`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`.
-
-GNU `time` at `/usr/bin/time` measures TLC's elapsed time and peak RSS.
-GNU `timeout` at `/usr/bin/timeout` caps each TLC process at 600 seconds
-with a five-second kill grace. Each case runs in a fresh temporary working
-directory with a 4 GiB maximum Java heap, one visible processor, and one TLC
-worker. Both tiers pin fingerprint index zero and disable TLC deadlock
-checking because terminal states are expected. C1 adds
-`-XX:TieredStopAtLevel=1`. The runtime removes ambient Java option variables
-and records the options used. Graph runs use `INIT Init` and `NEXT Next`.
-Safety runs supply their own invariants.
-
-Use `case <family> <3|5|7> [split|full-frame|no-op]` to inspect a single
-graph or action shape, `large-commit <11|13>` for the bounded large graph,
-and `safety-controls` for the small invariant and counterexample controls.
-`safety-qsl two-phase-commit <12|14>` and
-`tlc-safety two-phase-commit <12|14>` isolate the two large safety phases.
-The QSL safety invocation applies a 600-second evaluator deadline and a
-605-second process fallback with a five-second kill grace. Let the evaluator
-report its typed stop before the process fallback can intervene. Record each
-termination independently and exclude unfinished runs from matched rates.
-
-For the named invariant comparison, use `safety-qsl two-phase-commit 3`
-or `safety-qsl mutex 3` as a small control. Both families also accept 5 and 7.
-Use the same release executable for each arm. The default arm supplies the
-linked native compiler. Set `QSL_SAFETY_ROUTE=reference` for the interpreter
-control. A completed native run requires successful preparation and measured
-work from the selected provider. The compiler is prepared within the request.
-`check_excluding_prepare_s` subtracts the measured compiler preparation time
-from that same run. Compare `parent_arm_wall_s` for the full invocation through
-receipt of the child output, including startup, intake and preparation.
-
-For packed invariant comparisons, build the release binary with
-`--features heap-probe` and set `QSL_SAFETY_REQUIRE_PACKED=1`. Run
-`safety-controls` before the paired `safety two-phase-commit 12` and
-`safety two-phase-commit 14` cases. The gate rejects a generic expansion,
-any transition serialization after preparation and any successor unpack
-on a completed graph. It checks attempted operations against the prepared
-actions times expanded parents, membership probes against all edges plus
-the single initial row, and invariant evaluations against distinct states.
-The preparation counts include fixed action labels and a worst-case state
-identity check. A violation can decode its selected witness. The heap
-counter covers the calling thread during `check_model`, including preparation
-and result construction. Use process peak RSS for the whole child.
-
-Use `QSL_SAFETY_ENCODING=full-frame` on a baseline item to measure the
-single disjunctive operation separately from the default split actions.
-Keep their label multiplicities separate. `QSL_SAFETY_WORKERS` varies the
-requested native worker count for parity. The current native FIFO expands
-one parent at a time. The paired timing control uses one worker.
-
-Set `QSL_SAFETY_CHECK_CLOSURE=1` to include the independent closure checker.
-Compare `through_evidence_s` and `through_evidence_peak_rss_kib` on that arm.
-By default the harness skips independent checking and evidence writing.
-Candidate counts describe physical work on the selected route.
-The producer's `wall_s` and `peak_rss_kib` always end before independent
-checking or counterexample replay. Keep the same 600-second deadline.
-
-[qsl1907-jre]: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.9%2B10/OpenJDK21U-jre_x64_linux_hotspot_21.0.9_10.tar.gz
-[qsl1907-tlc]: https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-
-The TLA+ files are the requested model inputs. All harness and measurement
-logic remains Rust. The field-kit paired CSVs are unavailable in this
-repository and in the QSL-1907 ticket artifacts. The current observations
-come from fresh live runs. CSV reproduction remains unavailable. Use the
-stored state-count formulas only for consistency checks.
-
-The historical Docker-based paired matrix was measured on titan at branch
-head `4c2d470b91` on 2026-12-28. Every tool used one worker. TLC reported `TLC2 Version
-2026.12.27.014309 (rev: 52a6ba2)` in every row. QSL's action-edge count removes
-one explicit no-op self-edge per reachable state. TLC's successor count is its
-generated-state count minus the initial state; its stuttering closure is not
-enumerated as edges. The action-edge counts match, including multiplicity, for
-these fixtures.
-
-| Model | n | QSL states | QSL action edges | QSL no-op edges | QSL wall s | QSL states/s | QSL peak RSS KiB | TLC states | TLC successors | TLC wall s | TLC states/s | TLC peak RSS KiB |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Two-phase commit | 3 | 44 | 88 | 44 | 0.077 | 569.546 | 34,436 | 44 | 88 | 0.460 | 95.652 | 171,172 |
-| Two-phase commit | 5 | 308 | 1,004 | 308 | 0.882 | 349.176 | 36,452 | 308 | 1,004 | 0.290 | 1,062.069 | 180,764 |
-| Two-phase commit | 7 | 2,444 | 11,232 | 2,444 | 11.157 | 219.062 | 45,308 | 2,444 | 11,232 | 0.380 | 6,431.579 | 204,988 |
-| Mutex | 3 | 20 | 48 | 20 | 0.054 | 370.632 | 34,204 | 20 | 48 | 0.310 | 64.516 | 173,048 |
-| Mutex | 5 | 112 | 400 | 112 | 0.623 | 179.876 | 35,168 | 112 | 400 | 0.300 | 373.333 | 174,744 |
-| Mutex | 7 | 576 | 2,688 | 576 | 6.247 | 92.198 | 37,948 | 576 | 2,688 | 0.300 | 1,920.000 | 178,872 |
-| Hanoi | 3 | 27 | 78 | 27 | 0.060 | 450.230 | 36,108 | 27 | 78 | 0.270 | 100.000 | 176,008 |
-| Hanoi | 5 | 243 | 726 | 243 | 0.887 | 273.994 | 39,584 | 243 | 726 | 0.320 | 759.375 | 175,552 |
-| Hanoi | 7 | 2,187 | 6,558 | 2,187 | 14.076 | 155.373 | 50,324 | 2,187 | 6,558 | 0.480 | 4,556.250 | 203,716 |
-| Mod-four ring | 3 | 64 | 192 | 64 | 0.097 | 658.436 | 33,756 | 64 | 192 | 0.300 | 213.333 | 166,744 |
-| Mod-four ring | 5 | 1,024 | 5,120 | 1,024 | 2.798 | 366.026 | 38,660 | 1,024 | 5,120 | 0.310 | 3,303.226 | 173,616 |
-| Mod-four ring | 7 | 16,384 | 114,688 | 16,384 | 84.720 | 193.391 | 92,872 | 16,384 | 114,688 | 0.570 | 28,743.860 | 215,072 |
-
-The full-frame and no-op controls use the same one-worker setup. On TPC n=3,
-full-frame produced 44 states, 88 action edges and 44 no-op edges in 1.121 s
-(39.257 states/s, 34,740 KiB); split mode produced the same graph in 0.077 s
-in the matrix above. Full-frame n=5 produced 308 states, 1,004 action edges
-and 308 no-op edges in 211.070 s (1.459 states/s, 33,252 KiB). The no-op-only
-n=3 control produced one state, zero action edges and one no-op edge in 0.064 s
-(15.519 states/s, 28,380 KiB). Full-frame n=7 was not run.
-
-The TPC safety route uses `check_model` with a checked invariant and disables
-witness samples. The initial n=12 paired attempt reached the 600 s command cap
-before emitting a QSL or TLC result row, without identifying which phase
-consumed the cap; that first attempt did not include n=14. Later isolated QSL
-safety runs at n=12 and n=14 each reached the 600 s cap, while independent
-TLC-only runs completed at both sizes. Those large rows are not matched
-comparisons; their measurements are recorded on QSL-1907.
-
-The historical graph rows do not cover planted-false safety controls. The
-user-space harness records those controls separately, and its graph rows do
-not claim fingerprint-based equivalence.
 
 ### Workload counters
 
@@ -770,3 +608,56 @@ timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 [qsl5084-checker]: https://apalache-mc.org/docs/apalache/running.html
 [qsl5084-cvc5]: https://github.com/cvc5/cvc5/releases/tag/cvc5-1.4.2
 [qsl5084-tlaps]: https://github.com/tlaplus/tlapm/releases/tag/202210041448
+
+## Complete product request rows
+
+Use `fsl-bench-product-runner` for a cold request through two public Driver
+executables. Each arm starts a new process, invokes `analyze <request>
+--format json`, captures the complete process output and exit, and samples the
+product process RSS while it runs. The report labels this sampled maximum as a
+lower bound; a short-lived peak can fall between samples. The request is copied beside its source and
+hashed once so every arm consumes the same bytes while retaining relative
+input references. The runner records product-reported versions, executable
+paths, executable SHA-256, host OS/CPU and load before and after every observation.
+
+Run at least five counterbalanced pairs for one declared scorecard row:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
+  commit-12-safety /path/to/baseline/fsl en-1 \
+  /path/to/candidate/fsl packed-native \
+  /path/to/commit-12.native-analyze.json 5 900000 0 \
+  > target/commit-12-safety-scorecard.json
+```
+
+The final argument is the expected process exit code. The row's request and
+expected executed backend names must come from its frozen scorecard definition.
+The JSON report retains every raw stdout/stderr pair, outcome, route, exit,
+wall and sampled RSS lower bound. A malformed or missing result, aggregate
+incomplete result, unsupported item, missing backend receipt, unexpected route, refusal, timeout, unavailable RSS or product
+version, semantic difference, fewer than five pairs, or candidate median
+above baseline makes the command exit nonzero. Keep failed reports as
+qualification evidence; do not retry them under a new row identity.
+
+The TLC reference mode uses the same runner binary, runs one declared TLC
+command, and parses generated/distinct counts from its raw output:
+
+```sh
+fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> \
+  <timeout-ms> <expected-exit-code> > target/<row-id>-tlc.json
+```
+
+The arguments file is a JSON array of argument strings. A container wrapper may
+append `container_memory_peak_bytes=<n>` to stdout after TLC exits so the report
+can retain the container cgroup peak. TLC and product rows remain separate
+observations; a TLC violation is an expected counterexample when its expected
+exit code is declared.
+
+The semantic comparison preserves result values, errors, verdicts, findings
+and ordered items while ignoring route labels and diagnostic-only accounting.
+It does not compare another route's charges, dispatch count, poll position or
+stop position. A row may be called faster only when the median improvement is
+greater than the larger relative MAD measured on the two sides in that same
+session. This tool measures fresh-process cold requests; preparation-separated
+warm measurements are labeled independently and cannot replace complete
+product rows.
