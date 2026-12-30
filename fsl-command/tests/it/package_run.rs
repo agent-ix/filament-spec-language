@@ -1332,6 +1332,153 @@ fn from_source_then_package(
     (from_source, from_package)
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+fn ordinary_closed_sample_uses_tl_from_source_and_package() {
+    use fsl_eval::temporal::with_closed_sample_tl_probe;
+
+    let directory = tempfile::tempdir().unwrap();
+    let unit = r#"
+language "ix:native" edition "1-draft";
+profile ep = "filament.temporal.event-position.false-extension/v1";
+profile v = "filament.value.complete/v1";
+record Level { valueLevel: String; }
+temporal Sample using ep over (r: Level) clock "events" on origin {
+    eventually[0,0] holds(convert<Integer>(r.valueLevel) >= 3)
+}
+temporal Wider using ep over (r: Level) clock "events" on origin {
+    eventually[0,1] holds(convert<Integer>(r.valueLevel) >= 3)
+}
+record Counter { countValue: Int[0, 9]; }
+temporal Diagnostic using ep over (r: Counter) clock "events" on origin {
+    eventually[0,0] holds(r.countValue >= 3)
+}
+"#;
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let clocks = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let compile_path = directory.path().join("compile.json");
+    std::fs::write(
+        &compile_path,
+        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+            "models": [], "program": {"source": source("unit.native")}, "clocks": clocks,
+            "output": {"package": "package.json"},
+            "handoff": {"directory": "handoff", "package_name": "closed-sample",
+                "native_join": {"storage": 1_u64 << 24}}
+        }})).unwrap(),
+    ).unwrap();
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the sample clause compiles in linked mode");
+
+    let mut source_dispositions = Vec::new();
+    for (owner, program) in [
+        ("program", json!({"source": source("unit.native")})),
+        ("package", json!({"directory": "handoff"})),
+    ] {
+        if owner == "package" {
+            std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+        }
+        let request = |name: &str, sample: &str| {
+            let mut request = json!({
+                "models": [],
+                "clause": {"selection": {"temporal": {
+                    "name": name,
+                    "trace": {"finite": [{"sample": {
+                        "valueLevel": {"kind": "string", "text": sample}
+                    }}]}
+                }}, "observations": {}}
+            });
+            request[owner] = program.clone();
+            if owner == "program" {
+                request["clocks"] = clocks.clone();
+            }
+            request
+        };
+        for (index, (sample, code, verdict, expected_attempts)) in [
+            ("5", 0, "holds", 1),
+            ("1", 10, "violated", 1),
+            ("x", 10, "undefined", 0),
+        ].into_iter().enumerate()
+        {
+            let ((actual, evidence), probe) = with_closed_sample_tl_probe(false, || {
+                run(directory.path(), request("Sample", sample))
+            });
+            assert_eq!(actual, code, "{owner} {sample}: {evidence}");
+            assert_eq!(probe.attempts, expected_attempts, "{owner} {sample}: {evidence}");
+            assert!(probe.fault.is_none(), "{owner} {sample}: {probe:?}");
+            let disposition = &evidence["disposition"];
+            let temporal = &disposition["temporal"];
+            assert_eq!(temporal["kind"], verdict, "{owner}: {evidence}");
+            assert_eq!(disposition["truth"], code == 0, "{owner}: {evidence}");
+            assert_eq!(evidence["basis"], "closed-scope", "{owner}: {evidence}");
+            if code == 10 {
+                let counterexample = &temporal["counterexample"];
+                assert_eq!(temporal["position"], 0, "{owner}: {evidence}");
+                assert_eq!(counterexample["trace_position"], 0, "{owner}: {evidence}");
+                assert_eq!(counterexample["prefix"], json!([{"sample": "0"}]));
+                assert_eq!(counterexample["loop"], json!([]));
+                if verdict == "undefined" {
+                    assert_eq!(counterexample["kind"]["type"], "undefined-evaluation");
+                    assert_eq!(counterexample["kind"]["cause"], "malformed-number");
+                    assert_eq!(disposition["outcome"]["reason"], "malformed-number");
+                    assert_eq!(disposition["outcome"]["detail"]["scalar_index"], "0");
+                } else {
+                    assert_eq!(counterexample["kind"], "formula");
+                }
+            }
+            if owner == "program" {
+                source_dispositions.push(disposition.clone());
+            } else {
+                assert_eq!(disposition, &source_dispositions[index], "{owner}: {evidence}");
+            }
+        }
+        let ((code, output), probe) = with_closed_sample_tl_probe(true, || {
+            run(directory.path(), request("Sample", "5"))
+        });
+        assert_eq!(code, 30, "{owner}: {output}");
+        assert_eq!(probe.attempts, 1, "{owner}: {output}");
+        let fault = probe.fault.expect("the selected evaluator returns a typed fault");
+        assert_eq!(fault.stage(), "eval.temporal");
+        assert_eq!(fault.invariant(), "closed-sample-tl-unavailable");
+        let disposition = &output["disposition"];
+        let (stage, invariant) = if owner == "program" {
+            ("FR-330", "trace-subject-temporal-evaluation")
+        } else {
+            (fault.stage(), fault.invariant())
+        };
+        assert_eq!(disposition["internal_fault"], json!({
+            "stage": stage, "invariant": invariant,
+        }), "{owner}: {output}");
+        assert!(disposition.get("temporal").is_none(), "{owner}: {output}");
+        assert!(disposition.get("truth").is_none(), "{owner}: {output}");
+        let ((code, output), probe) = with_closed_sample_tl_probe(true, || {
+            run(directory.path(), request("Wider", "5"))
+        });
+        assert_eq!(code, 0, "{owner}: {output}");
+        assert_eq!(probe.attempts, 0, "{owner}: {output}");
+        assert!(probe.fault.is_none(), "{owner}: {probe:?}");
+        assert_eq!(output["disposition"]["temporal"]["kind"], "holds");
+    }
+
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let diagnostic = json!({
+        "models": [],
+        "program": {"source": source("unit.native")},
+        "clocks": clocks,
+        "tl_lowering": {"clause": "Diagnostic", "cross_evaluate": {
+            "trace": {"finite": [{"sample": {
+                "countValue": {"integer": "5"}
+            }}]}
+        }}
+    });
+    let ((code, comparison), probe) =
+        with_closed_sample_tl_probe(true, || run(directory.path(), diagnostic));
+    assert_eq!(code, 0, "{comparison}");
+    assert_eq!(probe.attempts, 0, "{comparison}");
+    assert!(probe.fault.is_none(), "{probe:?}");
+    assert_eq!(comparison["tl_lowering"]["cross_evaluation"]["agree"], true);
+}
+
 pub(super) fn graph_clause(name: &str, key: &str) -> Value {
     json!({"selection": {"clause": {"name": name, "observation": "current",
         "self": {"population": "ix://example/graph/nodes", "key": key},
@@ -1728,6 +1875,7 @@ fn a_model_based_test_over_a_package_matches_source() {
         if initialization {
             assert_eq!(from_source.1["model_based_test"]["result"], "tested", "{from_source:?}");
             assert_eq!(from_source.1["model_based_test"]["cases"]["generated"], 1, "{from_source:?}");
+            assert_eq!(from_source.1["model_based_test"]["checking"], "not-checked", "{from_source:?}");
         }
         assert_eq!(from_package, from_source);
     }

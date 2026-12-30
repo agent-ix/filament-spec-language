@@ -2384,6 +2384,7 @@ impl ItemDetail {
         let model = record.model_check.as_deref();
         let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
+        let graph = record.state_graph.as_deref();
         let checked = model.is_some_and(|model| model.evidence_checked())
             || refinement.is_some_and(|refinement| {
             refinement.checker().is_some() || refinement.counterexample().is_some()
@@ -2410,6 +2411,7 @@ impl ItemDetail {
             || record.protocol_conformance_counterexample.is_some()
             || record.task_product_counterexample.is_some()
             || record.finite_hyper_checked
+            || graph.is_some_and(|graph| graph.record.independently_checked() || graph.checker.is_some())
             || record.replayed_steps.is_some();
         Self {
             checking: if checked { "checked" } else { "not-checked" },
@@ -2421,6 +2423,7 @@ impl ItemDetail {
                     .as_ref()
                     .is_some_and(|record| record.basis() == EngineFinding)
                 || (record.finite_hyper_counterexample.is_some() && !record.finite_hyper_checked)
+                || graph.is_some_and(|graph| graph.record.basis() == EngineFinding)
                 || record.native_probabilistic_witness().is_some(),
             replay_completed: model.is_some_and(|model| model.counterexample().is_some())
                 || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
@@ -2434,6 +2437,9 @@ impl ItemDetail {
                     .is_some_and(|zone| zone.replay_checked())
                 || refinement.is_some_and(|refinement| refinement.counterexample().is_some())
                 || record.finite_hyper_checked
+                || graph.is_some_and(|graph| {
+                    graph.record.independently_checked() && graph.counterexample.is_some()
+                })
                 || record.probabilistic_replay_completed()
                 || record.hybrid_counterexample.is_some(),
             authored_induction: record.authored_induction.take(),

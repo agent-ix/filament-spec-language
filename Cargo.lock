@@ -1814,6 +1814,8 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "tl-mltl 0.4.2",
+ "tl-syntax 0.4.0 (git+https://github.com/agent-ix/tl-syntax.git?rev=9e73795cf1b4b48c26a1b12078285ce504f750e1)",
  "triomphe",
  "unicode-normalization",
 ]

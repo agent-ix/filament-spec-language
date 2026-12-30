@@ -489,6 +489,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
+        ordinary_temporal: false,
         bounds,
         consequent_limits: None,
         packages,

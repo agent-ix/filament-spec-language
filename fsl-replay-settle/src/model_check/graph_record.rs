@@ -102,6 +102,10 @@ impl StateGraphRecord {
     pub fn basis(&self) -> SettlementBasis {
         self.basis
     }
+    /// Whether a checker established this decision and retained its original subject.
+    pub fn independently_checked(&self) -> bool {
+        self.transfer_context.is_some()
+    }
     /// The execution status.
     pub fn execution(&self) -> Execution {
         self.execution
