@@ -1545,7 +1545,7 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         "t keeps its TaxedMoney type"
     );
     let exec = TestExec::roomy();
-    let equal = filament_exact::planned_equality(&child, &parent, exec.bounds(), exec.storage())
+    let equal = filament_exact::planned_equality(&child, &parent, exec.bounds())
         .completed()
         .expect("equality of the two admitted records completes");
     assert!(!equal, "t is not equal to the Money value");
