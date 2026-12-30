@@ -351,7 +351,7 @@ fn slots(
                 .attribute(types, reference, &attribute.identity());
             let value = match slot {
                 Some(FieldValue::Present(value)) => Some(crate::kernel::built(
-                    value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+                    value.checked_copy(&crate::kernel::bounds()),
                 )),
                 Some(FieldValue::Absent) => None,
                 other => panic!("unexpected slot {other:?}"),

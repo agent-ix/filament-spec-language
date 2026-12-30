@@ -1203,7 +1203,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "r",
                     target
-                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .checked_copy(&crate::kernel::bounds())
                         .expect("copied"),
                     Presence::Required,
                 )]),
@@ -1226,7 +1226,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
             vec![(
                 "r",
                 FieldValue::Present(
-                    sub.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    sub.checked_copy(&crate::kernel::bounds())
                         .expect("copied"),
                 ),
             )],
@@ -1250,7 +1250,7 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
                     "r",
                     FieldValue::Present(
                         other
-                            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                            .checked_copy(&crate::kernel::bounds())
                             .expect("copied")
                     )
                 )],
