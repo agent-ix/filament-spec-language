@@ -24,7 +24,7 @@ use crate::backends::ExecutionSupply;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
 use crate::spine::compile::CompileUnit;
-use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits, StopAtStep};
+use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
     Cancel, CancelCause, Integer, Outcome, PhysicalStop, Refusal, SemanticStop, Stop, Value,
     ValueLimits, ValueType,
@@ -992,46 +992,13 @@ pub fn run_with_exec<W: super::SourceWriter>(
     request: RunRequest<'_>,
     exec: &Exec<'_>,
 ) -> Result<CallExecution, Box<RunRefusal>> {
-    run_on_caller_exec::<W>(
-        request,
-        CallerRoute {
-            exec,
-            stop_at: None,
-        },
-    )
+    run_on_caller_exec::<W>(request, CallerRoute { exec })
 }
 
-/// [`run_with_exec`], stopping before the evaluator dispatch `stop_at` names
-/// with cause `stop_at.cause` (the local `--stop-at-step N` diagnostic).
-///
-/// The injected stop is an [`CallOutcome::Incomplete`] record. It is not a real
-/// cancellation: that one returns [`RunRefusal::Cancelled`] with no record on
-/// the interpreter. Every other stop takes one of [`run_with_exec`]'s forms.
-/// Repeating the same step under the same build, input and bounds reproduces
-/// the same stopped record; a step past the last dispatch never stops the run.
-/// The caller's cancellation handle is not touched. The step count is
-/// diagnostic only and must not feed a verdict, identity or comparison across
-/// builds. The call route is single-threaded, so the step number is stable.
-#[implements("FR-277-AC-17")]
-pub fn run_with_stop_at_step<W: super::SourceWriter>(
-    request: RunRequest<'_>,
-    exec: &Exec<'_>,
-    stop_at: StopAtStep,
-) -> Result<CallExecution, Box<RunRefusal>> {
-    run_on_caller_exec::<W>(
-        request,
-        CallerRoute {
-            exec,
-            stop_at: Some(stop_at),
-        },
-    )
-}
-
-/// The caller's request-owned context, and the diagnostic stop it asked for.
+/// The caller's request-owned context.
 #[derive(Clone, Copy)]
 struct CallerRoute<'a, 'b> {
     exec: &'a Exec<'b>,
-    stop_at: Option<StopAtStep>,
 }
 
 fn run_on_caller_exec<W: super::SourceWriter>(
@@ -1272,17 +1239,11 @@ fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
         }
     };
     let ctx = match caller {
-        Some(caller) => {
-            let ctx = crate::route::route_ctx_with_owner(
-                bounds,
-                caller.exec.storage().budget().clone(),
-                cancel,
-            );
-            match caller.stop_at {
-                Some(stop_at) => ctx.stopping_at(stop_at),
-                None => ctx,
-            }
-        }
+        Some(caller) => crate::route::route_ctx_with_owner(
+            bounds,
+            caller.exec.storage().budget().clone(),
+            cancel,
+        ),
         None => crate::route::route_ctx(bounds, call.storage),
     };
     let mut ctx = ctx.with_live_occurrences(call.live_occurrences);

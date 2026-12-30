@@ -11,13 +11,10 @@
 //!
 //! # What the context holds
 //!
-//! * The evaluator's own `filament_eval::Exec`: the immutable bounds, the
-//!   builder and pending storage budgets, the one step counter, the frame
-//!   stack and the optional stop-at-step request. There is exactly one counter
-//!   and one frame stack per execution; every evaluator loop (expression
-//!   tasks, the bare machine, the simulation and temporal walks) and every
-//!   nested call advances the same ones through [`EvalContext::begin_dispatch`],
-//!   [`EvalContext::push_frame`] and [`EvalContext::pop_frame`].
+//! * The evaluator's `filament_eval::Exec`: the immutable bounds, builder and
+//!   pending storage budgets, and frame stack. The route owns a diagnostic
+//!   dispatch count; `begin_dispatch` advances it without charging work or
+//!   polling cancellation.
 //! * The route-level remainder, `fsl_foundation::Exec`: keyed search counters,
 //!   the route position a stop reports, and the storage owner whose setting a
 //!   storage stop names.
@@ -34,9 +31,8 @@
 //!
 //! # Reproducing a stop
 //!
-//! [`EvalContext::stopping_at`] makes dispatch `N` report a stop of a given
-//! cancellation cause before any effect of that dispatch, so a recorded stop
-//! replays on the same build.
+//! Cancellation and deadline checks run at loop boundaries. Stops are not
+//! replayed at an exact dispatch position.
 
 use std::boxed::Box;
 use std::string::String;
@@ -45,8 +41,7 @@ use std::vec::Vec;
 use filament_checked::node::CheckedNode;
 use filament_eval::origins::{CheckedOrigins, OriginScope};
 use filament_eval::{
-    Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StopRecord as EvalStopRecord,
-    StorageLimits,
+    Evaluation, Exec, FamilyOutcome, FrameRecord, StopRecord as EvalStopRecord, StorageLimits,
 };
 use filament_exact::{
     Bounds, Cancel, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget,
@@ -105,7 +100,6 @@ pub struct EvalContext<'b> {
     settings: StorageSettings,
     live_occurrences: u64,
     finite_window_probe: Option<&'b std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>>,
-    stop_at_step: bool,
     dispatch_count: u64,
 }
 
@@ -127,7 +121,6 @@ impl<'b> EvalContext<'b> {
             settings,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
-            stop_at_step: false,
             dispatch_count: 0,
         }
     }
@@ -151,7 +144,6 @@ impl<'b> EvalContext<'b> {
             settings: ROUTE_STORAGE_SETTINGS,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
-            stop_at_step: false,
             dispatch_count: 0,
         }
     }
@@ -177,7 +169,6 @@ impl<'b> EvalContext<'b> {
             settings,
             live_occurrences,
             finite_window_probe: None,
-            stop_at_step: true,
             dispatch_count: 0,
         };
         let result = body(&mut ctx);
@@ -245,20 +236,6 @@ impl<'b> EvalContext<'b> {
         &self.eval
     }
 
-    /// Stop before the dispatch `stop_at` names, as a cancellation observed
-    /// there would.
-    #[must_use]
-    pub fn stopping_at(mut self, stop_at: StopAtStep) -> Self {
-        self.eval = self.eval.stopping_at(stop_at);
-        self.stop_at_step = true;
-        self
-    }
-
-    /// Whether route dispatches are subject to an injected stop-at-step.
-    pub(crate) const fn has_stop_at_step(&self) -> bool {
-        self.stop_at_step
-    }
-
     /// The immutable value limits and cancellation handle.
     #[must_use]
     pub const fn bounds(&self) -> &'b Bounds {
@@ -288,17 +265,10 @@ impl<'b> EvalContext<'b> {
         self.route.set_position(position);
     }
 
-    /// Begin the next evaluator dispatch and return its number, counted from 1.
-    /// The stop-at-step request and the cancellation poll are observed here,
-    /// before any effect of the dispatch.
-    ///
-    /// # Errors
-    ///
-    /// Returns the cancellation stop observed at this dispatch.
+    /// Increment the route's diagnostic dispatch count and return it.
     pub fn begin_dispatch(&mut self) -> Result<u64, Stop> {
-        let dispatch = self.eval.begin_dispatch()?;
         self.dispatch_count = self.dispatch_count.saturating_add(1);
-        Ok(dispatch)
+        Ok(self.dispatch_count)
     }
 
     /// Open a call frame, as the evaluator enters a function body.
@@ -320,7 +290,9 @@ impl<'b> EvalContext<'b> {
     /// The evaluator's record of a stop arising now, located at `location`.
     #[must_use]
     pub fn stop_record(&self, stop: Option<&Stop>, location: Option<Location>) -> EvalStopRecord {
-        self.eval.stop_record(stop, location)
+        let mut record = self.eval.stop_record(stop, location);
+        record.steps = self.dispatch_count;
+        record
     }
 
     /// Adopt a record an expansion built below this context, naming this
@@ -454,7 +426,7 @@ mod tests {
 
     #[test]
     #[trace("FR-286-AC-5")]
-    fn a_stop_under_a_tripped_handle_still_names_its_callees() {
+    fn a_loop_boundary_poll_under_a_tripped_handle_still_names_its_callees() {
         let cancel = Cancel::new();
         let bounds = bounds(cancel.clone());
         let mut ctx = EvalContext::route_root(&bounds, limits(), SETTINGS);
@@ -462,9 +434,12 @@ mod tests {
             callee: Some(fsl_replay_base::test_support::fixture_node(1)),
             site: None,
         });
-        ctx.begin_dispatch().expect("the evaluation is under way");
+        assert_eq!(ctx.begin_dispatch().expect("diagnostic count"), 1);
         cancel.cancel(CancelCause::Requested);
-        let stop = ctx.begin_dispatch().expect_err("the handle is cancelled");
+        let stop = ctx
+            .bounds()
+            .poll()
+            .expect_err("the loop boundary observes cancellation");
         let at = ctx.stop_record(None, None);
         let record = ctx.portable_stop(stop, Some(&at)).expect("a stop");
         assert_eq!(record.cause, StopCause::Cancelled);
@@ -513,5 +488,4 @@ mod tests {
         drop((builder, pending));
         assert_eq!(storage.live(), 0);
     }
-
 }

@@ -415,7 +415,7 @@ impl Restore<'_, '_, '_> {
             .map_err(stopped)
     }
     fn retain(&mut self, bytes: usize) -> Result<(), ModelRestoreError> {
-        Ok(self.admission.reserve(bytes)?)
+        Ok(self.admission.reserve_growth(bytes)?)
     }
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), ModelRestoreError> {
         if values.len() == values.capacity() {

@@ -15,9 +15,8 @@
 //! }
 //! ```
 //!
-//! Inspect cancellation through `fixture.bounds().cancel()`. Tests that need a
-//! deterministic dispatch stop can configure their `Exec` with
-//! `stopping_at(StopAtStep)`.
+//! Inspect cancellation through `fixture.bounds().cancel()`. Tests should
+//! exercise the same cancellation checks used at evaluator loop boundaries.
 
 use filament_exact::{
     Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, Outcome, Rational, RationalArithmetic,

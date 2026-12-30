@@ -188,11 +188,10 @@ impl CandidateCount {
     ///
     /// # Errors
     ///
-    /// The route's cancellation stop, or
     /// `resource_exhausted`/`insufficient-next-charge` when the count would
-    /// exceed the bound.
-    pub(crate) fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
-        self.charge_count(1, ctx)
+    /// exceed the configured candidate bound.
+    pub(crate) fn charge(&mut self, _ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        self.charge_count(1)
     }
     /// The candidates counted so far.
     pub(super) const fn used(&self) -> u64 {
@@ -207,21 +206,13 @@ impl CandidateCount {
     pub(super) fn charge_many(
         &mut self,
         count: usize,
-        ctx: &mut EvalContext<'_>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionFailure> {
-        self.charge_count(u64::try_from(count).unwrap_or(u64::MAX), ctx)
+        self.charge_count(u64::try_from(count).unwrap_or(u64::MAX))
     }
 
     #[implements("FR-226-AC-13")]
-    fn charge_count(
-        &mut self,
-        count: u64,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionFailure> {
-        if let Err(stop) = ctx.begin_dispatch() {
-            self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::from(stop.clone()));
-            return Err(ExpansionFailure::from_stop(stop));
-        }
+    fn charge_count(&mut self, count: u64) -> Result<(), ExpansionFailure> {
         if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
             if self.diagnostic_stop.is_some() {
                 self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Limit(
@@ -1921,9 +1912,7 @@ pub(super) fn expand_state(
     };
     match enforcement {
         Some(_) => run(ctx),
-        None => system.expansion_kept(state, ctx, |ctx| {
-            system.remembering_bound(state, None, false, ctx, run)
-        }),
+        None => system.expansion_kept(state, ctx, run),
     }
 }
 
@@ -1979,20 +1968,18 @@ pub(super) fn expand_state_omitting_clause(
     clause: &filament_exact::NodeKey,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
-    system.remembering_bound(state, Some(clause), false, ctx, |ctx| {
-        expand(
-            system,
-            state,
-            None,
-            None,
-            ExpansionSelection {
-                omitted_clause: Some(clause),
-                ..ExpansionSelection::default()
-            },
-            None,
-            ctx,
-        )
-    })
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omitted_clause: Some(clause),
+            ..ExpansionSelection::default()
+        },
+        None,
+        ctx,
+    )
 }
 
 /// A generated-state test view keeps predicate verdicts in its native oracle,
@@ -2004,21 +1991,19 @@ pub(super) fn expand_state_for_test(
     omitted_clause: Option<&filament_exact::NodeKey>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelExpansion, ExpansionFailure> {
-    system.remembering_bound(state, omitted_clause, true, ctx, |ctx| {
-        expand(
-            system,
-            state,
-            None,
-            None,
-            ExpansionSelection {
-                omitted_clause,
-                omit_invariants: true,
-                ..ExpansionSelection::default()
-            },
-            None,
-            ctx,
-        )
-    })
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omitted_clause,
+            omit_invariants: true,
+            ..ExpansionSelection::default()
+        },
+        None,
+        ctx,
+    )
 }
 
 /// [`expand_state`] with no footprint enforcement, also returning every

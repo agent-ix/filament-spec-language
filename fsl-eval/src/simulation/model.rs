@@ -53,6 +53,7 @@ pub(crate) use footprints::universe::UniverseError;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
+pub use frames::CandidateValues;
 mod initial_domain;
 mod input;
 mod native_expansion;
@@ -6074,7 +6075,7 @@ impl<'a> ModelSystem<'a> {
         operation: &str,
         result_type: &ValueType,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
+    ) -> Result<Option<frames::CandidateValues>, ExpansionFailure> {
         let operation_clauses = package
             .checked()
             .operation_clauses()
@@ -6217,8 +6218,6 @@ impl<'a> ModelSystem<'a> {
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
-        // A remembered stop would skip the expansion that records the cuts.
-        self.forget_bounded_expansions();
         if let Ok(mut cuts) = self.value_bound_cuts.lock() {
             cuts.clear();
         }
