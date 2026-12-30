@@ -3295,6 +3295,128 @@ fn scalar_plan_refuses_unconstrained_writes_and_multiple_successors_per_label() 
 
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
+fn one_worker_invariant_consumes_packed_scalar_successors_and_projects_only_witness_rows() {
+    let mut source = fsl_bench::mc::ring(1, 12, false, "");
+    source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    source
+        .body
+        .push_str("invariant Safe using v on M::Cell at current { self.v != 6 }\n");
+    let world =
+        fsl_bench::world::World::build_with_context(&source, &fsl_cst::ParserContext::new())
+            .unwrap();
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .expect("checked invariant");
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_native_probe(probe.clone())
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let result = check_model(
+        ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("checked invariant request");
+    let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = result else {
+        panic!("the packed successor reaches the violated invariant: {result:?}");
+    };
+    assert_eq!(counterexample.prefix.len(), 6);
+    assert_eq!(
+        probe.parents.load(std::sync::atomic::Ordering::Relaxed),
+        6,
+        "the packed route expands each FIFO parent before the failure row; prep={:?}",
+        probe.route.lock().unwrap(),
+    );
+
+    let mut complete_source = fsl_bench::mc::ring(1, 12, false, "");
+    complete_source
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    complete_source
+        .body
+        .push_str("invariant Complete using v on M::Cell at current { self.v <= 11 }\n");
+    let complete_world = fsl_bench::world::World::build_with_context(
+        &complete_source,
+        &fsl_cst::ParserContext::new(),
+    )
+    .unwrap();
+    let complete = complete_world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Complete")
+        .expect("checked complete invariant");
+    let complete_probe = std::sync::Arc::new(AdmissionProbe::default());
+    let mut complete_subject = complete_world.subject();
+    complete_subject.simulation.input = complete_subject
+        .simulation
+        .input
+        .with_native_probe(complete_probe.clone())
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+    let started = std::time::Instant::now();
+    let complete_result = check_model(
+        ModelCheckRequest {
+            subject: complete_subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            item: ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(complete),
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("complete invariant request");
+    let wall = started.elapsed();
+    assert!(
+        matches!(
+            &complete_result,
+            fsl_replay::ModelCheckOutcome::HoldsReduced { .. }
+                | fsl_replay::ModelCheckOutcome::Holds { .. }
+        ),
+        "the packed route completes the full ring: {complete_result:?}"
+    );
+    assert_eq!(
+        complete_probe
+            .parents
+            .load(std::sync::atomic::Ordering::Relaxed),
+        12,
+        "the full n=12 ring is expanded through packed successor rows"
+    );
+    eprintln!("QSL-5076 n=12 complete ordinary model-check wall: {wall:?}");
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn named_invariant_preserves_counterexample() {
     use crate::state_space_catalogue::{Case, Family};
     let case = Case::catalogue()
