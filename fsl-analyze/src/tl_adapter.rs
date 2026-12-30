@@ -1507,7 +1507,90 @@ mod tests {
 
     use ix_trace_rs::trace;
 
-    use super::{display, Lowered};
+    use super::{display, CrossEvaluationHost, Lowered, TlLoweringError};
+
+    #[trace("FR-757-AC-4")]
+    #[test]
+    fn tl_retained_carry_observes_the_request_capacity() {
+        use filament_exact::Cancel;
+        use tl_mltl::discrete::{
+            ExecutionRegistryIdentity, ExecutionStream, PreparationLimits, PreparedPlan,
+        };
+        use tl_syntax::formula::discrete::{
+            AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput,
+            DiscreteGraphLimits, DiscreteNode, DiscreteNodeKind, PreparedFormulaIdentity,
+            PreparedSubformulaIdentity, DISCRETE_GRAPH_V1,
+        };
+        use tl_syntax::PropositionId;
+
+        let cancel = Cancel::new();
+        let bounds =
+            fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
+        let extent = DiscreteExtent::Closed { last: 0 };
+        let nodes = [DiscreteNode {
+            occurrence_index: 0,
+            subformula: PreparedSubformulaIdentity::new(0),
+            kind: DiscreteNodeKind::Atom { slot: 0 },
+        }];
+        let slots = [DiscreteAtomSlot::from_proposition(
+            AtomSlotIdentity::new(0),
+            PropositionId(0),
+        )];
+        let graph = DiscreteGraphInput {
+            edition: DISCRETE_GRAPH_V1,
+            profile: "mltl.closed-trace/v1",
+            extent,
+            root: 0,
+            prepared_formula: PreparedFormulaIdentity::new(0),
+            nodes: &nodes,
+            atom_slots: &slots,
+        };
+        let values = [vec![true]];
+        let context = |builder_bytes| {
+            fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits {
+                    builder_bytes,
+                    ..filament_eval::StorageLimits::default()
+                },
+            )
+        };
+        let mut prepare_context = context(4096);
+        let plan = PreparedPlan::prepare(
+            graph,
+            ExecutionRegistryIdentity::new(1),
+            PreparationLimits {
+                graph: DiscreteGraphLimits {
+                    max_nodes: 1,
+                    max_atom_slots: 1,
+                    max_work: 32,
+                },
+                max_work: 32,
+                max_plan_bytes: 4096,
+            },
+            &mut CrossEvaluationHost::new(&values, &mut prepare_context),
+        )
+        .expect("one atom prepares");
+        let stream = ExecutionStream {
+            extent,
+            origin: 0,
+            cutoff: None,
+            active: true,
+        };
+
+        let mut sufficient = context(4096);
+        let _state = CrossEvaluationHost::new(&values, &mut sufficient)
+            .start_state(plan.property(), stream, 2)
+            .expect("a two-position carry fits");
+
+        let mut insufficient = context(8);
+        assert!(matches!(
+            CrossEvaluationHost::new(&values, &mut insufficient)
+                .start_state(plan.property(), stream, 2),
+            Err(TlLoweringError::StageLimit(limit))
+                if limit.setting() == fsl_foundation::Setting::StorageBuilderBytes
+        ));
+    }
 
     /// FR-356-AC-10: a deep temporal formula lowers and displays on a small stack.
     #[trace("TC-3246", "FR-356-AC-10")]
@@ -1630,12 +1713,63 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
     }
 }
 
-impl CrossEvaluationHost<'_, '_, '_> {
+impl<'values, 'context, 'bounds> CrossEvaluationHost<'values, 'context, 'bounds> {
+    fn new(
+        values: &'values [Vec<bool>],
+        context: &'context mut fsl_eval::context::EvalContext<'bounds>,
+    ) -> Self {
+        Self {
+            values,
+            context,
+            stop: None,
+            #[cfg(feature = "test-support")]
+            phase: 0,
+            #[cfg(feature = "test-support")]
+            work_by_phase: [0; 3],
+            #[cfg(feature = "test-support")]
+            polls_by_phase: [0; 3],
+        }
+    }
+
     fn failure(&mut self, operation: &str, error: impl std::fmt::Debug) -> TlLoweringError {
         match self.stop.take() {
             Some(stop) => TlLoweringError::Stopped(stop),
             None => TlLoweringError::PackageInvariant(format!("{operation}: {error:?}")),
         }
+    }
+
+    #[implements("FR-757-AC-4")]
+    fn start_state<'plan, 'graph>(
+        &mut self,
+        property: tl_mltl::discrete::PreparedProperty<'plan, 'graph>,
+        stream: tl_mltl::discrete::ExecutionStream,
+        max_carried_positions: u64,
+    ) -> Result<tl_mltl::discrete::ExecutionState<'plan, 'graph>, TlLoweringError> {
+        use tl_mltl::discrete::{
+            ExecutionBindingIdentity, ExecutionError, ExecutionLimits, ExecutionState,
+        };
+
+        let max_storage_bytes = self.context.builder().bound();
+        ExecutionState::new(
+            property,
+            ExecutionBindingIdentity::new(1),
+            stream,
+            ExecutionLimits {
+                max_carried_positions,
+                max_storage_bytes,
+            },
+            self,
+        )
+        .map_err(|error| match error {
+            ExecutionError::StorageLimitTooSmall { bytes, limit } => {
+                TlLoweringError::StageLimit(fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::StorageBuilderBytes,
+                    limit,
+                    u128::from(bytes),
+                ))
+            }
+            error => self.failure("discrete state", error),
+        })
     }
 }
 
@@ -1879,8 +2013,7 @@ fn shared_verdicts<'graph>(
 ) -> std::result::Result<Vec<bool>, TlLoweringError> {
     use tl_mltl::discrete::{
         AdvanceInput, DiscreteEvaluationLimits, DiscreteEvaluationPossibilities as P,
-        ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
-        PreparationLimits, PreparedPlan,
+        ExecutionRegistryIdentity, ExecutionStream, PreparationLimits, PreparedPlan,
     };
 
     let max_work = u64::MAX;
@@ -1933,17 +2066,7 @@ fn shared_verdicts<'graph>(
             lasso_copies,
         );
     }
-    let mut host = CrossEvaluationHost {
-        values: &owned_values,
-        context,
-        stop: None,
-        #[cfg(feature = "test-support")]
-        phase: 0,
-        #[cfg(feature = "test-support")]
-        work_by_phase: [0; 3],
-        #[cfg(feature = "test-support")]
-        polls_by_phase: [0; 3],
-    };
+    let mut host = CrossEvaluationHost::new(&owned_values, context);
     #[cfg(feature = "test-support")]
     let mut phase_started = std::time::Instant::now();
     // Validate the word before staging the common graph on its first use.
@@ -2011,17 +2134,7 @@ fn shared_verdicts<'graph>(
         cutoff: (target == TlTarget::OnlinePrefix).then_some(last),
         active: true,
     };
-    let mut state = tl_mltl::discrete::ExecutionState::new(
-        property,
-        ExecutionBindingIdentity::new(1),
-        stream,
-        ExecutionLimits {
-            max_carried_positions: required_carry.max(minimum_past_carry),
-            max_storage_bytes: u64::MAX,
-        },
-        &mut host,
-    )
-    .map_err(|error| host.failure("discrete state", error))?;
+    let mut state = host.start_state(property, stream, required_carry.max(minimum_past_carry))?;
     for (cursor, _) in owned_values.iter().enumerate() {
         let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
         state
