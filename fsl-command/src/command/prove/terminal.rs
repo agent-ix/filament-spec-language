@@ -53,6 +53,7 @@ impl NativeProofTerminal {
 impl OpenedProve {
     /// The observer returns the exact commitment accepted by the private
     /// supervisor. Returning no commitment keeps providers from running.
+    #[ix_trace_rs::implements("FR-621-AC-55")]
     #[allow(
         clippy::too_many_arguments,
         reason = "The native prove route retains its original inputs and observes the private ACK."
@@ -128,10 +129,13 @@ impl OpenedProve {
             }
             if item.get("counterexample").is_some() {
                 let protocol = item["counterexample"]["subject"]["type"] == "protocol-subject";
-                if item["record"]["backend"] != "en-1"
-                    || item["request"]["kind"] != "temporal-satisfaction"
-                    || item["replay"]["reproduced"] != true
-                    || !run.counterexamples.iter().any(|evidence| {
+                let retained = run.records.iter().any(|record| {
+                    u64::try_from(record.request_index().get()).ok() == index
+                        && record.backend().is_some_and(|backend| backend.as_str() == "en-1")
+                        && matches!(record.value().native_value(), fsl_replay::TerminalValue::Refuted)
+                });
+                let checked = item["replay"]["reproduced"] == true
+                    && run.counterexamples.iter().any(|evidence| {
                         u64::try_from(evidence.request_index.get()).ok() == index
                             && evidence.backend.as_str() == "en-1"
                             && matches!(
@@ -139,10 +143,17 @@ impl OpenedProve {
                                 (Counterexample::Temporal { .. }, false)
                                     | (Counterexample::Protocol { .. }, true)
                             )
-                    })
+                    });
+                let ordinary = item["checking"] == "not-checked"
+                    && item["axes"]["settlement"] == "engine-finding"
+                    && item["counterexample"]["trace"] == "model"
+                    && item.get("replay").is_none();
+                if item["record"]["backend"] != "en-1"
+                    || item["request"]["kind"] != "temporal-satisfaction"
+                    || !(checked || (ordinary && retained))
                 {
                     return Err(RecoveryRefusal::UnavailableProjection(
-                        "native temporal replay evidence",
+                        "native temporal finding",
                     )
                     .into());
                 }

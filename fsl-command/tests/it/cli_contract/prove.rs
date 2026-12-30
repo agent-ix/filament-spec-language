@@ -575,7 +575,7 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
 }
 
 #[test]
-#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
+#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27", "FR-621-AC-55")]
 fn authenticated_native_prove_retains_checked_incident_refutation() {
     let case = Case::new();
     case.write(
@@ -653,9 +653,9 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     };
     let caller = CommandLimits::prove();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let run_proof = |caller: &CommandLimits, session| {
+    let run_proof = |path: &std::path::Path, caller: &CommandLimits, session| {
         let opened = command::OpenedProve::open(
-            &path,
+            path,
             RunLimits::default(),
             caller,
             &cancel,
@@ -705,7 +705,31 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         );
         (terminal, accepted.unwrap())
     };
-    let (terminal, (accepted, receipt_bytes, _)) = run_proof(&caller, [11; 32]);
+    let (terminal, (accepted, _, _)) = run_proof(&path, &caller, [10; 32]);
+    let terminal = terminal.expect("authenticated ordinary finding");
+    let ordinary = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        terminal.render_bytes(),
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .unwrap();
+    let finding = &ordinary.outcome().items()[0];
+    assert_eq!(finding["record"]["result"], "refuted");
+    assert_eq!(finding["checking"], "not-checked");
+    assert_eq!(finding["axes"]["settlement"], "engine-finding");
+    assert!(finding["counterexample"].is_object());
+    assert!(finding.get("replay").is_none());
+    drop(ordinary);
+    drop(terminal);
+    drop(accepted);
+
+    let mut checked: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    checked["request"]["evidence"] = "checked".into();
+    let path = case.json("incident-checked.json", &checked);
+    let (terminal, (accepted, receipt_bytes, _)) = run_proof(&path, &caller, [11; 32]);
     let terminal = terminal.unwrap();
     assert!(recorded.lock().unwrap().is_empty());
     let proof = command::verify_native_prove_terminal(
@@ -721,6 +745,8 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         panic!("expected temporal, unbound and checked pre-engine rows");
     };
     assert_eq!(refuted["record"]["result"], "refuted");
+    assert_eq!(refuted["checking"], "checked");
+    assert_eq!(refuted["replay"]["reproduced"], true);
     assert_eq!(sibling["claim_name"], "Missing");
     assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
     assert_eq!(checked["claim_name"], "CheckedSibling");
@@ -814,7 +840,7 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         .set(fsl_foundation::Setting::ReplayInputBytes, byte_bound)
         .unwrap();
     assert_eq!(limited.replay_input_bytes(), byte_bound);
-    let (small, (accepted, limited_receipt_bytes, commitment)) = run_proof(&limited, [12; 32]);
+    let (small, (accepted, limited_receipt_bytes, commitment)) = run_proof(&path, &limited, [12; 32]);
     let small = small.expect("native settlement may produce a smaller outcome under the bound");
     assert!(u64::try_from(small.outcome_bytes().len()).unwrap() <= byte_bound);
     assert!(limited_receipt_bytes <= byte_bound);
