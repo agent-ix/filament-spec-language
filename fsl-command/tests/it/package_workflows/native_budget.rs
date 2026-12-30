@@ -25,7 +25,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();
-    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Safe method model_check domain M::Counter bound 6;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\ncheck dependent claim Ready method model_based_test domain M::Counter depends [second] bound 1;\ncheck unbounded claim Ready method model_based_test domain M::Counter;\n}}\n"));
+    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Safe method model_based_test domain M::Counter bound 6;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\ncheck dependent claim Ready method model_based_test domain M::Counter depends [second] bound 1;\ncheck unbounded claim Ready method model_based_test domain M::Counter;\n}}\n"));
     let root = directory.path();
     emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
