@@ -1630,7 +1630,7 @@ impl ModelSystem<'_> {
     ) -> Result<ModelExpansion, NativeExpansionError> {
         let root = NativeExpansionOrdinal(0);
         let layout = self
-            .packed_layout(ctx)
+            .native_packed_layout(ctx)
             .map_err(|stop| semantic(root, stop))?
             .ok_or_else(|| malformed().at(root))?;
         let packed = layout

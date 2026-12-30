@@ -4387,13 +4387,23 @@ impl<'a> ModelSystem<'a> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
-        self.packed_layout_for(true, ctx)
+        self.packed_layout_for(true, false, ctx)
+    }
+
+    /// Derive the packed layout for an installed native provider, preserving
+    /// resource stops rather than converting them to reference fallback.
+    pub fn native_packed_layout(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
+        self.packed_layout_for(true, true, ctx)
     }
 
     #[implements("FR-101-AC-21")]
     fn packed_layout_for(
         &self,
         binary64: bool,
+        strict: bool,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         let cache = if binary64 {
@@ -4425,6 +4435,9 @@ impl<'a> ModelSystem<'a> {
                         Err(AdmissionFailure::Stopped(stop @ Stop::Cancelled { .. })) => {
                             return Err(ExpansionFailure::from_stop(stop));
                         }
+                        Err(AdmissionFailure::Stopped(stop)) if strict => {
+                            return Err(ExpansionFailure::Stopped(stop));
+                        }
                         Err(AdmissionFailure::Stopped(_)) => return Ok(None),
                         Err(AdmissionFailure::Recorded(record)) => {
                             return Err(ExpansionFailure::Stopped(record));
@@ -4433,6 +4446,14 @@ impl<'a> ModelSystem<'a> {
                     };
                     if !values.contains(&reference) {
                         if values.try_reserve(1).is_err() {
+                            if strict {
+                                return Err(ExpansionFailure::allocation(
+                                    values
+                                        .len()
+                                        .saturating_add(1)
+                                        .saturating_mul(std::mem::size_of::<ObjectReference>()),
+                                ));
+                            }
                             return Ok(None);
                         }
                         values.push(reference);
@@ -4454,6 +4475,9 @@ impl<'a> ModelSystem<'a> {
                 layout.probe = self.input().row_probe();
                 match triomphe::Arc::try_new(layout) {
                     Ok(layout) => Some(layout),
+                    Err(_) if strict => {
+                        return Err(ExpansionFailure::allocation(std::mem::size_of::<PackedLayout>()));
+                    }
                     Err(_) => return Ok(None),
                 }
             }
@@ -4461,6 +4485,7 @@ impl<'a> ModelSystem<'a> {
             Err(stop @ Stop::Cancelled { .. }) => {
                 return Err(ExpansionFailure::from_stop(stop));
             }
+            Err(stop) if strict => return Err(ExpansionFailure::from_stop(stop)),
             Err(_) => return Ok(None),
         };
         Ok(cache.get_or_init(|| layout).clone())
@@ -7704,7 +7729,7 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout_for(false, ctx)? {
+        if let Some(layout) = self.packed_layout_for(false, false, ctx)? {
             let snapshot =
                 match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
                     Ok(snapshot) => snapshot,
