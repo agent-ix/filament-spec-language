@@ -817,7 +817,9 @@ fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<Produc
                 .or_else(|| {
                     (backend.as_deref() == Some("en-1")
                         && exploration_method.as_deref() == Some("exploration")
-                        && checker.is_some_and(|name| name.starts_with("en-1-")))
+                        && (checker.is_some_and(|name| name.starts_with("en-1-"))
+                            || value_u64(&item["exploration"]["states"]).is_some()
+                                && value_u64(&item["exploration"]["transitions"]).is_some()))
                     .then_some(ProductExecutionClass::General)
                 })
                 .unwrap_or(ProductExecutionClass::NotExposed);
@@ -830,7 +832,12 @@ fn product_route_evidence(outcome: &Value, expected_backend: &str) -> Vec<Produc
                 execution_class,
                 predicate_method: checker
                     .map(str::to_owned)
-                    .or_else(|| item["record"]["basis"]["type"].as_str().map(str::to_owned)),
+                    .or_else(|| item["record"]["basis"]["type"].as_str().map(str::to_owned))
+                    .or_else(|| {
+                        (execution_class == ProductExecutionClass::General
+                            && exploration_method.as_deref() == Some("exploration"))
+                        .then(|| "exploration".to_owned())
+                    }),
                 discovered_states: value_u64(&item["exploration"]["states"]),
                 transitions: value_u64(&item["exploration"]["transitions"]),
                 typed_decline: route_decline(item),
@@ -1099,6 +1106,34 @@ mod tests {
         assert_eq!(serialized["execution_class"], "general");
         assert_eq!(serialized["discovered_states"], 27);
         assert_eq!(serialized["transitions"], 78);
+    }
+
+    #[test]
+    fn a_refuted_en1_claim_still_reports_its_exploration_route() {
+        let violation = json!({
+            "format":"filament-outcome/1", "operation":"analyze",
+            "aggregate":{"status":"incomplete","gaps":[{"reason":"not-proved"}]},
+            "items":[{
+                "request_index":0,
+                "claim_name":"NotSolved",
+                "accounting":{"method":"exploration"},
+                "exploration":{"states":"13","transitions":"65"},
+                "record":{"backend":"en-1","result":"refuted"},
+                "counterexample":{"kind":"formula","trace":"model"},
+                "replay":{"reproduced":true}
+            }]
+        });
+        let evidence = product_route_evidence(&violation, "en-1");
+        assert_eq!(evidence.len(), 1);
+        let row = &evidence[0];
+        assert_eq!(row.backend.as_deref(), Some("en-1"));
+        assert_eq!(row.execution_class, ProductExecutionClass::General);
+        assert_eq!(row.exploration_method.as_deref(), Some("exploration"));
+        assert_eq!(row.predicate_method.as_deref(), Some("exploration"));
+        assert_eq!(row.discovered_states, Some(13));
+        assert_eq!(row.transitions, Some(65));
+        assert!(row.typed_decline.is_none());
+        assert!(route_evidence_is_qualified(&evidence, "en-1"));
     }
 
     #[test]
