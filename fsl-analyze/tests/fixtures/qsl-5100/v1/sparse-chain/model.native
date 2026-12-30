@@ -8,5 +8,5 @@ post AdvanceOne using v on M::Node::advance { self.at = pre(self.at) + 1 }
 workload Walk on M { weight Node::advance = 1; }
 
 probabilistic Healthy using inf on M over (n: M::Node) under Walk on origin {
-  probability >= rational(9,10) [ always holds(n.at >= 0) ]
+  probability >= rational(999,1000) [ eventually holds(n.at = 10000) ]
 }
