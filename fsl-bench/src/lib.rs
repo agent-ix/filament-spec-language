@@ -79,7 +79,6 @@ pub mod product_runner;
 #[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
 pub mod prove;
-pub mod qsl5114;
 pub mod recursion;
 pub mod request_intake;
 pub mod route;

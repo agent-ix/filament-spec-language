@@ -670,9 +670,9 @@ For early route discovery, take one fresh observation without comparing two
 arms:
 
 ```sh
-fsl-bench-product-runner observe Hanoi-8 /path/to/fsl en-1 \
-  target/qsl-5114/hanoi-8/request.json 900000 0 \
-  > target/hanoi-8-observation.json
+fsl-bench-product-runner observe Hanoi-3 /path/to/fsl en-1 \
+  fsl-bench/models/qsl-5114/requests/hanoi/analyze.json 900000 0 \
+  > target/hanoi-3-observation.json
 ```
 
 This writes the same per-process route and count evidence as a campaign row
@@ -701,15 +701,9 @@ can retain the container cgroup peak. TLC and product rows remain separate
 observations; a TLC violation is an expected counterexample when its expected
 exit code is declared.
 
-Generate scalable public Hanoi model-unit, rule-program, initial-state and TLC
-inputs with the Rust runner command. It writes separate model and program
-sources, a complete `native-analyze/1` request, and a matching TLC module/config:
-
-```sh
-fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-8 8
-fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-10 10
-fsl-bench-product-runner hanoi-bundle target/qsl-5114/hanoi-12 12
-```
+Supply the complete analyze request and its referenced inputs from the
+fixture for each row. Keep the matching TLC module and configuration with
+the reference command for that row.
 
 The semantic comparison preserves result values, errors, verdicts, findings
 and ordered items while ignoring route labels and diagnostic-only accounting.
