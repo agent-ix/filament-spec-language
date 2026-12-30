@@ -186,13 +186,13 @@ fn coffee_can(max_beans: usize) -> Result<Fixture, String> {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"{package}\";\n\
-         pre BlackPair using v on M::Can::pickBlackPair {{ self.black >= 2 and self.black + self.white > 1 }}\n\
+         pre BlackPairEnabled using v on M::Can::pickBlackPair {{ self.black >= 2 and self.black + self.white > 1 }}\n\
          post BlackPair using v on M::Can::pickBlackPair {{ self.black = pre(self.black) - 1 and self.white = pre(self.white) }}\n\
-         pre WhitePair using v on M::Can::pickWhitePair {{ self.white >= 2 and self.black + self.white > 1 }}\n\
+         pre WhitePairEnabled using v on M::Can::pickWhitePair {{ self.white >= 2 and self.black + self.white > 1 }}\n\
          post WhitePair using v on M::Can::pickWhitePair {{ self.black = pre(self.black) + 1 and self.white = pre(self.white) - 2 }}\n\
-         pre MixedPair using v on M::Can::pickMixedPair {{ self.black >= 1 and self.white >= 1 }}\n\
+         pre MixedPairEnabled using v on M::Can::pickMixedPair {{ self.black >= 1 and self.white >= 1 }}\n\
          post MixedPair using v on M::Can::pickMixedPair {{ self.black = pre(self.black) - 1 and self.white = pre(self.white) }}\n\
-         pre Termination using v on M::Can::termination {{ self.black + self.white = 1 }}\n\
+         pre TerminationEnabled using v on M::Can::termination {{ self.black + self.white = 1 }}\n\
          post Termination using v on M::Can::termination {{ self.black = pre(self.black) and self.white = pre(self.white) }}\n\
          invariant TypeInvariant using v on M::Can at current {{\n\
            self.black >= 0 and self.black <= {max_beans}\n\
@@ -776,6 +776,17 @@ mod tests {
             .iter()
             .any(|operation| operation.name == "termination"));
         assert!(fixtures[5].rules.contains("self.black + self.white = 1"));
+        for (short, unique) in [
+            ("BlackPair", "BlackPairEnabled"),
+            ("WhitePair", "WhitePairEnabled"),
+            ("MixedPair", "MixedPairEnabled"),
+            ("Termination", "TerminationEnabled"),
+        ] {
+            assert!(!fixtures[5].rules.contains(&format!("pre {short} using")));
+            assert!(fixtures[5]
+                .rules
+                .contains(&format!("pre {unique} using")));
+        }
         assert_eq!(
             request(&fixtures[8])["request"]["items"]
                 .as_array()
