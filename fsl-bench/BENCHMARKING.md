@@ -339,8 +339,8 @@ For an owner-capacity sample, build this binary with the `capacity-measure`
 feature and run `safety-qsl`. Its JSON includes `frontier_capacity_bytes` and
 `seen_set_capacity_bytes`, the actual backing capacities of the Frontier and
 SeenSet Vec owners at the end of the check, alongside process peak RSS. These
-are independent measurements; any difference between RSS and the owner
-capacities is payload or allocator overhead and remains unattributed.
+These are independent measurements taken at different points. The capacity
+figures do not partition peak RSS.
 
 Build the release binary in a separate admitted job before running any case.
 The matrix records parent-wall columns for QSL, the byte-vector oracle,
