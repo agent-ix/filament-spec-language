@@ -227,8 +227,9 @@ impl BooleanReads {
                 .map_err(|_| stop(BROKEN))?;
             let truth = match (read.presence, value) {
                 (false, ValueRef::Bool(value)) => value,
-                (true, ValueRef::Absent) => false,
-                (true, ValueRef::Optional(_)) => true,
+                // Present on an optional attribute observes the outer slot, as in
+                // composite::project. A present payload may itself be Option::None.
+                (true, slot) => !matches!(slot, ValueRef::Absent | ValueRef::Null),
                 _ => return Err(stop(BROKEN)),
             };
             target = read.branch.select(truth);
