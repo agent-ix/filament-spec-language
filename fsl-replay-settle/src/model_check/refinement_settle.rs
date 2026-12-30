@@ -657,6 +657,7 @@ fn settle_liveness(
         // The second phase of a refinement returns no other outcome.
         ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::HoldsUnchecked { .. }
+        | ModelCheckOutcome::FiniteInduction
         | ModelCheckOutcome::ViolatedUnchecked { .. }
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }

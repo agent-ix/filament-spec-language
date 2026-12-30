@@ -13,6 +13,7 @@ enum BasisWire<'a, E> {
         success_checks: u32,
     },
     Exhaustive,
+    FiniteInduction,
     BoundedComplete {
         depth: u64,
     },
@@ -61,6 +62,7 @@ impl Serialize for ProofBasis {
                 success_checks: *success_checks,
             },
             Self::Exhaustive => BasisWire::Exhaustive,
+            Self::FiniteInduction => BasisWire::FiniteInduction,
             Self::BoundedComplete { depth } => BasisWire::BoundedComplete { depth: *depth },
             Self::ZoneCertified => BasisWire::ZoneCertified,
             Self::ExactValue {

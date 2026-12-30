@@ -23,7 +23,7 @@ relationships:
 An invariant item, an `invariant` state clause over a model subject (FR-625),
 SHALL be decided by EN-1 as the safety claim that the invariant holds at
 every reachable state of the subject. The mathematical proof or refutation
-settles from that exact search. Certificate writing, closure checking and
+settles by exact exploration or ordinary finite induction. Certificate writing, closure checking and
 counterexample replay are opt-in evidence work; omission writes no evidence
 and does not invoke those independent routes. When requested, their checked
 outcomes retain the existing typed acceptance or rejection rules. The item
@@ -61,10 +61,11 @@ family's kind").
   `backend` `en-1`.
 - For this item, an established finite-induction proof settles `proved`,
   `closed-scope`, with proof basis `ProofBasis::FiniteInduction` and
-  certification `uncertified` unless a requested check accepts its evidence.
-  This rule extends FR-127's settlement map for invariant items. The result carries no
-  induction depth or exploration statistics; FR-127 continues to govern typed
-  stops and requested evidence outcomes.
+  certification `uncertified` under the ordinary EN-1 route. The result
+  reports `checking: not-checked` and omits induction depth, exploration
+  statistics, certificates and replay data. If the effective policy requires
+  certification, FR-1052 withholds the proof as `proof-not-certified`.
+  FR-127 continues to govern typed stops and requested evidence outcomes.
 - `refuted` with the finite-prefix counterexample; FR-128 replay evidence is
   present only when requested. The backend is `en-1`.
 
@@ -105,6 +106,45 @@ family's kind").
 
 Invariant refutation SHALL reconstruct the selected concrete prefix before settlement. Independent replay is optional. A finite induction proof reports its induction basis without invented frontier statistics. See [FR-127-AC-22](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md).
 
+### Ordinary finite induction
+
+For an admitted finite source model, EN-1 MAY derive an inductive cover of
+Cartesian field masks indexed by one bounded integer field. Each mask
+starts with values of admitted roots and grows by union until stable.
+The solver SHALL admit the complete initial domain, including all roots,
+and preserve the empty-domain disposition.
+The solver SHALL try discriminator fields written by guarded assignments
+in checked layout order.
+
+The supported fragment has one fixed, live receiver, bounded integer
+fields, and parameter-free actions with scalar write frames. The solver
+SHALL admit the original checked expressions and action frames, including
+the complete receiver binding. It SHALL fall back for additional subjects
+or services whose semantics the native projection does not cover.
+
+For each cell and each applicable action with its actual receiver binding,
+the solver SHALL intersect the cell with the whole checked guard and admit
+only expressions whose evaluation is defined and within effective value
+limits. It SHALL compute a sound image of the checked simultaneous writes,
+preserve every unmodified field and verify the complete frame. It SHALL
+establish closure for every image and check every applicable contract,
+including the authored no-op and its identity effect. It SHALL establish
+that every valuation of every cell satisfies the checked invariant for
+every applicable receiver.
+
+After inference stabilizes, the solver SHALL verify initial inclusion,
+closure under every applicable original action and implication of the
+invariant in a separate pass within ordinary solving. This verification
+establishes the result.
+
+An unsupported fragment, unproved premise or invalid candidate cover
+selects ordinary exploration and supplies no counterexample. An explicit
+search bound, an explicit exploration method or a request for enumeration,
+graph or search statistics selects exploration. Ordinary state, transition
+and candidate defaults apply when exploration runs. The request's value
+and actual storage limits, deadline and cancellation apply to finite
+induction. A stop during induction SHALL retain its typed cause.
+
 ## Acceptance Criteria
 
 Criteria that inspect certificate or replay evidence explicitly select the
@@ -118,6 +158,7 @@ mathematical result and do not require those artifacts.
 | FR-951-AC-3 | With replay evidence requested, a negative control formed by truncating AC-2's counterexample to end at `value = 2` replays to `inconclusive`, `ReplayParity`; with a non-empty `loop` added, or with `kind` `deadlock`, it refuses `invalid_runtime_input`/`invalid-value` before any step is replayed. With certificate checking requested, AC-1's certificate with one product state whose model state has `value = 4` is rejected `BadState` at that state, and a certificate whose root names a `constraint` state clause is refused as a foreign clause root. | Test (TC-2661) |
 | FR-951-AC-4 | Over the Counter subject, the invariant `self.value <= 6 mod (3 - self.value)` checked under `CheckMode::Linked` refuses `undefined_expression`/`unproved-nonzero` at the `mod` at check, as every declared clause does whatever the check mode (FR-495, FR-952), so no item reaches EN-1; the invariant `self.value <= 7 mod 4`, whose divisor is a nonzero literal, checks and settles `proved`. | Test (TC-2661) |
 | FR-951-AC-5 | Over the Counter subject, an ordinary explicit-state proof of `invariant AtMostThree` settles `proved`, basis `exhaustive`, and certification `uncertified` when no certificate is produced and checked. The directly reached semantic result is unchanged; optional evidence work does not change it. | Test |
+| FR-951-AC-6 | The ordinary public TypeSafety request for the split-action commit model settles `proved` by `finite-induction`, with no exploration counts or independent evidence. Weakening the all-ready guard, changing an update, adding a root whose invariant is false, adding undefined contract evaluation, changing the no-op to an unsupported contract, or using an unsupported invariant causes exact exploration. Its verdict and any concrete counterexample come from that exploration. Explicit bounds and checking also select exploration. | Test |
 
 ## Dependencies
 

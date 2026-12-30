@@ -516,6 +516,7 @@ pub(super) fn with_pending_finish(
     let holding = match &outcome {
         Outcome::Holds { .. }
         | Outcome::HoldsUnchecked { .. }
+        | Outcome::FiniteInduction
         | Outcome::HoldsReduced { .. }
         | Outcome::FingerprintComplete { .. }
         | Outcome::BoundReached { .. } => true,

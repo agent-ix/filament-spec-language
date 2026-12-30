@@ -856,6 +856,8 @@ pub struct RunInput<'a> {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation identity for function-target replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The source document owner selected the native analyze operation.
+    pub(crate) finite_induction: bool,
 }
 
 impl<'a> RunInput<'a> {
@@ -867,6 +869,7 @@ impl<'a> RunInput<'a> {
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
             invocation: None,
             source_observation: None,
+            finite_induction: false,
         }
     }
 
@@ -1947,6 +1950,23 @@ impl AnalyzeLimits {
                 .or(self.model_check_search.spill_memory_ceiling_bytes),
             ..self.model_check_search
         }
+    }
+
+    /// Whether caller-level search settings permit ordinary finite induction.
+    #[must_use]
+    pub fn permits_finite_induction(&self) -> bool {
+        let search = self.effective_model_check_search();
+        search.fingerprint.is_none()
+            && search.spill_memory_ceiling_bytes.is_none()
+            && [
+                Setting::ModelCheckMaxStates,
+                Setting::ModelCheckMaxTransitions,
+                Setting::ModelCheckMaxAutomatonStates,
+                Setting::ExpansionMaxCandidates,
+                Setting::AnalysisRetainedBytes,
+            ]
+            .into_iter()
+            .all(|setting| self.engines.get(setting).is_none())
     }
 
     /// The `stage_limits` a replay request carries so the replay re-read of

@@ -352,6 +352,8 @@ pub struct TemporalItem {
     pub max_check_work: Option<std::num::NonZeroU64>,
     /// The most successor candidates one expansion enumerates.
     pub max_candidates: u64,
+    /// Whether the request selected that ceiling explicitly.
+    pub max_candidates_requested: bool,
     /// The qualified checker's SMT encoding budgets.
     pub smt_encoding: Option<fsl_replay::SmtEncodingLimits>,
     /// The linked SMT item's explicit deterministic query step limit.
@@ -414,6 +416,7 @@ impl TemporalItem {
             requested_limits: self.requested_limits.clone(),
             max_check_work: self.max_check_work,
             max_candidates: self.max_candidates,
+            max_candidates_requested: self.max_candidates_requested,
             smt_encoding: self.smt_encoding,
             smt_max_solver_steps: self.smt_max_solver_steps,
             smt_max_solver_time: self.smt_max_solver_time,
@@ -483,6 +486,7 @@ impl Default for TemporalItem {
             requested_limits: Vec::new(),
             max_check_work: None,
             max_candidates: super::DEFAULT_CLAUSE_MAX_CANDIDATES,
+            max_candidates_requested: false,
             smt_encoding: None,
             smt_max_solver_steps: None,
             smt_max_solver_time: None,

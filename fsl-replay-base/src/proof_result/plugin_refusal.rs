@@ -176,6 +176,7 @@ impl<A> super::TerminalStorage<A> {
         // (ADR-018 §1, ADR-026, ADR-028) is never a plugin's to claim.
         match basis {
             ProofBasis::Checks { .. }
+            | ProofBasis::FiniteInduction
             | ProofBasis::ClosedForm { .. }
             | ProofBasis::ExactValue { .. }
             | ProofBasis::ValueBounds { .. }

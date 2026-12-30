@@ -4119,6 +4119,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
             &mut item.limits.max_relation_tuples,
         );
         set(limits.max_candidates, &mut item.max_candidates);
+        item.max_candidates_requested = limits.max_candidates.is_some();
     }
     item
 }
@@ -6369,6 +6370,7 @@ fn with_settlement<'a, R>(
             .with_native_kernel_compiler(compiler)
             .with_independent_evidence(evidence_mode.is_checked());
     }
+    analysis.finite_induction = operation == fsl_replay::Operation::Analyze;
     analysis.invocation = invocation.clone();
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
@@ -8953,6 +8955,14 @@ fn item_document(
     }
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
+    if record
+        .get("basis")
+        .and_then(|basis| basis["type"].as_str())
+        == Some("finite-induction")
+        && record.get("cause").is_some_and(Value::is_null)
+    {
+        record.remove("cause");
+    }
     let counterexample = record.remove("counterexample");
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");

@@ -1179,6 +1179,7 @@ fn combine_runs_with_earlier<'a>(
             InstanceVerdict::Refuted(earlier)
         }
         ModelCheckOutcome::Holds { .. }
+        | ModelCheckOutcome::FiniteInduction
         | ModelCheckOutcome::HoldsUnchecked { .. }
         | ModelCheckOutcome::HoldsReduced { .. } => {
             InstanceVerdict::Proved(earlier)
@@ -1241,6 +1242,7 @@ fn restat(
     change: impl FnOnce(RunStats) -> RunStats,
 ) -> ModelCheckOutcome {
     match outcome {
+        ModelCheckOutcome::FiniteInduction => ModelCheckOutcome::FiniteInduction,
         ModelCheckOutcome::Holds { certificate, stats } => ModelCheckOutcome::Holds {
             certificate,
             stats: change(stats),
