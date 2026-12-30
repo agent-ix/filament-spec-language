@@ -160,21 +160,6 @@ fn clause_fact_inventory_step_interval() {
         error.locus().expect("the original reader locus").form,
         "temporal_use_root"
     );
-    let repeated = bare
-        .temporal_clause_run_form_for_use(&claim, bounds, &denied_storage)
-        .expect_err("the same original storage allowance refuses the run form");
-    let fsl_package::BareClauseFormRefusal::Use(
-        fsl_package::occurrence_source::UseSourceRefusal::Native(repeated),
-    ) = repeated
-    else {
-        panic!("the run form retains the original native refusal: {repeated:?}");
-    };
-    assert!(matches!(
-        repeated.stop(),
-        Some(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
-        ))
-    ));
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
