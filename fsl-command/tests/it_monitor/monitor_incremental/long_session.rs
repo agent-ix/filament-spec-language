@@ -126,7 +126,7 @@ fn release_monitor_session_retention() {
             position
         };
         let start = Instant::now();
-        let operation = || {
+        let mut operation = || {
             let first = session.step(observation, &cancel).unwrap();
             let asserted = should_assert.then(|| {
                 session
@@ -172,7 +172,7 @@ fn release_monitor_session_retention() {
         } else {
             length - 1
         };
-        let operation = || {
+        let mut operation = || {
             let step = session.assert_progress(progress(through), &cancel).unwrap();
             for (name, status) in step.statuses {
                 let category = status.record().category.exit_code();
