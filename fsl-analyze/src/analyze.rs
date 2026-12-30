@@ -4691,6 +4691,23 @@ impl EngineReport {
     }
 }
 
+/// Split a native engine report into its ordinary result and the producer's
+/// independent route observation before settlement consumes the report.
+#[implements("FR-127-AC-23")]
+fn take_native_return_observation<E>(
+    outcome: Result<EngineReport, E>,
+) -> (Result<EngineReport, E>, bool, Option<ExecutedRouteClass>) {
+    let (outcome, execution_class) = match outcome {
+        Ok(report) => {
+            let (report, class) = report.take_execution_class();
+            (Ok(report), class)
+        }
+        Err(refusal) => (Err(refusal), None),
+    };
+    let refused = matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_)));
+    (outcome, refused, execution_class)
+}
+
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
     /// The original item-local replay acquisition allocation record.
@@ -7203,6 +7220,32 @@ mod terminal_from_settlement_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-127-AC-23")]
+    fn refused_report_keeps_its_ordinary_result_and_general_route_observation() {
+        let report = EngineReport::Refused(Refusal::NotEmitted);
+        let observed = report.with_execution_class(Some(ExecutedRouteClass::General));
+        let (observed_result, refused, class) =
+            take_native_return_observation(Ok::<_, AnalyzeRefusal>(observed));
+
+        assert!(refused);
+        assert_eq!(class, Some(ExecutedRouteClass::General));
+        assert!(matches!(
+            observed_result,
+            Ok(EngineReport::Refused(Refusal::NotEmitted))
+        ));
+
+        let ordinary = EngineReport::Refused(Refusal::NotEmitted);
+        let (ordinary_result, ordinary_refused, ordinary_class) =
+            take_native_return_observation(Ok::<_, AnalyzeRefusal>(ordinary));
+        assert_eq!(ordinary_refused, refused);
+        assert_eq!(ordinary_class, None);
+        assert!(matches!(
+            ordinary_result,
+            Ok(EngineReport::Refused(Refusal::NotEmitted))
+        ));
+    }
+
+    #[test]
     #[trace("FR-621-AC-10")]
     fn disposition_projection_preserves_the_deciding_backend_only_when_present() {
         let backend = BackendId::new("engine-that-refused");
@@ -7405,17 +7448,9 @@ fn run(
                 phases,
             );
             drop(evaluation);
-            let (outcome, execution_class) = match outcome {
-                Ok(report) => {
-                    let (report, class) = report.take_execution_class();
-                    (Ok(report), class)
-                }
-                Err(refusal) => (Err(refusal), None),
-            };
+            let (outcome, refused, execution_class) = take_native_return_observation(outcome);
             notify_native(
-                AnalyzeRouteStage::NativeReturned {
-                    refused: matches!(&outcome, Err(_) | Ok(EngineReport::Refused(_))),
-                },
+                AnalyzeRouteStage::NativeReturned { refused },
                 execution_class,
             );
             outcome?

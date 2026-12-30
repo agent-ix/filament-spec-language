@@ -47,7 +47,7 @@ use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::model_check::{
-    check_model_retaining_system_with_accounting,
+    check_model_retaining_system_with_accounting_and_route,
     check_model_with_stutter_closure_with_accounting_and_route,
     manifest as en1, ModelCheckRequest,
     ProtocolCheckRequest, ProtocolFinalizer,
@@ -628,14 +628,16 @@ fn settle_model_item_inner(
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
+    let mut execution_class = None;
     let checked = if claim_context.is_some() {
-        check_model_retaining_system_with_accounting(
+        check_model_retaining_system_with_accounting_and_route(
             request,
             stutter_closure,
             evidence_mode,
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
+            &mut execution_class,
             &mut exec,
         )
     } else {
@@ -646,10 +648,10 @@ fn settle_model_item_inner(
             &retained,
             engines.packing_workspace_bytes(),
             &mut accounting,
+            &mut execution_class,
             &mut exec,
         )
     };
-    let execution_class = checked.as_ref().ok().and_then(|run| run.execution_class);
     let explored = checked.as_ref().ok().map(|run| run.outcome.stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {

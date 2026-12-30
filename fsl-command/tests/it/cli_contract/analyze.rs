@@ -362,7 +362,7 @@ fn rover_staged_vote_probability_missed_reports_not_markov() {
 
 #[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19", "FR-127-AC-23")]
-fn admitted_analyze_reports_actual_general_and_native_scalar_routes() {
+fn route_class_reports_general_dispatches() {
     use fsl_command::command::{
         self, AnalyzePhase, AnalyzePhaseObservation, AnalyzeRouteStage, CommandLimits,
     };
@@ -382,10 +382,11 @@ profile values = "filament.value.complete/v1";
 profile paths = "filament.temporal.infinite-trace/v1";
 model Queue = "test/counter";
 pre CanStep using values on Queue::Counter::inc { self.value = 0 }
-post Step using values on Queue::Counter::inc { self.value = 1 }
+post Inc using values on Queue::Counter::inc { self.value - pre(self.value) = 1 }
 temporal WithinCapacity using paths over (q: Queue::Counter) clock "model-steps" on origin {
   always holds(q.value <= 2)
 }
+
 temporal NeverFull using paths over (q: Queue::Counter) clock "model-steps" on origin {
   always holds(q.value < 2)
 }
@@ -495,11 +496,76 @@ invariant Safe using values on Queue::Counter at current { self.value = 0 }
             Event::Route(
                 2,
                 AnalyzeRouteStage::NativeReturned { refused: false },
-                Some(command::ExecutedRouteClass::Compiled),
+                Some(command::ExecutedRouteClass::General),
             ),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),
             Event::Phase(AnalyzePhase::Settlement),
+        ]
+    );
+    assert_eq!(actual.value.as_value(), ordinary.value.as_value());
+    assert_eq!(actual.exit_code, ordinary.exit_code);
+    assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("FR-127-AC-23")]
+fn route_class_is_none_before_search_on_no_initial_state() {
+    use fsl_command::command::{self, AnalyzeRouteStage, CommandLimits};
+
+    let case = Case::new();
+    case.write("workflow.fsl", SOURCE.as_bytes());
+    case.write(
+        "counter.json",
+        include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json"),
+    );
+    let mut empty_start = start();
+    empty_start["populations"][0]["objects"] = json!([]);
+    case.json("start.json", &empty_start);
+    let path = case.json("analyze.json", &request(json!([{"claim": "WithinCapacity"}])));
+    let ordinary = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary no-initial-state request");
+    let observations = std::cell::RefCell::new(Vec::new());
+    let actual = command::with_analyze_execution_observing_phases(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        &|_| {},
+        |execution| {
+            execution.execute_observing_routes_and_phases(
+                &mut |receipt| {
+                    observations
+                        .borrow_mut()
+                        .push((receipt.stage, receipt.execution_class));
+                },
+                &|_| {},
+            )
+        },
+    )
+    .expect("admit")
+    .expect("execute");
+    assert_eq!(
+        observations.into_inner(),
+        [
+            (AnalyzeRouteStage::Attempted, None),
+            (AnalyzeRouteStage::Admitted, None),
+            (AnalyzeRouteStage::NativeEntry, None),
+            (
+                AnalyzeRouteStage::NativeReturned { refused: false },
+                None,
+            ),
         ]
     );
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
