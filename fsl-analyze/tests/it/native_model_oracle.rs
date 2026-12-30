@@ -1199,7 +1199,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
         .rows()
         .iter()
         .zip(&stored_ids)
-        .map(|(parent, row)| fsl_eval::simulation::NativeStoredParentRow::new(parent.ordinal, row))
+        .map(|(parent, row)| {
+            fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+                &system,
+                parent.ordinal,
+                row,
+            )
+        })
         .collect::<Vec<_>>();
     let mut stored_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
@@ -1311,10 +1317,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let wrong_owner_id = wrong_owner_arena
         .intern(&wrong_owner_padded)
         .expect("the wrong-owner row is interned");
-    let wrong_owner_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        parents.rows()[0].ordinal,
-        &wrong_owner_id,
-    )];
+    let wrong_owner_rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            parents.rows()[0].ordinal,
+            &wrong_owner_id,
+        ),
+    ];
     let mut wrong_owner_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1341,10 +1350,13 @@ fn prepared_cursor_preserves_multi_parent_order_across_empty_parent() {
     let nonzero_padding_id = row_arena
         .intern(&nonzero_padding)
         .expect("the malformed padded row is interned");
-    let nonzero_padding_rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        parents.rows()[0].ordinal,
-        &nonzero_padding_id,
-    )];
+    let nonzero_padding_rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            parents.rows()[0].ordinal,
+            &nonzero_padding_id,
+        ),
+    ];
     let mut nonzero_padding_range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &row_arena,
@@ -1572,10 +1584,13 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
     let row = arena
         .intern(&padded)
         .expect("the packed parent is interned");
-    let rows = [fsl_eval::simulation::NativeStoredParentRow::new(
-        NativeParentOrdinal(41),
-        &row,
-    )];
+    let rows = [
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            NativeParentOrdinal(41),
+            &row,
+        ),
+    ];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
         &arena,
@@ -1617,14 +1632,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
             };
             assert_eq!(key.candidate().global_ordinal, candidate.global_ordinal);
             let adopted = stored
-                .adopt_successor(
-                    candidate,
-                    &key,
-                    None,
-                    NativeParentOrdinal(42),
-                    &arena,
-                    setup_ctx.builder(),
-                )
+                .adopt_successor(candidate, &key, None, NativeParentOrdinal(42), &arena)
                 .unwrap();
             arena
                 .with_row(adopted.row(), |row| {
@@ -1636,14 +1644,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                 .unwrap();
             let foreign = fsl_eval::simulation::ModelRowArena::new();
             assert!(matches!(
-                stored.adopt_successor(
-                    candidate,
-                    &key,
-                    None,
-                    NativeParentOrdinal(42),
-                    &foreign,
-                    setup_ctx.builder()
-                ),
+                stored.adopt_successor(candidate, &key, None, NativeParentOrdinal(42), &foreign,),
                 Err(fsl_eval::simulation::NativeAdoptionError::Row(
                     fsl_eval::simulation::ModelRowError::WrongOwner
                 ))
@@ -1704,7 +1705,7 @@ fn stored_session_emits_no_postcondition_candidates_with_write_and_invariant_eve
                         assert_eq!(candidate.writes.len(), 1);
                         assert_eq!(candidate.writes[0].object, 0);
                         assert_eq!(candidate.writes[0].field, 0);
-                        assert!(candidate.transition_key.is_some());
+                        assert!(candidate.transition_key.is_none());
                         successors.push(candidate);
                     }
                     other => panic!("the operation emits only accepted invocations and successors: {other:?}"),
@@ -1955,7 +1956,11 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let next_row = parent.row().clone();
     let rows = [
         parent,
-        fsl_eval::simulation::NativeStoredParentRow::new(NativeParentOrdinal(92), &next_row),
+        fsl_eval::simulation::NativeStoredParentRow::product_test_raw(
+            &system,
+            NativeParentOrdinal(92),
+            &next_row,
+        ),
     ];
     let mut range = fsl_eval::simulation::NativeStoredParentRange::new(
         &system,
@@ -2047,7 +2052,6 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                         Some(&origin_page),
                         NativeParentOrdinal(102),
                         &arena,
-                        delta_ctx.builder(),
                     )
                     .unwrap();
                 assert_eq!(adopted.row(), rows[0].row());
@@ -2067,26 +2071,14 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
                 use fsl_eval::simulation::model::NativeAdoptionError;
                 let candidate = row;
                 let next = NativeParentOrdinal(101);
-                let adopt = |row, storage| {
-                    page.adopt_successor(row, &key, Some(&origin_page), next, &arena, storage)
-                };
-                let empty =
-                    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
-                assert!(matches!(
-                    adopt(candidate, &empty),
-                    Err(NativeAdoptionError::Storage(_))
-                ));
+                let adopt = |row| page.adopt_successor(row, &key, Some(&origin_page), next, &arena);
                 let foreign = candidate.clone();
+                assert!(matches!(adopt(&foreign), Err(NativeAdoptionError::Binding)));
                 assert!(matches!(
-                    adopt(&foreign, delta_ctx.builder()),
+                    page.adopt_successor(candidate, &key, None, next, &arena),
                     Err(NativeAdoptionError::Binding)
                 ));
-                assert!(matches!(
-                    page.adopt_successor(candidate, &key, None, next, &arena, delta_ctx.builder()),
-                    Err(NativeAdoptionError::Binding)
-                ));
-                let adopted =
-                    adopt(candidate, delta_ctx.builder()).expect("adopt checked successor");
+                let adopted = adopt(candidate).expect("adopt checked successor");
                 arena
                     .with_row(adopted.row(), |row| {
                         assert_eq!(
@@ -2598,7 +2590,11 @@ fn gpu_observer_uses_bounded_range_and_provider_failure_cannot_commit_parent() {
     let row = arena
         .intern(&padded_parent)
         .expect("the CPU-owned packed row is retained once");
-    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
+    let stored_rows = [NativeStoredParentRow::product_test_raw(
+        &system,
+        NativeParentOrdinal(41),
+        &row,
+    )];
 
     let mut gpu = fsl_gpu_plan::NativeCandidateGpuVerifier::new(
         binding.clone(),
@@ -2884,7 +2880,11 @@ fn observed_range_second_page_sentinel_runs_provider_and_cannot_commit_on_stop()
     let row = arena
         .intern(&padded_parent)
         .expect("the parent row is stored once");
-    let stored_rows = [NativeStoredParentRow::new(NativeParentOrdinal(41), &row)];
+    let stored_rows = [NativeStoredParentRow::product_test_raw(
+        &system,
+        NativeParentOrdinal(41),
+        &row,
+    )];
 
     let mut foreign_observer = ForeignBindingObserver {
         binding: foreign_binding,

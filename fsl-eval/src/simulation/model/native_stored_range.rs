@@ -5,10 +5,10 @@ pub use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use ix_trace_rs::implements;
 
 use super::native_expansion::{
-    range_stop, NativeCandidateOriginDelta, NativeCandidateOriginWrite, NativeExpansionError,
-    NativeExpansionOrdinal, NativeExpansionPageEvent, NativeExpansionPageState,
-    NativeExpansionProviderStop, NativeExpansionRangeStop, NativeExpansionSession,
-    NativeExpansionSessionPage, NativeKernelProviderFailure, NativeParentPreflightResult,
+    range_stop, NativeCandidateOriginDelta, NativeExpansionError, NativeExpansionOrdinal,
+    NativeExpansionPageEvent, NativeExpansionPageState, NativeExpansionProviderStop,
+    NativeExpansionRangeStop, NativeExpansionSession, NativeExpansionSessionPage,
+    NativeKernelProviderFailure, NativeParentPreflightResult,
 };
 use super::native_ir::{
     NativeIrExportError, NativePackedLayoutViewError, NativePackedRowError, NativePackedRowShape,
@@ -17,7 +17,6 @@ use super::native_ir::{
 };
 use super::{ModelSimState, ModelSystem, NativeExpansionParent};
 use crate::context::EvalContext;
-use filament_exact::StorageLease;
 use fsl_semantics::model::object_environment::{ReferenceOriginIndices, ReferenceOriginWrites};
 mod adoption;
 pub use adoption::{NativeAdoptionError, NativeCandidateId};
@@ -30,9 +29,10 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct NativeStoredParentRow {
     /// Stable identity of this parent in the caller's ordered stream.
-    pub ordinal: NativeParentOrdinal,
+    ordinal: NativeParentOrdinal,
+    owner: Arc<()>,
     /// Row handle owned by the accompanying [`ModelRowArena`].
-    pub row: ModelRowId,
+    row: ModelRowId,
     origin_custody: Option<triomphe::Arc<NativeStoredParentOriginCustody>>,
 }
 
@@ -48,9 +48,6 @@ pub struct NativeStoredParentOriginCustody {
     row: ModelRowId,
     indices: ReferenceOriginIndices,
     writes: Option<Arc<ReferenceOriginWrites>>,
-    root_lease: triomphe::Arc<StorageLease>,
-    overlay_lease: Option<triomphe::Arc<StorageLease>>,
-    _lease: StorageLease,
 }
 
 impl NativeStoredParentOriginCustody {
@@ -74,13 +71,22 @@ impl NativeStoredParentOriginCustody {
 }
 
 impl NativeStoredParentRow {
-    /// Bind a row without adding provenance metadata.
-    ///
-    /// Use [`Self::from_model_state`] when the row represents a state with
-    /// admitted reference-origin custody.
+    /// Position assigned by the ordered parent owner.
     #[must_use]
-    pub fn new(ordinal: NativeParentOrdinal, row: &ModelRowId) -> Self {
+    pub const fn ordinal(&self) -> NativeParentOrdinal {
+        self.ordinal
+    }
+
+    /// Inject a raw handle for malformed-row and provider fixture controls.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn product_test_raw(
+        system: &ModelSystem<'_>,
+        ordinal: NativeParentOrdinal,
+        row: &ModelRowId,
+    ) -> Self {
         Self {
+            owner: system.observation_owner.clone(),
             ordinal,
             row: row.clone(),
             origin_custody: None,
@@ -128,36 +134,16 @@ impl NativeStoredParentRow {
         let origin_custody = if !layout_has_reference_fields(&checked_layout) {
             None
         } else if let Some((indices, writes)) = state.origin_custody() {
-            let root_lease = retain_origin_storage(
-                super::retained::origin_custody(indices, writes, ctx.bounds(), ctx.builder()),
-                ctx,
-            )
-            .map_err(NativeStoredParentOriginError::OriginStorage)?;
             let indices = indices.clone();
             let writes = writes.cloned();
             let requested = origin_sidecar_allocation_bytes();
-            let bytes = u64::try_from(requested).map_err(|_| {
-                NativeStoredParentOriginError::OriginStorage(
-                    crate::simulation::ExpansionFailure::Allocation {
-                        requested_bytes: requested,
-                    },
-                )
-            })?;
-            let lease = ctx.builder().reserve(bytes).map_err(|stop| {
-                NativeStoredParentOriginError::OriginStorage(
-                    crate::simulation::ExpansionFailure::from_stop(stop),
-                )
-            })?;
             Some(
                 triomphe::Arc::try_new(NativeStoredParentOriginCustody {
                     owner: system.observation_owner.clone(),
-                    root_lease,
-                    overlay_lease: None,
                     parent: ordinal,
                     row: row.clone(),
                     indices,
                     writes,
-                    _lease: lease,
                 })
                 .map_err(|_| {
                     NativeStoredParentOriginError::OriginStorage(
@@ -169,6 +155,7 @@ impl NativeStoredParentRow {
             None
         };
         Ok(Self {
+            owner: system.observation_owner.clone(),
             ordinal,
             row,
             origin_custody,
@@ -199,24 +186,8 @@ pub enum NativeStoredParentOriginError<E> {
     PackedRow(NativePackedRowError),
     /// Interning the newly packed state row into the supplied arena failed.
     RowStorage(ModelRowError),
-    /// The one sidecar allocation could not be admitted to the builder owner.
+    /// The one sidecar allocation failed.
     OriginStorage(crate::simulation::ExpansionFailure),
-}
-
-pub(super) fn retain_origin_storage(
-    measured: Result<Option<usize>, filament_exact::Stop>,
-    ctx: &EvalContext<'_>,
-) -> Result<triomphe::Arc<StorageLease>, crate::simulation::ExpansionFailure> {
-    use crate::simulation::ExpansionFailure;
-    let requested = measured
-        .map_err(ExpansionFailure::from_stop)?
-        .and_then(|bytes| bytes.checked_add(shared_allocation_bytes::<StorageLease>()))
-        .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
-    let lease = ctx
-        .builder()
-        .reserve(u64::try_from(requested).map_err(|_| ExpansionFailure::allocation(requested))?)
-        .map_err(ExpansionFailure::from_stop)?;
-    triomphe::Arc::try_new(lease).map_err(|_| ExpansionFailure::allocation(requested))
 }
 
 fn origin_sidecar_allocation_bytes() -> usize {
@@ -267,6 +238,11 @@ pub enum NativeStoredParentStartError {
     /// The private origin sidecar no longer names this exact parent row pair.
     OriginCustodyMismatch {
         /// Parent whose row/sidecar pairing failed.
+        parent: NativeParentOrdinal,
+    },
+    /// Parent belongs to another prepared model even if the layout is identical.
+    ModelMismatch {
+        /// Rejected parent in the input stream.
         parent: NativeParentOrdinal,
     },
     /// A stored row did not match the bound packed-layout ABI.
@@ -417,6 +393,13 @@ impl<'rows, 'model> NativeStoredParentRange<'rows, 'model> {
             return Ok(NativeStoredParentSessionStart::Complete);
         };
         let parent_ordinal = parent.ordinal;
+        if !Arc::ptr_eq(&parent.owner, &self.system.observation_owner) {
+            return Err(
+                self.record_error(NativeStoredParentStartError::ModelMismatch {
+                    parent: parent_ordinal,
+                }),
+            );
+        }
         let row = &parent.row;
         let origin_custody = parent.origin_custody.clone();
         if let Some(custody) = &parent.origin_custody {
@@ -593,9 +576,6 @@ pub struct NativeCandidateOriginDeltaPage {
     page_index: u128,
     parent: NativeParentOrdinal,
     deltas: Vec<NativeCandidateOriginDelta>,
-    // Delta indices share the original roots even after the source page is dropped.
-    _root_lease: Option<triomphe::Arc<StorageLease>>,
-    _lease: Option<StorageLease>,
 }
 
 impl NativeCandidateOriginDeltaPage {
@@ -640,7 +620,7 @@ pub enum NativeCandidateOriginDeltaPageError<E> {
     },
     /// A write-bearing successor did not produce its native origin delta.
     MissingDelta(NativeRowOrdinal),
-    /// Delta construction, storage admission, or allocation stopped.
+    /// Delta construction or allocation failed.
     Storage(crate::simulation::ExpansionFailure),
 }
 
@@ -654,7 +634,7 @@ impl NativeStoredParentSessionPage {
     /// Compute one checked native origin delta for each reference-bearing
     /// successor candidate on this page. The installed IR owner is checked
     /// before any private layout selectors are used. Pages without parent
-    /// custody return `None` without allocating or charging delta storage.
+    /// custody return `None` without allocating delta storage.
     pub fn candidate_origin_deltas<E>(
         &self,
         system: &ModelSystem<'_>,
@@ -671,7 +651,6 @@ impl NativeStoredParentSessionPage {
             return Err(NativeCandidateOriginDeltaPageError::ParentMismatch);
         }
         let mut delta_count = 0_usize;
-        let mut write_count = 0_usize;
         let mut last_local = None;
         let mut last_global = None;
         for event in &self.page.events {
@@ -730,39 +709,8 @@ impl NativeStoredParentSessionPage {
                         crate::simulation::ExpansionFailure::allocation(usize::MAX),
                     )
                 })?;
-                write_count = write_count
-                    .checked_add(candidate.writes.len())
-                    .ok_or_else(|| {
-                        NativeCandidateOriginDeltaPageError::Storage(
-                            crate::simulation::ExpansionFailure::allocation(usize::MAX),
-                        )
-                    })?;
             }
         }
-        let lease = if delta_count == 0 {
-            None
-        } else {
-            let header_bytes = std::mem::size_of::<[std::sync::atomic::AtomicUsize; 2]>()
-                .saturating_mul(delta_count.saturating_add(2));
-            let requested = std::mem::size_of::<NativeCandidateOriginDeltaPage>()
-                .saturating_add(
-                    delta_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginDelta>()),
-                )
-                .saturating_add(
-                    write_count.saturating_mul(std::mem::size_of::<NativeCandidateOriginWrite>()),
-                )
-                .saturating_add(header_bytes);
-            let bytes = u64::try_from(requested).map_err(|_| {
-                NativeCandidateOriginDeltaPageError::Storage(
-                    crate::simulation::ExpansionFailure::allocation(requested),
-                )
-            })?;
-            Some(ctx.builder().reserve(bytes).map_err(|stop| {
-                NativeCandidateOriginDeltaPageError::Storage(
-                    crate::simulation::ExpansionFailure::from_stop(stop),
-                )
-            })?)
-        };
         let mut deltas = Vec::new();
         deltas.try_reserve_exact(delta_count).map_err(|_| {
             NativeCandidateOriginDeltaPageError::Storage(
@@ -793,9 +741,7 @@ impl NativeStoredParentSessionPage {
             session_id: self.session_id,
             page_index: self.page.page_index,
             parent: self.page.parent,
-            _root_lease: (!deltas.is_empty()).then(|| custody.root_lease.clone()),
             deltas,
-            _lease: lease,
         }))
     }
 
@@ -887,8 +833,6 @@ mod tests {
     };
     use crate::simulation::test_route;
     use crate::simulation::NativeExpansionOrdinal;
-    use filament_exact::StorageBudget;
-    use filament_exact::StorageClass;
     use fsl_semantics::model::observation::DocumentRef;
 
     #[test]
@@ -946,7 +890,6 @@ mod tests {
                 authority: "test".to_owned(),
                 identity: "stored-parent-origin-sidecar".to_owned(),
             };
-            let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
             let observation = system
                 .reference_model()
                 .observation_with_origins_with_budget(
@@ -955,7 +898,7 @@ mod tests {
                     custody.indices(),
                     custody.writes().map(AsRef::as_ref),
                     &bounds,
-                    &storage,
+                    ctx.builder(),
                 )
                 .expect("sidecar retains original reference origins");
             assert!(super::super::origin_custody_tests::parent_has_population(
@@ -994,7 +937,7 @@ mod tests {
                     written_custody.indices(),
                     written_custody.writes().map(AsRef::as_ref),
                     &bounds,
-                    &storage,
+                    ctx.builder(),
                 )
                 .expect("sidecar retains exact native write mask");
             assert!(!super::super::origin_custody_tests::parent_has_population(

@@ -2,10 +2,8 @@
 //! Borrowed action and predicate contracts over canonical rows (FR-1097-AC-9, -10).
 
 use super::expansion::ExpansionFailure;
-use super::model::native_ir::{
-    NativeFrameAction, NativeIrUnsupported, NativeRank, NativeSourceLocus,
-};
-use super::model::NativeCandidateOriginDelta;
+use super::model::native_ir::{NativeIrUnsupported, NativeRank, NativeSourceLocus};
+use super::model::ModelKeyExpansionError;
 use super::model::{ModelFinding, PredicateReading};
 use super::NativeRowOrdinal;
 use crate::context::EvalContext;
@@ -255,35 +253,125 @@ impl<'a> ExpansionScratch<'a> {
     }
 }
 
-/// Identity of one canonical action candidate.
+/// Identity of one position issued by the owner of the prepared relation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ActionOccurrence(pub NativeRowOrdinal);
+pub struct ActionOccurrence(OccurrenceSource);
 
-/// A checked operation yielded from a borrowed parent row.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OccurrenceSource {
+    Stored(super::NativeCandidateId),
+    General {
+        relation: u64,
+        parent: super::NativeParentOrdinal,
+        ordinal: NativeRowOrdinal,
+    },
+}
+
+impl ActionOccurrence {
+    /// Bind a native occurrence only through its producer-validated post-key.
+    pub fn from_projection(key: &super::NativeKeyProjection) -> Self {
+        Self(OccurrenceSource::Stored(key.candidate()))
+    }
+
+    pub(super) fn general(
+        relation: u64,
+        parent: super::NativeParentOrdinal,
+        ordinal: NativeRowOrdinal,
+    ) -> Self {
+        Self(OccurrenceSource::General {
+            relation,
+            parent,
+            ordinal,
+        })
+    }
+
+    /// Original position for ordered publication. This alone is not an identity.
+    pub fn ordinal(self) -> NativeRowOrdinal {
+        match self.0 {
+            OccurrenceSource::Stored(id) => id.global_ordinal,
+            OccurrenceSource::General { ordinal, .. } => ordinal,
+        }
+    }
+}
+
+/// Lazy label encoder borrowed from the exact producer of a successful step.
+pub(super) trait TransitionLabel {
+    fn encode(&self, ctx: &EvalContext<'_>)
+        -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError>;
+}
+
+/// One indivisible successful occurrence. All views borrow the same emission.
+#[derive(Clone, Copy)]
 pub struct StepRef<'a> {
-    /// Borrowed canonical successor bytes.
-    pub post_state: RowRef<'a>,
-    /// Checked operation identity.
-    pub operation: &'a DeclarationKey,
-    /// Checked receiver identity, when the operation has a receiver.
-    pub receiver: Option<&'a ObjectReference>,
-    /// Ordered typed operation arguments.
-    pub arguments: &'a [ValueRef<'a>],
-    /// Ordered argument ranks for the checked operation.
-    pub argument_ranks: &'a [NativeRank],
-    /// Canonical candidate occurrence, preserved even for equal transitions.
-    pub occurrence: ActionOccurrence,
-    /// Selected choice ordinal within the occurrence.
-    pub choice: NativeRank,
-    /// Borrowed typed operation result.
-    pub result: Option<ValueRef<'a>>,
-    /// Complete ordered frame, including empty and simultaneous writes.
-    pub effects: &'a [NativeFrameAction],
-    /// Canonical transition identity prepared by the source owner.
-    pub transition_key: &'a [u8],
-    /// Typed origin delta retained for witness construction.
-    pub origin_delta: Option<&'a NativeCandidateOriginDelta>,
+    pub(super) post_state: RowRef<'a>,
+    pub(super) operation: &'a DeclarationKey,
+    pub(super) receiver: Option<&'a ObjectReference>,
+    pub(super) arguments: &'a [ValueRef<'a>],
+    pub(super) argument_ranks: &'a [NativeRank],
+    pub(super) occurrence: ActionOccurrence,
+    pub(super) choice: NativeRank,
+    pub(super) result: Option<ValueRef<'a>>,
+    pub(super) effects: &'a [RowUpdate<'a>],
+    pub(super) label: &'a dyn TransitionLabel,
+}
+
+impl std::fmt::Debug for StepRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StepRef")
+            .field("occurrence", &self.occurrence)
+            .field("operation", self.operation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> StepRef<'a> {
+    /// Canonical successor row, valid for the duration of this visit.
+    pub fn post_state(self) -> RowRef<'a> {
+        self.post_state
+    }
+    /// Checked declaration selected by this occurrence.
+    pub fn operation(self) -> &'a DeclarationKey {
+        self.operation
+    }
+    /// Effective receiver from the admitted population.
+    pub fn receiver(self) -> Option<&'a ObjectReference> {
+        self.receiver
+    }
+    /// Typed values in checked argument order.
+    pub fn arguments(self) -> &'a [ValueRef<'a>] {
+        self.arguments
+    }
+    /// Ranks relative to this operation's typed parameter domains.
+    pub fn argument_ranks(self) -> &'a [NativeRank] {
+        self.argument_ranks
+    }
+    /// Producer-issued candidate identity, preserved across duplicates.
+    pub fn occurrence(self) -> ActionOccurrence {
+        self.occurrence
+    }
+    /// Choice within this occurrence.
+    pub fn choice(self) -> NativeRank {
+        self.choice
+    }
+    /// Typed return value, if any.
+    pub fn result(self) -> Option<ValueRef<'a>> {
+        self.result
+    }
+    /// Visit actual writes, including writes that leave a field unchanged.
+    pub fn visit_effects(
+        self,
+        visit: impl FnMut(RowUpdate<'a>) -> Result<(), ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        self.effects.iter().copied().try_for_each(visit)
+    }
+    /// Only a selected witness, retained edge or requested evidence needs a label.
+    #[implements("FR-1097-AC-9")]
+    pub fn encode_transition(
+        self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<std::sync::Arc<[u8]>, ModelKeyExpansionError> {
+        self.label.encode(ctx)
+    }
 }
 
 /// One ordered semantic event observed during candidate enumeration.

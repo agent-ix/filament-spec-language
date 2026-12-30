@@ -14,7 +14,6 @@ use crate::simulation::model::{
     NativeExpansionCandidate, NativeExpansionCandidateDisposition, NativeTransitionKeyOutcome,
 };
 use crate::simulation::ExpansionFailure;
-use filament_exact::{StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -41,7 +40,7 @@ pub enum NativeAdoptionError {
     Packed(NativePackedRowError),
     /// The row owner refused the handle or insertion.
     Row(ModelRowError),
-    /// The retained child would exceed caller storage.
+    /// A physical allocation for the retained child failed.
     Storage(ExpansionFailure),
 }
 
@@ -86,14 +85,6 @@ fn validate_inactive_bits(
     Ok(())
 }
 
-fn reserve(storage: &StorageBudget, bytes: usize) -> Result<StorageLease, NativeAdoptionError> {
-    let size = u64::try_from(bytes)
-        .map_err(|_| NativeAdoptionError::Storage(ExpansionFailure::allocation(bytes)))?;
-    storage
-        .reserve(size)
-        .map_err(|stop| NativeAdoptionError::Storage(ExpansionFailure::from_stop(stop)))
-}
-
 impl NativeStoredParentSessionPage {
     fn candidate_id(&self, candidate: &NativeExpansionCandidate) -> NativeCandidateId {
         NativeCandidateId {
@@ -131,9 +122,12 @@ impl NativeStoredParentSessionPage {
             return Err(NativeAdoptionError::Binding);
         }
         if candidate.disposition != NativeExpansionCandidateDisposition::Successor
-            || !matches!(
+            || matches!(
                 candidate.transition_key,
-                Some(NativeTransitionKeyOutcome::Encoded(_))
+                Some(
+                    NativeTransitionKeyOutcome::Refused(_)
+                        | NativeTransitionKeyOutcome::DeferredStop(_)
+                )
             )
         {
             return Err(NativeAdoptionError::NotSuccessor);
@@ -207,7 +201,6 @@ impl NativeStoredParentSessionPage {
         origins: Option<&NativeCandidateOriginDeltaPage>,
         next: NativeParentOrdinal,
         arena: &ModelRowArena,
-        storage: &StorageBudget,
     ) -> Result<NativeStoredParentRow, NativeAdoptionError> {
         let bytes = self.successor_bytes(candidate)?;
         if key.candidate() != self.candidate_id(candidate) {
@@ -223,8 +216,8 @@ impl NativeStoredParentSessionPage {
                     && base.row == self.source_row
                     && Arc::ptr_eq(&base.owner, &self.owner) =>
             {
-                let (indices, overlay) = if candidate.writes.is_empty() {
-                    (&base.indices, base.overlay_lease.clone())
+                let indices = if candidate.writes.is_empty() {
+                    &base.indices
                 } else {
                     let index = page
                         .deltas
@@ -236,16 +229,9 @@ impl NativeStoredParentSessionPage {
                     {
                         return Err(NativeAdoptionError::Binding);
                     }
-                    (delta.indices(), Some(delta.overlay_lease.clone()))
+                    delta.indices()
                 };
-                let lease = reserve(storage, origin_sidecar_allocation_bytes())?;
-                Some((
-                    indices.clone(),
-                    base.writes.clone(),
-                    base.root_lease.clone(),
-                    overlay,
-                    lease,
-                ))
+                Some((indices.clone(), base.writes.clone()))
             }
             _ => return Err(NativeAdoptionError::Binding),
         };
@@ -253,7 +239,6 @@ impl NativeStoredParentSessionPage {
             .with_row(&self.source_row, |_| ())
             .map_err(NativeAdoptionError::Row)?;
         let stride = self.shape.row_stride_bytes();
-        let lease = reserve(storage, ModelRowArena::one_row_storage_bytes(stride))?;
         let mut padded = Vec::new();
         padded
             .try_reserve_exact(stride)
@@ -264,19 +249,16 @@ impl NativeStoredParentSessionPage {
             .validate_padded_row(&padded)
             .map_err(NativeAdoptionError::Packed)?;
         let row = arena
-            .intern_owned_leased(padded, lease)
+            .intern_owned(padded)
             .map_err(NativeAdoptionError::Row)?;
         let origin_custody = custody
-            .map(|(indices, writes, root_lease, overlay_lease, lease)| {
+            .map(|(indices, writes)| {
                 triomphe::Arc::try_new(NativeStoredParentOriginCustody {
                     owner: self.owner.clone(),
-                    root_lease,
-                    overlay_lease,
                     parent: next,
                     row: row.clone(),
                     indices,
                     writes,
-                    _lease: lease,
                 })
                 .map_err(|_| {
                     NativeAdoptionError::Storage(ExpansionFailure::allocation(
@@ -286,6 +268,7 @@ impl NativeStoredParentSessionPage {
             })
             .transpose()?;
         Ok(NativeStoredParentRow {
+            owner: self.owner.clone(),
             ordinal: next,
             row,
             origin_custody,

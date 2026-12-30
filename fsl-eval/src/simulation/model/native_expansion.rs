@@ -103,7 +103,7 @@ pub struct NativeExpansionCandidate {
     /// A successor is checked when it becomes a parent.
     pub invariants: Vec<NativeInvariantOutcome>,
     /// Canonical identity bytes from this already enumerated transition, or
-    /// its deferred encoding refusal. `None` is reserved for test fixtures.
+    /// its deferred encoding refusal. `None` leaves encoding to the selected consumer.
     pub transition_key: Option<NativeTransitionKeyOutcome>,
 }
 
@@ -146,7 +146,6 @@ pub struct NativeCandidateOriginDelta {
     global_ordinal: NativeRowOrdinal,
     writes: Vec<NativeCandidateOriginWrite>,
     indices: ReferenceOriginIndices,
-    pub(super) overlay_lease: triomphe::Arc<filament_exact::StorageLease>,
 }
 
 impl NativeCandidateOriginDelta {
@@ -1868,12 +1867,7 @@ impl ModelSystem<'_> {
         }
         let indices = self.native_candidate_origin_indices(base, candidate, ctx)?;
         let writes = self.native_candidate_origin_writes(candidate)?;
-        let overlay_lease = super::native_stored_range::retain_origin_storage(
-            super::retained::origin_overlay(&indices, ctx.bounds(), ctx.builder()),
-            ctx,
-        )?;
         Ok(Some(NativeCandidateOriginDelta {
-            overlay_lease,
             parent: candidate.parent,
             ordinal: candidate.ordinal,
             global_ordinal: candidate.global_ordinal,

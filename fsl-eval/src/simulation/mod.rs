@@ -128,7 +128,7 @@ pub use sample::{
     SampleSuccessorRef, SampleSuccessors,
 };
 pub use sampled::{
-    draw_timed_delay, replay_record, replay_timed_record, sample_probabilistic, Draw, DrawValue,
+    draw_timed_delay, replay_record, replay_timed_record, sample_probabilistic, ChoiceSource, Draw, DrawError, DrawValue,
     ProbabilisticSampler, SampleEnd, SampleStop, SampledBehaviour, SampledDisagreement,
     SampledPosition, SampledRecord, SampledReplay, SampledReplayRefusal, SampledStep, StepAt,
     TimedDelayDraw, TimedDelayRefusal, TimedRecord, TimedReplay,

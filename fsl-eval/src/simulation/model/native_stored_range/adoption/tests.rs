@@ -71,7 +71,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
                 field,
             }],
             invariants: vec![],
-            transition_key: Some(NativeTransitionKeyOutcome::Encoded(Arc::from([]))),
+            transition_key: None,
         };
         let make_page = |session_id| NativeStoredParentSessionPage {
             session_id,
@@ -110,14 +110,7 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             .unwrap();
         assert!(valid.bytes().eq(concrete));
         let adopt = |key, origins| {
-            page.adopt_successor(
-                row,
-                key,
-                Some(origins),
-                NativeParentOrdinal(8),
-                &arena,
-                ctx.builder(),
-            )
+            page.adopt_successor(row, key, Some(origins), NativeParentOrdinal(8), &arena)
         };
         assert!(matches!(
             adopt(&foreign, &deltas),
@@ -130,15 +123,12 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let adopted = adopt(&valid, &deltas).unwrap();
         let custody = adopted.origin_custody.as_ref().unwrap();
         assert!(Arc::ptr_eq(source_mask, custody.writes().unwrap()));
-        assert!(triomphe::Arc::ptr_eq(
-            custody.overlay_lease.as_ref().unwrap(),
-            &deltas.deltas()[0].overlay_lease
-        ));
-        let overlay = deltas.deltas()[0].overlay_lease.bytes();
-        assert!(overlay > super::super::shared_allocation_bytes::<StorageLease>() as u64);
-        let root = custody.root_lease.bytes();
+        // The child owns the resulting indices and inherited shadow mask.
         drop(deltas);
-        assert!(ctx.builder().live() >= overlay + root);
+        drop(other_deltas);
+        drop(page);
+        drop(other);
+        drop(source);
         let observation = system
             .reference_model()
             .observation_with_origins_with_budget(
@@ -175,17 +165,5 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             &synchronous,
             &origin_custody_tests::observe(&system, &synchronous)
         ));
-        drop(synchronous);
-        drop(observation);
-        drop(page);
-        drop(other);
-        drop(source);
-        let before = ctx.builder().live();
-        drop(adopted);
-        assert!(before - ctx.builder().live() >= overlay);
-        let remaining = ctx.builder().live();
-        let last_overlay = other_deltas.deltas()[0].overlay_lease.bytes();
-        drop(other_deltas);
-        assert!(remaining - ctx.builder().live() >= root + last_overlay);
     });
 }

@@ -3094,7 +3094,7 @@ impl NativeCandidateVerifierBinding {
         };
         self.operation == operation
             && model.operations.get(index).is_some()
-            && self.model.as_ref() == model
+            && std::ptr::eq(self.model.as_ref(), model)
     }
 
     /// Bound immutable model.
@@ -3755,6 +3755,17 @@ mod packed_view_tests {
             &mut |_| Ok::<(), std::convert::Infallible>(()),
         )
         .expect("model and exact v1 layout bind through the metered path")
+    }
+
+    #[test]
+    fn binding_rejects_a_separately_admitted_equal_model() {
+        let original = verifier_model(Vec::new());
+        let equal = verifier_model(Vec::new());
+        assert_eq!(original, equal);
+        let layout = original.layout.packed_view().unwrap();
+        let binding = verifier_binding(original.clone(), layout, 0);
+        assert!(binding.attests_operation(&original, 0));
+        assert!(!binding.attests_operation(&equal, 0));
     }
 
     #[test]
