@@ -68,6 +68,9 @@ pub struct BorrowedRelation<'s, 'm> {
     model: Arc<NativeModelIr>,
     compiled: Option<compiled_rows::NativeCompiledRows>,
     plan: bind::Plan,
+    /// Fixed frames preserve the root's exact occupied slots, including holes.
+    fixed_receivers: Option<u64>,
+    constraints: std::collections::BTreeMap<String, usize>,
     root: PackedModelState,
     root_anchor: super::SelectedAnchor,
     binding: u64,
@@ -83,7 +86,8 @@ impl<'m> ModelSystem<'m> {
         invariant: &str,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<BorrowedRelation<'s, 'm>>, NativeIrExportError<ExpansionFailure>> {
-        if !root.admitted_by(&self.observation_owner)
+        if self.has_constraint(invariant)
+            || !root.admitted_by(&self.observation_owner)
             || !self.input().permits_untimed_native_invariant()
             || !self.borrowed_universe()
             || !self.member_bounds.is_empty()
@@ -131,43 +135,64 @@ impl<'m> ModelSystem<'m> {
             return Ok(None);
         };
         // All receivers have the same effective type and clause table.
-        let effective = model.layout.objects[0].variants[0].effective.as_ref();
-        if !self.native_actions_match(&model, Some(&domains))
-            || !effective.is_some_and(|receiver| {
-                self.bound_invariants(receiver)
-                    .map(|entry| (&entry.identity, &entry.name))
-                    .eq(model
-                        .invariants
-                        .iter()
-                        .map(|entry| (&entry.identity, &entry.name)))
-            })
-        {
+        let Some(receiver) = model.layout.objects[0].variants[0].effective.as_ref() else {
+            return Ok(None);
+        };
+        if !self.native_actions_match(&model, Some(&domains)) {
             return Ok(None);
         }
+        let mut constraints = std::collections::BTreeMap::new();
+        let mut bound = self.bound_invariants(receiver);
+        for (index, property) in model.invariants.iter().enumerate() {
+            let Some(entry) = bound.next() else {
+                return Ok(None);
+            };
+            if entry.identity != property.identity || entry.name != property.name {
+                return Ok(None);
+            }
+            if !entry.invariant && entry.operation.is_none() {
+                constraints.insert(entry.name.clone(), index);
+            }
+        }
+        if bound.next().is_some() {
+            return Ok(None);
+        }
+        drop(bound);
         let Some(root) = layout
             .pack_strict(root.state(), ctx.bounds(), ctx.builder())
             .map_err(|e| NativeIrExportError::Model(ExpansionFailure::from_stop(e)))?
         else {
             return Ok(None);
         };
-        let present = root
-            .with_row_view(|row| {
-                model.layout.objects.iter().all(|object| {
-                    super::native_expansion::read_packed_bits(row.bytes(), object.presence_bit, 1)
-                        == Some(1)
-                })
-            })
-            .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?;
-        if !present && !plan.dynamic_membership {
-            return Ok(None);
-        }
+        let fixed_receivers = if plan
+            .actions
+            .iter()
+            .any(|action| action.membership.is_some())
+        {
+            None
+        } else {
+            let mask = root
+                .with_row_view(|row| membership::live_mask(&model, row))
+                .map_err(|_| NativeIrExportError::Model(stop(BROKEN)))?
+                .map_err(NativeIrExportError::Model)?;
+            // A predicate specialized over every initial member cannot bind
+            // against a different sparse root supplied by the caller.
+            if mask.count_ones() as usize != model.layout.objects.len()
+                && self.native_fixed_population_preflight()
+            {
+                return Ok(None);
+            }
+            Some(mask)
+        };
         let binding = next_binding().ok_or(NativeIrExportError::UnrepresentableLayout)?;
         Ok(Some(BorrowedRelation {
+            constraints,
             system: self,
             layout,
             model: Arc::new(model),
             compiled: None,
             plan,
+            fixed_receivers,
             root_anchor,
             root,
             binding,
@@ -200,12 +225,36 @@ impl BorrowedRelation<'_, '_> {
     /// Check the selected invariant once on a discovered state.
     #[implements("FR-1097-AC-10")]
     pub fn holds(&self, row: RowRef<'_>) -> Result<bool, ExpansionFailure> {
+        self.property_holds(row, self.plan.selected)
+    }
+
+    /// Observe a named current-state constraint in checked receiver order.
+    /// Only total predicates enter this relation. A false constraint marks a
+    /// boundary and does not suppress any other current-state finding.
+    ///
+    /// # Errors
+    /// Reject a foreign row, unknown name, or invariant used as a constraint.
+    #[implements("FR-158-AC-1", "FR-1097-AC-10")]
+    pub fn constraint_value(
+        &self,
+        row: RowRef<'_>,
+        name: &str,
+    ) -> Result<super::ConstraintValue, ExpansionFailure> {
+        let property = *self.constraints.get(name).ok_or_else(|| stop(BROKEN))?;
+        Ok(if self.property_holds(row, property)? {
+            super::ConstraintValue::Holds
+        } else {
+            super::ConstraintValue::Boundary
+        })
+    }
+
+    fn property_holds(&self, row: RowRef<'_>, property: usize) -> Result<bool, ExpansionFailure> {
         if !self.admits_row(row) {
             return Err(stop(BROKEN));
         }
         let mut stack = Vec::new();
         for invariant in &self.plan.invariants {
-            if invariant.property == self.plan.selected
+            if invariant.property == property
                 && membership::active(row, invariant.presence)?
                 && !self.invariant_holds(invariant, row, &mut stack)?
             {
@@ -439,13 +488,10 @@ impl BorrowedRelation<'_, '_> {
     // Resolve live receivers once before expanding the parameter product.
     // An absent object has no invocations, even for a very wide parameter.
     fn live_receivers(&self, parent: RowRef<'_>) -> Result<u64, ExpansionFailure> {
-        let mut live = 0u64;
-        for (index, object) in self.model.layout.objects.iter().enumerate() {
-            if membership::active(parent, object.presence_bit)? {
-                live |= 1u64.checked_shl(index as u32).ok_or_else(|| stop(BROKEN))?;
-            }
+        match self.fixed_receivers {
+            Some(mask) => Ok(mask),
+            None => membership::live_mask(&self.model, parent),
         }
-        Ok(live)
     }
 
     fn visit<S: SuccessorSink>(
