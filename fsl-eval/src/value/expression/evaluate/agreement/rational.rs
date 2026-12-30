@@ -187,7 +187,7 @@ macro_rules! link {
         #[kani::proof]
         // Only domain construction compares integers. The inline_compare
         // proof in Exact covers every ordered pair of i128 endpoints.
-        #[kani::stub(filament_exact::Integer::compare_funded, filament_exact::Integer::inline_order)]
+        #[kani::stub(filament_exact::Integer::compare_with_traversal, filament_exact::Integer::inline_order)]
         #[kani::stub(filament_exact::evaluate_rational_arithmetic, observe)]
         fn $name() {
             let _zero_propagated = check($op, $integers);

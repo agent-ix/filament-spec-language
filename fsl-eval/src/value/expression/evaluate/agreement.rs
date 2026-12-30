@@ -112,7 +112,7 @@ fn unexpected_decimal(
 #[kani::stub(filament_exact::compare_shifted, unexpected_decimal)]
 // Exact's inline_compare proves this comparison for every pair of i128 endpoints.
 #[kani::stub(
-    filament_exact::Integer::compare_funded,
+    filament_exact::Integer::compare_with_traversal,
     filament_exact::Integer::inline_order
 )]
 fn integer_refusal_mapping() {
