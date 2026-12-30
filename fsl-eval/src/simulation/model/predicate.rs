@@ -51,10 +51,9 @@ impl<'a, L: RowLayout> DirectRowPredicate<'a, L> {
         resolve: impl FnOnce(&ObjectReference, &FieldRef) -> Result<FieldId, RowLayoutError>,
     ) -> Result<Option<Self>, RowLayoutError> {
         use filament_checked::model::observation::Observation as Site;
-        let Some(entry) = system
-            .input()
-            .state_clause(occurrence.node(), occurrence.origin())
-        else {
+        let Some(entry) = system.input().state_clauses.iter().find(|entry| {
+            &entry.identity == occurrence.node() && &entry.claim == occurrence.origin()
+        }) else {
             return Ok(None);
         };
         if !matches!(

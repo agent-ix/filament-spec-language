@@ -65,7 +65,7 @@ fn direct_checked_field_reads_only_the_bound_observation() {
     });
     let system = world.system();
     let state = initial(&system);
-    let entry = &system.input().state_clauses()[0];
+    let entry = &system.input().state_clauses[0];
     let occurrence = OccurrenceKey::new(entry.identity.clone(), entry.claim.clone());
     with_ctx(|ctx| {
         let rows = crate::simulation::model::walk::rows_of(&system, state.state(), ctx).unwrap();
