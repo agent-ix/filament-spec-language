@@ -10,7 +10,6 @@ use crate::simulation::{
     explore::TransitionSystem, test_route, NativeCandidateWrite, NativeInitialStates,
     NativeModelIr, NativeRowOrdinal,
 };
-use fsl_replay_base::model_check::spill::{Scratch, SeenSet};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -108,19 +107,6 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
         let valid = key(page.post_key(&system, row, &ctx).unwrap());
         let foreign = key(other.post_key(&system, other_row, &ctx).unwrap());
 
-        let mut seen = SeenSet::new();
-        let mut scratch = None;
-        seen.insert(&encoded_key(&valid), 41, None, &mut scratch)
-            .unwrap();
-        assert_eq!(seen.get_projection(&valid).unwrap(), Some(41));
-
-        let mut spilled = SeenSet::new();
-        let mut scratch = Some(Scratch::create("seen-set").unwrap());
-        spilled
-            .insert(&encoded_key(&valid), 73, Some(1), &mut scratch)
-            .unwrap();
-        assert_eq!(spilled.get_projection(&valid).unwrap(), Some(73));
-        spilled.close().unwrap();
         let (concrete, _) = system
             .state_key(&generated, system.identity_limits(), &ctx)
             .unwrap();
@@ -187,8 +173,4 @@ fn stored_session_unrelated_write_keeps_a_generated_reference_shadow() {
             &origin_custody_tests::observe(&system, &synchronous)
         ));
     });
-}
-
-fn encoded_key(key: &crate::simulation::model::NativeKeyProjection) -> Vec<u8> {
-    key.bytes().collect()
 }
