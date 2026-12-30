@@ -43,15 +43,16 @@ pub(super) struct Action {
     pub(super) arguments: Vec<Argument>,
     pub(super) width: usize,
     residual: Conditions,
-    result: Option<Domain>,
+    pub(super) result: Option<Domain>,
     pub(super) operation: usize,
     pub(super) object: usize,
     pub(super) reference: usize,
-    pub(super) guard: Conditions,
+    pub(super) guards: Vec<Conditions>,
     pub(super) writes: Vec<Assignment>,
 }
 
 pub(super) struct Invariant {
+    pub(super) object: usize,
     pub(super) property: usize,
     pub(super) reference: usize,
     pub(super) condition: Conditions,
@@ -67,6 +68,7 @@ pub(super) struct Plan {
 pub(super) enum Evaluation {
     Disabled,
     Enabled(Option<ValueRef<'static>>),
+    Packed([u8; 8]),
 }
 
 impl Action {
@@ -76,17 +78,14 @@ impl Action {
 
     // Compute all right-hand sides from one immutable row. A result outside
     // its finite target has no satisfying post-state.
-    #[implements("FSpec-FR-804-AC-7", "FR-226-AC-9", "FR-1097-AC-9")]
-    pub(super) fn evaluate(
+    pub(super) fn assignments(
         &self,
         index: usize,
         plan: &Plan,
         row: RowRef<'_>,
         stack: &mut Vec<i128>,
         results: &mut Vec<i128>,
-        candidates: &mut super::super::NativeCandidateMeter,
-        eval: &EvalContext<'_>,
-    ) -> Result<Evaluation, ExpansionFailure> {
+    ) -> Result<bool, ExpansionFailure> {
         results.clear();
         let slots = self
             .writes
@@ -109,9 +108,26 @@ impl Action {
                 }
             };
             if !write.domain.contains(value) {
-                return Ok(Evaluation::Disabled);
+                return Ok(false);
             }
             results.push(value);
+        }
+        Ok(true)
+    }
+
+    #[implements("FSpec-FR-804-AC-7", "FR-226-AC-9", "FR-1097-AC-9")]
+    pub(super) fn evaluate(
+        &self,
+        index: usize,
+        plan: &Plan,
+        row: RowRef<'_>,
+        stack: &mut Vec<i128>,
+        results: &mut Vec<i128>,
+        candidates: &mut super::super::NativeCandidateMeter,
+        eval: &EvalContext<'_>,
+    ) -> Result<Evaluation, ExpansionFailure> {
+        if !self.assignments(index, plan, row, stack, results)? {
+            return Ok(Evaluation::Disabled);
         }
         let binding = self.binding(index);
         let Some(domain) = self.result else {
@@ -217,8 +233,9 @@ impl Fields<'_> {
             }
             frame.push(index);
         }
-        let mut guard = Conditions::default();
+        let mut guards = Vec::new();
         for clause in &operation.preconditions {
+            let mut guard = Conditions::default();
             guard.bind(
                 clause,
                 Phase::Guard,
@@ -226,6 +243,7 @@ impl Fields<'_> {
                 |slot| self.field(slot),
                 |_, _| None,
             )?;
+            guards.push(guard);
         }
         let declared = domains.get(&operation.declaration);
         let result = if let Some(domain) = declared {
@@ -286,7 +304,7 @@ impl Fields<'_> {
             writes
         };
         Some(Action {
-            guard,
+            guards,
             residual,
             result,
             writes,
@@ -418,10 +436,10 @@ impl Plan {
             receivers.push(fields);
         }
         // Findings are ordered by clause name and then exact object reference.
-        let mut references = receivers.iter().collect::<Vec<_>>();
-        references.sort_by_key(|fields| &ir.layout.references[fields.reference].reference);
+        let mut references = receivers.iter().enumerate().collect::<Vec<_>>();
+        references.sort_by_key(|(_, fields)| &ir.layout.references[fields.reference].reference);
         for (index, property) in ir.invariants.iter().enumerate() {
-            for fields in &references {
+            for &(object, fields) in &references {
                 let mut condition = Conditions::default();
                 condition.bind(
                     property,
@@ -431,6 +449,7 @@ impl Plan {
                     |_, _| None,
                 )?;
                 invariants.push(Invariant {
+                    object,
                     property: index,
                     reference: fields.reference,
                     condition,
