@@ -226,12 +226,14 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
         .find(|clause| clause.name() == "Safe")
         .expect("the invariant is checked");
     let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x", "y"]);
     subject.simulation.input = subject
         .simulation
         .input
         .clone()
         .with_native_kernel_compiler(compiler.clone())
+        .with_native_probe(probe.clone())
         .with_independent_evidence(false);
     let outcome = check_model_with_native_preparation_limits(
         ModelCheckRequest {
@@ -250,13 +252,18 @@ fn non_singleton_universe_uses_reference_without_native_preparation() {
             smt_run: Default::default(),
         },
         NativePreparationLimits {
-            compile_work_units: 0,
             code_bytes: 0,
         },
         &mut TestRoot::new().exec(),
     )
     .expect("reference fallback completes the invariant check");
     assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        probe
+            .preparation_visits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
     assert!(matches!(
         outcome,
         fsl_replay::ModelCheckOutcome::Violated { .. }
@@ -297,12 +304,14 @@ fn state_constraint_uses_reference_before_native_preparation_metering() {
         .find(|clause| clause.name() == "Safe")
         .expect("the invariant is checked");
     let compiler = std::sync::Arc::new(CountingCompiler(std::sync::atomic::AtomicUsize::new(0)));
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
     let mut subject = world.subject(&["x"]);
     subject.simulation.input = subject
         .simulation
         .input
         .clone()
         .with_native_kernel_compiler(compiler.clone())
+        .with_native_probe(probe.clone())
         .with_independent_evidence(false);
     let outcome = check_model_with_native_preparation_limits(
         ModelCheckRequest {
@@ -321,13 +330,18 @@ fn state_constraint_uses_reference_before_native_preparation_metering() {
             smt_run: Default::default(),
         },
         NativePreparationLimits {
-            compile_work_units: 0,
             code_bytes: 0,
         },
         &mut TestRoot::new().exec(),
     )
     .expect("the reference route runs without native preparation work");
     assert_eq!(compiler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        probe
+            .preparation_visits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
     assert!(matches!(
         outcome,
         fsl_replay::ModelCheckOutcome::Violated { .. }
@@ -2912,6 +2926,7 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
 struct AdmissionProbe {
     route: std::sync::Mutex<Vec<String>>,
     parents: std::sync::atomic::AtomicU64,
+    preparation_visits: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2921,6 +2936,8 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
         if route == "native" {
             assert!(visits > 0 && bytes > 0);
         }
+        self.preparation_visits
+            .fetch_add(visits, std::sync::atomic::Ordering::Relaxed);
         self.route.lock().unwrap().push(route.to_owned());
     }
 

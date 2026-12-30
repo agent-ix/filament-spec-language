@@ -324,8 +324,6 @@ pub struct ModelCheckInput<'a> {
     /// Optional compiler injected for complete finite-model preparation.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
     native_probe: Option<std::sync::Arc<dyn NativeExecutionProbe>>,
-    /// Shared receipt set only after this exact model installed its provider.
-    native_kernel_selected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether independent certificate checking and replay are requested.
     independent_evidence: bool,
     /// The source package the tables were read from; `None` on the package
@@ -672,7 +670,6 @@ impl<'a> ModelCheckInput<'a> {
             evaluator: package,
             native_kernel_compiler: None,
             native_probe: None,
-            native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             independent_evidence: true,
             source: Some(package),
             admitted: None,
@@ -3133,7 +3130,6 @@ impl<'p> PackageModelInput<'p> {
             evaluator: self.package,
             native_kernel_compiler: None,
             native_probe: None,
-            native_kernel_selected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             independent_evidence: true,
             source: None,
             admitted: Some(self.package.package()),

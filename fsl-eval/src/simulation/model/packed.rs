@@ -963,6 +963,7 @@ impl PackedLayout {
                 }));
             }
             return Ok(None);
+        };
         for population in &self.schema.populations {
             bounds.poll()?;
             let Some(members) = state.populations.get(&population.key) else {
