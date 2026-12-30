@@ -774,6 +774,112 @@ impl PartialEq for ProbKey {
 
 impl Eq for ProbKey {}
 
+impl std::hash::Hash for ProbKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+
+        // Keep this in lockstep with `Ord::cmp` above. In particular, the
+        // certificate key is independently derived and excluded from identity.
+        hash_instance(&self.binding, state);
+        hash_instance(&self.activation_binding, state);
+        self.model.hash(state);
+        hash_monitor(self.monitor, state);
+        hash_accumulator(self.accumulator.as_ref(), state);
+        self.pending
+            .as_ref()
+            .map(|pending| &pending.identity_bytes)
+            .hash(state);
+    }
+}
+
+fn hash_instance<H: std::hash::Hasher>(instance: &Option<ModelInstance>, state: &mut H) {
+    use std::hash::Hash;
+    match instance {
+        None => 0_u8.hash(state),
+        Some(instance) => {
+            1_u8.hash(state);
+            instance.population.hash(state);
+            instance.key.hash(state);
+        }
+    }
+}
+
+fn hash_monitor<H: std::hash::Hasher>(monitor: Option<MonitorState>, state: &mut H) {
+    use std::hash::Hash;
+    match monitor {
+        None => 0_u8.hash(state),
+        Some(MonitorState::Formula(FormulaState::Running(id))) => {
+            1_u8.hash(state);
+            id.index().hash(state);
+        }
+        Some(MonitorState::Formula(FormulaState::Decided(verdict))) => {
+            2_u8.hash(state);
+            verdict.hash(state);
+        }
+        Some(MonitorState::Measure { remaining, phase }) => {
+            3_u8.hash(state);
+            remaining.hash(state);
+            phase.hash(state);
+        }
+        Some(MonitorState::Fraction { remaining }) => {
+            4_u8.hash(state);
+            remaining.hash(state);
+        }
+        Some(MonitorState::Deadline { kind, phase }) => {
+            5_u8.hash(state);
+            kind.hash(state);
+            phase.hash(state);
+        }
+    }
+}
+
+fn hash_accumulator<H: std::hash::Hasher>(accumulator: Option<&Accumulator>, state: &mut H) {
+    use std::hash::Hash;
+    fn hash_rational<H: std::hash::Hasher>(value: &filament_exact::Rational, state: &mut H) {
+        value.numerator().hash(state);
+        value.denominator().hash(state);
+    }
+    fn hash_amount<H: std::hash::Hasher>(amount: &Amount, state: &mut H) {
+        match amount {
+            Amount::Exact(value) => {
+                0_u8.hash(state);
+                hash_rational(value, state);
+            }
+            Amount::AboveBound => 1_u8.hash(state),
+            Amount::Censored => 2_u8.hash(state),
+        }
+    }
+    match accumulator {
+        None => 0_u8.hash(state),
+        Some(Accumulator::Steps { activated, amount }) => {
+            1_u8.hash(state);
+            activated.hash(state);
+            hash_amount(amount, state);
+        }
+        Some(Accumulator::Reward { activated, amount }) => {
+            2_u8.hash(state);
+            activated.hash(state);
+            hash_amount(amount, state);
+        }
+        Some(Accumulator::CountFraction {
+            true_count,
+            position_count,
+        }) => {
+            3_u8.hash(state);
+            true_count.hash(state);
+            position_count.hash(state);
+        }
+        Some(Accumulator::WeightedFraction {
+            true_sum,
+            total_sum,
+        }) => {
+            4_u8.hash(state);
+            hash_rational(true_sum, state);
+            hash_rational(total_sum, state);
+        }
+    }
+}
+
 impl PartialOrd for ProbKey {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -790,6 +896,44 @@ impl Ord for ProbKey {
             .then_with(|| self.monitor.cmp(&other.monitor))
             .then_with(|| accumulator_order(self.accumulator.as_ref(), other.accumulator.as_ref()))
             .then_with(|| self.pending.cmp(&other.pending))
+    }
+}
+
+#[cfg(test)]
+mod prob_key_hash_tests {
+    use super::*;
+    use std::hash::{Hash, Hasher};
+
+    fn hash(key: &ProbKey) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn key(model: Vec<u8>, certificate_state: Option<ProbabilityProductKey>) -> ProbKey {
+        ProbKey {
+            binding: None,
+            activation_binding: None,
+            model,
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state,
+        }
+    }
+
+    #[test]
+    fn custom_identity_hash_ignores_certificate_state_and_distinguishes_model() {
+        let left = key(vec![1, 2], None);
+        let same_identity = key(
+            vec![1, 2],
+            Some(ProbabilityProductKey::from_canonical_bytes(vec![9])),
+        );
+        assert_eq!(left, same_identity);
+        assert_eq!(hash(&left), hash(&same_identity));
+
+        let distinct = key(vec![1, 3], None);
+        assert_ne!(left, distinct);
     }
 }
 
