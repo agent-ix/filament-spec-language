@@ -130,8 +130,11 @@ fn checked_temporal_clause_keeps_admitted_universe_selectors() {
         .as_array_mut()
         .expect("the document list is an array")
         .push(json!({"file": "universe.json"}));
-    request["request"]["initial_states"] = json!([{"authority": "test", "identity": "start"}]);
-    request["request"]["universes"] = json!([{"authority": "test", "identity": "universe"}]);
+    request["request"]["subject"] = json!({
+        "initial_states": [{"authority": "test", "identity": "start"}],
+        "universes": [{"authority": "test", "identity": "universe"}],
+        "proof_bounds": []
+    });
     request["request"]["evidence"] = json!("checked");
     let path = ws.write(
         "checked-universe.json",
@@ -147,8 +150,7 @@ fn checked_temporal_clause_keeps_admitted_universe_selectors() {
     );
 
     let (mut package_members, _) = package_selection(&ws, &request["request"]);
-    package_members["initial_states"] = request["request"]["initial_states"].clone();
-    package_members["universes"] = request["request"]["universes"].clone();
+    package_members["subject"] = request["request"]["subject"].clone();
     package_members["evidence"] = json!("checked");
     let package_path = ws.write(
         "checked-package-universe.json",
