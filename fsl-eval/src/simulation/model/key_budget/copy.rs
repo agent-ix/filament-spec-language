@@ -301,7 +301,6 @@ pub(in crate::simulation::model) fn admit_object_mut(
     let Some(policy) = policy else {
         return Ok(());
     };
-    visit(Some(policy))?;
     state.admit_mutation_memo(policy)?;
     let Some(objects) = state.state().populations.get(population) else {
         return Ok(());
@@ -318,7 +317,6 @@ pub(in crate::simulation::model) fn admit_object_mut(
     }
     // A previously absent count entry may grow the BTreeMap even when unique.
     // Use the same existing map-node bound as the copied map owner.
-    visit(Some(policy))?;
     if !object.fields.contains_key(field) {
         map::<DeclarationKey, Value>(1, Some(policy))?;
     }

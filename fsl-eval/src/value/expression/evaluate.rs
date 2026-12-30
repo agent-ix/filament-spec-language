@@ -2658,7 +2658,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.ctx
                         .begin_dispatch()
                         .expect("diagnostic dispatch count");
-                    if tasks_since_poll >= CANCELLATION_POLL_INTERVAL {
+                    let result = if tasks_since_poll >= CANCELLATION_POLL_INTERVAL {
                         tasks_since_poll = 0;
                         self.ctx
                             .bounds()
@@ -2667,8 +2667,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             .and_then(|()| self.step(task))
                     } else {
                         self.step(task)
-                    }
+                    };
                     tasks_since_poll += 1;
+                    result
                 }
             };
             // FR-269 (TC-3121): a call the clause's own frame makes into a

@@ -10,7 +10,9 @@ use std::cell::RefCell;
 
 use ix_trace_rs::implements;
 
-use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{
+    Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
+};
 use fsl_foundation::stop_record::StopRecord;
 
 use fsl_foundation::diagnostic::EncodingRefusal;
