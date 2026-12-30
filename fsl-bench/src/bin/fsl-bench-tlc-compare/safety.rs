@@ -416,7 +416,12 @@ fn qsl_inner(
     };
     let probe = std::sync::Arc::new(RouteProbe::default());
     let mut subject = world.subject();
-    subject.simulation.input = subject.simulation.input.with_native_probe(probe.clone());
+    let check_closure = std::env::var("QSL_SAFETY_CHECK_CLOSURE").as_deref() == Ok("1");
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_independent_evidence(check_closure)
+        .with_native_probe(probe.clone());
     let workers = match std::env::var("QSL_SAFETY_WORKERS") {
         Ok(value) => value
             .parse::<std::num::NonZeroUsize>()
@@ -443,7 +448,7 @@ fn qsl_inner(
         smt_encoding: Default::default(),
         smt_run: Default::default(),
     };
-    let certificate_request = if std::env::var("QSL_SAFETY_CHECK_CLOSURE").as_deref() == Ok("1") {
+    let certificate_request = if check_closure {
         Some(
             request
                 .certificate_request(None, |subject| {
@@ -496,9 +501,9 @@ fn qsl_inner(
     let unpacks = probe.unpacks.load(Relaxed);
     let after_prepare_serializations = serializations - probe.prepared_serializations.load(Relaxed);
     let after_prepare_unpacks = unpacks - probe.prepared_unpacks.load(Relaxed);
-    let packed_complete = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
-        if reductions.is_empty() && packed_parents != 0 && parents == 0);
-    let complete = packed_complete || matches!(outcome, ModelCheckOutcome::Holds { .. });
+    let verdict_only = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
+        if reductions.is_empty() && !check_closure);
+    let complete = verdict_only || matches!(outcome, ModelCheckOutcome::Holds { .. });
     if native
         && (prep.routes.iter().any(|route| route != "native")
             || (complete && packed_parents == 0 && (parents == 0 || candidates == 0)))
@@ -574,12 +579,12 @@ fn qsl_inner(
         record["states_per_second"] = json!(stats.product_states as f64 / elapsed);
     }
     match outcome {
-        ModelCheckOutcome::HoldsReduced { .. } if packed_complete => {
-            if certificate_request.is_some() {
-                return Err("packed result does not carry the requested closure".into());
-            }
+        ModelCheckOutcome::HoldsReduced { .. } if verdict_only => {
             record["status"] = json!("holds");
             record["proof_strength"] = json!("reachable_invariant_no_evidence");
+        }
+        ModelCheckOutcome::HoldsReduced { .. } if check_closure => {
+            return Err("result does not carry the requested closure".into());
         }
         ModelCheckOutcome::Holds {
             certificate: fsl_replay::ProofCertificate::Closure(closure),
