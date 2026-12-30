@@ -34,6 +34,14 @@ pub(super) enum FrontierError {
     Stopped(StopRecord),
     #[error("could not reserve a pending state: {0}")]
     QueueAllocation(#[from] TryReserveError),
+    #[error("the initial stream is already complete")]
+    RootsClosed,
+    #[error("the initial stream must complete before parent expansion")]
+    RootsOpen,
+    #[error("the previous parent has not completed")]
+    ParentActive,
+    #[error("the supplied parent is not the active visit")]
+    WrongParent,
 }
 
 /// One serial frontier. A depth boundary is kept once per level rather than
@@ -43,6 +51,8 @@ pub(super) struct OrderedFrontier<K> {
     pending: VecDeque<StoreProductStateId>,
     depth: usize,
     remaining: usize,
+    roots_complete: bool,
+    active: Option<PendingState>,
 }
 
 impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
@@ -64,14 +74,21 @@ impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
             pending: VecDeque::new(),
             depth: 0,
             remaining: 0,
+            roots_complete: false,
+            active: None,
         }
     }
 
+    /// Consume one projected root from the original ordered root stream.
+    #[implements("FR-126-AC-26")]
     pub(super) fn admit_root(
         &mut self,
         bytes: &[u8],
         retain: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, FrontierError> {
+        if self.roots_complete {
+            return Err(FrontierError::RootsClosed);
+        }
         self.reserve_if_new(bytes)?;
         let result = self.store.discover_root(bytes, retain);
         let insertion = self.publish(result);
@@ -81,17 +98,29 @@ impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
         insertion
     }
 
+    /// The source root stream is exhausted. All distinct roots are queued at
+    /// depth zero before the first parent can expand.
+    #[implements("FR-126-AC-26")]
+    pub(super) fn finish_roots(&mut self) {
+        self.roots_complete = true;
+    }
+
     /// Admit a checked step from a state previously removed from this frontier.
     #[implements("FR-1097-AC-8", "FR-126-AC-26")]
     pub(super) fn admit_step(
         &mut self,
-        parent: StoreProductStateId,
+        parent: PendingState,
         parent_row: RowRef<'_>,
         step: StepRef<'_>,
         retain: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, FrontierError> {
+        if self.active != Some(parent) {
+            return Err(FrontierError::WrongParent);
+        }
         self.reserve_if_new(step.post_state().bytes())?;
-        let result = self.store.discover_step(parent, parent_row, step, retain);
+        let result = self
+            .store
+            .discover_step(parent.id, parent_row, step, retain);
         self.publish(result)
     }
 
@@ -123,17 +152,40 @@ impl<K: Borrow<[u8]> + Eq + Hash> OrderedFrontier<K> {
         Ok(insertion)
     }
 
-    pub(super) fn pop(&mut self) -> Option<PendingState> {
+    /// Issue the next parent only after the original root stream and the
+    /// preceding parent visit have completed.
+    #[implements("FR-1097-AC-9")]
+    pub(super) fn begin_parent(&mut self) -> Result<Option<PendingState>, FrontierError> {
+        if !self.roots_complete {
+            return Err(FrontierError::RootsOpen);
+        }
+        if self.active.is_some() {
+            return Err(FrontierError::ParentActive);
+        }
         if self.remaining == 0 && !self.pending.is_empty() {
             self.remaining = self.pending.len();
             self.depth += 1;
         }
-        let id = self.pending.pop_front()?;
+        let Some(id) = self.pending.pop_front() else {
+            return Ok(None);
+        };
         self.remaining -= 1;
-        Some(PendingState {
+        let parent = PendingState {
             id,
             depth: self.depth,
-        })
+        };
+        self.active = Some(parent);
+        Ok(Some(parent))
+    }
+
+    /// Complete the current parent after its producer finishes normally.
+    #[implements("FR-1097-AC-9")]
+    pub(super) fn finish_parent(&mut self, parent: PendingState) -> Result<(), FrontierError> {
+        if self.active != Some(parent) {
+            return Err(FrontierError::WrongParent);
+        }
+        self.active = None;
+        Ok(())
     }
 
     pub(super) fn discovered(&self) -> usize {
@@ -189,20 +241,35 @@ mod tests {
                 .unwrap(),
             Some(RootOrdinal(2))
         );
-        assert_eq!(
-            frontier.pop(),
-            Some(PendingState {
-                id: first,
-                depth: 0
-            })
-        );
-        assert_eq!(
-            frontier.pop(),
-            Some(PendingState {
-                id: second,
-                depth: 0
-            })
-        );
-        assert_eq!(frontier.pop(), None);
+        assert!(matches!(
+            frontier.begin_parent(),
+            Err(FrontierError::RootsOpen)
+        ));
+        frontier.finish_roots();
+        assert!(matches!(
+            frontier.admit_root(b"a", || panic!("root admission is closed")),
+            Err(FrontierError::RootsClosed)
+        ));
+        let first = PendingState {
+            id: first,
+            depth: 0,
+        };
+        let second = PendingState {
+            id: second,
+            depth: 0,
+        };
+        assert_eq!(frontier.begin_parent().unwrap(), Some(first));
+        assert!(matches!(
+            frontier.begin_parent(),
+            Err(FrontierError::ParentActive)
+        ));
+        assert!(matches!(
+            frontier.finish_parent(second),
+            Err(FrontierError::WrongParent)
+        ));
+        frontier.finish_parent(first).unwrap();
+        assert_eq!(frontier.begin_parent().unwrap(), Some(second));
+        frontier.finish_parent(second).unwrap();
+        assert_eq!(frontier.begin_parent().unwrap(), None);
     }
 }

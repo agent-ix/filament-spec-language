@@ -14,7 +14,7 @@ use fsl_eval::simulation::runtime_contract::{
 use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, InitialStream, NativeParentOrdinal, SubjectSystem,
 };
-use fsl_eval_kernel::row_view::RowRef;
+use fsl_eval_kernel::row_view::{RowRef, RowSchema};
 use fsl_foundation::stop_record::StopRecord;
 
 use super::ordered_frontier::{FrontierError, OrderedFrontier, PendingState};
@@ -84,6 +84,46 @@ struct PendingFinding {
     end: PendingState,
     finding: ModelFinding,
     occurrence: Option<ActionOccurrence>,
+}
+
+struct RootPublisher<'a, K> {
+    frontier: &'a mut OrderedFrontier<K>,
+    schema: RowSchema,
+    selected: Option<PendingFinding>,
+}
+
+impl<K: RetainedKey> RootPublisher<'_, K> {
+    fn observe(
+        &mut self,
+        row: RowRef<'_>,
+        first_finding: impl FnOnce() -> Result<Option<ModelFinding>, ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
+        if row.schema() != self.schema {
+            return Err(checkpoint_fault("borrowed-discovery-foreign-root"));
+        }
+        let mut retention_error = None;
+        let insertion = self.frontier.admit_root(row.bytes(), || {
+            K::retain(row.bytes()).map_err(|error| {
+                retention_error = Some(error);
+                StoreError::new(StoreErrorCode::Allocation)
+            })
+        });
+        if let Some(error) = retention_error {
+            return Err(error);
+        }
+        if let Insertion::New(id) = insertion.map_err(frontier_failure)? {
+            if let Some(finding) = first_finding()? {
+                if self.selected.is_none() {
+                    self.selected = Some(PendingFinding {
+                        end: PendingState { id, depth: 0 },
+                        finding,
+                        occurrence: None,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn is_selected_invariant(finding: &ModelFinding, name: &str) -> bool {
@@ -163,7 +203,7 @@ impl<K: RetainedKey> SuccessorSink for Successors<'_, '_, '_, K> {
         let parent_ordinal = self.parent_ordinal;
         let insertion = self
             .frontier
-            .admit_step(self.parent.id, self.parent_row, step, || {
+            .admit_step(self.parent, self.parent_row, step, || {
                 let retained = relation.holds(row).and_then(|holds| {
                     if !holds {
                         relation.visit_step_findings(parent_ordinal, step, |candidate| {
@@ -334,48 +374,78 @@ fn measure_retention<K: RetainedKey>(
     route: &str,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, CheckpointError> {
+    // The present probe lends a single root. The coordinator below consumes
+    // it using the same publisher intended for the complete C3 root stream.
+    search::<K>(
+        relation,
+        root.schema(),
+        invariant,
+        limits,
+        route,
+        ctx,
+        |publisher, _| {
+            publisher.observe(root, || {
+                let mut first = None;
+                relation.visit_root_findings(|finding| {
+                    if first.is_none() && is_selected_invariant(&finding, invariant) {
+                        first = Some(finding);
+                    }
+                    Ok(())
+                })?;
+                Ok(first)
+            })
+        },
+    )
+}
+
+fn search<K: RetainedKey>(
+    relation: &BorrowedRelation<'_, '_>,
+    schema: RowSchema,
+    invariant: &str,
+    limits: ExplorationLimits,
+    route: &str,
+    ctx: &mut EvalContext<'_>,
+    visit_roots: impl FnOnce(
+        &mut RootPublisher<'_, K>,
+        &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure>,
+) -> Result<ModelCheckOutcome, CheckpointError> {
     let mut frontier =
         OrderedFrontier::<K>::for_relation(limits.max_states, relation.discovery_key());
-    let root_id = match frontier.admit_root(root.bytes(), || {
-        K::retain(root.bytes()).map_err(|_| StoreError::new(StoreErrorCode::Allocation))
-    }) {
-        Ok(Insertion::New(id) | Insertion::Existing(id)) => id,
-        Err(error) => {
-            return match frontier_failure(error) {
-                ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
-                    stop,
-                    stats: RunStats::default(),
-                }),
-                error => Err(CheckpointError::from_expansion(error)),
-            }
-        }
+    let mut publisher = RootPublisher {
+        frontier: &mut frontier,
+        schema,
+        selected: None,
     };
+    let admission = visit_roots(&mut publisher, ctx);
+    let mut selected = publisher.selected;
     let mut stats = RunStats {
-        product_states: 1,
+        product_states: widen(frontier.discovered()),
         ..RunStats::default()
     };
+    if let Err(error) = admission {
+        return match error {
+            ExpansionFailure::Stopped(stop) => Ok(ModelCheckOutcome::Stopped { stop, stats }),
+            error => Err(CheckpointError::from_expansion(error)),
+        };
+    }
+    if stats.product_states == 0 {
+        return Ok(ModelCheckOutcome::Undecided {
+            cause: UndecidedCause::NoInitialState,
+            stats,
+        });
+    }
+    frontier.finish_roots();
     let mut positions = 0;
     let mut completed_parents = 0;
     let mut parent_bytes = Vec::new();
     let mut scratch = ExpansionScratch::new(&mut []);
     let mut stop: Option<StopRecord> = None;
-    let mut selected = None;
-    relation
-        .visit_root_findings(|finding| {
-            if selected.is_none() && is_selected_invariant(&finding, invariant) {
-                selected = Some(PendingFinding {
-                    end: PendingState {
-                        id: root_id,
-                        depth: 0,
-                    },
-                    finding,
-                    occurrence: None,
-                });
-            }
-            Ok(())
-        })
-        .map_err(CheckpointError::from_expansion)?;
-    while let Some(parent) = frontier.pop() {
+    while let Some(parent) = frontier
+        .begin_parent()
+        .map_err(frontier_failure)
+        .map_err(CheckpointError::from_expansion)?
+    {
         if let Some(finding) = selected.as_ref().filter(|pending| pending.end == parent) {
             return probe_finding(relation, &frontier, finding, stats, ctx);
         }
@@ -397,7 +467,7 @@ fn measure_retention<K: RetainedKey>(
             .map_err(|error| error.to_string())??;
         // The bytes are a private copy from this relation's exact store.
         // Reopen them under the immutable schema lent by the original root.
-        let row = RowRef::try_from_bytes(&parent_bytes, root.schema())
+        let row = RowRef::try_from_bytes(&parent_bytes, schema)
             .map_err(|error| format!("retained row: {error:?}"))?;
         let ordinal = NativeParentOrdinal(
             frontier
@@ -422,6 +492,10 @@ fn measure_retention<K: RetainedKey>(
         };
         match relation.expand(row, &context, ctx, &mut scratch, &mut successors) {
             Ok(_) => {
+                frontier
+                    .finish_parent(parent)
+                    .map_err(frontier_failure)
+                    .map_err(CheckpointError::from_expansion)?;
                 completed_parents += 1;
                 if let Some(finding) = selected.as_ref().filter(|pending| pending.end == parent) {
                     return probe_finding(relation, &frontier, finding, stats, ctx);
