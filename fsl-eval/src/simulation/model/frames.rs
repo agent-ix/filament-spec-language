@@ -1743,13 +1743,17 @@ fn apply_argument(
     let system = walk.system;
     let preconditions = &clauses.preconditions;
     let postconditions = &clauses.postconditions;
-    // Accepted diagnostic recommendations consume no transition identity.
-    // A genuinely undecided precondition still constructs its original key
-    // below, because the returned native finding requires that identity.
-    let transition = if walk.diagnostic_recommendation_visitor.is_some() {
-        None
-    } else {
+    // Selection and footprint checks consume identity before the guard.
+    // A diagnostic walk also checks its bounded encoding at this point.
+    // Ordinary disabled applications never need a transition.
+    let transition = if walk.diagnostic_recommendation_visitor.is_none()
+        && (selected_transitions.is_some()
+            || walk.enforcement.is_some()
+            || walk.diagnostic_value_constructor.is_some())
+    {
         Some(key_findings::transition(walk, row, application, &args)?)
+    } else {
+        None
     };
     if let Some(selected) = selected_transitions {
         let transition = transition.as_ref().ok_or_else(|| stop(BROKEN))?;
@@ -1759,6 +1763,7 @@ fn apply_argument(
     }
     let transition_bytes = transition
         .as_ref()
+        .filter(|_| walk.diagnostic_value_constructor.is_some())
         .map(|transition| key_findings::bytes(walk, transition))
         .transpose()?;
     let footprint = match walk
@@ -1897,20 +1902,22 @@ fn apply_argument(
         return Ok(());
     }
 
-    let transition = transition.ok_or_else(|| stop(BROKEN))?;
+    let transition = match transition {
+        Some(transition) => transition,
+        None => key_findings::transition(walk, row, application, &args)?,
+    };
     if let Some(visit) = walk.dispatch_visitor {
         if visit(&row.reference, &args, &transition)?.is_break() {
             return Ok(());
         }
     }
-    let transition_bytes = transition_bytes.as_deref().ok_or_else(|| stop(BROKEN))?;
     let application_run = Run {
         walk,
         row,
         application,
         args: &args,
         transition: &transition,
-        transition_bytes,
+        transition_bytes: transition_bytes.as_deref(),
         postconditions,
         operation_postconditions: &clauses.operation_postconditions,
         footprint: footprint.as_ref(),
@@ -2608,7 +2615,7 @@ struct Run<'w, 's, 'a, 'b> {
     argument_origins: Option<&'w [ReferenceOrigins]>,
     self_population: Option<NodeKey>,
     transition: &'w ModelTransition,
-    transition_bytes: &'w [u8],
+    transition_bytes: Option<&'w [u8]>,
     postconditions: &'w [&'w ClauseInfo],
     operation_postconditions: &'w [crate::value::OperationClause<'w>],
     /// The footprint the clauses are held to, when the expansion enforces
@@ -4985,6 +4992,16 @@ impl Run<'_, '_, '_, '_> {
                 }
                 Conjunction::False(_) => {}
                 Conjunction::Undecided(undecided) => {
+                    // Only retained findings are sorted by transition bytes.
+                    let encoded;
+                    let transition_bytes = match self.transition_bytes {
+                        Some(bytes) => bytes,
+                        None if self.walk.candidate_visitor.is_some() => &[][..],
+                        None => {
+                            encoded = key_findings::bytes(self.walk, self.transition)?;
+                            &encoded
+                        }
+                    };
                     let state_key = if self.walk.diagnostic_value_constructor.is_some() {
                         key_findings::candidate_key(self.walk, &candidate)?
                     } else {
@@ -5017,7 +5034,7 @@ impl Run<'_, '_, '_, '_> {
                                 self.walk,
                                 contract,
                                 self.transition,
-                                self.transition_bytes,
+                                transition_bytes,
                                 Some(&state_key),
                                 clause.clone(),
                                 evaluation,
@@ -5026,7 +5043,7 @@ impl Run<'_, '_, '_, '_> {
                         }
                         super::key_budget::reserve(self.walk.key_policy, contract, 1)?;
                         contract.push(ContractFinding {
-                            transition: self.transition_bytes.to_vec(),
+                            transition: transition_bytes.to_vec(),
                             candidate: Some(super::key_budget::copy_bytes(
                                 self.walk.key_policy,
                                 state_key.as_bytes(),

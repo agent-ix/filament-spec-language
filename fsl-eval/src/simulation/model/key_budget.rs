@@ -219,6 +219,11 @@ impl<'a> KeyAdmission<'a> {
         self.kernel.clone()
     }
 
+    /// Transfer the reservations of a completed output without reserving it twice.
+    pub(super) fn into_output_lease(self) -> Option<StorageLease> {
+        self.held.into_inner()
+    }
+
     pub(super) const fn bounds(&self) -> &'a Bounds {
         self.kernel.bounds
     }

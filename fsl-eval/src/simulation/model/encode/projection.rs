@@ -22,7 +22,9 @@ use crate::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod clock_size;
+mod packed_key;
 use clock_size::{has_sized_records, project_clock_map, project_sized_records};
+pub(super) use packed_key::project_packed_state;
 
 /// Source scalars have not been copied or formatted when the sink receives them.
 pub(super) enum Scalar<'a> {
@@ -1591,9 +1593,16 @@ pub(super) fn project_model_state<S: ValueSink>(
     state: &ModelState,
     typing: Typing<'_>,
 ) -> Result<(), S::Error> {
+    state_envelope(sink, |sink| project_semantic(sink, model, state, typing))
+}
+
+fn state_envelope<S: ValueSink>(
+    sink: &mut S,
+    semantic: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
     tagged(sink, "simulation-state", |sink| {
         sink.name("semantic")?;
-        project_semantic(sink, model, state, typing)?;
+        semantic(sink)?;
         for name in [
             "control",
             "queues",
@@ -1607,6 +1616,22 @@ pub(super) fn project_model_state<S: ValueSink>(
         }
         Ok(())
     })
+}
+
+fn project_enum<S: ValueSink>(
+    sink: &mut S,
+    typing: Typing<'_>,
+    variant: &VariantId,
+) -> Result<(), S::Error> {
+    match enum_member(sink, typing, variant)? {
+        Some((declared, case)) => tagged(sink, "enum", |sink| {
+            sink.name("name")?;
+            declaration(sink, &declared)?;
+            sink.name("member")?;
+            sink.scalar(Scalar::Text(case))
+        }),
+        None => sink.scalar(Scalar::Unencodable("an undeclared enum value")),
+    }
 }
 
 /// The declaration node and case of the enumeration member `value` among
@@ -1965,15 +1990,7 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 sink.name("nanoseconds")?;
                 sink.scalar(Scalar::Timestamp(value))
             }),
-            Value::Enum(value) => match enum_member(sink, typing, value.variant())? {
-                Some((declared, case)) => tagged(sink, "enum", |sink| {
-                    sink.name("name")?;
-                    declaration(sink, &declared)?;
-                    sink.name("member")?;
-                    sink.scalar(Scalar::Text(case))
-                }),
-                None => sink.scalar(Scalar::Unencodable("an undeclared enum value")),
-            },
+            Value::Enum(value) => project_enum(sink, typing, value.variant()),
             Value::Population(_) => sink.scalar(Scalar::Unencodable("a population value")),
             Value::UnavailableSequenceOccurrence => {
                 sink.scalar(Scalar::Unencodable("an unavailable sequence occurrence"))

@@ -128,14 +128,16 @@ impl ModelSystem<'_> {
             .environment
             .set_place_presence(PlacePresences::default());
         let mut readings = Vec::with_capacity(predicates.len());
+        let receivers = super::predicate::Receivers::bind(
+            &walk.rows,
+            predicates.iter().filter_map(|(_, _, over)| *over),
+            None,
+        )?;
         for (claim, role, over) in predicates {
             let bound = match over {
                 None => None,
                 Some(binding) => {
-                    let Some(row) = walk.rows.iter().find(|row| {
-                        row.reference.universe() == binding.universe()
-                            && row.reference.object() == binding.object()
-                    }) else {
+                    let Some(reference) = receivers.resolve(binding, None)? else {
                         readings.push(PredicateReading::Undefined {
                             cause: UndefinedCause::Family(UndefinedRecord {
                                 reason: UndefinedReason::AbsentKey,
@@ -145,7 +147,7 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
-                    Some(row.reference.clone())
+                    Some(reference.clone())
                 }
             };
             let evaluation = match (self.source_package(), claim.occurrence()) {
@@ -262,6 +264,11 @@ impl ModelSystem<'_> {
             .environment
             .set_place_presence(presence);
         walk.key_policy = policy;
+        let receivers = super::predicate::Receivers::bind(
+            &walk.rows,
+            predicates.iter().filter_map(|(_, over, _)| *over),
+            policy,
+        )?;
         for (predicate, over, further) in predicates {
             if let Some(policy) = policy {
                 policy.poll()?;
@@ -269,19 +276,7 @@ impl ModelSystem<'_> {
             let bound = match over {
                 None => None,
                 Some(binding) => {
-                    let mut matched = None;
-                    for row in &walk.rows {
-                        if let Some(policy) = policy {
-                            policy.poll()?;
-                        }
-                        if row.reference.universe() == binding.universe()
-                            && row.reference.object() == binding.object()
-                        {
-                            matched = Some(row);
-                            break;
-                        }
-                    }
-                    let Some(row) = matched else {
+                    let Some(reference) = receivers.resolve(binding, policy)? else {
                         readings.push(PredicateReading::Undefined {
                             cause: UndefinedCause::Family(UndefinedRecord {
                                 reason: UndefinedReason::AbsentKey,
@@ -291,7 +286,7 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
-                    Some(row.reference.clone())
+                    Some(reference.clone())
                 }
             };
             let further = {

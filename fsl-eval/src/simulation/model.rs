@@ -15,6 +15,8 @@
 //! probabilistic structure of a state's successors.
 
 mod admission_failure;
+mod action;
+pub use action::{BoundActionRef, BoundOperationClause};
 mod application;
 pub(super) use admission_failure::fault;
 use admission_failure::refused;
@@ -44,6 +46,7 @@ pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
 pub(crate) mod encode;
+pub use encode::bounded::{NativeKeyProjection, NativePostKeyOutcome};
 #[cfg(test)]
 mod environment_owner_tests;
 mod footprints;
@@ -75,11 +78,11 @@ pub use native_expansion::{
     NativeTransitionKeyError, NativeTransitionKeyOutcome,
 };
 pub use native_stored_range::{
-    ModelRowArena, ModelRowError, ModelRowId, NativeCandidateOriginDeltaPage,
-    NativeCandidateOriginDeltaPageError, NativeStoredParentOriginCustody,
-    NativeStoredParentOriginError, NativeStoredParentRange, NativeStoredParentRangeBuildError,
-    NativeStoredParentRow, NativeStoredParentSession, NativeStoredParentSessionPage,
-    NativeStoredParentSessionStart, NativeStoredParentStartError,
+    ModelRowArena, ModelRowError, ModelRowId, NativeAdoptionError, NativeCandidateId,
+    NativeCandidateOriginDeltaPage, NativeCandidateOriginDeltaPageError,
+    NativeStoredParentOriginCustody, NativeStoredParentOriginError, NativeStoredParentRange,
+    NativeStoredParentRangeBuildError, NativeStoredParentRow, NativeStoredParentSession,
+    NativeStoredParentSessionPage, NativeStoredParentSessionStart, NativeStoredParentStartError,
 };
 mod nested_shape;
 mod plan_native;
@@ -211,6 +214,7 @@ mod restore;
 pub use restore::{
     ModelRestoreError, ProbabilisticKeyBudgetAdapter, ProbabilisticRestoreBudgetAdapter,
 };
+mod predicate;
 mod refine;
 mod state_predicate;
 mod symbolic;
@@ -400,6 +404,7 @@ pub use probabilistic::{
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
 pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
+pub use predicate::DirectRowPredicate;
 pub use state_predicate::PredicateReading;
 pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
@@ -1563,6 +1568,7 @@ pub enum ModelShrinkError {
 /// One operation of an object type's effective view, with the texts and keys
 /// that name it.
 struct Application<'a> {
+    clauses: action::BoundClauses<'a>,
     key: DeclarationKey,
     name: String,
     declaring: EffectiveId,
@@ -1572,6 +1578,7 @@ struct Application<'a> {
 
 /// A checked state clause, resolved for evaluation.
 struct ClauseInfo {
+    source_index: usize,
     name: String,
     qualified: QualifiedName,
     identity: NodeKey,
@@ -1583,6 +1590,7 @@ struct ClauseInfo {
 #[derive(Default)]
 struct Clauses {
     invariants: Vec<ClauseInfo>,
+    invariant_receivers: predicate::InvariantReceivers,
     preconditions: Vec<ClauseInfo>,
     /// Borrowed by both footprint routes without allocating in the diagnostic walk.
     precondition_ids: Arc<BTreeSet<NodeKey>>,
@@ -1743,6 +1751,12 @@ impl std::ops::Deref for AdmittedModel {
 /// replay. Implementations must return provider failures separately from
 /// semantic expansion stops.
 pub trait NativeSuccessorKernel: Send + Sync {
+    /// Exact checked IR allocation shared by the installed kernel's events.
+    /// A provider without this binding cannot export trusted packed children.
+    fn prepared_model(&self) -> Option<&Arc<native_ir::NativeModelIr>> {
+        None
+    }
+
     /// Specialize a validated initial state for a pure invariant request.
     fn scalar_plan<'a>(
         &'a self,
@@ -1858,10 +1872,10 @@ pub trait NativeCandidateCursor {
 
 /// Safe compiler boundary for the complete checked native-model profile.
 pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
-    /// Compile the admitted finite model under the caller's preparation meter.
+    /// Compile and retain this exact admitted IR allocation for emitted events.
     fn compile(
         &self,
-        ir: native_ir::NativeModelIr,
+        ir: Arc<native_ir::NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
 }
@@ -1979,12 +1993,25 @@ impl NativeCandidateMeter {
     }
 }
 
+struct InstalledNativeKernel {
+    kernel: Arc<dyn NativeSuccessorKernel>,
+    model: Arc<native_ir::NativeModelIr>,
+}
+
+impl std::ops::Deref for InstalledNativeKernel {
+    type Target = Arc<dyn NativeSuccessorKernel>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kernel
+    }
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
     /// Optional compiled successor provider installed after complete model
     /// admission. EN-1 remains the owner of all search and replay state.
-    native_successors: std::sync::OnceLock<Arc<dyn NativeSuccessorKernel>>,
+    native_successors: std::sync::OnceLock<InstalledNativeKernel>,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
@@ -2923,8 +2950,11 @@ impl<'a> ModelSystem<'a> {
     fn install_native_successors(
         &self,
         kernel: Arc<dyn NativeSuccessorKernel>,
+        model: Arc<native_ir::NativeModelIr>,
     ) -> Result<(), Arc<dyn NativeSuccessorKernel>> {
-        self.native_successors.set(kernel)
+        self.native_successors
+            .set(InstalledNativeKernel { kernel, model })
+            .map_err(|binding| binding.kernel)
     }
 
     /// Export and compile this exact admitted model, then install its provider
@@ -2960,10 +2990,19 @@ impl<'a> ModelSystem<'a> {
         if !admits(&ir) {
             return Ok(false);
         }
+        let ir = Arc::new(ir);
         let kernel = compiler
-            .compile(ir, meter)
+            .compile(Arc::clone(&ir), meter)
             .map_err(NativeModelPreparationError::Compile)?;
-        self.install_native_successors(kernel)
+        if kernel
+            .prepared_model()
+            .is_none_or(|bound| !Arc::ptr_eq(&ir, bound))
+        {
+            return Err(NativeModelPreparationError::Compile(
+                NativeKernelCompileError::MalformedIr,
+            ));
+        }
+        self.install_native_successors(kernel, ir)
             .map_err(|_| NativeModelPreparationError::AlreadyPrepared)?;
         Ok(true)
     }
@@ -3238,7 +3277,7 @@ impl<'a> ModelSystem<'a> {
                 parent_ordinal,
                 global_base,
                 pinned_parent,
-                kernel.clone(),
+                kernel.kernel.clone(),
                 findings.outcomes,
                 output_bytes,
                 scratch_bytes,
@@ -4211,7 +4250,13 @@ impl<'a> ModelSystem<'a> {
             .terminals
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
-        let clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
+        let mut clauses = Self::clauses_of(&input.state_clauses, bounds, storage)?;
+        clauses.invariant_receivers = predicate::InvariantReceivers::prepare(
+            &clauses.invariants,
+            types,
+            bounds,
+            storage,
+        )?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
             input.source_probabilistic,
@@ -4219,7 +4264,7 @@ impl<'a> ModelSystem<'a> {
             bounds,
             storage,
         )?;
-        let system = Self {
+        let mut system = Self {
             identity: input.operation_identity_limits(),
             native_successors: std::sync::OnceLock::new(),
             shared_expansions: None,
@@ -4258,7 +4303,7 @@ impl<'a> ModelSystem<'a> {
             reference_bindings,
             admitted_types,
             split_identities,
-            applications,
+            applications: BTreeMap::new(),
             fields,
             populations,
             limits: request.limits.expansion,
@@ -4295,6 +4340,7 @@ impl<'a> ModelSystem<'a> {
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
         };
+        system.bind_applications(applications, bounds, storage)?;
         Ok(system)
     }
 
@@ -5974,6 +6020,7 @@ impl<'a> ModelSystem<'a> {
             let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
                 .map_err(|_| fault("operation-identity-text"))?;
             applications.push(Application {
+                clauses: action::BoundClauses::default(),
                 key,
                 name,
                 declaring,
@@ -5993,8 +6040,9 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<Clauses, AdmissionFailure> {
         let mut clauses = Clauses::default();
         let mut precondition_ids = BTreeSet::new();
-        for clause in entries {
+        for (source_index, clause) in entries.iter().enumerate() {
             let info = ClauseInfo {
+                source_index,
                 name: clause.name.clone(),
                 qualified: QualifiedName::unqualified(&clause.name, bounds, storage).map_err(
                     |error| match error {

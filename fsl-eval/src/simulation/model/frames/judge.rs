@@ -399,8 +399,6 @@ impl ModelSystem<'_> {
                 args.push((name.clone(), value));
             }
             let transition = transition_of(row, application, &args, self.typing())?;
-            let transition_bytes =
-                filament_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))?;
             let run = Run {
                 walk: &walk,
                 row,
@@ -409,7 +407,7 @@ impl ModelSystem<'_> {
                 argument_origins: None,
                 self_population: None,
                 transition: &transition,
-                transition_bytes: &transition_bytes,
+                transition_bytes: None,
                 postconditions: &selected.postconditions,
                 operation_postconditions: &selected.operation_postconditions,
                 footprint: None,

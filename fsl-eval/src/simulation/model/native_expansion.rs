@@ -146,6 +146,7 @@ pub struct NativeCandidateOriginDelta {
     global_ordinal: NativeRowOrdinal,
     writes: Vec<NativeCandidateOriginWrite>,
     indices: ReferenceOriginIndices,
+    pub(super) overlay_lease: triomphe::Arc<filament_exact::StorageLease>,
 }
 
 impl NativeCandidateOriginDelta {
@@ -241,7 +242,7 @@ impl NativeExpansionCandidate {
     }
 }
 
-fn read_packed_bits(bytes: &[u8], start: usize, width: usize) -> Option<u128> {
+pub(super) fn read_packed_bits(bytes: &[u8], start: usize, width: usize) -> Option<u128> {
     let end = start.checked_add(width)?;
     if width > 128 || end > bytes.len().checked_mul(8)? {
         return None;
@@ -326,6 +327,23 @@ pub struct NativeExpansionSessionPage {
     completion_token: Option<NativeParentCommitToken>,
 }
 
+#[cfg(test)]
+pub(super) fn single_successor_page(
+    candidate: NativeExpansionCandidate,
+) -> NativeExpansionSessionPage {
+    NativeExpansionSessionPage {
+        parent: candidate.parent,
+        page_index: 0,
+        next_local_ordinal: NativeExpansionOrdinal(candidate.ordinal.0 + 1),
+        next_global_ordinal: NativeRowOrdinal(candidate.global_ordinal.0 + 1),
+        events: vec![NativeExpansionPageEvent::Candidate(candidate)],
+        state: NativeExpansionPageState::Complete,
+        output_bytes: 0,
+        scratch_bytes: 0,
+        completion_token: None,
+    }
+}
+
 /// Caller-owned resumable cursor for one parent. The pinned parent and the
 /// provider cursor are retained across pages; each page has independent row,
 /// output-byte, and peak scratch-byte allowances.
@@ -342,7 +360,7 @@ pub struct NativeExpansionSession<'a> {
     pending_scratch_bytes: u64,
     deferred_key_error: Option<NativeTransitionKeyOutcome>,
     terminal: Option<NativeExpansionPageState>,
-    session_id: u64,
+    pub(super) session_id: u64,
 }
 
 /// Ordered parent-range coordinator. It advances across empty parents and
@@ -694,10 +712,23 @@ impl<'a> NativeExpansionSession<'a> {
             };
             match advance {
                 NativeCandidateAdvance::Candidate {
-                    candidate: mut candidate,
+                    candidate,
                     output_bytes: candidate_output,
                     scratch_bytes: candidate_scratch,
                 } => {
+                    if candidate.ordinal != self.next_local
+                        || candidate.global_ordinal != self.next_global
+                        || candidate.global_ordinal.0 == u128::MAX
+                    {
+                        break NativeExpansionPageState::Stopped(range_stop(
+                            self.parent,
+                            self.cursor.global_base.0,
+                            NativeExpansionError::Provider(NativeExpansionProviderStop {
+                                ordinal: self.next_local,
+                                failure: NativeKernelProviderFailure::MalformedOutput,
+                            }),
+                        ));
+                    }
                     let Some(total) = output_bytes.checked_add(candidate_output) else {
                         break NativeExpansionPageState::Stopped(range_stop(
                             self.parent,
@@ -734,9 +765,8 @@ impl<'a> NativeExpansionSession<'a> {
                             }),
                         ));
                     }
-                    self.next_local = NativeExpansionOrdinal(candidate.ordinal.0.saturating_add(1));
-                    self.next_global =
-                        NativeRowOrdinal(candidate.global_ordinal.0.saturating_add(1));
+                    self.next_local = NativeExpansionOrdinal(candidate.ordinal.0 + 1);
+                    self.next_global = NativeRowOrdinal(candidate.global_ordinal.0 + 1);
                     if let Some(
                         outcome @ (NativeTransitionKeyOutcome::Refused(_)
                         | NativeTransitionKeyOutcome::DeferredStop(_)),
@@ -1812,14 +1842,14 @@ impl ModelSystem<'_> {
         let Some((indices, _)) = predecessor.origin_custody() else {
             return Ok((transition, predecessor.reached(post, anchor, effect)));
         };
-        if candidate.writes.is_empty() {
-            return Ok((transition, predecessor.reached(post, anchor, effect)));
-        }
-        let indices =
-            self.native_candidate_origin_indices_from_post(indices, &candidate, &post, ctx)?;
+        let indices = if candidate.writes.is_empty() {
+            indices.clone()
+        } else {
+            self.native_candidate_origin_indices(indices, &candidate, ctx)?
+        };
         Ok((
             transition,
-            predecessor.reached_with_origins(post, anchor, effect, indices),
+            predecessor.reached_native(post, anchor, effect, indices),
         ))
     }
 
@@ -1836,25 +1866,14 @@ impl ModelSystem<'_> {
         {
             return Ok(None);
         }
-        let post_bytes = candidate
-            .post_state
-            .as_ref()
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let packed_layout = self
-            .packed_layout(ctx)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let packed = packed_layout
-            .admit_native_bytes(post_bytes, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let post = packed_layout
-            .unpack(&packed, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?
-            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let indices =
-            self.native_candidate_origin_indices_from_post(base, candidate, &post, ctx)?;
-        let writes = self.native_candidate_origin_writes(candidate, &post)?;
+        let indices = self.native_candidate_origin_indices(base, candidate, ctx)?;
+        let writes = self.native_candidate_origin_writes(candidate)?;
+        let overlay_lease = super::native_stored_range::retain_origin_storage(
+            super::retained::origin_overlay(&indices, ctx.bounds(), ctx.builder()),
+            ctx,
+        )?;
         Ok(Some(NativeCandidateOriginDelta {
+            overlay_lease,
             parent: candidate.parent,
             ordinal: candidate.ordinal,
             global_ordinal: candidate.global_ordinal,
@@ -1863,11 +1882,10 @@ impl ModelSystem<'_> {
         }))
     }
 
-    fn native_candidate_origin_indices_from_post(
+    fn native_candidate_origin_indices(
         &self,
         base: &ReferenceOriginIndices,
         candidate: &NativeExpansionCandidate,
-        post: &ModelState,
         ctx: &EvalContext<'_>,
     ) -> Result<ReferenceOriginIndices, ExpansionFailure> {
         let layout = &candidate.model.layout;
@@ -1887,13 +1905,7 @@ impl ModelSystem<'_> {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
             let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let state = state_object(post, layout_object, key)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let variant = layout_object
-                .variants
-                .iter()
-                .find(|variant| variant.declaration == state.type_identity)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = checked_write_variant(candidate, layout_object, write.variant)?;
             let declaration = variant
                 .fields
                 .iter()
@@ -1902,7 +1914,7 @@ impl ModelSystem<'_> {
                 .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             let field = self
                 .fields
-                .get(&state.type_identity)
+                .get(&variant.declaration)
                 .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
                 .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
             fields.push((&layout_object.identity.population, key, field));
@@ -1926,7 +1938,6 @@ impl ModelSystem<'_> {
     fn native_candidate_origin_writes(
         &self,
         candidate: &NativeExpansionCandidate,
-        post: &ModelState,
     ) -> Result<Vec<NativeCandidateOriginWrite>, ExpansionFailure> {
         let layout = &candidate.model.layout;
         let mut writes = Vec::new();
@@ -1943,15 +1954,7 @@ impl ModelSystem<'_> {
         for write in &candidate.writes {
             let layout_object =
                 object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
-            let state = state_object(post, layout_object, key)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let (variant_index, variant) = layout_object
-                .variants
-                .iter()
-                .enumerate()
-                .find(|(_, variant)| variant.declaration == state.type_identity)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = checked_write_variant(candidate, layout_object, write.variant)?;
             if !variant
                 .fields
                 .iter()
@@ -1962,8 +1965,7 @@ impl ModelSystem<'_> {
             writes.push(NativeCandidateOriginWrite {
                 model: std::sync::Arc::clone(&candidate.model),
                 object: write.object,
-                variant: u32::try_from(variant_index)
-                    .map_err(|_| ExpansionFailure::fault(BROKEN))?,
+                variant: write.variant,
                 field: write.field,
             });
         }
@@ -2122,6 +2124,27 @@ fn global_candidate_ordinal(
 
 fn object(layout: &NativeStateLayout, index: u32) -> Result<&NativeObjectLayout, MaterializeError> {
     layout.objects.get(index as usize).ok_or_else(malformed)
+}
+
+fn checked_write_variant<'a>(
+    candidate: &NativeExpansionCandidate,
+    object: &'a NativeObjectLayout,
+    variant: u32,
+) -> Result<&'a super::native_ir::NativeVariantLayout, ExpansionFailure> {
+    let post = candidate
+        .post_state
+        .as_deref()
+        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+    if read_packed_bits(post, object.presence_bit, 1) != Some(1)
+        || read_packed_bits(post, object.variant_bit, usize::from(object.variant_width))
+            != Some(u128::from(variant))
+    {
+        return Err(ExpansionFailure::fault(BROKEN));
+    }
+    object
+        .variants
+        .get(variant as usize)
+        .ok_or_else(|| ExpansionFailure::fault(BROKEN))
 }
 
 fn object_key(object: &NativeObjectLayout) -> Result<&str, MaterializeError> {
@@ -2678,6 +2701,53 @@ mod range_tests {
             .next_candidate()
             .expect("cursor terminates")
             .is_none());
+    }
+
+    #[test]
+    fn stored_session_stops_before_a_skipped_ordinal_across_pages() {
+        let cursor = NativeExpansionCursor::new(
+            Box::new(CandidateSequence {
+                rows: [0, 2]
+                    .map(|n| {
+                        candidate(n, NativeExpansionCandidateDisposition::PreconditionRejected)
+                    })
+                    .into(),
+                position: 0,
+            }),
+            NativeParentOrdinal(4),
+            NativeRowOrdinal(19),
+            0,
+            0,
+        );
+        let mut session = NativeExpansionSession::new(
+            cursor,
+            NativeParentPreflight {
+                token_id: 0,
+                parent: NativeParentOrdinal(4),
+                global_base: NativeRowOrdinal(19),
+                pinned_parent: std::sync::Arc::from([]),
+                kernel: None,
+                outcomes: Vec::new(),
+                output_bytes: 0,
+                scratch_bytes: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(session.next_page(1, u64::MAX, u64::MAX).events.len(), 1);
+        let page = session.next_page(1, u64::MAX, u64::MAX);
+        assert!(page.events.is_empty());
+        assert!(matches!(
+            page.state,
+            NativeExpansionPageState::Stopped(NativeExpansionRangeStop {
+                ordinal: NativeExpansionOrdinal(1),
+                global_ordinal: Some(NativeRowOrdinal(20)),
+                error: NativeExpansionError::Provider(NativeExpansionProviderStop {
+                    failure: NativeKernelProviderFailure::MalformedOutput,
+                    ..
+                }),
+                ..
+            })
+        ));
     }
 
     #[test]

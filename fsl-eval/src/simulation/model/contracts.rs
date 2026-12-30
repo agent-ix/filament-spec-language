@@ -4,7 +4,7 @@
 //! clauses through FR-107.
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{EffectiveId, ObjectReference, Outcome, SemanticStop, Stop, Value};
+use filament_exact::{ObjectReference, Outcome, SemanticStop, Stop, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
@@ -136,19 +136,6 @@ pub(super) fn invariant_alone(
     evaluate_invariants(walk, true, Some(name))
 }
 
-/// Whether `sub` conforms to `sup`, under the walk's limits.
-fn conforms(
-    walk: &Walk<'_, '_, '_>,
-    sub: &EffectiveId,
-    sup: &EffectiveId,
-) -> Result<bool, ExpansionFailure> {
-    let ctx = walk.ctx();
-    walk.system
-        .types
-        .conforms(sub, sup, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionFailure::from_stop)
-}
-
 /// The stop a failed clause evaluation carries: its cancellation, the kernel
 /// stop of its storage, or its refused allocation. `None` for a refusal or
 /// fault, which is a broken invariant of the expansion.
@@ -202,30 +189,37 @@ fn evaluate_invariants(
     selected: Option<&str>,
 ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     let mut findings = Vec::new();
-    visit_invariants(walk, alone, selected, |clause, reference, reading| {
-        match reading {
-            ClauseEvaluationVerdict::True => {}
-            ClauseEvaluationVerdict::False => findings.push(ModelFinding::InvariantViolated {
-                clause: clause.name.clone(),
-                self_object: reference.clone(),
-                anchor: walk.state.required_anchor()?.clone(),
-            }),
-            ClauseEvaluationVerdict::Undecided(evaluation) => {
-                findings.push(ModelFinding::InvariantUndetermined {
+    let order = reference_order(&walk.rows);
+    visit_invariants(
+        walk,
+        &order,
+        alone,
+        selected,
+        |clause, reference, reading| {
+            match reading {
+                ClauseEvaluationVerdict::True => {}
+                ClauseEvaluationVerdict::False => findings.push(ModelFinding::InvariantViolated {
                     clause: clause.name.clone(),
                     self_object: reference.clone(),
                     anchor: walk.state.required_anchor()?.clone(),
-                    evaluation: std::sync::Arc::new(evaluation),
-                })
+                }),
+                ClauseEvaluationVerdict::Undecided(evaluation) => {
+                    findings.push(ModelFinding::InvariantUndetermined {
+                        clause: clause.name.clone(),
+                        self_object: reference.clone(),
+                        anchor: walk.state.required_anchor()?.clone(),
+                        evaluation: std::sync::Arc::new(evaluation),
+                    })
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     findings.extend(bound_findings(
         walk.system,
         walk.state,
         &walk.rows,
-        &reference_order(&walk.rows),
+        &order,
         &walk.ctx(),
     )?);
     Ok(findings)
@@ -239,7 +233,8 @@ pub(super) fn invariant_values(
     selected: Option<&str>,
 ) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionFailure> {
     let mut values = Vec::new();
-    visit_invariants(walk, true, selected, |_, reference, reading| {
+    let order = reference_order(&walk.rows);
+    visit_invariants(walk, &order, true, selected, |_, reference, reading| {
         values.push((reference.clone(), reading));
         Ok(())
     })?;
@@ -250,6 +245,7 @@ pub(super) fn invariant_values(
 #[implements("FR-941-AC-16")]
 fn visit_invariants(
     walk: &Walk<'_, '_, '_>,
+    order: &[usize],
     alone: bool,
     selected: Option<&str>,
     mut visit: impl FnMut(
@@ -259,14 +255,14 @@ fn visit_invariants(
     ) -> Result<(), ExpansionFailure>,
 ) -> Result<(), ExpansionFailure> {
     let system = walk.system;
-    let order = reference_order(&walk.rows);
     for clause in &system.clauses.invariants {
         if selected.is_some_and(|name| clause.name != name) {
             continue;
         }
-        for row in &order {
+        let receivers = system.clauses.invariant_receivers.for_clause(clause)?;
+        for row in order {
             let reference = &walk.rows[*row].reference;
-            if !conforms(walk, reference.object_type(), &clause.context)? {
+            if !receivers.contains(reference.object_type()) {
                 continue;
             }
             let observations = invariant_observations(walk, clause, *row);
@@ -332,18 +328,10 @@ pub(super) fn stopped_invariants(
     let order = reference_order(&rows);
     let mut findings = Vec::new();
     for clause in &system.clauses.invariants {
+        let receivers = system.clauses.invariant_receivers.for_clause(clause)?;
         for row in &order {
             let reference = &rows[*row].reference;
-            let conforms = system
-                .types
-                .conforms(
-                    reference.object_type(),
-                    &clause.context,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .map_err(ExpansionFailure::from_stop)?;
-            if conforms {
+            if receivers.contains(reference.object_type()) {
                 findings.push(ModelFinding::InvariantUndetermined {
                     clause: clause.name.clone(),
                     self_object: reference.clone(),

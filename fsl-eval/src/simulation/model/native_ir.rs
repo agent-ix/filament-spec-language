@@ -2524,6 +2524,8 @@ pub struct NativeModelIr {
 pub struct NativeCandidateWrite {
     /// Fixed object identity in `NativeStateLayout::objects`.
     pub object: u32,
+    /// Selected post-frame variant, including the choice for a created object.
+    pub variant: u32,
     /// Global field slot in `NativeStateLayout`.
     pub field: u32,
 }

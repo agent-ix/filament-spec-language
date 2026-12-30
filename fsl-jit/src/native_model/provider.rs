@@ -66,7 +66,13 @@ impl PreparedNativeModel {
         ir: NativeModelIr,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
-        let ir = Arc::new(ir);
+        Self::prepare_shared(Arc::new(ir), meter)
+    }
+
+    fn prepare_shared(
+        ir: Arc<NativeModelIr>,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Self, CompileError> {
         let clauses = CompiledClauses::compile(&ir, meter)?;
         let receiver_order = receiver_order(&ir);
         meter_table::<usize>(meter, receiver_order.capacity())?;
@@ -88,15 +94,20 @@ impl PreparedNativeModel {
 impl NativeKernelCompiler for super::NativeModelCompiler {
     fn compile(
         &self,
-        ir: NativeModelIr,
+        ir: Arc<NativeModelIr>,
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
-        self.prepare(ir, meter)
+        PreparedNativeModel::prepare_shared(ir, meter)
+            .map_err(NativeKernelCompileError::from)
             .map(|kernel| Arc::new(kernel) as Arc<dyn NativeSuccessorKernel>)
     }
 }
 
 impl NativeSuccessorKernel for PreparedNativeModel {
+    fn prepared_model(&self) -> Option<&Arc<NativeModelIr>> {
+        Some(&self.ir)
+    }
+
     fn scalar_plan<'a>(
         &'a self,
         system: &ModelSystem<'_>,

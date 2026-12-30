@@ -23,6 +23,8 @@ use super::{Enc, Typing};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod admission;
+mod post_key;
+pub use post_key::{NativeKeyProjection, NativePostKeyOutcome};
 mod prepared;
 pub use prepared::ModelKeyEncoder;
 use prepared::{FragmentKey, Fragments, OrderBytes};
@@ -1368,6 +1370,23 @@ fn write_projected_arena<S: Sink + ?Sized>(
         }
         _ => ModelKeyError::Unsupported("canonical value"),
     })
+}
+
+#[implements("FR-120-AC-4")]
+#[implements("FR-120-AC-42")]
+pub(in crate::simulation::model) fn packed_model_bytes(
+    system: &super::super::ModelSystem<'_>,
+    layout: &super::super::native_ir::NativeStateLayout,
+    bytes: &[u8],
+    candidate: super::super::NativeCandidateId,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<NativePostKeyOutcome, ModelKeyError> {
+    let scope = Scope::admitted(system.identity_limits(), ctx);
+    let mut sink = Bounded::new(&scope);
+    scope.poll()?;
+    projection::project_packed_state(&mut sink, system, layout, bytes, ctx)?;
+    scope.poll()?;
+    sink.finish_post_key(candidate)
 }
 
 #[implements("FR-120-AC-4")]

@@ -1135,7 +1135,6 @@ impl<'a> ModelSystem<'a> {
                     state: observed.state(),
                     observation: Cow::Borrowed(observation.as_ref()),
                     rows,
-                    selected_cache: RefCell::new(BTreeMap::new()),
                     enforcement: None,
                     // Protocol attempts have no timed-profile selector authority.
                     // check_protocol_bounds runs the model's requires-bound

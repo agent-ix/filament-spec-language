@@ -284,6 +284,20 @@ impl ModelSimState {
         Self::new(state, provenance)
     }
 
+    /// Native assignments only add empty-origin overrides. Preserve the
+    /// independent mask from generated roots even after unrelated writes.
+    pub(super) fn reached_native(
+        &self,
+        state: ModelState,
+        anchor: SelectedAnchor,
+        effect: StepEffect,
+        indices: ReferenceOriginIndices,
+    ) -> Self {
+        let mut next = self.reached_with_origins(state, anchor, effect, indices);
+        next.origin_writes = self.origin_writes.clone();
+        next
+    }
+
     /// An ORIGINAL native application supplies its actual post-field origin
     /// product. Ordinary state constructors and semantic key lookup cannot.
     #[implements("FR-226-AC-9")]
