@@ -13,8 +13,13 @@ use crate::context::EvalContext;
 ///
 /// The portable stop record of the cancellation or deadline observed here.
 pub(crate) fn visit(ctx: &mut EvalContext<'_>) -> Result<(), Box<StopRecord>> {
-    ctx.begin_dispatch().expect("diagnostic dispatch count");
-    ctx.bounds().poll().map_err(|stop| interruption(ctx, stop))
+    let dispatch = ctx.begin_dispatch().expect("diagnostic dispatch count");
+    if dispatch % 256 == 0 {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| interruption(ctx, stop))?;
+    }
+    Ok(())
 }
 
 /// Poll cancellation where no dispatch is taken.

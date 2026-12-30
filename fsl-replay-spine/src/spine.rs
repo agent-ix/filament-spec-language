@@ -254,7 +254,7 @@ pub mod run_value;
 pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 pub(crate) use call::{compile_reading_with_policy, run_reading_with_policy, CallEmissionPolicy};
 pub use call::{
-    run, run_with_exec, run_with_stop_at_step, Call, CallArgument, CallExecution, CallOutcome,
+    run, run_with_exec, Call, CallArgument, CallExecution, CallOutcome,
     CallSnapshot, CallValue, RunRefusal, RunRequest, UnsupportedResultReason, WireArgument,
     DEFAULT_LIVE_OCCURRENCES,
 };

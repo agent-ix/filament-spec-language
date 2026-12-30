@@ -24,7 +24,7 @@ use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
     Bounds, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator,
-    Stop, StorageBudget, Value, ValueType,
+    Stop, StorageBudget, StorageLease, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
@@ -71,6 +71,49 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
+/// One aggregate storage admission for the result keys and values kept while
+/// ordering a finite result domain. The lease grows geometrically so small
+/// insertions share one admission and a zero or exhausted workspace bound
+/// stops before more results are retained.
+#[derive(Default)]
+struct ResultOrderWorkspace {
+    used: u64,
+    capacity: u64,
+    lease: Option<StorageLease>,
+}
+
+impl ResultOrderWorkspace {
+    fn retain(
+        &mut self,
+        storage: &StorageBudget,
+        key_bytes: usize,
+    ) -> Result<(), ExpansionFailure> {
+        let added = key_bytes
+            .checked_add(std::mem::size_of::<Value>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        let needed = self
+            .used
+            .checked_add(added)
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        if needed > self.capacity {
+            let capacity = self.capacity.saturating_mul(2).max(needed);
+            let growth = capacity - self.capacity;
+            let next = storage
+                .reserve(growth)
+                .map_err(ExpansionFailure::from_stop)?;
+            if let Some(held) = self.lease.as_mut() {
+                held.merge(next).map_err(|_| stop(BROKEN))?;
+            } else {
+                self.lease = Some(next);
+            }
+            self.capacity = capacity;
+        }
+        self.used = needed;
+        Ok(())
+    }
+}
+
 /// Ordinary calls keep the original value vector; paid native diagnostic calls
 /// retain the source domain and only its charged ordering indices.
 enum OrderedResults {
@@ -88,6 +131,7 @@ fn order_result_candidates(
     // distinct results outnumber the limit: the limit is on distinct results,
     // so duplicates never count, and no key past it is encoded or retained.
     let mut distinct = std::collections::BTreeMap::new();
+    let mut workspace = ResultOrderWorkspace::default();
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut bytes = Vec::new();
@@ -99,10 +143,11 @@ fn order_result_candidates(
         if distinct.contains_key(&bytes) {
             continue;
         }
-        distinct.insert(bytes, value);
-        if distinct.len() as u128 > RESULT_ORDER_LIMIT {
+        if distinct.len() as u128 >= RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
+        workspace.retain(ctx.builder(), bytes.len())?;
+        distinct.insert(bytes, value);
     }
     let mut keyed: Vec<(Vec<u8>, Value)> = distinct.into_iter().collect();
     let mut incomparable = false;

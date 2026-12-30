@@ -4,8 +4,8 @@
 //! owner.
 //!
 //! An [`Exec`] is created only at a route root, by [`Exec::route_root`]; nested
-//! work borrows it. The evaluation context proper (step counter, frame stack,
-//! stop-at-step injection) belongs to the evaluator's own `Exec`; a route root
+//! work borrows it. The evaluation context proper (diagnostic step counter and
+//! frame stack) belongs to the evaluator's own `Exec`; a route root
 //! builds both over the same [`Bounds`], and the evaluator's stop converts to
 //! the portable [`StopRecord`], whose `steps` is diagnostic only (rule S1: never
 //! compared, stored in an identity or defaulted).
