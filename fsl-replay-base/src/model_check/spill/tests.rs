@@ -69,15 +69,20 @@ fn frontier_and_seen_growth_preflight_replacement_capacity() {
     assert_eq!(frontier.pop_front().unwrap(), Some(0));
 
     let mut seen = SeenSet::new();
-    for index in 0usize..44 {
+    seen.insert(&0usize.to_le_bytes(), 0, None, &mut scratch)
+        .unwrap();
+    while seen.memory.ranges.len() < seen.memory.index.capacity() / 2 {
+        let index = seen.memory.ranges.len();
         seen.insert(&index.to_le_bytes(), index, None, &mut scratch)
             .unwrap();
     }
-    let old_seen_slots = seen.memory.slots.capacity();
-    let old_seen_bytes = old_seen_slots * size_of::<Option<MemorySeenEntry>>()
+    let old_seen_slots = seen.memory.index.capacity();
+    let old_seen_bytes = seen.memory.index.resident_capacity_bytes()
+        + seen.memory.ranges.capacity() * size_of::<MemorySeenKey>()
         + seen.memory.keys.capacity();
-    let replacement_seen_slots = old_seen_slots.saturating_mul(2);
-    let replacement_seen_bytes = replacement_seen_slots * size_of::<Option<MemorySeenEntry>>();
+    let replacement_seen_slots = seen.memory.index.planned_capacity_for(1).unwrap();
+    let replacement_seen_bytes =
+        StateKeyIndex::<RandomState>::resident_bytes_for_capacity(replacement_seen_slots).unwrap();
     let seen_ceiling = u64::try_from(
         old_seen_bytes
             .saturating_add(replacement_seen_bytes)
@@ -87,7 +92,7 @@ fn frontier_and_seen_growth_preflight_replacement_capacity() {
     let seen_owner = Resident::capacity_owner(seen_ceiling);
     assert!(seen_owner.reserve_capacity(old_seen_bytes as u64));
     assert!(!seen.reserve_memory_insert(1, &seen_owner).unwrap());
-    assert_eq!(seen.memory.slots.capacity(), old_seen_slots);
+    assert_eq!(seen.memory.index.capacity(), old_seen_slots);
     assert_eq!(seen.get(&0usize.to_le_bytes()).unwrap(), Some(0));
 }
 
@@ -143,7 +148,8 @@ fn journal_and_both_stores_stream_long_keys_across_resizes_and_reverse_walks() {
                 .unwrap();
             queue.push_back(id, &mut scratch).unwrap();
         }
-        assert_eq!(seen.memory.slots.capacity(), 0);
+        assert_eq!(seen.memory.index.capacity(), 0);
+        assert_eq!(seen.memory.ranges.capacity(), 0);
         assert_eq!(seen.memory.keys.capacity(), 0);
         assert_eq!(queue.memory.capacity(), 0);
         assert_eq!(seen.get(&key).unwrap(), Some(0));

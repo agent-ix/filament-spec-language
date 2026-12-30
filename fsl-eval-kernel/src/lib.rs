@@ -12,8 +12,7 @@ pub mod policy_budget;
 pub mod probabilistic;
 pub mod quantity_conversion;
 pub mod row_view;
-#[cfg(any(test, feature = "test-support"))]
-mod state_key_index;
+pub mod state_key_index;
 pub mod temporal_subject;
 pub mod text_conversion;
 pub(crate) mod timed;
