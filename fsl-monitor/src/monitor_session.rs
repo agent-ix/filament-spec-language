@@ -12,8 +12,6 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
-#[cfg(feature = "test-support")]
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -71,117 +69,6 @@ const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState
 const LEGACY_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
 const RETAINED_POSITIONS_SETTING: &str = Setting::MonitorRetainedPositions.name();
 const NODE_COUNT_LIMIT: &str = "node count";
-
-/// Allocator evidence from isolated mark/Prior construction scopes. Counts
-/// include nested payloads and allocator overhead as observed by
-/// `allocation-counter`; they do not claim live ownership after values move or
-/// drop.
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MarkPriorAllocationProfile {
-    /// Largest positive net allocation sum across isolated mark/Prior
-    /// construction scopes for one monitor advance.
-    pub peak_mark_prior_net_construction_bytes: u64,
-    /// Largest `bytes_max` observed inside one construction scope.
-    pub peak_construction_scope_bytes: u64,
-}
-
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy, Debug, Default)]
-struct MarkPriorProfileState {
-    profile: MarkPriorAllocationProfile,
-    operation_net_bytes: i64,
-    enabled: bool,
-}
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    static MARK_PRIOR_PROFILE: Cell<MarkPriorProfileState> = const {
-        Cell::new(MarkPriorProfileState {
-            profile: MarkPriorAllocationProfile {
-                peak_mark_prior_net_construction_bytes: 0,
-                peak_construction_scope_bytes: 0,
-            },
-            operation_net_bytes: 0,
-            enabled: false,
-        })
-    };
-}
-
-/// Reset and enable isolated mark/Prior allocation profiling.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn reset_mark_prior_allocation_profile() {
-    MARK_PRIOR_PROFILE.with(|state| {
-        state.set(MarkPriorProfileState {
-            profile: MarkPriorAllocationProfile::default(),
-            operation_net_bytes: 0,
-            enabled: true,
-        })
-    });
-}
-
-/// Disable isolated mark/Prior allocation profiling.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn disable_mark_prior_allocation_profile() {
-    MARK_PRIOR_PROFILE.with(|state| {
-        let mut current = state.get();
-        current.enabled = false;
-        state.set(current);
-    });
-}
-
-/// Read the mark/Prior allocation profile for this thread.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn mark_prior_allocation_profile() -> MarkPriorAllocationProfile {
-    MARK_PRIOR_PROFILE.with(|state| state.get().profile)
-}
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn begin_mark_prior_construction_profile() {
-    MARK_PRIOR_PROFILE.with(|state| {
-        let mut current = state.get();
-        current.operation_net_bytes = 0;
-        state.set(current);
-    });
-}
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn finish_mark_prior_construction_profile() {
-    MARK_PRIOR_PROFILE.with(|state| {
-        let mut current = state.get();
-        current.profile.peak_mark_prior_net_construction_bytes = current
-            .profile
-            .peak_mark_prior_net_construction_bytes
-            .max(u64::try_from(current.operation_net_bytes.max(0)).unwrap_or(u64::MAX));
-        current.operation_net_bytes = 0;
-        state.set(current);
-    });
-}
-
-#[cfg(feature = "test-support")]
-fn with_mark_prior_allocations(operation: impl FnOnce()) {
-    if MARK_PRIOR_PROFILE.with(|state| !state.get().enabled) {
-        operation();
-        return;
-    }
-    let info = allocation_counter::measure(operation);
-    MARK_PRIOR_PROFILE.with(|state| {
-        let mut current = state.get();
-        current.operation_net_bytes = current
-            .operation_net_bytes
-            .saturating_add(info.bytes_current);
-        current.profile.peak_construction_scope_bytes = current
-            .profile
-            .peak_construction_scope_bytes
-            .max(info.bytes_max);
-        state.set(current);
-    });
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1776,12 +1663,7 @@ impl<'a> MonitorSession<'a> {
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
         R: FnMut(usize, &mut ClauseMark),
     {
-        #[cfg(feature = "test-support")]
-        begin_mark_prior_construction_profile();
         let mut priors = Vec::new();
-        #[cfg(feature = "test-support")]
-        with_mark_prior_allocations(|| priors.reserve_exact(self.slots.len()));
-        #[cfg(not(feature = "test-support"))]
         priors.reserve_exact(self.slots.len());
         let mut ledger = self.ledger.clone();
         let advanced = self
@@ -1799,8 +1681,6 @@ impl<'a> MonitorSession<'a> {
                 checkpoint();
                 cancelled(cancel)
             });
-        #[cfg(feature = "test-support")]
-        finish_mark_prior_construction_profile();
         match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {
@@ -1885,47 +1765,15 @@ impl<'a> MonitorSession<'a> {
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let slot = &mut self.slots[index];
-            let mut mark_result = None;
-            #[cfg(feature = "test-support")]
-            with_mark_prior_allocations(|| {
-                mark_result = Some(
-                    slot.state
-                        .as_ref()
-                        .map(|state| match position {
-                            Some(position) => state.mark_for_observation(position.stamp, context),
-                            None => state.mark(context),
-                        })
-                        .transpose()
-                        .map_err(|refusal| clause_failure(refusal, context)),
-                );
-            });
-            #[cfg(not(feature = "test-support"))]
-            {
-                mark_result = Some(
-                    slot.state
-                        .as_ref()
-                        .map(|state| match position {
-                            Some(position) => state.mark_for_observation(position.stamp, context),
-                            None => state.mark(context),
-                        })
-                        .transpose()
-                        .map_err(|refusal| clause_failure(refusal, context)),
-                );
-            }
-            let mark = mark_result.expect("mark construction was measured or executed")?;
-            #[cfg(feature = "test-support")]
-            with_mark_prior_allocations(|| {
-                priors.push(Prior {
-                    record: None,
-                    settlement: slot.settlement.clone(),
-                    limited: slot.limited,
-                    usage: slot.usage.clone(),
-                    mark,
-                    dropped: None,
-                    progress: slot.progress.as_ref().map(ClauseProgress::mark),
-                });
-            });
-            #[cfg(not(feature = "test-support"))]
+            let mark = slot
+                .state
+                .as_ref()
+                .map(|state| match position {
+                    Some(position) => state.mark_for_observation(position.stamp, context),
+                    None => state.mark(context),
+                })
+                .transpose()
+                .map_err(|refusal| clause_failure(refusal, context))?;
             priors.push(Prior {
                 record: None,
                 settlement: slot.settlement.clone(),
