@@ -29,7 +29,14 @@ pub trait NativeScalarPlan: Send + Sync {
     fn action_count(&self) -> u32;
     /// Emit (action index, post-state) in canonical order until false.
     /// Return the number of guard positions actually reached.
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32;
+    ///
+    /// # Errors
+    /// Propagate a failed predicate call instead of treating it as a disabled action.
+    fn expand(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, super::NativeKernelProviderFailure>;
     /// Evaluate once on discovery. None indicates a provider failure.
     fn holds(&self, state: u64) -> Option<bool>;
     /// Recover an emitted action for the selected witness.
@@ -57,15 +64,19 @@ impl NativeScalarPlan for Observed<'_> {
         self.inner.action_count()
     }
 
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
+    fn expand(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, super::NativeKernelProviderFailure> {
         let mut successors = 0;
         let positions = self.inner.expand(parent, &mut |index, row| {
             successors += 1;
             emit(index, row)
-        });
+        })?;
         self.probe.scalar_expanded(successors);
         self.probe.scalar_attempts(positions);
-        positions
+        Ok(positions)
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -213,7 +224,10 @@ impl ModelSystem<'_> {
         if apps.len() != ir.operations.len() {
             return false;
         }
-        apps.iter().all(|app| {
+        let Some(actions) = self.bound_actions(effective) else {
+            return false;
+        };
+        apps.iter().zip(actions).all(|(app, action)| {
             let Some(op) = ir.operations.iter().find(|op| op.declaration == app.key) else {
                 return false;
             };
@@ -221,28 +235,26 @@ impl ModelSystem<'_> {
                 || app.declaration.result().is_some()
                 || op.operation_text != app.text
                 || !op.parameters.is_empty()
-                || !op.preconditions.is_empty()
+                || action.operation() != &op.declaration
+                || action.requires().len() != 0
+                || action.ensures().len() != 0
             {
                 return false;
             }
-            let mut count = 0;
-            for entry in self.input().state_clauses.iter().filter(|entry| {
-                entry
-                    .operation
-                    .as_ref()
-                    .is_some_and(|(owner, name)| owner == &app.declaring && name == &app.name)
-            }) {
-                if entry.observation != super::Observation::Post
-                    || !op
+            action
+                .preconditions()
+                .map(|entry| (&entry.identity, &entry.name))
+                .eq(op
+                    .preconditions
+                    .iter()
+                    .map(|clause| (&clause.identity, &clause.name)))
+                && action
+                    .postconditions()
+                    .map(|entry| (&entry.identity, &entry.name))
+                    .eq(op
                         .postconditions
                         .iter()
-                        .any(|c| c.identity == entry.identity && c.name == entry.name)
-                {
-                    return false;
-                }
-                count += 1;
-            }
-            count == op.postconditions.len()
+                        .map(|clause| (&clause.identity, &clause.name)))
                 && super::native_export::native_operation_frame(app, &ir.layout, &mut || {
                     Ok::<(), std::convert::Infallible>(())
                 })

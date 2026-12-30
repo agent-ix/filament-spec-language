@@ -3614,7 +3614,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     plan.expand(plan.root(), &mut |action, row| {
         successors.push((action, row));
         true
-    });
+    })
+    .unwrap();
     assert_eq!(successors.len(), 1);
     let (action, row) = successors[0];
     assert_eq!(plan.key_bits(), 2);
@@ -3628,7 +3629,8 @@ fn scalar_plan_tests_pre_state_before_writing_and_checks_only_the_selected_state
     assert_eq!(plan.holds(row), Some(false));
     assert_eq!(plan.action_count(), 1);
     assert_eq!(
-        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing")),
+        plan.expand(row, &mut |_, _| panic!("disabled guard must emit nothing"))
+            .unwrap(),
         1
     );
 }
@@ -3674,7 +3676,8 @@ fn scalar_plan_copies_both_fields_from_the_predecessor() {
             plan.expand(parent, &mut |_, row| {
                 assert!(next.replace(row).is_none());
                 true
-            }),
+            })
+            .unwrap(),
             1
         );
         next.unwrap()
@@ -3730,7 +3733,8 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
     plan.expand(plan.root(), &mut |_, row| {
         assert!(next.replace(row).is_none());
         true
-    });
+    })
+    .unwrap();
     let row = next.unwrap();
     assert_eq!(plan.scalar_key(row), 1_u64 << 32);
     assert_eq!(plan.holds(plan.root()), Some(true));
@@ -4396,7 +4400,23 @@ fn catalogue_native_admission_and_bounded_arithmetic() {
 #[test]
 #[trace("FR-1070-AC-1", "FR-1070-AC-3")]
 fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
-    for x in [0, 2] {
+    check_scalar_receivers(
+        "post Step using v on M::Cell::step { pre(self.v) = 2 and self.v = 1 }\n",
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-1", "FR-1097-AC-9")]
+fn scalar_explicit_preconditions_bind_each_receiver_and_require_both_guards() {
+    check_scalar_receivers(concat!(
+        "pre Live using v on M::Cell::step { self.v > 0 }\n",
+        "pre Below using v on M::Cell::step { self.v < 3 }\n",
+        "post Step using v on M::Cell::step { self.v = 1 }\n",
+    ));
+}
+
+fn check_scalar_receivers(operation: &str) {
+    for x in [0, 2, 3] {
         let model = Model {
             package: "test/native-scalar-receivers",
             alias: "M",
@@ -4416,10 +4436,7 @@ fn scalar_fixed_receivers_keep_independent_keys_and_ordered_witnesses() {
         let root: [Object<'_>; 2] = [("y", &[("v", 2)]), ("x", &first)];
         let world = World::new(
             model,
-            concat!(
-                "post Step using v on M::Cell::step { pre(self.v) = 2 and self.v = 1 }\n",
-                "invariant Safe using v on M::Cell at current { self.v != 1 }\n",
-            ),
+            &format!("{operation}invariant Safe using v on M::Cell at current {{ self.v != 1 }}\n"),
             &[&root],
         );
         let keys = &["x", "y"];

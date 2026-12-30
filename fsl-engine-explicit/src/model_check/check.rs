@@ -1846,7 +1846,7 @@ fn native_scalar_invariant(
                 None => provider_fault = true,
             }
             !provider_fault
-        });
+        }).map_err(|_| fault("native-scalar-predicate-evaluation-failed"))?;
         if let Some(source) = cancelled {
             return Ok(Some(scalar_cancelled_outcome(
                 source,
@@ -2295,8 +2295,8 @@ mod native_scalar_contract_tests {
             1
         }
 
-        fn expand(&self, _parent: u64, _emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
-            0
+        fn expand(&self, _parent: u64, _emit: &mut dyn FnMut(u32, u64) -> bool) -> Result<u32, NativeKernelProviderFailure> {
+            Ok(0)
         }
 
         fn holds(&self, _state: u64) -> Option<bool> {

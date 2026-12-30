@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lower total guarded assignments to a masked test and a simultaneous write.
 //! Fixed live receivers, one variant, mandatory Boolean, enum or bounded integer fields.
-//! Every operation is parameterless and resultless, with no precondition and
+//! Every operation is parameterless and resultless, with total preconditions and
 //! one fully determined write per modified field. Checked equalities on the
 //! predecessor are guards. Labels are unique, so a post-key tie is impossible.
 //! No contract here can become undefined between discovery and FIFO dequeue.
 
-use super::provider::{bind_clause_locals, PreparedNativeModel};
+use super::provider::{bind_clause_locals, PreparedNativeModel, RunError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_eval::simulation::{
     model::ModelSystem, NativeClause, NativeExpression as Expr, NativeFieldLayout,
-    NativeFrameAction, NativeFrameObject, NativeLiteral, NativeObservation, NativeScalarAction,
-    NativeScalarPlan, NativeValueDomain as Domain,
+    NativeFrameAction, NativeFrameObject, NativeKernelProviderFailure, NativeLiteral,
+    NativeObservation, NativeScalarAction, NativeScalarPlan, NativeValueDomain as Domain,
 };
 use ix_trace_rs::implements;
 
@@ -49,8 +49,15 @@ impl Bits {
 #[derive(Default)]
 struct Action {
     guard: Bits,
+    predicates: Vec<BoundGuard>,
     write: Bits,
     copies: Vec<FieldCopy>,
+}
+
+struct BoundGuard {
+    entry: usize,
+    receiver: u64,
+    locals: Vec<u128>,
 }
 
 struct FieldCopy {
@@ -101,8 +108,29 @@ impl NativeScalarPlan for Plan<'_> {
         self.actions.len() as u32
     }
 
-    fn expand(&self, parent: u64, emit: &mut dyn FnMut(u32, u64) -> bool) -> u32 {
-        for (index, action) in self.actions.iter().enumerate() {
+    fn expand(
+        &self,
+        parent: u64,
+        emit: &mut dyn FnMut(u32, u64) -> bool,
+    ) -> Result<u32, NativeKernelProviderFailure> {
+        let bytes = parent.to_le_bytes();
+        'actions: for (index, action) in self.actions.iter().enumerate() {
+            for predicate in &action.predicates {
+                if !self
+                    .model
+                    .clauses
+                    .evaluate(
+                        predicate.entry,
+                        &bytes,
+                        &bytes,
+                        &predicate.locals,
+                        predicate.receiver,
+                    )
+                    .map_err(|_| NativeKernelProviderFailure::Backend)?
+                {
+                    continue 'actions;
+                }
+            }
             if parent & action.guard.mask != action.guard.value {
                 continue;
             }
@@ -112,10 +140,10 @@ impl NativeScalarPlan for Plan<'_> {
                 successor |= (rank + copy.bias) << copy.destination_shift;
             }
             if !emit(index as u32, successor) {
-                return index as u32 + 1;
+                return Ok(index as u32 + 1);
             }
         }
-        self.action_count()
+        Ok(self.action_count())
     }
 
     fn holds(&self, state: u64) -> Option<bool> {
@@ -346,10 +374,10 @@ fn lower(
     Some(())
 }
 
-// Only total reads of the current receiver and total scalar
+// Only total reads of the bound receiver and total scalar
 // comparisons. In particular an option unwrap, narrowing, history read or
 // additional local must never be treated as a false predicate.
-fn pure_predicate(clause: &NativeClause) -> bool {
+fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
     let receiver = |slot| {
         clause
             .parameters
@@ -360,12 +388,15 @@ fn pure_predicate(clause: &NativeClause) -> bool {
         Expr::Local(slot) => receiver(slot),
         Expr::Field {
             object,
-            observation: NativeObservation::Current,
+            observation,
             ..
-        } => object.is_none_or(|index| {
-            matches!(clause.nodes.get(index).map(|n| &n.expression),
+        } => {
+            observation == phase
+                && object.is_none_or(|index| {
+                    matches!(clause.nodes.get(index).map(|n| &n.expression),
                 Some(Expr::Local(slot)) if receiver(*slot))
-        }),
+                })
+        }
         Expr::Coerce { value, .. } => {
             let source = clause.nodes.get(value).and_then(|n| interval(&n.domain));
             matches!((source, interval(&node.domain)),
@@ -408,7 +439,7 @@ fn shape(model: &PreparedNativeModel, root: u64, invariant: &str) -> Option<Shap
         return None;
     };
     if property.name != invariant
-        || !pure_predicate(property)
+        || !pure_predicate(property, NativeObservation::Current)
         || object.presence_bit != 0
         || object.variant_bit != 1
         || variant.effective.is_none()
@@ -513,7 +544,12 @@ fn lower_operation(
     mut action: Action,
     pending: &mut Vec<usize>,
 ) -> Option<Action> {
-    if !op.parameters.is_empty() || !op.preconditions.is_empty() {
+    if !op.parameters.is_empty()
+        || !op
+            .preconditions
+            .iter()
+            .all(|clause| pure_predicate(clause, NativeObservation::Pre))
+    {
         return None;
     }
     let mut frame = 0;
@@ -555,6 +591,13 @@ pub(super) fn prepare<'a>(
     };
     let ir = &model.ir;
     let invalid = || ModelKeyError::Unsupported("invalid checked scalar model");
+    let binding_error = |error| -> ModelKeyExpansionError {
+        match error {
+            RunError::Provider(NativeKernelProviderFailure::Allocation) => allocation(usize::MAX),
+            RunError::Semantic(failure) => failure.into(),
+            _ => invalid().into(),
+        }
+    };
     let count = ir.operations.len() * ir.layout.objects.len();
     let mut actions = reserved(count)?;
     let max_nodes = ir
@@ -565,17 +608,35 @@ pub(super) fn prepare<'a>(
         .max()
         .unwrap_or(0);
     let mut pending = reserved(max_nodes.saturating_add(1))?;
-    for object in &ir.layout.objects {
+    for (receiver, object) in ir.layout.objects.iter().enumerate() {
         let fields = &object.variants[0].fields;
-        for op in &ir.operations {
+        for (operation, op) in ir.operations.iter().enumerate() {
             ctx.bounds().poll()?;
             let action = Action {
                 copies: reserved(fields.len())?,
                 ..Action::default()
             };
-            let Some(action) = lower_operation(op, fields, action, &mut pending) else {
+            let Some(mut action) = lower_operation(op, fields, action, &mut pending) else {
                 return Ok(None);
             };
+            let entries = model
+                .clauses
+                .precondition_indices(operation)
+                .ok_or_else(invalid)?;
+            if entries.len() != op.preconditions.len() {
+                return Err(invalid().into());
+            }
+            action.predicates = reserved(entries.len())?;
+            for (&entry, clause) in entries.iter().zip(&op.preconditions) {
+                let receiver = receiver as u64;
+                let locals = bind_clause_locals(clause, Some(op), &[], ir, receiver)
+                    .map_err(binding_error)?;
+                action.predicates.push(BoundGuard {
+                    entry,
+                    receiver,
+                    locals,
+                });
+            }
             actions.push(action);
         }
     }
@@ -610,22 +671,12 @@ pub(super) fn prepare<'a>(
         labels.push(label);
         actions.push(action);
     }
-    use super::provider::RunError;
-    use fsl_eval::simulation::NativeKernelProviderFailure;
+
     let mut locals = reserved(ir.layout.objects.len())?;
     for receiver in 0..ir.layout.objects.len() {
         locals.push(
-            bind_clause_locals(&ir.invariants[0], None, &[], ir, receiver as u64).map_err(
-                |error| -> ModelKeyExpansionError {
-                    match error {
-                        RunError::Provider(NativeKernelProviderFailure::Allocation) => {
-                            allocation(usize::MAX)
-                        }
-                        RunError::Semantic(failure) => failure.into(),
-                        _ => invalid().into(),
-                    }
-                },
-            )?,
+            bind_clause_locals(&ir.invariants[0], None, &[], ir, receiver as u64)
+                .map_err(binding_error)?,
         );
     }
     let invariant = *model
