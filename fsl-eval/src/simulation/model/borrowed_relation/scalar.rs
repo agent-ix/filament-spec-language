@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Lend scalar emissions through the same checked occurrence and field views
+//! as every other C3 expansion. Only the provider enumerates the actions.
+
+use super::super::{NativeCandidateMeter, NativeScalarAction, NativeScalarPlan};
+use super::{
+    bind, issue_context, next_binding, stop, ActionKernel, ActionOccurrence, Arc, EvalContext,
+    ExpansionEvent, ExpansionFailure, ExpansionScratch, ExpansionSummary, ModelKeyExpansionError,
+    ModelSimState, ModelSystem, NativeModelIr, NativeParentOrdinal, NativeRank, NativeRowOrdinal,
+    ObservationContext, RowRef, StepRef, SuccessorSink, TransitionLabel, BROKEN,
+};
+use crate::simulation::runtime_contract::BorrowedRelationKey;
+use fsl_eval_kernel::row_view::RowSchema;
+use ix_trace_rs::implements;
+
+/// A prepared scalar plan and the checked actions in its canonical label order.
+pub struct NativeScalarRelation<'a> {
+    plan: Box<dyn NativeScalarPlan + 'a>,
+    model: &'a NativeModelIr,
+    owner: &'a Arc<()>,
+    binding: u64,
+    schema: RowSchema,
+    limit: u64,
+    bound: bind::Plan,
+}
+
+impl ModelSystem<'_> {
+    /// Prepare a scalar producer for relation-bound discovery. A capability
+    /// miss declines before any root or successor has been published.
+    #[implements("FR-1097-AC-9", "FR-1070-AC-1")]
+    pub fn native_scalar_relation(
+        &self,
+        root: &ModelSimState,
+        invariant: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<NativeScalarRelation<'_>>, ModelKeyExpansionError> {
+        if !root.admitted_by(&self.observation_owner) {
+            return Ok(None);
+        }
+        let Some(plan) = self.native_scalar_plan(root, invariant, ctx)? else {
+            return Ok(None);
+        };
+        let model = &self
+            .native_successors
+            .get()
+            .ok_or_else(|| stop(BROKEN))?
+            .model;
+        let layout = self.packed_layout(ctx)?.ok_or_else(|| stop(BROKEN))?;
+        let Some(mut bound) = bind::Plan::bind(model, &layout, invariant, &Default::default())
+        else {
+            return Ok(None);
+        };
+        if bound.dynamic_membership
+            || bound
+                .actions
+                .iter()
+                .any(|a| !a.arguments.is_empty() || a.result.is_some())
+        {
+            return Ok(None);
+        }
+        // The physical receiver order need not match canonical transition order.
+        // Match once at preparation, retaining no second set of serialized keys.
+        let count = bound.actions.len();
+        if count != plan.action_count() as usize {
+            return Err(stop(BROKEN).into());
+        }
+        let mut ordered = Vec::new();
+        ordered.try_reserve_exact(count).map_err(|_| {
+            ExpansionFailure::allocation(
+                count.saturating_mul(std::mem::size_of::<(Arc<[u8]>, bind::Action)>()),
+            )
+        })?;
+        for action in bound.actions.drain(..) {
+            ctx.bounds().poll()?;
+            let label = self.native_scalar_action(model, action.operation, action.object, ctx)?;
+            ordered.push((label.key, action));
+        }
+        ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(stop(BROKEN).into());
+        }
+        for (index, (key, action)) in ordered.into_iter().enumerate() {
+            if plan
+                .action(index as u32)
+                .is_none_or(|label| label.key != key)
+            {
+                return Err(stop(BROKEN).into());
+            }
+            bound.actions.push(action);
+        }
+        let schema = layout.row_schema();
+        let word = plan.root().to_le_bytes();
+        let row = RowRef::try_from_bytes(&word, schema).map_err(|_| stop(BROKEN))?;
+        if !bound.admits_row(model, row) {
+            return Err(stop(BROKEN).into());
+        }
+        Ok(Some(NativeScalarRelation {
+            binding: next_binding().ok_or_else(|| stop(BROKEN))?,
+            owner: &self.observation_owner,
+            model,
+            plan,
+            schema,
+            bound,
+            limit: self.native_candidate_meter().limit(),
+        }))
+    }
+}
+
+impl TransitionLabel for NativeScalarAction {
+    fn encode(&self, _: &EvalContext<'_>) -> Result<Arc<[u8]>, ModelKeyExpansionError> {
+        Ok(self.key.clone())
+    }
+}
+
+impl NativeScalarRelation<'_> {
+    /// Authority for a store created for this exact relation.
+    pub fn discovery_key(&self) -> BorrowedRelationKey {
+        BorrowedRelationKey(self.binding)
+    }
+
+    /// Row identity of the complete little-endian word.
+    pub fn schema(&self) -> RowSchema {
+        self.schema
+    }
+
+    /// Use the same admitted plan for the root, membership and observations.
+    pub fn plan(&self) -> &dyn NativeScalarPlan {
+        self.plan.as_ref()
+    }
+
+    /// Check the parent and bind one expansion to this exact loan.
+    pub fn context<'a>(
+        &'a self,
+        parent: NativeParentOrdinal,
+        row: RowRef<'a>,
+    ) -> Result<ObservationContext<'a>, ExpansionFailure> {
+        if row.schema() != self.schema || !self.bound.admits_row(self.model, row) {
+            return Err(stop(BROKEN));
+        }
+        issue_context(self.owner, self.binding, parent, row, self.limit)
+    }
+
+    /// Resolve a retained first predecessor without running the action again.
+    pub fn retained_label(
+        &self,
+        parent: NativeParentOrdinal,
+        occurrence: ActionOccurrence,
+    ) -> Result<&NativeScalarAction, ExpansionFailure> {
+        occurrence
+            .index_in(self.binding, parent)
+            .and_then(|i| u32::try_from(i).ok())
+            .and_then(|i| self.plan.action(i))
+            .ok_or_else(|| stop(BROKEN))
+    }
+}
+
+#[derive(Default)]
+struct Effects {
+    results: Vec<i128>,
+    values: Vec<filament_exact::FieldValue>,
+}
+
+impl ActionKernel for NativeScalarRelation<'_> {
+    #[implements("FR-1097-AC-9")]
+    fn expand<S: SuccessorSink>(
+        &self,
+        parent: RowRef<'_>,
+        context: &ObservationContext<'_>,
+        eval: &mut EvalContext<'_>,
+        _: &mut ExpansionScratch<'_>,
+        sink: &mut S,
+    ) -> Result<ExpansionSummary, ExpansionFailure> {
+        let Some((binding, id, visit, expected)) = context.relation else {
+            return Err(stop(BROKEN));
+        };
+        if binding != self.binding
+            || !Arc::ptr_eq(self.owner, context.owner)
+            || parent.schema() != self.schema
+            || !std::ptr::eq(parent.bytes(), expected.bytes())
+        {
+            return Err(stop(BROKEN));
+        }
+        eval.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        let word = u64::from_le_bytes(parent.bytes().try_into().map_err(|_| stop(BROKEN))?);
+        let mut meter = NativeCandidateMeter {
+            position: 0,
+            limit: self.limit,
+        };
+        let mut enabled = false;
+        let mut effects = Effects::default();
+        let issue = |index| ActionOccurrence::general(binding, id, visit, NativeRowOrdinal(index));
+        // The scalar provider reports only enabled positions. Fill each gap
+        // from the same ordered stream, including any trailing disabled actions.
+        let mut emit = |index: u32, post: Option<u64>| -> Result<(), ExpansionFailure> {
+            let position = u64::from(index);
+            if position < meter.used() || index > self.plan.action_count() {
+                return Err(stop(BROKEN));
+            }
+            while meter.used() < position {
+                let occurrence = issue(u128::from(meter.used())).disabled();
+                meter.advance(eval)?;
+                sink.observe(ExpansionEvent::Disabled { occurrence })?;
+            }
+            let Some(post) = post else {
+                return Ok(());
+            };
+            let action = self
+                .bound
+                .actions
+                .get(index as usize)
+                .ok_or_else(|| stop(BROKEN))?;
+            meter.advance(eval)?;
+            let bytes = post.to_le_bytes();
+            let post_state =
+                RowRef::try_from_bytes(&bytes, self.schema).map_err(|_| stop(BROKEN))?;
+            let occurrence = issue(u128::from(index));
+            action.read_results(self.model, post, &mut effects.results)?;
+            let updates =
+                action.field_updates(self.model, &effects.results, &mut effects.values, eval)?;
+            let step = StepRef {
+                parent,
+                post_state,
+                occurrence,
+                operation: &self.model.operations[action.operation].declaration,
+                receiver: Some(&self.model.layout.references[action.reference].reference),
+                arguments: &[],
+                argument_ranks: &[],
+                choice: NativeRank::Absent,
+                result: None,
+                effects: updates.as_slice(),
+                label: self.retained_label(id, occurrence)?,
+            };
+            enabled = true;
+            sink.observe(if post == word {
+                ExpansionEvent::EnabledSelfLoop(step)
+            } else {
+                ExpansionEvent::Enabled(step)
+            })
+        };
+        let mut result = Ok(());
+        let positions = self.plan.expand(word, &mut |index, post| {
+            if result.is_ok() {
+                result = emit(index, Some(post));
+            }
+            result.is_ok()
+        });
+        result?;
+        let visited = positions.map_err(|_| stop(BROKEN))?;
+        if visited != self.plan.action_count() {
+            return Err(stop(BROKEN));
+        }
+        emit(visited, None)?;
+        Ok(ExpansionSummary {
+            candidates: meter.used(),
+            enabled,
+            finding: false,
+        })
+    }
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A checked finite model must give the same EN-1 result through the JIT route.
+mod scalar_discovery;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
