@@ -174,9 +174,9 @@ fn compare(world: &World, expected: (usize, usize)) {
 #[test]
 #[trace("FR-120-AC-3", "FR-1097-AC-9")]
 fn creation_uses_predecessor_vacancies_and_initializes_every_field() {
-    // Absent, v=0 or v=1 per slot. Six singletons each have six choices.
+    // Absent, v=0 or v=1 per slot. Four singletons each have six choices.
     // Four pairs have four deletion subsets for each receiver.
-    compare(&world(false), (9, 68));
+    compare(&world(false), (9, 56));
 }
 
 #[test]
