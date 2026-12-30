@@ -262,3 +262,44 @@ fn creation_digits_use_the_supplied_universe_order() {
     assert_eq!(capture.edges[3].created, ["z"]);
     assert_eq!(capture.edges[5].created, ["a", "z"]);
 }
+
+#[test]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn reject_nonzero_payload_in_vacant_slot_before_observation() {
+    use fsl_eval::simulation::runtime_contract::RowRef;
+
+    let source = world(false);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(source.subject(&["x", "y"]).simulation, &mut ctx).unwrap();
+    let start = &system.initial_states(&ctx).unwrap()[0];
+    let relation = system
+        .borrowed_relation(start, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    let view = system.packed_layout(&ctx).unwrap().unwrap().view().unwrap();
+    let vacant = view
+        .objects
+        .iter()
+        .find(|object| object.key == "y")
+        .unwrap();
+    assert_eq!(vacant.payload_bit_width, 1);
+    let parent = NativeParentOrdinal(0);
+    relation
+        .root()
+        .with_row_view(|row| {
+            assert!(relation.holds(row).unwrap());
+            assert!(relation.context(parent, row).is_ok());
+            let mut bytes = row.bytes().to_vec();
+            let presence = vacant.presence_bit_offset;
+            assert_eq!(bytes[presence / 8] & (1 << (presence % 8)), 0);
+            let bit = vacant.payload_bit_offset;
+            bytes[bit / 8] |= 1 << (bit % 8);
+            assert_ne!(bytes.as_slice(), row.bytes());
+            // Byte length, schema, and trailing padding still agree.
+            let malformed = RowRef::try_from_bytes(&bytes, row.schema()).unwrap();
+            assert!(relation.context(parent, malformed).is_err());
+            assert!(relation.holds(malformed).is_err());
+        })
+        .unwrap();
+}
