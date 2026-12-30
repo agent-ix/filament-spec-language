@@ -614,7 +614,8 @@ timeout, fallback, replay failure, or weaker answer cannot earn a speed win.
 Use `fsl-bench-product-runner` for a cold request through two public Driver
 executables. Each arm starts a new process, invokes `analyze <request>
 --format json`, captures the complete process output and exit, and samples the
-product process high-water RSS. The request is copied beside its source and
+product process RSS while it runs. The report labels this sampled maximum as a
+lower bound; a short-lived peak can fall between samples. The request is copied beside its source and
 hashed once so every arm consumes the same bytes while retaining relative
 input references. The runner records product-reported versions, executable
 paths, executable SHA-256, host OS/CPU and load before and after every observation.
@@ -632,11 +633,25 @@ cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-product-runner -- \
 The final argument is the expected process exit code. The row's request and
 expected executed backend names must come from its frozen scorecard definition.
 The JSON report retains every raw stdout/stderr pair, outcome, route, exit,
-wall and RSS observation. A malformed or missing result, missing backend
-receipt, unexpected route, refusal, timeout, unavailable RSS or product
+wall and sampled RSS lower bound. A malformed or missing result, aggregate
+incomplete result, unsupported item, missing backend receipt, unexpected route, refusal, timeout, unavailable RSS or product
 version, semantic difference, fewer than five pairs, or candidate median
 above baseline makes the command exit nonzero. Keep failed reports as
 qualification evidence; do not retry them under a new row identity.
+
+The TLC reference mode uses the same runner binary, runs one declared TLC
+command, and parses generated/distinct counts from its raw output:
+
+```sh
+fsl-bench-product-runner tlc <row-id> <executable> <arguments.json> \
+  <timeout-ms> <expected-exit-code> > target/<row-id>-tlc.json
+```
+
+The arguments file is a JSON array of argument strings. A container wrapper may
+append `container_memory_peak_bytes=<n>` to stdout after TLC exits so the report
+can retain the container cgroup peak. TLC and product rows remain separate
+observations; a TLC violation is an expected counterexample when its expected
+exit code is declared.
 
 The semantic comparison preserves result values, errors, verdicts, findings
 and ordered items while ignoring route labels and diagnostic-only accounting.
