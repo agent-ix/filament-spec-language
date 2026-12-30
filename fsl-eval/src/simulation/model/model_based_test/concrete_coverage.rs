@@ -25,8 +25,7 @@ pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
     let request = &system.worker_request;
     let source_owner =
         request.input.source_package().is_some() && request.input.reference_budget().is_none();
-    let package_owner =
-        request.input.package_owner().is_some() && request.input.reference_budget().is_some();
+    let package_owner = has_original_package_budget(&request.input);
     let covered = system.worker_initial_set == super::super::InitialSet::Snapshots
         && !system.initial_domain
         && !system.probability_worker
@@ -45,6 +44,23 @@ pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
     #[cfg(feature = "engine-probe")]
     let covered = covered && request.input.work_observer.is_none();
     covered
+}
+
+/// Whether a checked-package input retains exactly its owner's original
+/// reference-execution budget and identity policy.
+#[implements("FR-1074-AC-6")]
+pub(super) fn has_original_package_budget(input: &super::super::ModelCheckInput<'_>) -> bool {
+    let Some(owner) = input.package_owner() else {
+        return false;
+    };
+    let Some((actual, actual_identity)) = input.reference_budget() else {
+        return false;
+    };
+    owner
+        .original_preparation_budget()
+        .is_some_and(|(original, original_identity)| {
+            std::sync::Arc::ptr_eq(original, actual) && *original_identity == actual_identity
+        })
 }
 
 /// Whether this prepared model fits the finite scalar guided-coverage route.
