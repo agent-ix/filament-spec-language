@@ -39,6 +39,7 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
     let violated = "invariant AtMostTwo using v on M::Counter at current { self.value <= 2 }\n";
 
     let ordinary_hold = invariant_run("qsl5118-hold-ordinary", holding, "AtMostThree", false);
+    assert!(ordinary_hold["items"][0].is_object(), "{ordinary_hold}");
     assert_eq!(label(&ordinary_hold["items"][0]), "proved");
     assert_eq!(
         ordinary_hold["items"][0]["record"]["basis"]["type"],
@@ -51,6 +52,7 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
     assert_eq!(ordinary_hold["items"][0]["checking"], "not-checked");
 
     let checked_hold = invariant_run("qsl5118-hold-checked", holding, "AtMostThree", true);
+    assert!(checked_hold["items"][0].is_object(), "{checked_hold}");
     assert_eq!(label(&checked_hold["items"][0]), "proved");
     assert_eq!(
         checked_hold["items"][0]["record"]["certification"],
@@ -60,6 +62,7 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
 
     let ordinary_violation =
         invariant_run("qsl5118-violation-ordinary", violated, "AtMostTwo", false);
+    assert!(ordinary_violation["items"][0].is_object(), "{ordinary_violation}");
     assert_eq!(label(&ordinary_violation["items"][0]), "refuted");
     assert_eq!(ordinary_violation["items"][0]["checking"], "not-checked");
     assert!(ordinary_violation["items"][0].get("replay").is_none());
@@ -69,6 +72,7 @@ fn invariant_settlement_keeps_outcomes_and_gates_checking() {
         .is_empty());
 
     let checked_violation = invariant_run("qsl5118-violation-checked", violated, "AtMostTwo", true);
+    assert!(checked_violation["items"][0].is_object(), "{checked_violation}");
     assert_eq!(label(&checked_violation["items"][0]), "refuted");
     assert_eq!(checked_violation["items"][0]["checking"], "checked");
     assert_eq!(checked_violation["items"][0]["replay"]["reproduced"], true);
@@ -134,8 +138,13 @@ fn ordinary_fingerprint_candidate_is_exactly_confirmed() {
     );
     let item = &run["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(
+        item["axes"]["settlement"], "decisive-counterexample",
+        "{item}"
+    );
     assert_eq!(item["checking"], "not-checked", "{item}");
     assert!(item.get("replay").is_none(), "{item}");
+    assert!(item["accounting"]["fingerprint"].is_object(), "{item}");
     assert!(
         item["counterexample"]["prefix"]
             .as_array()
@@ -159,10 +168,21 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
     );
     let source_result = analyze(&path).document();
     let source_item = &source_result["items"][0];
+    assert!(source_item.is_object(), "{source_result}");
     assert_eq!(label(source_item), "refuted", "{source_result}");
     assert_eq!(source_item["checking"], "not-checked", "{source_result}");
     assert!(source_item.get("replay").is_none(), "{source_result}");
     assert!(source_item["counterexample"].is_object(), "{source_result}");
+    assert_eq!(
+        source_item["counterexample"]["over_binding"], Value::Null,
+        "{source_result}"
+    );
+    assert!(
+        source_item["counterexample"]["prefix"]
+            .as_array()
+            .is_some_and(|prefix| !prefix.is_empty()),
+        "{source_result}"
+    );
     assert_eq!(
         source_item["axes"]["settlement"], "engine-finding",
         "{source_result}"
@@ -188,6 +208,16 @@ fn ordinary_temporal_refutation_keeps_source_and_package_projection() {
     assert!(package_item.get("replay").is_none(), "{package_result}");
     assert!(
         package_item["counterexample"].is_object(),
+        "{package_result}"
+    );
+    assert_eq!(
+        package_item["counterexample"]["over_binding"], Value::Null,
+        "{package_result}"
+    );
+    assert!(
+        package_item["counterexample"]["prefix"]
+            .as_array()
+            .is_some_and(|prefix| !prefix.is_empty()),
         "{package_result}"
     );
     assert_eq!(

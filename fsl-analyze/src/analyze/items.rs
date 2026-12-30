@@ -695,7 +695,7 @@ fn settle_model_item_inner(
                     }
                     Ok(())
                 });
-                if project_clause {
+                if project_clause && clause.is_some() {
                     let claim = claim_context.unwrap_or(None);
                     clause_report(record, system.as_ref(), clause, claim, &exec)
                 } else {
