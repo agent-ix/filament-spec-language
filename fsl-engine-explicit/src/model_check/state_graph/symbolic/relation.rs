@@ -58,11 +58,7 @@ impl<'a> Relation<'a> {
             states = states.checked_mul(u64::from(upper) + 1)?;
             domains.push(upper);
         }
-        let operations = u64::try_from(ir.operations.len()).ok()?;
-        if usize::try_from(states).ok()? > limits.limits.max_states
-            || usize::try_from(states.checked_mul(operations)?).ok()?
-                > limits.limits.max_transitions
-        {
+        if usize::try_from(states).ok()? > limits.limits.max_states {
             return None;
         }
         let indices: Vec<_> = fields.iter().map(|field| field.index).collect();
@@ -73,9 +69,12 @@ impl<'a> Relation<'a> {
             Formula::lower(invariant, &indices)?;
         }
         let mut candidates = 0_u64;
+        let mut operations = std::collections::BTreeSet::new();
         let mut actions = Vec::new();
         for operation in &ir.operations {
-            if operation.receiver_variant != variant.declaration || !operation.parameters.is_empty()
+            if operation.receiver_variant != variant.declaration
+                || !operation.parameters.is_empty()
+                || !operations.insert(&operation.operation_text)
             {
                 return None;
             }
@@ -101,7 +100,10 @@ impl<'a> Relation<'a> {
                 conditions,
             });
         }
-        if candidates > max_candidates {
+        if candidates > max_candidates
+            || usize::try_from(states.checked_mul(candidates)?).ok()?
+                > limits.limits.max_transitions
+        {
             return None;
         }
         Some(Self {
@@ -157,23 +159,28 @@ impl<'a> Relation<'a> {
             "(declare-const a{depth} (_ BitVec {ACTION_BITS}))\n(assert (or"
         ));
         for (index, action) in self.actions.iter().enumerate() {
-            let case = and(std::iter::once(choice(depth, index))
-                .chain(
-                    action
-                        .conditions
-                        .iter()
-                        .map(|clause| clause.smt(depth, depth + 1)),
-                )
-                .chain(
-                    (0..self.fields.len())
-                        .filter(|field| Some(*field) != action.writes)
-                        .map(|field| {
-                            format!("(= {} {})", state(depth, field), state(depth + 1, field))
-                        }),
-                ));
+            let case = and(std::iter::once(choice(depth, index)).chain(
+                action
+                    .conditions
+                    .iter()
+                    .map(|clause| clause.smt(depth, depth + 1)),
+            ));
             solver.write(format_args!(" {case}"));
         }
         solver.write(format_args!(" false))\n"));
+        for field in 0..self.fields.len() {
+            let unchanged = and(self
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, action)| action.writes == Some(field))
+                .map(|(index, _)| format!("(not {})", choice(depth, index))));
+            solver.write(format_args!(
+                "(assert (=> {unchanged} (= {} {})))\n",
+                state(depth, field),
+                state(depth + 1, field)
+            ));
+        }
     }
 
     /// Every concrete transition changes at most one field. Ignoring other

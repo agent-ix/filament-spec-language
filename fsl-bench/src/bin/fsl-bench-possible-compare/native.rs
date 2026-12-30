@@ -112,7 +112,7 @@ pub(super) fn validate(
     if exit != Some(30)
         || record["result"] != "inconclusive"
         || record["cause"]["kind"] != "well-definedness-unchecked"
-        || record["certification"] != "uncertified"
+        || !record["certification"].is_null()
     {
         return Err(
             "first-hit Possible lacks the required bounded unchecked-well-definedness result"
@@ -137,7 +137,7 @@ pub(super) fn validate(
         let steps = path["steps"]
             .as_array()
             .ok_or("production witness path has no step array")?;
-        if path["initial"].as_u64() != Some(index as u64) || steps.len() != horizon {
+        if path["initial"].as_str() != Some(index.to_string().as_str()) || steps.len() != horizon {
             return Err("production witness does not cover each initial at first-hit depth".into());
         }
     }
