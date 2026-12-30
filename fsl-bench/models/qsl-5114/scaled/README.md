@@ -17,9 +17,9 @@ states in each TLA+ instance are represented in the corresponding request.
 
 | Case | Public TLA+ source | Parameters | Property | Initial roots |
 | --- | --- | --- | --- | ---: |
-| Hanoi N=8, 10, 12 | `../qsl-1907/Hanoi.tla` | disk count 8 / 10 / 12 | `HanoiInvariant` | 1 each |
-| Die Hard 11/17 | `DieHardScaled.tla` | small 11, large 17, target 6 | `TypeOK` | 1 |
-| Die Hard 89/144 | `DieHardScaled.tla` | small 89, large 144, target 4 | `TypeOK` | 1 |
+| Hanoi N=8, 10, 12 | `../../qsl-1907/Hanoi.tla` | disk count 8 / 10 / 12 | `HanoiInvariant` | 1 each |
+| Die Hard 11/17 | `scaled/DieHardScaled.tla` | small 11, large 17, target 6 | `TypeOK` | 1 |
+| Die Hard 89/144 | `scaled/DieHardScaled.tla` | small 89, large 144, target 4 | `TypeOK` | 1 |
 | Coffee Can max=64, 128 | `../CoffeeCan.tla` | max beans 64 / 128 | `TypeInvariant` | 2,144 / 8,384 |
 | EWD426 Token Ring | `../TokenRing.tla` | N=6, M=5 | `TypeOK` | 15,625 |
 | Blocking Queue | `../BlockingQueue.tla` | 6 producers, 6 consumers, capacity 2 | `TypeInv`, `Invariant` | 1 |
@@ -34,9 +34,13 @@ preserves the original `NotifyOther` choice and wait-set update.
 
 TLC config files in this directory pair with the existing MIT-licensed public
 sources listed in `../SOURCES.md`. For Hanoi, run TLC from
-`fsl-bench/models/qsl-1907` and pass the selected `../qsl-5114/scaled/Hanoi-*.cfg`.
-For the other models, run TLC from `fsl-bench/models/qsl-5114`, pass
-`scaled/<case>.cfg`, and use the corresponding source module from that
-directory. The parameterized Die Hard model is a bounded-instance adaptation
-of the public `DieHard.tla` transition relation; fill, empty and pour behavior
-are unchanged.
+`fsl-bench/models/qsl-1907`, use `Hanoi.tla`, and pass the selected
+`../qsl-5114/scaled/Hanoi-*.cfg`. For the public Coffee Can, Token Ring and
+Blocking Queue modules, run TLC from `fsl-bench/models/qsl-5114` and pass
+`scaled/<case>.cfg` with the root-level module name. For Die Hard, run TLC from
+`fsl-bench/models/qsl-5114`, pass `scaled/<case>.cfg`, and supply
+`scaled/DieHardScaled.tla` as the module path. The parameterized Die Hard
+module is a guarded closure adaptation of the public `DieHard.tla`: it omits
+enabled same-state fill/empty transitions while preserving the reachable-state
+set. Its generated edge counts therefore need not match the unguarded source
+action relation.

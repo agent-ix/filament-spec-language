@@ -30,7 +30,7 @@ struct Operation {
 struct Fixture {
     slug: String,
     object: String,
-    claim: String,
+    claims: Vec<String>,
     source_module: String,
     source_config: String,
     fields: Vec<Field>,
@@ -107,7 +107,7 @@ fn hanoi(disks: usize) -> Result<Fixture, String> {
     Ok(Fixture {
         slug,
         object: "Hanoi".into(),
-        claim: "HanoiInvariant".into(),
+        claims: vec!["HanoiInvariant".into()],
         source_module: "Hanoi".into(),
         source_config: format!("CONSTANT N = {disks}\nSPECIFICATION Spec\nINVARIANT HanoiInvariant\n"),
         roots: vec![(0..disks).map(|disk| (format!("disk{disk}"), ValueKind::Integer(0))).collect()],
@@ -156,7 +156,7 @@ fn die_hard(small: u16, large: u16, target: u16) -> Result<Fixture, String> {
     Ok(Fixture {
         slug,
         object: "System".into(),
-        claim: "TypeOK".into(),
+        claims: vec!["TypeOK".into()],
         source_module: "DieHardScaled".into(),
         source_config: format!(
             "CONSTANTS SmallCapacity = {small} LargeCapacity = {large} Target = {target}\nSPECIFICATION Spec\nINVARIANT TypeOK\n"
@@ -190,6 +190,8 @@ fn coffee_can(max_beans: usize) -> Result<Fixture, String> {
          post WhitePair using v on M::Can::pickWhitePair {{ self.black = pre(self.black) + 1 and self.white = pre(self.white) - 2 }}\n\
          pre MixedPair using v on M::Can::pickMixedPair {{ self.black >= 1 and self.white >= 1 }}\n\
          post MixedPair using v on M::Can::pickMixedPair {{ self.black = pre(self.black) - 1 and self.white = pre(self.white) }}\n\
+         pre Termination using v on M::Can::termination {{ self.black + self.white = 1 }}\n\
+         post Termination using v on M::Can::termination {{ self.black = pre(self.black) and self.white = pre(self.white) }}\n\
          invariant TypeInvariant using v on M::Can at current {{\n\
            self.black >= 0 and self.black <= {max_beans}\n\
              and self.white >= 0 and self.white <= {max_beans}\n\
@@ -210,7 +212,7 @@ fn coffee_can(max_beans: usize) -> Result<Fixture, String> {
     Ok(Fixture {
         slug,
         object: "Can".into(),
-        claim: "TypeInvariant".into(),
+        claims: vec!["TypeInvariant".into()],
         source_module: "CoffeeCan".into(),
         source_config: format!(
             "CONSTANT MaxBeanCount = {max_beans}\nSPECIFICATION Spec\nINVARIANT TypeInvariant\n"
@@ -225,14 +227,19 @@ fn coffee_can(max_beans: usize) -> Result<Fixture, String> {
                 domain: format!("Int[0, {max_beans}]"),
             },
         ],
-        operations: ["pickBlackPair", "pickWhitePair", "pickMixedPair"]
-            .into_iter()
-            .map(|name| Operation {
-                name: name.into(),
-                parameters: Vec::new(),
-                modifies: vec!["black".into(), "white".into()],
-            })
-            .collect(),
+        operations: [
+            "pickBlackPair",
+            "pickWhitePair",
+            "pickMixedPair",
+            "termination",
+        ]
+        .into_iter()
+        .map(|name| Operation {
+            name: name.into(),
+            parameters: Vec::new(),
+            modifies: vec!["black".into(), "white".into()],
+        })
+        .collect(),
         rules,
         roots,
     })
@@ -298,7 +305,7 @@ fn token_ring(nodes: usize, modulus: usize) -> Result<Fixture, String> {
     Ok(Fixture {
         slug,
         object: "Ring".into(),
-        claim: "TypeOK".into(),
+        claims: vec!["TypeOK".into()],
         source_module: "TokenRing".into(),
         source_config: format!("CONSTANTS N = {nodes} M = {modulus}\nSPECIFICATION Spec\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n"),
         fields,
@@ -367,7 +374,7 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
             domain: "Boolean".into(),
         });
     }
-    let mut operations = vec![
+    let operations = vec![
         Operation {
             name: "put".into(),
             parameters: vec![
@@ -540,7 +547,7 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
         .join(" and ");
     writeln!(
         rules,
-        "invariant NoDeadlock using v on M::Queue at current {{ not ({all_waiting}) }}"
+        "invariant Invariant using v on M::Queue at current {{ not ({all_waiting}) }}"
     )
     .map_err(|e| e.to_string())?;
     let mut root = vec![("buffer".into(), ValueKind::Integer(0))];
@@ -553,7 +560,7 @@ fn blocking_queue(producers: usize, consumers: usize, capacity: usize) -> Result
     Ok(Fixture {
         slug,
         object: "Queue".into(),
-        claim: "NoDeadlock".into(),
+        claims: vec!["Invariant".into(), "TypeInv".into()],
         source_module: "BlockingQueue".into(),
         source_config: format!("CONSTANTS\n  BufCapacity = {capacity}\n  Producers = {{{}}}\n  Consumers = {{{}}}\nSPECIFICATION FairSpec\nINVARIANTS Invariant TypeInv\n", (1..=producers).map(|p| format!("p{p}")).collect::<Vec<_>>().join(","), (1..=consumers).map(|c| format!("c{c}")).collect::<Vec<_>>().join(",")),
         fields,
@@ -662,7 +669,11 @@ fn request(fixture: &Fixture) -> Value {
             "models": [{"format": "native-model-unit/1", "source": {"file": "model.fsl", "authority": "example", "identity": package, "document": "Domain", "formal_revision": 1}}],
             "documents": documents,
             "subject": {"initial_states": roots, "universes": roots},
-            "items": [{"claim": fixture.claim}]
+            "items": fixture
+                .claims
+                .iter()
+                .map(|claim| json!({"claim": claim}))
+                .collect::<Vec<_>>()
         }
     })
 }
@@ -736,11 +747,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{all_queues, scaled_fixtures};
+    use super::{all_queues, request, scaled_fixtures};
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-628-AC-6")]
+    #[trace("FR-1098-AC-1")]
     fn scaled_corpus_has_the_requested_family_sizes_and_complete_initial_domains() {
         let fixtures = scaled_fixtures().expect("fixed corpus parameters are valid");
         assert_eq!(fixtures.len(), 9);
@@ -752,7 +763,19 @@ mod tests {
         assert_eq!(fixtures[8].roots.len(), 1);
         assert_eq!(all_queues(6, 2).unwrap().len(), 1 + 6 + 36);
         assert!(fixtures[7].source_config.contains("N = 6 M = 5"));
-        assert_eq!(fixtures[7].claim, "TypeOK");
-        assert_eq!(fixtures[8].claim, "NoDeadlock");
+        assert_eq!(fixtures[7].claims, ["TypeOK"]);
+        assert_eq!(fixtures[8].claims, ["Invariant", "TypeInv"]);
+        assert!(fixtures[5]
+            .operations
+            .iter()
+            .any(|operation| operation.name == "termination"));
+        assert!(fixtures[5].rules.contains("self.black + self.white = 1"));
+        assert_eq!(
+            request(&fixtures[8])["request"]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 }
