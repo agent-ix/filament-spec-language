@@ -144,6 +144,16 @@ pub(super) fn active(row: RowRef<'_>, presence: usize) -> Result<bool, Expansion
     Ok(read_packed_bits(row.bytes(), presence, 1).ok_or_else(|| stop(BROKEN))? != 0)
 }
 
+pub(super) fn live_mask(model: &NativeModelIr, row: RowRef<'_>) -> Result<u64, ExpansionFailure> {
+    let mut live = 0u64;
+    for (index, object) in model.layout.objects.iter().enumerate() {
+        if active(row, object.presence_bit)? {
+            live |= 1u64.checked_shl(index as u32).ok_or_else(|| stop(BROKEN))?;
+        }
+    }
+    Ok(live)
+}
+
 impl super::BorrowedRelation<'_, '_> {
     pub(super) fn live_positions(
         &self,

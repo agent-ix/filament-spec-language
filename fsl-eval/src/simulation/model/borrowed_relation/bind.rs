@@ -75,7 +75,6 @@ pub(super) struct Invariant {
 }
 
 pub(super) struct Plan {
-    pub(super) dynamic_membership: bool,
     pub(super) selected: usize,
     pub(super) fields: Vec<(usize, u8, Domain)>,
     pub(super) invariants: Vec<Invariant>,
@@ -489,7 +488,6 @@ impl Plan {
             }
         }
         Some(Self {
-            dynamic_membership: actions.iter().any(|action| action.membership.is_some()),
             fields: reads,
             selected,
             invariants,

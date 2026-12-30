@@ -16,6 +16,7 @@ use serde_json::json;
 
 #[derive(Clone, Copy)]
 enum Frame {
+    WriteSelf,
     Replace,
     DeleteSelf,
     DeleteBase,
@@ -35,7 +36,11 @@ fn world(kind: Frame) -> World {
         }],
         operations: vec![Operation {
             name: "change",
-            modifies: &[],
+            modifies: if matches!(kind, Frame::WriteSelf) {
+                &["v"]
+            } else {
+                &[]
+            },
         }],
     };
     let mut doc: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
@@ -43,6 +48,7 @@ fn world(kind: Frame) -> World {
     let cell = "ix://test/borrowed-membership/Cell";
     let base = "ix://test/borrowed-membership/Base";
     match kind {
+        Frame::WriteSelf => {}
         Frame::DeleteSelf => frame["deletes_receiver"] = json!(true),
         Frame::DeleteBase => {
             frame["deletes"] = json!([base]);
@@ -212,6 +218,73 @@ fn compare(world: &World, expected: (usize, usize)) {
         }
     }
     assert_eq!((seen.len(), edges), expected);
+}
+
+#[test]
+#[trace("FR-120-AC-3", "FR-1097-AC-9")]
+fn fixed_sparse_population_enumerates_only_the_live_receiver() {
+    compare(&world(Frame::WriteSelf), (2, 4));
+}
+
+#[test]
+#[trace("FR-1097-AC-7", "FR-1097-AC-9", "FR-1097-AC-10")]
+fn fixed_sparse_population_rejects_presence_changes_and_full_population_compilation() {
+    use fsl_eval::simulation::model::{
+        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+    };
+    use fsl_eval::simulation::runtime_contract::RowRef;
+    use std::sync::Arc;
+
+    struct NeverCompile;
+    impl NativeKernelPreparationMeter for NeverCompile {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            panic!("compiling a sparse receiver set")
+        }
+        fn retain_code(&mut self, _: u64) -> Result<(), NativeKernelPreparationStopped> {
+            panic!("retaining code for a sparse receiver set")
+        }
+    }
+    let source = world(Frame::WriteSelf);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let mut request = source.subject(&["y", "x"]).simulation;
+    request.input = request
+        .input
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let system = ModelSystem::new(request, &mut ctx).unwrap();
+    let start = &system.initial_states(&ctx).unwrap()[0];
+    let mut relation = system
+        .borrowed_relation(start, "Live", &mut ctx)
+        .unwrap()
+        .unwrap();
+    assert!(relation.compile(&mut NeverCompile).unwrap().is_none());
+    let view = system.packed_layout(&ctx).unwrap().unwrap().view().unwrap();
+    let bit = |key: &str| {
+        view.objects
+            .iter()
+            .find(|o| o.key == key)
+            .unwrap()
+            .presence_bit_offset
+    };
+    relation
+        .root()
+        .with_row_view(|row| {
+            let parent = NativeParentOrdinal(0);
+            assert!(relation.context(parent, row).is_ok());
+            // All payloads are canonical zero. Only the occupancy differs,
+            // including a swap that preserves the number of objects.
+            for members in [&[][..], &["y"][..], &["x", "y"][..]] {
+                let mut bytes = vec![0u8; row.bytes().len()];
+                for key in members {
+                    let pos = bit(key);
+                    bytes[pos / 8] |= 1 << (pos % 8);
+                }
+                let changed = RowRef::try_from_bytes(&bytes, row.schema()).unwrap();
+                assert!(relation.context(parent, changed).is_err());
+                assert!(relation.holds(changed).is_err());
+            }
+        })
+        .unwrap();
 }
 
 #[test]
