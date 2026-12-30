@@ -21,6 +21,7 @@ use std::sync::Arc;
 #[derive(Default, Debug)]
 struct Executed {
     compiled: AtomicUsize,
+    general: AtomicUsize,
     compiled_test: AtomicUsize,
     general_test: AtomicUsize,
 }
@@ -38,6 +39,8 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for Executed {
     fn borrowed_operation(&self, compiled: bool) {
         if compiled {
             self.compiled.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.general.fetch_add(1, Ordering::Relaxed);
         }
     }
     fn borrowed_predicate(&self, compiled: bool) {
@@ -106,6 +109,8 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
         .compile(&mut Meter)
         .unwrap()
         .expect("compiled plan");
+    assert_eq!(observed.compiled.load(Ordering::Relaxed), 0);
+    assert_eq!(observed.compiled_test.load(Ordering::Relaxed), 0);
     let mut pending = VecDeque::from([initial]);
     let mut seen = BTreeSet::new();
     let mut scratch = ExpansionScratch::new(&mut []);
@@ -167,6 +172,7 @@ fn compare(model: fsl_bench::world::Model, states: usize, mixed: bool) -> RowCov
     assert!(observed.compiled.load(Ordering::Relaxed) > 0);
     assert!(observed.compiled_test.load(Ordering::Relaxed) > 0);
     if mixed {
+        assert!(observed.general.load(Ordering::Relaxed) > 0);
         assert!(observed.general_test.load(Ordering::Relaxed) > 0);
     }
     coverage
@@ -271,15 +277,22 @@ fn compiled_ring_filters_each_frame_against_its_own_receiver() {
 #[trace("FR-1097-AC-9")]
 fn one_interpreted_guard_does_not_displace_the_other_or_the_write() {
     let mut source = fsl_bench::mc::ring(1, 3, false, "");
+    source.operations[0].parameters = vec![("destination".into(), source.fields[0].1.clone())];
+    source.operations.push(fsl_bench::world::Operation {
+        name: "reset".into(),
+        modifies: vec!["v".into()],
+        parameters: vec![],
+    });
     source.body = concat!(
         "pre Checked using v on M::Cell::step { self.v <= 2 }\n",
-        "pre Computed using v on M::Cell::step { self.v + 1 <= 1 }\n",
-        "post Advance using v on M::Cell::step { self.v = 1 }\n",
+        "pre Computed using v on M::Cell::step { destination != self.v }\n",
+        "post Advance using v on M::Cell::step { self.v = destination }\n",
+        "post Reset using v on M::Cell::reset { self.v = 0 }\n",
         "invariant TypeSafety using v on M::Cell at current { self.v <= 2 }\n",
     )
     .into();
     assert_eq!(
-        compare(source, 2, true),
+        compare(source, 3, true),
         RowCoverage {
             writes: 1,
             predicates: 2

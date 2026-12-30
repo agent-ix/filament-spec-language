@@ -408,11 +408,7 @@ fn pure_predicate(clause: &NativeClause, phase: NativeObservation) -> bool {
         }
         Expr::Literal(NativeLiteral::EnumMember(rank)) => matches!(&node.domain,
             Domain::Enumeration { variants, .. } if (rank as usize) < variants.len()),
-        Expr::Pre(_) | Expr::IntegerAdd(..) | Expr::IntegerSubtract(..)
-            if phase == NativeObservation::Post =>
-        {
-            true
-        }
+        Expr::Pre(_) => phase == NativeObservation::Post,
         Expr::Literal(NativeLiteral::Integer(_) | NativeLiteral::Boolean(_))
         | Expr::IntegerIdentity(_)
         | Expr::IntegerAdd(..)
