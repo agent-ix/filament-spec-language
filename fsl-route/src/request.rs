@@ -1719,8 +1719,7 @@ mod tests {
             .expect("a fixture role");
         OccurrenceKey::new(
             node(9),
-            filament_exact::Origin::construct(role, 0, &bounds, &storage)
-                .expect("a fixture origin"),
+            filament_exact::Origin::construct(role, 0),
         )
     }
 
