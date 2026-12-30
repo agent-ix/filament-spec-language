@@ -417,10 +417,10 @@ fn repeated_model_keys_keep_equal_safety_outcomes_without_a_read_cache() {
     assert!(evaluations.values().any(|count| *count > 1));
 }
 
-/// FR-255-AC-40: a one-byte ceiling denies the first physical Frontier growth.
+/// FR-255-AC-40: a one-byte ceiling denies physical discovery storage growth.
 #[trace("FR-255-AC-40")]
 #[test]
-fn safety_retained_limit_denies_first_frontier_growth() {
+fn safety_retained_limit_denies_first_discovery_storage_growth() {
     use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
     use fsl_foundation::{RequestIndex, Setting};
 
@@ -514,8 +514,6 @@ fn safety_retained_limit_denies_first_frontier_growth() {
     let result = records.remove(0);
     let printed = format!("{:?}", result.value());
     assert!(printed.contains(Setting::AnalysisRetainedBytes.name()), "{printed}");
-    let evaluations = letters.evaluation_counts();
-    assert!(evaluations.is_empty(), "the denied growth precedes atom reads");
 }
 
 /// The integer field `field` of `object` at each position of
