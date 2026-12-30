@@ -4,6 +4,8 @@ This file maps each FSL source to its executable
 `filament.state.snapshot/v1` initial-state documents under `initials/`, and
 records the finite bounds used by its paired `.cfg`. Snapshot model, object
 type and population identities use the `example/qsl-5114/<slug>` namespace.
+Alternative initial documents for one modeled object retain the same object
+key so paths that converge can identify the same state object.
 
 | Model | FSL initial-state documents | Initial state / initial-state set | Finite bounds |
 | --- | --- | --- | --- |
