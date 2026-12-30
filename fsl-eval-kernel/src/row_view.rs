@@ -960,9 +960,15 @@ pub enum ValueRef<'a> {
     /// A present field slot containing explicit null.
     Null,
     /// A present optional value's checked presence state.
-    Optional { has_value: bool },
+    Optional {
+        /// Whether a nested value is present.
+        has_value: bool,
+    },
     /// A fixed-width optional value's checked presence state.
-    FixedOptional { has_value: bool },
+    FixedOptional {
+        /// Whether a nested fixed value is present.
+        has_value: bool,
+    },
     /// A canonical record value with its owning declaration identity.
     Record {
         /// Canonical checked declaration identity.
@@ -981,7 +987,10 @@ pub enum ValueRef<'a> {
         length: u64,
     },
     /// A canonical map's retained entry count.
-    Map { length: u64 },
+    Map {
+        /// Number of retained key/value pairs.
+        length: u64,
+    },
     /// A fixed-width collection's checked kind and retained member count.
     FixedCollection {
         /// Exact declared collection kind.

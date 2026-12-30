@@ -8514,6 +8514,8 @@ mod tests {
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn row_layout_bounded_sequence_set_bag_and_map_round_trip() {
+        use fsl_eval_kernel::row_view::ValueSelector;
+
         roomy(|bounds, storage| {
             let range = || {
                 ValueType::Int(
