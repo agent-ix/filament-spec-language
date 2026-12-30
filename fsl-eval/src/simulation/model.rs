@@ -172,7 +172,9 @@ pub(crate) use key_budget::{
     own_clause_outcome, own_declaration, own_effective, own_reference, own_semantic_incomplete,
     own_transition, own_value, OwnershipScope,
 };
-pub use key_budget::{ModelKeyError, ModelKeyExpansionError};
+pub use key_budget::{
+    ModelKeyError, ModelKeyExpansionError, RowExpansionFailure, RowKeyExpansionError,
+};
 
 /// Retain canonical key bytes under the route's storage bound.
 /// The input `Vec` was admitted by its producer; this function reserves the

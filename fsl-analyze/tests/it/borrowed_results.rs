@@ -90,7 +90,13 @@ struct Capture<'a, 'b> {
 }
 
 impl SuccessorSink for Capture<'_, '_> {
-    fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+    type Error = ExpansionFailure;
+
+    fn observe(
+        &mut self,
+        event: ExpansionEvent<'_>,
+        _eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<(), Self::Error> {
         match event {
             ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) => {
                 assert_eq!(step.argument_ranks(), &[NativeRank::Present(self.hint)]);

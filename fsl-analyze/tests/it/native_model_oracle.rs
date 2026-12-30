@@ -4661,7 +4661,13 @@ fn borrowed_failed_guard_does_not_enter_the_frame() {
     #[derive(Default)]
     struct Positions(Vec<(bool, u128)>);
     impl SuccessorSink for Positions {
-        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
             self.0.push(match event {
                 ExpansionEvent::Disabled { occurrence } => (false, occurrence.ordinal().0),
                 ExpansionEvent::Enabled(step) => (true, step.occurrence().ordinal().0),
@@ -4716,7 +4722,13 @@ fn compare_borrowed_positions(
         disabled: Vec<fsl_eval::simulation::runtime_contract::ActionOccurrence>,
     }
     impl SuccessorSink for Edges<'_, '_> {
-        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
             let occurrence = match event {
                 ExpansionEvent::Disabled { occurrence } => {
                     self.disabled.push(occurrence);
@@ -5009,7 +5021,13 @@ fn discovery_rejects_a_step_from_another_relation_on_the_same_row() {
 
     struct Sink<F>(F);
     impl<F: FnMut(StepRef<'_>)> SuccessorSink for Sink<F> {
-        fn observe(&mut self, event: ExpansionEvent<'_>) -> Result<(), ExpansionFailure> {
+        type Error = ExpansionFailure;
+
+        fn observe(
+            &mut self,
+            event: ExpansionEvent<'_>,
+            _eval: &mut fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), Self::Error> {
             if let ExpansionEvent::Enabled(step) | ExpansionEvent::EnabledSelfLoop(step) = event {
                 (self.0)(step);
             }

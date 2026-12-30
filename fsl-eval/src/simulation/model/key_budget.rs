@@ -18,6 +18,7 @@ use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 use crate::context::EvalContext;
+use crate::simulation::runtime_contract::RowLayoutError;
 
 mod copy;
 pub(super) use copy::{
@@ -83,36 +84,92 @@ impl From<std::num::TryFromIntError> for ModelKeyError {
 /// A qualified expansion either failed its raw state-key admission or stopped for
 /// one of the existing semantic expansion reasons.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ModelKeyExpansionError {
+pub enum KeyExpansionError<E> {
     /// Identity construction or ordering was refused.
     #[error(transparent)]
     Key(#[from] ModelKeyError),
     /// The model's ordinary expansion stopped.
     #[error("model expansion stopped: {0:?}")]
-    Expansion(crate::simulation::ExpansionFailure),
+    Expansion(E),
 }
 
-impl From<crate::simulation::ExpansionFailure> for ModelKeyExpansionError {
+impl From<crate::simulation::ExpansionFailure>
+    for KeyExpansionError<crate::simulation::ExpansionFailure>
+{
     fn from(stop: crate::simulation::ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
-impl From<Stop> for ModelKeyExpansionError {
+impl From<Stop> for KeyExpansionError<crate::simulation::ExpansionFailure> {
     fn from(stop: Stop) -> Self {
         Self::Key(ModelKeyError::from(stop))
     }
 }
-impl From<EncodingRefusal> for ModelKeyExpansionError {
+impl From<EncodingRefusal> for KeyExpansionError<crate::simulation::ExpansionFailure> {
     fn from(error: EncodingRefusal) -> Self {
         Self::Key(ModelKeyError::Encoding(error))
     }
 }
-impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionError {
+impl From<crate::simulation::protocol::ProtocolRefusal>
+    for KeyExpansionError<crate::simulation::ExpansionFailure>
+{
     fn from(error: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match error {
             crate::simulation::protocol::ProtocolRefusal::Encoding(error) => error.into(),
             other => Self::Expansion(other.into()),
         }
+    }
+}
+
+/// A row expansion preserves ordinary expansion failures and layout failures.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RowExpansionFailure {
+    /// An ordinary expansion failure from the prepared action.
+    #[error("expansion failure: {0:?}")]
+    Expansion(crate::simulation::ExpansionFailure),
+    /// A checked C1 row read or write failure.
+    #[error(transparent)]
+    Layout(RowLayoutError),
+}
+
+impl From<crate::simulation::ExpansionFailure> for RowExpansionFailure {
+    fn from(error: crate::simulation::ExpansionFailure) -> Self {
+        Self::Expansion(error)
+    }
+}
+
+impl From<RowLayoutError> for RowExpansionFailure {
+    fn from(error: RowLayoutError) -> Self {
+        Self::Layout(error)
+    }
+}
+
+/// Expansion result that preserves typed row-layout failures for row writers.
+pub type RowKeyExpansionError = KeyExpansionError<RowExpansionFailure>;
+
+/// Expansion result used by existing model identity consumers.
+pub type ModelKeyExpansionError = KeyExpansionError<crate::simulation::ExpansionFailure>;
+
+impl From<ModelKeyExpansionError> for RowKeyExpansionError {
+    fn from(error: ModelKeyExpansionError) -> Self {
+        match error {
+            ModelKeyExpansionError::Key(error) => Self::Key(error),
+            ModelKeyExpansionError::Expansion(error) => {
+                Self::Expansion(RowExpansionFailure::Expansion(error))
+            }
+        }
+    }
+}
+
+impl From<crate::simulation::ExpansionFailure> for RowKeyExpansionError {
+    fn from(error: crate::simulation::ExpansionFailure) -> Self {
+        Self::Expansion(RowExpansionFailure::Expansion(error))
+    }
+}
+
+impl From<RowLayoutError> for RowKeyExpansionError {
+    fn from(error: RowLayoutError) -> Self {
+        Self::Expansion(RowExpansionFailure::Layout(error))
     }
 }
 
