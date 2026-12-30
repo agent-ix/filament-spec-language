@@ -2929,6 +2929,7 @@ struct AdmissionProbe {
     preparation_visits: std::sync::atomic::AtomicU64,
     scalar_plans: std::sync::atomic::AtomicU64,
     scalar_parents: std::sync::atomic::AtomicU64,
+    probes: std::sync::atomic::AtomicU64,
 }
 
 impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
@@ -2958,6 +2959,11 @@ impl fsl_eval::simulation::model::NativeExecutionProbe for AdmissionProbe {
     fn scalar_ready(&self, _actions: u32, _key_bits: u32) {
         self.scalar_plans
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn scalar_probes(&self, count: u64) {
+        self.probes
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -3400,6 +3406,53 @@ fn scalar_plan_preserves_a_successor_differing_only_above_bit_31() {
             .unwrap(),
         system.native_scalar_state_key(row, &ctx).unwrap().unwrap()
     );
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Safe")
+        .unwrap();
+    let probe = std::sync::Arc::new(AdmissionProbe::default());
+    let run = |compiled: bool| {
+        let mut subject = world.subject();
+        if compiled {
+            subject.simulation.input = subject
+                .simulation
+                .input
+                .with_native_probe(probe.clone())
+                .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
+        }
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                item: ModelCheckItem::Invariant {
+                    clause: fsl_replay::InvariantClause::of(invariant),
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &mut TestRoot::new().exec(),
+        )
+        .unwrap();
+        let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("high-bit change must violate Safe: {outcome:?}");
+        };
+        counterexample
+    };
+    let reference = run(false);
+    let packed = run(true);
+    assert_eq!(packed.prefix.len(), 1);
+    assert_eq!(packed.initial_state, reference.initial_state);
+    assert_eq!(packed.prefix, reference.prefix);
+    assert_eq!(probe.probes.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
 
 #[test]

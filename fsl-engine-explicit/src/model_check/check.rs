@@ -171,7 +171,6 @@ use smallvec::SmallVec;
 
 mod lanes;
 mod product;
-#[cfg(test)]
 mod scalar_seen;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
@@ -1638,31 +1637,7 @@ fn native_scalar_invariant(
         Ok(None) => return Ok(None),
         Err(error) => return Err(native_scalar_plan_refusal(error)),
     };
-    let key_bits = plan.key_bits();
-    if key_bits > u32::BITS {
-        return Err(fault("native-scalar-key-width-out-of-range"));
-    }
-    let packed_states = 1_usize
-        .checked_shl(key_bits)
-        .ok_or_else(|| fault("native-scalar-key-width-overflow"))?;
-    let bit_words = packed_states
-        .checked_add(63)
-        .and_then(|bits| bits.checked_div(64))
-        .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
-    let seen_bytes = bit_words
-        .checked_mul(std::mem::size_of::<u64>())
-        .ok_or_else(|| fault("native-scalar-seen-size-overflow"))?;
-    let seen_lease = ctx
-        .builder()
-        .reserve(u64::try_from(seen_bytes).map_err(|_| fault("native-scalar-seen-size-overflow"))?)
-        .map_err(stopped_refusal)?;
-    let mut seen = Vec::new();
-    reserve_scalar_vec(&mut seen, bit_words)?;
-    seen.resize(bit_words, 0_u64);
-
-    // Roots and successors are committed directly to compact arrays. Dense
-    // keys omit fixed membership and variant bits, but must remain inside the
-    // key_bits domain, including the last padded machine word.
+    let mut seen = scalar_seen::ScalarSeen::new(plan.key_bits(), limits.max_states, ctx.builder())?;
     let mut rows = Vec::new();
     let mut parents = Vec::new();
     let mut actions = Vec::new();
@@ -1739,8 +1714,11 @@ fn native_scalar_invariant(
         }) {
             return Err(fault("native-scalar-root-profile-mismatch"));
         }
-        let key = plan.dense_key(root_word);
-        let fresh = scalar_key_fresh(&seen, key, key_bits)?;
+        let key = plan.scalar_key(root_word);
+        let fresh = seen.fresh(key)?;
+        if let Some(probe) = system.input().native_probe() {
+            probe.scalar_probes(1);
+        }
         if fresh {
             if rows.len() >= limits.max_states {
                 return Ok(Some(scalar_limit_outcome(
@@ -1754,7 +1732,7 @@ fn native_scalar_invariant(
             scratch.grow_one(&mut actions, limits.max_states)?;
             scratch.grow_one(&mut depths, limits.max_states)?;
             scratch.grow_one(&mut root_indices, limits.max_states)?;
-            scalar_key_mark(&mut seen, key, key_bits)?;
+            seen.mark(key)?;
             let index = rows.len();
             rows.push(root_word);
             parents.push(usize::MAX);
@@ -1850,7 +1828,6 @@ fn native_scalar_invariant(
             let candidate = match scalar_validate_pending_candidate(
                 &*plan,
                 &seen,
-                key_bits,
                 action,
                 successor,
                 first_bad.is_some(),
@@ -1861,6 +1838,9 @@ fn native_scalar_invariant(
                     return false;
                 }
             };
+            if let Some(probe) = system.input().native_probe() {
+                probe.scalar_probes(1);
+            }
             let key = candidate.key;
             let fresh = candidate.fresh;
             // Continue checking the complete producer row sequence after a
@@ -1905,8 +1885,8 @@ fn native_scalar_invariant(
                     return false;
                 }
             }
-            if scalar_key_mark(&mut seen, key, key_bits).is_err() {
-                provider_fault = true;
+            if let Err(error) = seen.mark(key) {
+                scratch_failure = Some(error);
                 return false;
             }
             let index = rows.len();
@@ -1990,7 +1970,6 @@ fn native_scalar_invariant(
     ) {
         return Ok(Some(outcome));
     }
-    drop(seen_lease);
     Ok(Some(ModelCheckOutcome::HoldsReduced {
         reductions: Vec::new(),
         stats: RunStats {
@@ -2052,15 +2031,6 @@ fn native_scalar_key_stop(record: StopRecord, stats: RunStats) -> ModelCheckOutc
         stop: record,
         stats,
     }
-}
-
-fn reserve_scalar_vec<T>(items: &mut Vec<T>, count: usize) -> Result<(), ModelCheckRefusal> {
-    let requested_bytes = count
-        .checked_mul(std::mem::size_of::<T>())
-        .ok_or_else(|| fault("native-scalar-retained-overflow"))?;
-    items.try_reserve_exact(count).map_err(|_| {
-        ModelCheckRefusal::StateUnobservable(ExpansionFailure::allocation(requested_bytes))
-    })
 }
 
 struct ScalarScratch {
@@ -2136,64 +2106,39 @@ impl ScalarScratch {
     }
 }
 
-fn scalar_key_fresh(seen: &[u64], key: u32, key_bits: u32) -> Result<bool, ModelCheckRefusal> {
-    if key_bits > u32::BITS || u64::from(key) >= (1_u64 << key_bits) {
-        return Err(fault("native-scalar-dense-key-out-of-range"));
-    }
-    let bit = usize::try_from(key).map_err(|_| fault("native-scalar-dense-key-overflow"))?;
-    let word = seen
-        .get(bit / u64::BITS as usize)
-        .ok_or_else(|| fault("native-scalar-dense-key-out-of-range"))?;
-    Ok(word & (1_u64 << (bit % u64::BITS as usize)) == 0)
-}
-
 fn scalar_validate_candidate(
     plan: &dyn fsl_eval::simulation::NativeScalarPlan,
-    seen: &[u64],
-    key_bits: u32,
+    seen: &scalar_seen::ScalarSeen,
     action: u32,
     successor: u64,
-) -> Result<(u32, bool), ModelCheckRefusal> {
+) -> Result<(u64, bool), ModelCheckRefusal> {
     if plan.action(action).is_none() {
         return Err(fault("native-scalar-action-out-of-range"));
     }
-    let key = plan.dense_key(successor);
-    Ok((key, scalar_key_fresh(seen, key, key_bits)?))
+    let key = plan.scalar_key(successor);
+    Ok((key, seen.fresh(key)?))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ValidatedScalarCandidate {
-    key: u32,
+    key: u64,
     fresh: bool,
     admit: bool,
 }
 
 fn scalar_validate_pending_candidate(
     plan: &dyn fsl_eval::simulation::NativeScalarPlan,
-    seen: &[u64],
-    key_bits: u32,
+    seen: &scalar_seen::ScalarSeen,
     action: u32,
     successor: u64,
     pending_bad: bool,
 ) -> Result<ValidatedScalarCandidate, ModelCheckRefusal> {
-    let (key, fresh) = scalar_validate_candidate(plan, seen, key_bits, action, successor)?;
+    let (key, fresh) = scalar_validate_candidate(plan, seen, action, successor)?;
     Ok(ValidatedScalarCandidate {
         key,
         fresh,
         admit: fresh && !pending_bad,
     })
-}
-
-fn scalar_key_mark(seen: &mut [u64], key: u32, key_bits: u32) -> Result<(), ModelCheckRefusal> {
-    if key_bits > u32::BITS || u64::from(key) >= (1_u64 << key_bits) {
-        return Err(fault("native-scalar-dense-key-out-of-range"));
-    }
-    let bit = usize::try_from(key).map_err(|_| fault("native-scalar-dense-key-overflow"))?;
-    let word = seen
-        .get_mut(bit / u64::BITS as usize)
-        .ok_or_else(|| fault("native-scalar-dense-key-out-of-range"))?;
-    *word |= 1_u64 << (bit % u64::BITS as usize);
-    Ok(())
 }
 
 fn scalar_limit_outcome(limit: ModelCheckLimit, bound: u64, stats: RunStats) -> ModelCheckOutcome {
@@ -2399,8 +2344,8 @@ mod native_scalar_contract_tests {
             3
         }
 
-        fn dense_key(&self, _row: u64) -> u32 {
-            self.key
+        fn scalar_key(&self, _row: u64) -> u64 {
+            self.key.into()
         }
 
         fn action_count(&self) -> u32 {
@@ -2433,12 +2378,17 @@ mod native_scalar_contract_tests {
         }
     }
 
+    fn seen(bits: u32) -> scalar_seen::ScalarSeen {
+        let budget =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1024);
+        scalar_seen::ScalarSeen::new(bits, 64, &budget).unwrap()
+    }
     #[test]
     fn native_scalar_dense_keys_reject_machine_word_padding() {
-        assert!(scalar_key_fresh(&[0], 4, 2).is_err());
-        assert!(scalar_key_fresh(&[0, 0], 63, 6).is_ok());
-        assert!(scalar_key_fresh(&[0, 0], 64, 6).is_err());
-        assert!(scalar_key_fresh(&[0], 63, 7).is_ok());
+        assert!(seen(2).fresh(4).is_err());
+        assert!(seen(6).fresh(63).is_ok());
+        assert!(seen(6).fresh(64).is_err());
+        assert!(seen(7).fresh(63).is_ok());
     }
 
     #[test]
@@ -2447,7 +2397,7 @@ mod native_scalar_contract_tests {
             key: 0,
             action: Some(action()),
         };
-        let candidate = scalar_validate_pending_candidate(&valid, &[0], 3, 0, 1, true)
+        let candidate = scalar_validate_pending_candidate(&valid, &seen(3), 0, 1, true)
             .expect("pending bad still validates a well-formed candidate");
         assert!(candidate.fresh);
         assert!(
@@ -2459,13 +2409,13 @@ mod native_scalar_contract_tests {
             key: 0,
             action: None,
         };
-        assert!(scalar_validate_pending_candidate(&missing_action, &[0], 3, 0, 1, true).is_err());
+        assert!(scalar_validate_pending_candidate(&missing_action, &seen(3), 0, 1, true).is_err());
 
         let padded_key = Plan {
             key: 7,
             action: Some(action()),
         };
-        assert!(scalar_validate_pending_candidate(&padded_key, &[0], 2, 0, 1, true).is_err());
+        assert!(scalar_validate_pending_candidate(&padded_key, &seen(2), 0, 1, true).is_err());
     }
 
     #[test]
