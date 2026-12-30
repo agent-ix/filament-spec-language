@@ -13,13 +13,70 @@ use super::runtime_contract::{
     StoreProductStateId,
 };
 
+/// Canonical semantic fingerprint used by every exact-store backend.
+///
+/// Implementations for stored keys and borrowed projections of the same
+/// semantic key must return the same value. This is an index accelerator;
+/// complete equality/comparison remains authoritative. Implementations must
+/// not use Rust's generic `Hash` feed, which can differ across borrowed and
+/// retained representations.
+pub trait ExactKeyFingerprint {
+    /// Return the stable fingerprint shared by equal stored and borrowed keys.
+    fn exact_key_fingerprint(&self) -> u64;
+}
+
+fn bytes_fingerprint(bytes: &[u8]) -> u64 {
+    let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in bytes {
+        fingerprint ^= u64::from(*byte);
+        fingerprint = fingerprint.wrapping_mul(0x1000_0000_01b3);
+    }
+    fingerprint
+        ^ u64::try_from(bytes.len())
+            .unwrap_or(u64::MAX)
+            .rotate_left(32)
+}
+
+impl ExactKeyFingerprint for [u8] {
+    fn exact_key_fingerprint(&self) -> u64 {
+        bytes_fingerprint(self)
+    }
+}
+
+impl ExactKeyFingerprint for Vec<u8> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.as_slice().exact_key_fingerprint()
+    }
+}
+
+impl ExactKeyFingerprint for Box<[u8]> {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.as_ref().exact_key_fingerprint()
+    }
+}
+
+impl<const N: usize> ExactKeyFingerprint for [u8; N] {
+    fn exact_key_fingerprint(&self) -> u64 {
+        self.as_slice().exact_key_fingerprint()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Fingerprint(u64);
+
+impl Hash for Fingerprint {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
 /// Collision-safe exact membership index shared by model and product stores.
 ///
-/// Sparse mode hashes borrowed projections. Dense mode is selected only when
-/// the caller has an admitted finite projection domain; each slot stores the
-/// discovery handle, and collisions remain distinct in a fallible overflow
-/// list. A projection is an accelerator only: complete borrowed comparison
-/// decides identity in either mode.
+/// Sparse mode indexes canonical semantic fingerprints. Dense mode is
+/// selected only when the caller has an admitted finite slot domain; slots
+/// derive from that same fingerprint and collisions remain distinct in a
+/// fallible overflow list. A fingerprint is an accelerator only: complete
+/// borrowed comparison decides identity in either mode.
 #[derive(Debug)]
 pub struct ExactKeyIndex {
     backend: ExactKeyIndexBackend,
@@ -96,22 +153,27 @@ impl ExactKeyIndex {
     }
 
     /// Look up a generic borrowed projection using exact caller comparison.
-    pub fn get_by<'a, K: 'a, Q: Hash + ?Sized>(
+    pub fn get_by<'a, K: 'a, Q: ExactKeyFingerprint + ?Sized>(
         &self,
         query: &Q,
         key_at: impl Fn(usize) -> Option<&'a K>,
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Option<usize> {
         match &self.backend {
-            ExactKeyIndexBackend::Sparse(index) => index.get_by(query, |handle, query| {
-                key_at(handle).is_some_and(|stored| matches(stored, query))
-            }),
+            ExactKeyIndexBackend::Sparse(index) => {
+                let fingerprint = Fingerprint(query.exact_key_fingerprint());
+                index.get_by(&fingerprint, |handle, _| {
+                    key_at(handle).is_some_and(|stored| matches(stored, query))
+                })
+            }
             ExactKeyIndexBackend::Dense { slots, overflow } => {
-                for index in slots
-                    .iter()
-                    .copied()
-                    .filter(|handle| *handle != 0)
+                let Some(slot) = dense_slot(query.exact_key_fingerprint(), slots.len()) else {
+                    return None;
+                };
+                let slot_entry = slots.get(slot).copied().filter(|handle| *handle != 0);
+                for index in slot_entry
                     .map(|handle| handle - 1)
+                    .into_iter()
                     .chain(overflow.iter().copied())
                 {
                     if key_at(index).is_some_and(|stored| matches(stored, query)) {
@@ -123,38 +185,8 @@ impl ExactKeyIndex {
         }
     }
 
-    /// Look up a projection with its caller-supplied finite-domain slot.
-    /// Exact comparison remains authoritative when a slot already contains a
-    /// different key. Equal keys must be assigned the same slot.
-    pub fn get_dense_by<'a, K: 'a, Q: Hash + ?Sized>(
-        &self,
-        slot: usize,
-        query: &Q,
-        key_at: impl Fn(usize) -> Option<&'a K>,
-        mut matches: impl FnMut(&K, &Q) -> bool,
-    ) -> Result<Option<usize>, StoreError> {
-        let ExactKeyIndexBackend::Dense { slots, overflow } = &self.backend else {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        };
-        let Some(entry) = slots.get(slot).copied() else {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        };
-        if entry != 0 {
-            let index = entry - 1;
-            if key_at(index).is_some_and(|stored| matches(stored, query)) {
-                return Ok(Some(index));
-            }
-        }
-        for index in overflow.iter().copied() {
-            if key_at(index).is_some_and(|stored| matches(stored, query)) {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
     /// Insert a borrowed query and its stable external handle.
-    pub fn try_insert_by<'a, K: 'a, Q: Hash + ?Sized>(
+    pub fn try_insert_by<'a, K: 'a, Q: ExactKeyFingerprint + ?Sized>(
         &mut self,
         query: &Q,
         handle: usize,
@@ -169,54 +201,39 @@ impl ExactKeyIndex {
         }
         match &mut self.backend {
             ExactKeyIndexBackend::Sparse(index) => index
-                .try_insert_by(query, handle, |candidate, query| {
-                    key_at(candidate).is_some_and(|stored| matches(stored, query))
-                })
+                .try_insert_by(
+                    &Fingerprint(query.exact_key_fingerprint()),
+                    handle,
+                    |candidate, _| key_at(candidate).is_some_and(|stored| matches(stored, query)),
+                )
                 .map_err(|_| StoreError::new(StoreErrorCode::Allocation)),
-            ExactKeyIndexBackend::Dense { overflow, .. } => {
-                overflow
-                    .try_reserve(1)
-                    .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
-                overflow.push(handle);
-                Ok(true)
+            ExactKeyIndexBackend::Dense { slots, overflow } => {
+                let slot = dense_slot(query.exact_key_fingerprint(), slots.len())
+                    .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
+                let entry = slots
+                    .get_mut(slot)
+                    .ok_or_else(|| StoreError::new(StoreErrorCode::KeyMismatch))?;
+                if *entry == 0 {
+                    *entry = handle
+                        .checked_add(1)
+                        .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
+                    Ok(true)
+                } else {
+                    overflow
+                        .try_reserve(1)
+                        .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
+                    overflow.push(handle);
+                    Ok(true)
+                }
             }
         }
     }
+}
 
-    /// Insert a query at its finite-domain slot, preserving distinct colliding
-    /// exact keys in the overflow sequence.
-    pub fn try_insert_dense_by<'a, K: 'a, Q: Hash + ?Sized>(
-        &mut self,
-        slot: usize,
-        query: &Q,
-        handle: usize,
-        key_at: impl Fn(usize) -> Option<&'a K>,
-        mut matches: impl FnMut(&K, &Q) -> bool,
-    ) -> Result<bool, StoreError> {
-        if self
-            .get_dense_by(slot, query, &key_at, |stored, query| matches(stored, query))?
-            .is_some()
-        {
-            return Ok(false);
-        }
-        let ExactKeyIndexBackend::Dense { slots, overflow } = &mut self.backend else {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        };
-        let Some(entry) = slots.get_mut(slot) else {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        };
-        if *entry == 0 {
-            *entry = handle
-                .checked_add(1)
-                .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-            return Ok(true);
-        }
-        overflow
-            .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
-        overflow.push(handle);
-        Ok(true)
-    }
+fn dense_slot(fingerprint: u64, domain_size: usize) -> Option<usize> {
+    (domain_size != 0)
+        .then(|| usize::try_from(fingerprint % u64::try_from(domain_size).ok()?).ok())
+        .flatten()
 }
 
 /// In-memory exact state store with stable discovery-order identifiers.
@@ -266,8 +283,7 @@ impl<K> ExactStateStore<K> {
     }
 
     /// Create a store whose exact membership index uses an admitted finite
-    /// projection domain. Other lookups remain exact and may scan the dense
-    /// handle map; callers with the projection should use `lookup_dense_by`.
+    /// slot domain. Slot selection derives from the canonical key fingerprint.
     pub fn with_dense_domain(max_states: usize, domain_size: usize) -> Result<Self, StoreError> {
         let mut store = Self::new(max_states);
         store.index = ExactKeyIndex::dense(domain_size)?;
@@ -340,7 +356,7 @@ impl<K> ExactStateStore<K> {
         build_key: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, StoreError>
     where
-        K: Borrow<[u8]> + Eq + Hash,
+        K: Borrow<[u8]> + Eq + ExactKeyFingerprint,
     {
         let index = self.validate_id(parent)?;
         let relation = self
@@ -382,8 +398,8 @@ impl<K> ExactStateStore<K> {
         retain: impl FnOnce(&Self) -> Result<(K, Predecessor), StoreError>,
     ) -> Result<Insertion, StoreError>
     where
-        K: Borrow<Q> + Eq + Hash,
-        Q: Eq + Hash + ?Sized,
+        K: Borrow<Q> + Eq + ExactKeyFingerprint,
+        Q: Eq + ExactKeyFingerprint + ?Sized,
     {
         self.discover_with(candidate, |stored, query| stored.borrow() == query, retain)
     }
@@ -392,7 +408,7 @@ impl<K> ExactStateStore<K> {
     /// retained keys through the caller-owned complete-identity predicate.
     /// The projection stays borrowed; it is never materialized for lookup.
     #[implements("FR-1097-AC-8")]
-    pub fn lookup_by<Q: Hash + ?Sized>(
+    pub fn lookup_by<Q: ExactKeyFingerprint + ?Sized>(
         &self,
         query: &Q,
         mut matches: impl FnMut(&K, &Q) -> bool,
@@ -407,81 +423,30 @@ impl<K> ExactStateStore<K> {
             .map(|index| self.id(index)))
     }
 
-    /// Look up using a finite-domain projection owned by the caller.
-    pub fn lookup_dense_by<Q: Hash + ?Sized>(
-        &self,
-        slot: usize,
-        query: &Q,
-        matches: impl FnMut(&K, &Q) -> bool,
-    ) -> Result<Option<StoreProductStateId>, StoreError> {
-        self.index
-            .get_dense_by(slot, query, |index| self.keys.get(index), matches)
-            .map(|index| index.map(|index| self.id(index)))
-    }
-
     /// Discover from a borrowed projection. The exact comparator runs before
     /// `retain`; retained storage and the index entry are published only on a
     /// miss, using the same query hash that selected the probe sequence.
     #[implements("FR-1097-AC-8")]
-    pub fn discover_by<Q: Hash + ?Sized>(
+    pub fn discover_by<Q: ExactKeyFingerprint + ?Sized>(
         &mut self,
         query: &Q,
         matches: impl FnMut(&K, &Q) -> bool,
         retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
     ) -> Result<Insertion, StoreError>
     where
-        K: Hash,
+        K: ExactKeyFingerprint,
     {
         self.discover_with(query, matches, |_| retain())
     }
 
-    /// Discover through a finite-domain projection. Dense slots accelerate
-    /// common exact membership; slot collisions remain distinct and are
-    /// checked against the retained key before insertion.
-    pub fn discover_dense_by<Q: Hash + ?Sized>(
-        &mut self,
-        slot: usize,
-        query: &Q,
-        mut matches: impl FnMut(&K, &Q) -> bool,
-        retain: impl FnOnce() -> Result<(K, Predecessor), StoreError>,
-    ) -> Result<Insertion, StoreError>
-    where
-        K: Hash,
-    {
-        if let Some(index) = self.index.get_dense_by(
-            slot,
-            query,
-            |index| self.keys.get(index),
-            |stored, query| matches(stored, query),
-        )? {
-            return Ok(Insertion::Existing(self.id(index)));
-        }
-        if self.keys.len() >= self.max_states {
-            return Err(StoreError::new(StoreErrorCode::Bound));
-        }
-        self.keys
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-        let (key, predecessor) = retain()?;
-        self.validate_predecessor(&predecessor)?;
-        if matches!(predecessor.record(), PredecessorRecord::Root(_)) {
-            return Err(StoreError::new(StoreErrorCode::UnknownId));
-        }
-        if !matches(&key, query) {
-            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
-        }
-        self.insert_new_dense_by(slot, query, key, predecessor, matches)
-    }
-
-    fn discover_with<Q: Hash + ?Sized>(
+    fn discover_with<Q: ExactKeyFingerprint + ?Sized>(
         &mut self,
         query: &Q,
         mut matches: impl FnMut(&K, &Q) -> bool,
         retain: impl FnOnce(&Self) -> Result<(K, Predecessor), StoreError>,
     ) -> Result<Insertion, StoreError>
     where
-        K: Hash,
+        K: ExactKeyFingerprint,
     {
         if let Some(index) = self.index.get_by(
             query,
@@ -515,8 +480,8 @@ impl<K> ExactStateStore<K> {
         build_key: impl FnOnce() -> Result<K, StoreError>,
     ) -> Result<Insertion, StoreError>
     where
-        K: Borrow<Q> + Eq + Hash,
-        Q: Eq + Hash + ?Sized,
+        K: Borrow<Q> + Eq + ExactKeyFingerprint,
+        Q: Eq + ExactKeyFingerprint + ?Sized,
     {
         let next_ordinal = self
             .next_root_ordinal
@@ -634,7 +599,7 @@ impl<K> ExactStateStore<K> {
 
     fn insert_new(&mut self, key: K, predecessor: Predecessor) -> Result<Insertion, StoreError>
     where
-        K: Eq + Hash,
+        K: Eq + ExactKeyFingerprint,
     {
         if self.keys.len() >= self.max_states {
             return Err(StoreError::new(StoreErrorCode::Bound));
@@ -683,7 +648,7 @@ impl<K> ExactStateStore<K> {
         Ok(Insertion::New(id))
     }
 
-    fn insert_new_by<Q: Hash + ?Sized>(
+    fn insert_new_by<Q: ExactKeyFingerprint + ?Sized>(
         &mut self,
         query: &Q,
         key: K,
@@ -691,7 +656,7 @@ impl<K> ExactStateStore<K> {
         mut matches: impl FnMut(&K, &Q) -> bool,
     ) -> Result<Insertion, StoreError>
     where
-        K: Hash,
+        K: ExactKeyFingerprint,
     {
         if self.keys.len() >= self.max_states {
             return Err(StoreError::new(StoreErrorCode::Bound));
@@ -714,6 +679,9 @@ impl<K> ExactStateStore<K> {
                 .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
         }
         let keys = &self.keys;
+        if key.exact_key_fingerprint() != query.exact_key_fingerprint() {
+            return Err(StoreError::new(StoreErrorCode::KeyMismatch));
+        }
         let inserted = self.index.try_insert_by(
             query,
             id.index(),
@@ -739,74 +707,14 @@ impl<K> ExactStateStore<K> {
         debug_assert_eq!(self.keys.len(), next_len);
         Ok(Insertion::New(id))
     }
-
-    fn insert_new_dense_by<Q: Hash + ?Sized>(
-        &mut self,
-        slot: usize,
-        query: &Q,
-        key: K,
-        predecessor: Predecessor,
-        mut matches: impl FnMut(&K, &Q) -> bool,
-    ) -> Result<Insertion, StoreError>
-    where
-        K: Hash,
-    {
-        if self.keys.len() >= self.max_states {
-            return Err(StoreError::new(StoreErrorCode::Bound));
-        }
-        let next_len = self
-            .keys
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| StoreError::new(StoreErrorCode::IdOverflow))?;
-        let id = self.id(self.keys.len());
-        self.keys
-            .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
-        self.predecessors
-            .try_reserve(1)
-            .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
-        if predecessor.details.is_some() {
-            self.predecessor_details
-                .try_reserve(1)
-                .map_err(|_| StoreError::new(StoreErrorCode::Allocation))?;
-        }
-        let keys = &self.keys;
-        let inserted = self.index.try_insert_dense_by(
-            slot,
-            query,
-            id.index(),
-            |index| keys.get(index),
-            |stored, query| matches(stored, query),
-        )?;
-        if !inserted {
-            let existing = self
-                .index
-                .get_dense_by(
-                    slot,
-                    query,
-                    |index| keys.get(index),
-                    |stored, query| matches(stored, query),
-                )?
-                .ok_or_else(|| StoreError::new(StoreErrorCode::UnknownId))?;
-            return Ok(Insertion::Existing(self.id(existing)));
-        }
-        self.keys.push(key);
-        self.predecessors.push(predecessor.record);
-        if let Some(details) = predecessor.details {
-            self.predecessor_details.push((id.index(), details));
-        }
-        debug_assert_eq!(self.keys.len(), next_len);
-        Ok(Insertion::New(id))
-    }
 }
 
 #[implements("FR-1097-AC-8")]
-impl<K: Eq + Hash> StateStore<K> for ExactStateStore<K> {
+impl<K: Eq + ExactKeyFingerprint> StateStore<K> for ExactStateStore<K> {
     fn lookup<Q>(&self, key: &Q) -> Result<Option<StoreProductStateId>, StoreError>
     where
         K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
+        Q: Eq + ExactKeyFingerprint + ?Sized,
     {
         Ok(self
             .index
@@ -898,8 +806,8 @@ impl<K: Eq + Hash> StateStore<K> for ExactStateStore<K> {
 #[implements("FR-1097-AC-8")]
 impl<K, Q> CandidateDiscovery<K, Q> for ExactStateStore<K>
 where
-    K: Borrow<Q> + Eq + Hash,
-    Q: Eq + Hash + ?Sized,
+    K: Borrow<Q> + Eq + ExactKeyFingerprint,
+    Q: Eq + ExactKeyFingerprint + ?Sized,
 {
     fn discover(
         &mut self,
@@ -972,6 +880,12 @@ mod tests {
     impl Hash for CollidingKey {
         fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
             0_u8.hash(state);
+        }
+    }
+
+    impl ExactKeyFingerprint for CollidingKey {
+        fn exact_key_fingerprint(&self) -> u64 {
+            u64::from(self.0)
         }
     }
 
@@ -1084,13 +998,19 @@ mod tests {
 
     impl Hash for BorrowedKey<'_> {
         fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-            self.0.hash(state);
+            0xfeed_u64.hash(state);
+        }
+    }
+
+    impl ExactKeyFingerprint for BorrowedKey<'_> {
+        fn exact_key_fingerprint(&self) -> u64 {
+            self.0.exact_key_fingerprint()
         }
     }
 
     #[test]
     #[trace("FR-1097-AC-8")]
-    fn borrowed_projection_is_compared_before_retention_and_published_by_query_hash() {
+    fn borrowed_projection_uses_canonical_fingerprint_before_retention() {
         let mut store = ExactStateStore::<Vec<u8>>::new(3);
         let Insertion::New(root) = store
             .discover_root(&b"root"[..], || Ok(b"root".to_vec()))
@@ -1114,6 +1034,11 @@ mod tests {
             Insertion::Existing(root)
         );
         assert!(!retained);
+        assert_eq!(
+            store.lookup(&b"root"[..]).unwrap(),
+            Some(root),
+            "an equal borrowed projection with a different std Hash feed must resolve in the ordinary index"
+        );
 
         let probe = BorrowedKey(b"child");
         let predecessor = store
@@ -1141,12 +1066,17 @@ mod tests {
             store.lookup_by(&probe, |stored, query| stored.as_slice() == query.0),
             Ok(Some(child))
         );
+        assert_eq!(
+            store.lookup(&b"child"[..]).unwrap(),
+            Some(child),
+            "a projected insertion remains visible through ordinary retained-key lookup"
+        );
     }
 
     #[test]
     #[trace("FR-1097-AC-8")]
     fn dense_projection_collisions_remain_exact_and_owner_scoped() {
-        let mut store = ExactStateStore::<Vec<u8>>::with_dense_domain(4, 2).unwrap();
+        let mut store = ExactStateStore::<Vec<u8>>::with_dense_domain(4, 1).unwrap();
         let Insertion::New(root) = store
             .discover_root(&b"root"[..], || Ok(b"root".to_vec()))
             .unwrap()
@@ -1166,8 +1096,7 @@ mod tests {
             )
             .unwrap();
         let Insertion::New(first_id) = store
-            .discover_dense_by(
-                1,
+            .discover_by(
                 &first[..],
                 |stored, query| stored.as_slice() == query,
                 || Ok((first.to_vec(), predecessor)),
@@ -1189,8 +1118,7 @@ mod tests {
             )
             .unwrap();
         let Insertion::New(second_id) = store
-            .discover_dense_by(
-                1,
+            .discover_by(
                 &second[..],
                 |stored, query| stored.as_slice() == query,
                 || Ok((second.to_vec(), predecessor)),
@@ -1201,13 +1129,29 @@ mod tests {
         };
         assert_ne!(first_id, second_id);
         assert_eq!(
-            store.lookup_dense_by(1, &first[..], |stored, query| stored.as_slice() == query),
+            store.lookup_by(&first[..], |stored, query| stored.as_slice() == query),
             Ok(Some(first_id))
         );
         assert_eq!(
-            store.lookup_dense_by(1, &second[..], |stored, query| stored.as_slice() == query),
+            store.lookup_by(&second[..], |stored, query| stored.as_slice() == query),
             Ok(Some(second_id))
         );
+        let mut retained = false;
+        assert_eq!(
+            store
+                .discover_by(
+                    &first[..],
+                    |stored, query| stored.as_slice() == query,
+                    || {
+                        retained = true;
+                        Err(StoreError::new(StoreErrorCode::Bound))
+                    },
+                )
+                .unwrap(),
+            Insertion::Existing(first_id),
+            "repeated semantic key must resolve to its original dense handle"
+        );
+        assert!(!retained, "dense duplicate must not retain again");
         assert_eq!(store.lookup(&b"root"[..]).unwrap(), Some(root));
     }
 
@@ -1232,10 +1176,9 @@ mod tests {
             else {
                 panic!()
             };
-            for (slot, key, parent, ordinal) in [
-                (2, b"c".as_slice(), root_a, 0),
-                (3, b"d".as_slice(), root_b, 1),
-            ] {
+            for (key, parent, ordinal) in
+                [(b"c".as_slice(), root_a, 0), (b"d".as_slice(), root_b, 1)]
+            {
                 let predecessor = store
                     .step_predecessor(
                         parent,
@@ -1248,17 +1191,9 @@ mod tests {
                     )
                     .unwrap();
                 let retain = || Ok((key.to_vec(), predecessor));
-                let inserted = if dense {
-                    store.discover_dense_by(
-                        slot,
-                        &key,
-                        |stored, query| stored.as_slice() == *query,
-                        retain,
-                    )
-                } else {
-                    store.discover_by(&key, |stored, query| stored.as_slice() == *query, retain)
-                }
-                .unwrap();
+                let inserted = store
+                    .discover_by(&key, |stored, query| stored.as_slice() == *query, retain)
+                    .unwrap();
                 assert!(matches!(inserted, Insertion::New(_)));
             }
             let mut rows = Vec::new();
