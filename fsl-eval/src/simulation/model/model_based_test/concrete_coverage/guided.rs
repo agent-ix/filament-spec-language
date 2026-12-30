@@ -53,7 +53,7 @@ pub struct GuidedSuiteRequest<'a> {
     pub proposals: Option<SeededProposalLimits>,
 }
 
-/// One selected, natively replayed walk in the guided suite.
+/// One selected walk drawn by the native seeded sampler.
 #[derive(Debug, Eq, PartialEq)]
 pub struct GuidedCoverageCase {
     /// Position of this candidate in the prescribed seeded draw sequence.
@@ -69,7 +69,7 @@ pub struct GuidedCoverageCase {
 /// The native suite prefix committed before a window or denominator stopped.
 #[derive(Debug)]
 pub struct GuidedModelSuite {
-    /// Exact bounded feasibility and independent replay observations.
+    /// Exact bounded feasibility and facts credited from selected native actions.
     pub coverage: BoundedCoverageReport,
     /// Selected cases in fixed logical window order.
     pub selected: Vec<GuidedCoverageCase>,
@@ -118,7 +118,7 @@ pub enum GuidedSuiteStop {
         /// Original native expansion stop code.
         cause: CatalogCode,
     },
-    /// The native walker refused before returning a replayed trace.
+    /// Native sampling or selected-action settlement refused.
     Replay {
         /// Native seeded case ordinal.
         ordinal: u64,
@@ -133,7 +133,8 @@ pub enum GuidedSuiteStop {
 
 /// Select one improving path per logical window of prescribed seeded walks.
 /// Rank by newly observed consecutive pairs, then newly observed edges, then
-/// lowest case ordinal. Only a fully replayed native path enters this ranking.
+/// lowest case ordinal. Every candidate comes from the native seeded walker;
+/// only the selected walk executes native effects before its coverage commits.
 /// A stopped window contributes no coverage and earlier windows retain theirs.
 ///
 /// # Errors
@@ -517,6 +518,7 @@ impl DrawnCandidate<'_, '_> {
             },
             new_edges: candidate.new_edges.clone(),
             new_pairs: candidate.new_pairs.clone(),
+            extra_edge_bytes: candidate.extra_edge_bytes,
         };
         Self {
             view: None,
@@ -532,6 +534,7 @@ struct CandidateScore {
     case: GuidedCoverageCase,
     new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     new_pairs: BTreeSet<ConcreteModelPair>,
+    extra_edge_bytes: usize,
 }
 
 impl CandidateScore {
@@ -558,6 +561,8 @@ impl CandidateScore {
         let mut steps = Vec::<Arc<ConcreteModelEdge>>::with_capacity(trace.steps.len());
         let mut new_edges = BTreeSet::new();
         let mut new_pairs = BTreeSet::new();
+        let mut extra_edge_bytes = 0usize;
+        let mut previous_in_catalog = false;
         for step in &trace.steps {
             let source = steps
                 .last()
@@ -569,24 +574,38 @@ impl CandidateScore {
                 ordinal: step.ordinal,
                 target: step.key.clone(),
             };
-            let edge = catalog
-                .successor(&source, &edge)
-                .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
-            if !snapshot.observed_edges.contains(edge) {
-                new_edges.insert(edge.clone());
-            }
-            if let Some(previous) = steps.last() {
-                let pair = ConcreteModelPair {
-                    first: previous.clone(),
-                    second: edge.clone(),
-                };
-                if !catalog.contains_pair(&pair.first, &pair.second) {
-                    return Err(GuidedSuiteStop::InconsistentCase(ordinal));
+            let known = catalog.successor(&source, &edge);
+            let edge = match known {
+                Some(known) => {
+                    if !snapshot.observed_edges.contains(known) {
+                        new_edges.insert(known.clone());
+                    }
+                    if previous_in_catalog {
+                        if let Some(previous) = steps.last() {
+                            let pair = ConcreteModelPair {
+                                first: previous.clone(),
+                                second: known.clone(),
+                            };
+                            if catalog.contains_pair(&pair.first, &pair.second)
+                                && !snapshot.observed_pairs.contains(&pair)
+                            {
+                                new_pairs.insert(pair);
+                            }
+                        }
+                    }
+                    known.clone()
                 }
-                if !snapshot.observed_pairs.contains(&pair) {
-                    new_pairs.insert(pair);
+                None => {
+                    extra_edge_bytes = extra_edge_bytes
+                        .checked_add(size_of::<ConcreteModelEdge>())
+                        .and_then(|bytes| bytes.checked_add(edge.source.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(edge.target.as_bytes().len()))
+                        .and_then(|bytes| bytes.checked_add(edge.transition.retained_bytes()))
+                        .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
+                    Arc::new(edge)
                 }
-            }
+            };
+            previous_in_catalog = known.is_some();
             steps.push(edge.clone());
         }
         Ok(Self {
@@ -599,6 +618,7 @@ impl CandidateScore {
             },
             new_edges,
             new_pairs,
+            extra_edge_bytes,
         })
     }
 
@@ -612,6 +632,7 @@ struct ReplayedCandidate {
     new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
     new_pairs: BTreeSet<ConcreteModelPair>,
     model: ModelTrace,
+    extra_edge_bytes: usize,
 }
 
 impl ReplayedCandidate {
@@ -640,6 +661,7 @@ impl ReplayedCandidate {
             new_edges: score.new_edges,
             new_pairs: score.new_pairs,
             model,
+            extra_edge_bytes: score.extra_edge_bytes,
         })
     }
 
@@ -649,6 +671,7 @@ impl ReplayedCandidate {
             new_edges: score.new_edges,
             new_pairs: score.new_pairs,
             model,
+            extra_edge_bytes: score.extra_edge_bytes,
         }
     }
 
@@ -671,6 +694,7 @@ impl ReplayedCandidate {
                 .checked_add(self.case.initial.as_bytes().len())?
                 .checked_add(edge_handles.checked_mul(size_of::<Arc<ConcreteModelEdge>>())?)?
                 .checked_add(pair_bytes)
+                .and_then(|bytes| bytes.checked_add(self.extra_edge_bytes))
         };
         let Some(after) = bytes().and_then(|bytes| remaining.checked_sub(bytes)) else {
             return false;
