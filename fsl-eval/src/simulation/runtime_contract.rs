@@ -11,7 +11,7 @@ use super::NativeRowOrdinal;
 use crate::context::EvalContext;
 use crate::temporal::UndefinedCause;
 use filament_checked::key::DeclarationKey;
-use filament_exact::ObjectReference;
+use filament_exact::{FieldValue, ObjectReference};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval_kernel::row_view::{
     FieldId, RowBuffer, RowBufferError, RowField, RowSchema, RowSchemaId,
@@ -39,6 +39,12 @@ pub enum RowLayoutErrorCode {
     UnknownField,
     /// An invalid selector, absent payload or position outside a collection.
     InvalidPath,
+    /// Two updates select the same object presence or field slot.
+    DuplicateTarget,
+    /// An update names an object or field outside this checked layout.
+    UnknownTarget,
+    /// Evaluation or storage stopped while applying an update.
+    Stopped,
 }
 
 /// Typed row-layout failure envelope.
@@ -138,6 +144,36 @@ pub trait RowLayout: Send + Sync {
         path: &[ValueSelector],
         visit: impl FnMut(ValueChild<'a>) -> Result<(), RowLayoutError>,
     ) -> Result<(), RowLayoutError>;
+}
+
+/// One simultaneous update to a checked row.
+#[derive(Clone, Copy, Debug)]
+pub enum RowUpdate<'a> {
+    /// Replace one checked field value.
+    Field {
+        /// Population declaration owning the field.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
+        /// Checked field declaration.
+        field: &'a DeclarationKey,
+        /// Explicit field state; absence, null and a present value are distinct.
+        value: &'a FieldValue,
+    },
+    /// Create one object with the concrete variant named by its reference type.
+    Create {
+        /// Population declaration owning the object.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
+    },
+    /// Remove one existing object from its population.
+    Remove {
+        /// Population declaration owning the object.
+        population: &'a DeclarationKey,
+        /// Object identity in its exact model universe.
+        object: &'a ObjectReference,
+    },
 }
 
 /// Construct a field range bound to one schema identity.

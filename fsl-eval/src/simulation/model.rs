@@ -111,6 +111,7 @@ pub use outcome::{
 mod operation_coverage;
 mod packed;
 mod product_packed;
+pub use super::runtime_contract::RowUpdate;
 #[cfg(feature = "test-support")]
 pub use super::test_probe::Packing;
 pub use operation_coverage::{
