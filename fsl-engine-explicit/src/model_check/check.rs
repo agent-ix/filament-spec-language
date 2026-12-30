@@ -138,7 +138,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::Budget;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
@@ -656,66 +656,15 @@ type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 /// Each instance's atom observations by canonical model state.
 type AtomReadings = BTreeMap<Vec<u8>, BTreeMap<usize, Vec<Option<AtomReading>>>>;
 
-const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
-
-#[implements("FR-255-AC-40")]
-fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
-    let mut bytes = std::mem::size_of::<AtomReading>();
-    if let AtomReading::Undefined(cause) = reading {
-        bytes = bytes.saturating_add(match cause {
-            UndefinedCause::Kernel(_) => 0,
-            UndefinedCause::Family(record) => {
-                record.fields.iter().fold(0_usize, |total, (name, value)| {
-                    total
-                        .saturating_add(std::mem::size_of::<(&'static str, String)>())
-                        .saturating_add(name.len())
-                        .saturating_add(value.capacity())
-                        .saturating_add(64)
-                })
-            }
-            UndefinedCause::InsufficientData(_) => 0,
-        });
-    }
-    bytes
-}
-
-/// Charge and retain one atom reading before exposing it to a later cache
-/// lookup. A denied charge leaves `atom_readings` untouched.
-#[implements("FR-255-AC-40")]
+/// Retain one atom reading before exposing it to a later cache lookup.
 fn retain_atom_reading(
     atom_readings: &mut AtomReadings,
-    retained: &Budget,
     state_key: &[u8],
     instance: usize,
     index: usize,
     atom_count: usize,
     reading: AtomReading,
 ) -> Result<AtomReading, AtomReadingCacheStop> {
-    let has_state = atom_readings.contains_key(state_key);
-    let has_instance = atom_readings
-        .get(state_key)
-        .is_some_and(|instances| instances.contains_key(&instance));
-    let bytes = ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES
-        .saturating_add(if has_state {
-            0
-        } else {
-            std::mem::size_of::<(Vec<u8>, AtomReadings)>().saturating_add(state_key.len())
-        })
-        .saturating_add(if has_instance {
-            0
-        } else {
-            std::mem::size_of::<(usize, Vec<Option<AtomReading>>)>().saturating_add(
-                atom_count.saturating_mul(std::mem::size_of::<Option<AtomReading>>()),
-            )
-        })
-        .saturating_add(atom_reading_retained_bytes(&reading));
-    #[cfg(feature = "test-support")]
-    fsl_eval::simulation::model::record_product_charge(
-        fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(widen(bytes)),
-    );
-    retained
-        .charge(Setting::AnalysisRetainedBytes, widen(bytes))
-        .map_err(AtomReadingCacheStop::Budget)?;
     let slot = atom_readings
         .entry(state_key.to_vec())
         .or_default()
@@ -728,7 +677,6 @@ fn retain_atom_reading(
 }
 
 enum AtomReadingCacheStop {
-    Budget(BudgetStop),
     MissingSlot,
 }
 
@@ -1507,7 +1455,9 @@ fn check_safety<'a>(
             max_candidates,
             #[cfg(feature = "engine-probe")]
             probe,
-            retained,
+            resident: Resident::capacity_owner(retained.held_bound(fsl_foundation::held_setting!(
+                Setting::AnalysisRetainedBytes
+            ))),
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
@@ -2734,7 +2684,9 @@ impl ProtocolRun<'_> {
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
-            retained: self.retained,
+            resident: Resident::capacity_owner(self.retained.held_bound(
+                fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+            )),
             nodes: Vec::new(),
             reconstructions: Vec::new(),
             canonical: Vec::new(),
@@ -2988,7 +2940,7 @@ fn check_reduced<'a>(
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
-    retained: &Budget,
+    _retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -3122,7 +3074,9 @@ fn check_reduced<'a>(
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe: None,
-                retained,
+                resident: Resident::capacity_owner(retained.held_bound(
+                    fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes),
+                )),
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
                 canonical: Vec::new(),
@@ -4348,8 +4302,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
-    /// The item's allowance for the states this run stores.
-    retained: &'r Budget,
+    resident: Resident,
     nodes: Vec<Node<S::State, S::TransitionId>>,
     packing: Option<FrontierPacking<S, S::State>>,
     /// Compact state snapshots used to restore spill-mode nodes without
@@ -5035,6 +4988,37 @@ where
         Ok(())
     }
 
+    fn retained_capacity_stop(&self) -> Halt {
+        Self::stopped(
+            ModelCheckLimit::AnalysisRetainedBytes,
+            self.resident.ceiling().unwrap_or(u64::MAX),
+        )
+        .into()
+    }
+
+    fn allocation_refusal(requested: u64) -> Halt {
+        EncodingRefusal::Allocation {
+            requested: usize::try_from(requested).unwrap_or(usize::MAX),
+        }
+        .into()
+    }
+
+    fn reserve_frontier_push(&mut self) -> Step<()> {
+        match self.queue.reserve_memory_push(&self.resident) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.retained_capacity_stop()),
+            Err(requested) => Err(Self::allocation_refusal(requested)),
+        }
+    }
+
+    fn reserve_seen_insert(&mut self, key_len: usize) -> Step<()> {
+        match self.known.reserve_memory_insert(key_len, &self.resident) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.retained_capacity_stop()),
+            Err(requested) => Err(Self::allocation_refusal(requested)),
+        }
+    }
+
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
         Finish::Stopped(Box::new(limit.stop_record(value, None)))
     }
@@ -5054,9 +5038,8 @@ where
         }
     }
 
-    /// Retain an atom reading only after charging its key, map nodes, slot
-    /// vector, and owned undefined cause to the run's shared byte budget.
-    #[implements("FR-126-AC-7", "FR-255-AC-40")]
+    /// Retain an atom reading for reuse at later product states.
+    #[implements("FR-126-AC-7")]
     fn retain_atom_reading(
         &mut self,
         state_key: &[u8],
@@ -5067,7 +5050,6 @@ where
     ) -> Step<AtomReading> {
         match retain_atom_reading(
             &mut self.atom_readings,
-            self.retained,
             state_key,
             instance,
             index,
@@ -5075,21 +5057,6 @@ where
             reading,
         ) {
             Ok(reading) => Ok(reading),
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit))) => Err(Self::stopped(
-                ModelCheckLimit::AnalysisRetainedBytes,
-                limit.configured_bound(),
-            )
-            .into()),
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(cancelled_stop(source)).into())
-            }
-            // A kernel stop stays the stop it is; the entry settles it.
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Kernel(stop))) => {
-                Err(stopped_refusal(stop).into())
-            }
-            Err(AtomReadingCacheStop::Budget(BudgetStop::NotHeld(_))) => {
-                Err(fault("a-byte-charge-names-a-held-setting").into())
-            }
             Err(AtomReadingCacheStop::MissingSlot) => {
                 Err(fault("a-clause-atom-has-a-cache-slot").into())
             }
@@ -5528,7 +5495,7 @@ where
                 permutation,
                 boundary: false,
             };
-            self.create(key, node, &before, None, 0, ctx)?;
+            self.create(key, node, &before, None, ctx)?;
         }
         Ok(())
     }
@@ -5816,7 +5783,7 @@ where
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten(), order.len(), ctx)?;
+                    self.create(key, node, &before, reads.next().flatten(), ctx)?;
                     if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                         break;
                     }
@@ -6401,7 +6368,6 @@ where
         mut node: Node<S::State, S::TransitionId>,
         before: &[StateId],
         read: Option<Reading>,
-        transition_bytes: usize,
         ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
@@ -6522,20 +6488,6 @@ where
                 }
             }
         }
-        // Charge the logical entry before any spill record is written: the
-        // identity's width and the parent evidence do not change when their
-        // physical copies become a file range or a reconstruction path, so
-        // the retained-bytes limit is the same with spill on and off.
-        let state_identity_len = self
-            .fingerprint
-            .map_or(key.len(), |options| options.bits.byte_len());
-        self.retain(
-            widen(state_identity_len),
-            self.product_identity.len(),
-            &node,
-            &canonical,
-            transition_bytes,
-        )?;
         if spill_exact_key {
             let scratch = match &mut self.scratch {
                 Some(scratch) => scratch,
@@ -6591,6 +6543,11 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
+        if self.spill_memory_ceiling_bytes.is_none() && add_known {
+            let key_len = usize::try_from(self.product_identity.len()).unwrap_or(usize::MAX);
+            self.reserve_seen_insert(key_len)?;
+        }
+        self.reserve_frontier_push()?;
         #[cfg(feature = "test-support")]
         if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
             observe(
@@ -6633,73 +6590,6 @@ where
             None => {}
         }
         Ok(())
-    }
-
-    /// Charge the bytes of a state about to be stored (FR-255 "Retained
-    /// bytes"): the fixed overhead of an EN-1 state, then the buffers the
-    /// stored node and its coalescing entry own.
-    #[implements("FR-255-AC-40")]
-    #[implements("FR-259-AC-7")]
-    fn retain(
-        &self,
-        state_identity_len: u64,
-        product_identity_len: u64,
-        node: &Node<S::State, S::TransitionId>,
-        canonical: &[BoundedState],
-        transition_bytes: usize,
-    ) -> Step<()> {
-        let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
-        // Count the logical discovery edge even when the physical node
-        // reconstructs it. The encoded transition supplies the payload
-        // length; a root or terminal stutter has no such edge.
-        let parent_evidence = if matches!(
-            node.parent,
-            Some((_, ParentStep::Stored(_) | ParentStep::Reconstruct { .. }))
-        ) {
-            widen(transition_bytes).saturating_add(widen(size_of::<S::TransitionId>()))
-        } else {
-            0
-        };
-        let bytes = [
-            parent_evidence,
-            // The node's state identity and its composite coalescing key.
-            state_identity_len,
-            product_identity_len,
-            // The resident node and the equivalent product retain the same
-            // monitor and bounded-state widths, even when one is on disk.
-            sequence(node.monitor.len() * 2, size_of::<StateId>()),
-            sequence(canonical.len() * 2, size_of::<BoundedState>()),
-        ]
-        .into_iter()
-        .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
-        #[cfg(feature = "engine-probe")]
-        if let Some(probe) = self.probe {
-            probe.stored_state_bytes(bytes);
-            probe.stored_identity_bytes(state_identity_len.saturating_add(product_identity_len));
-        }
-        self.charge_retained(bytes)
-    }
-
-    /// Charge `bytes` against the run's retained-bytes allowance.
-    pub(super) fn charge_retained(&self, bytes: u64) -> Step<()> {
-        #[cfg(feature = "test-support")]
-        fsl_eval::simulation::model::record_product_charge(
-            fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(bytes),
-        );
-        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => Ok(()),
-            Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
-                ModelCheckLimit::AnalysisRetainedBytes,
-                limit.configured_bound(),
-            )
-            .into()),
-            Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(cancelled_stop(source)).into())
-            }
-            // A kernel stop stays the stop it is; the entry settles it.
-            Err(BudgetStop::Kernel(stop)) => Err(stopped_refusal(stop).into()),
-            Err(BudgetStop::NotHeld(_)) => Err(fault("a-byte-charge-names-a-held-setting").into()),
-        }
     }
 
     /// Each instance's monitor state after reading `node`'s position from

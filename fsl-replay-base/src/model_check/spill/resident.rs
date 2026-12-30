@@ -79,6 +79,44 @@ impl Resident {
         }
     }
 
+    /// A capacity owner starts with no resident stores and applies its ceiling
+    /// only to explicitly reported collection-capacity growth.
+    pub fn capacity_owner(ceiling: u64) -> Self {
+        Self {
+            ceiling: Some(ceiling),
+            held: AtomicU64::new(0),
+            peak: AtomicU64::new(0),
+        }
+    }
+
+    /// Reserve actual retained collection capacity before a collection grows.
+    pub fn reserve_capacity(&self, bytes: u64) -> bool {
+        let Some(before) = self
+            .held
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes)
+                    .filter(|total| self.ceiling.is_none_or(|limit| *total <= limit))
+            })
+            .ok()
+        else {
+            return false;
+        };
+        let total = before + bytes;
+        self.peak.fetch_max(total, Ordering::Relaxed);
+        true
+    }
+
+    /// Release capacity after a failed growth or replacement of an old buffer.
+    pub fn release_capacity(&self, bytes: u64) {
+        let previous = self.held.fetch_sub(bytes, Ordering::Relaxed);
+        debug_assert!(previous >= bytes);
+    }
+
+    /// Configured collection-capacity ceiling.
+    pub fn ceiling(&self) -> Option<u64> {
+        self.ceiling
+    }
+
     /// Check a fixed store before the first key input or scratch operation.
     pub fn fits(&self, extra: u64) -> bool {
         self.held
